@@ -38,8 +38,19 @@ export function batchNumbers(batch){
 
 // Validate all sources before any listener links an archive, assigns a contact
 // or wakes a pending message. Never retry a contradictory row via Signal lookup.
-export function checkedHistory(batch){
+export function checkedHistory(batch,disputed=new Set(),fresh=false){
     const numbers=batchNumbers(batch);
+    // Do not use a cached Signal mapping to resolve a disputed alias.
+    if(disputed.size){
+        const guard=value=>{
+            const id=base(value);
+            if(disputed.has(id) && !(fresh && numbers.get(id)))numbers.set(id,null);
+        };
+        for(const pair of batch.lidPnMappings??[])guard(pair.lid);
+        for(const c of batch.chats??[]){guard(c.id);guard(c.lidJid);guard(c.accountLid);}
+        for(const c of batch.contacts??[]){guard(c.id);guard(c.lid);}
+        for(const {key} of batch.messages??[]){guard(key?.remoteJid);guard(key?.remoteJidAlt);}
+    }
     const conflicts=new Set();
     for(const [id,phone] of numbers)if(phone===null)conflicts.add(id);
     if(!conflicts.size)return {batch,numbers,conflicts};

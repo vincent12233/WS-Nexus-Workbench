@@ -644,12 +644,12 @@ def check_waiting(home, mock):
         reopened("device.stop", ticket=ticket)
 
 
-def scale(home, mock):
+def scale(home, mock, count=10000):
     mock.page_size = 100
     mock.chats = [mock.chats[0]]
     mock.messages = {jid(CONTACT): [
-        dict(message(CONTACT, str(i), "合成文字" + str(i), bool(i % 2), 1730000000 + i), ack=2)
-        for i in reversed(range(10000))]}
+        dict(message(CONTACT, str(i), f"合成文字{i}。", bool(i % 2), 1730000000 + i), ack=2)
+        for i in reversed(range(count))]}
     for replay in (False, True):
         with workspace(home, create=not replay) as call:
             auth = grant(call) if replay else account(call)
@@ -662,19 +662,19 @@ def scale(home, mock):
                 result = call("device.poll", ticket=ticket)
                 if result["phase"] == "done":
                     break
-                assert result["phase"] == "syncing" and monotonic() - start < 180
+                assert result["phase"] == "syncing" and monotonic() - start < 180 * (count // 10000)
             print("replay" if replay else "first", round(monotonic() - start, 2), "seconds")
-            assert result["duplicate"] == (10000 if replay else 0)
-            assert result["pending"] == (0 if replay else 10000)
-            assert call("assistant.pending", account="A", all=True)["total"] == 10000
-            filters = dict(account="A", phone=CONTACT, all=True, archivedOnly=True, text="合成文字3210")
+            assert result["duplicate"] == (count if replay else 0)
+            assert result["pending"] == (0 if replay else count)
+            assert call("assistant.pending", account="A", all=True)["total"] == count
+            filters = dict(account="A", phone=CONTACT, all=True, archivedOnly=True, text="合成文字3210。")
             start = monotonic()
             match = call("assistant.pending", direction="in", **filters)
             print("filtered search", round((monotonic() - start) * 1000), "ms")
             assert match["total"] == 1 and match["rows"][0]["body"] == filters["text"]
             assert call("assistant.pending", direction="out", **filters)["total"] == 0
             preview, = call("assistant.coverage", account="A", kind="inbox")["rows"]
-            assert preview["waiting"] == 10000 and preview["outgoingLast"] and preview["preview"] == "合成文字9999"
+            assert preview["waiting"] == count and preview["outgoingLast"] and preview["preview"] == f"合成文字{count - 1}。"
             assert preview["delivery"] == "已送达"
             if replay:
                 start = monotonic()
@@ -689,8 +689,8 @@ def scale(home, mock):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as home, server() as mock:
-        if "--scale" in sys.argv:
-            scale(home, mock)
+        if "--scale" in sys.argv or "--scale-100k" in sys.argv:
+            scale(home, mock, 100000 if "--scale-100k" in sys.argv else 10000)
             sys.exit(0)
         check(home, mock)
     with TemporaryDirectory() as home, server() as mock:

@@ -9,7 +9,7 @@ from device_history import HistoryDevice
 from direct_groups import bind
 from reconnect_queue import BURST
 
-ACCOUNTS = 8
+ACCOUNTS = 10
 PER_PAGE = 96
 PAGES = 5
 
@@ -61,9 +61,13 @@ def check(call, runtime):
     assert queue["total"] == ACCOUNTS and {r["account"] for r in queue["rows"]} == set(devices)
     assert all(r["messages"] == PAGES*PER_PAGE+1 and not r["threadId"] for r in queue["rows"])
     for code, device in devices.items():
-        pending = call("assistant.pending", account=code, phone=CONTACT)
-        assert pending["total"] == PAGES*PER_PAGE+1
-        assert all(row["body"].startswith(code+"-") for row in pending["rows"])
+        expected = {f"{code}-{i}" for i in range(PAGES*PER_PAGE)} | {f"{code}-999"}
+        bodies = []
+        while len(bodies) < len(expected):
+            pending = call("assistant.pending", account=code, phone=CONTACT, offset=len(bodies))
+            assert pending["total"] == len(expected) and pending["rows"]
+            bodies.extend(row["body"] for row in pending["rows"])
+        assert len(bodies) == len(expected) and set(bodies) == expected
         assert not device.commands("send")
         assert len(device.commands("sync-settings")) == 1
 

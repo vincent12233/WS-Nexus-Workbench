@@ -351,7 +351,7 @@ const mocks={
     '@whiskeysockets/baileys/lib/Socket/socket.js':"export function makeSocket(){throw Error('monitor requires the SDK profile socket')}",
     '@whiskeysockets/baileys/lib/Socket/chats.js':"export {default as makeChatsSocket} from '@whiskeysockets/baileys'",
     '@whiskeysockets/baileys/lib/Utils/chat-utils.js':"export const extractSyncdPatches=async()=>({regular_low:{patches:[]}}),newLTHashState=()=>({version:0});",
-    './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{let retry=Number(process.env.MOCK_RETRY),last=retry?Date.now()-60000:0;const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at,n){last=at;retry=n},historyRequested:()=>last,historyRetry:()=>retry,clearHistoryRetry(){retry=0},state:{creds},save(change){Object.assign(creds,change)}}}",
+    './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{let retry=Number(process.env.MOCK_RETRY),last=retry?Date.now()-60000:0;const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at,n){last=at;retry=n;if(n)process.stdout.write('MOCK saved-retry-'+n+'\\n')},historyRequested:()=>last,historyRetry:()=>retry,clearHistoryRetry(){retry=0},state:{creds},save(change){Object.assign(creds,change)}}}",
     pino:'export default ()=>({})',qrcode:'export default {}'
 };
 const hook="import {registerHooks} from 'node:module';const mocks="+JSON.stringify(mocks)+
@@ -2111,6 +2111,7 @@ test('live alias expiry after '+(automatic?'automatic sync queues one repair':'m
     assert.equal(scheduled().length,0);
     await advance(1);
     assert.equal(scheduled().length,automatic?1:0);
+    assert.equal(calls.filter(x=>x==='saved-retry-1').length,automatic?2:0);
     // Revocation during the cooldown cancels the outstanding intent.
     write({action:'sync-settings'});write(readBook);await until('desktop-book');
     await advance(1800000);
@@ -2200,4 +2201,95 @@ test('manual sync reports conflicting mappings without retrying or saving an amb
     simulate({advance:1800000});await until('advanced');
     assert.equal(calls.filter(c=>c==='sync-attempt').length,1);
     assert.deepEqual(archiveRows(packets),[]);
+});
+
+for(const mode of ['timeout','overflow','conflict-event','manual'])
+test('live gap during initial sync: '+mode,{timeout:6000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    const lid='38@lid',pn='12025550102@s.whatsapp.net',other='12025550103@s.whatsapp.net';
+    write({...allPrivate,initialSync:true,automatic:mode!=='manual'});await until('sync-attempt');
+    const count=mode==='overflow'?65:1;
+    await send({upsert:Array.from({length:count},(_,i)=>privateRow('pending'+i,lid))});
+    if(mode==='conflict-event'){
+        await send({syncType:6,peerDataRequestSessionId:'session1',progress:40,
+            lidPnMappings:[{lid,pn:other}],messages:[privateRow('conflict',lid,pn)]});
+        await send({alias:{lid,pn:other}});
+        await send({alias:{lid,pn:other}});
+    }else{
+        if(mode!=='overflow')await advance(6000);
+        await send({alias:{lid,pn}});
+    }
+    const pending=()=>archiveRows(packets).filter(r=>r.key.startsWith('pending'));
+    assert.equal(pending().length,count-1);
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[privateRow('known')]});
+    assert.equal(last().result,'receiving');
+    assert.equal(last().missingNumbers,true);
+    await advance(45000);
+    assert.equal(last().result,mode==='manual'?'partial':'scheduled');
+    await advance(900000);
+    assert.equal(calls.filter(c=>c==='sync-attempt').length,mode==='manual'?1:2);
+    if(mode==='manual')return;
+    await send({syncType:6,peerDataRequestSessionId:'session2',progress:100,
+        messages:[privateRow('pending'+(count-1),lid,pn)]});
+    assert.equal(last().result,'received');
+    assert.equal(new Set(pending().map(r=>r.key)).size,count);
+    assert.ok(pending().every(r=>r.phone==='+12025550102'));
+});
+
+test('manual history cannot reuse a disputed cached alias',{timeout:8000},async t=>{
+    const {until,write,simulate}=await run(t,'private',false,{clock:true});
+    write({...allPrivate,initialSync:true,automatic:true});await until('sync-attempt');
+    const lid='33@lid';
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:40,
+        lidPnMappings:[{lid,pn:'12025550102@s.whatsapp.net'}],
+        messages:[privateRow('conflict',lid,'12025550101@s.whatsapp.net')]});
+    await until('flushed');
+    write({action:'desktop-history',request,phone:'+12025550101',anchor});
+    await until('scoped');
+    simulate('history');
+    const reply=await until('desktop-history');
+    assert.equal(reply.result,'returned');
+    assert.deepEqual(reply.texts.map(m=>m.id),['C','E']);
+});
+
+test('unrelated final page cannot hide an unresolved alias on a retry',{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    const lid='38@lid',pn='12025550102@s.whatsapp.net';
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,
+        lidPnMappings:[{lid,pn:directPeer}],messages:[privateRow('held',lid,pn)]});
+    await advance(45000);
+    await advance(855000);
+    await send({syncType:6,peerDataRequestSessionId:'session2',progress:100,messages:[privateRow('other')]});
+    assert.equal(last().result,'receiving');
+    assert.equal(last().numberConflict,true);
+    await advance(45000);
+    assert.equal(last().result,'scheduled');
+    await advance(1755000);
+    await send({syncType:6,peerDataRequestSessionId:'session3',progress:100,messages:[privateRow('held',lid,pn)]});
+    assert.equal(last().result,'received');
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['other','held']);
+});
+
+test('same identity reconnect keeps alias conflicts through renewed consent',{timeout:7000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const lid='33@lid',pn='12025550102@s.whatsapp.net';
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,
+        lidPnMappings:[{lid,pn:directPeer}],messages:[privateRow('held',lid,pn)]});
+    simulate('reconnect');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    await send({alias:{lid,pn:directPeer}});
+    await send({upsert:[privateRow('unsafe',lid,directPeer),privateRow('safe')]});
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['safe']);
+    simulate({advance:30000});await until('advanced');
+    assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).numberConflict,true);
 });

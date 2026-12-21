@@ -13,7 +13,7 @@ let attempt=0;
 export default function(){
     const ev=new EventEmitter(), ws=new EventEmitter();
     setImmediate(()=>{
-        if(++attempt<=8)ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:408}}}});
+        if(++attempt<=100)ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:408}}}});
         else{
             ev.emit('connection.update',{connection:'open'});
             setImmediate(()=>ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:Number(process.env.FINAL_REASON)}}}}));
@@ -32,7 +32,7 @@ const timer=globalThis.setTimeout;globalThis.setTimeout=(fn,ms,...args)=>{
     if(fn.name==='connect'){process.stderr.write(ms+'\\n');return timer(fn,1,...args);}
     return timer(fn,ms,...args);};`;
 for(const [name,group,terminal,state] of [['private',false,401,'revoked'],['support',true,440,'replaced'],['VIP',true,403,'session-error']]){
-    test(name+' survives eight transport outages and stops on '+state,{timeout:6000},async t=>{
+    test(name+' survives 100 transport outages and stops on '+state,{timeout:6000},async t=>{
         const child=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(hook),fileURLToPath(new URL('./login.mjs',import.meta.url))],
             {stdio:['pipe','pipe','pipe'],env:{...process.env,FINAL_REASON:String(terminal)}});
         t.after(()=>child.kill());
@@ -42,10 +42,10 @@ for(const [name,group,terminal,state] of [['private',false,401,'revoked'],['supp
         const [code]=await once(child,'close');
         assert.equal(code,0);
         const events=stdout.trim().split('\n').map(row=>JSON.parse(row.slice(5)).state);
-        assert.equal(events.filter(e=>e==='reconnecting').length,8);
+        assert.equal(events.filter(e=>e==='reconnecting').length,100);
         assert.ok(events.includes('online'));assert.equal(events.at(-1),state);
         const waits=stderr.trim().split('\n').map(Number);
-        assert.equal(waits.length,8);
+        assert.equal(waits.length,100);
         waits.forEach((ms,i)=>{const base=Math.min(60000,1000*2**i);assert.ok(ms>=base && ms<base+500);});
     });
 }

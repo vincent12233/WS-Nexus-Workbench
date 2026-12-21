@@ -379,6 +379,7 @@ function historyNotice(row){
     return (historyNumberConflict?'号码对应关系冲突，部分消息未关联，':historyMissingNumbers?'部分号码尚未核实，':historyGap?'历史批次不连续，':'')+wait+'自动补收'+(historyAttempt?'（第 '+historyAttempt+' 次）':'')+'。可继续聊天。'
   }
   if(historyNumberConflict)return '号码对应关系冲突，部分消息未关联。请在手机核对后重试历史。'
+  if(historySync==='partial'&&historyMissingNumbers)return '部分号码尚未核实，请在手机核对后重试历史。'
   if(historySync==='receiving'){
     if(historyMissingNumbers)return '部分历史消息正在等待号码核对，可继续聊天。'
     if(historyGap)return '历史批次不连续，正在等待缺少的批次。'

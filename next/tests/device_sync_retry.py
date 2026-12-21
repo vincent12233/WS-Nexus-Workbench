@@ -118,6 +118,8 @@ def check_ui(context, home, runtime):
         expect(row).to_contain_text("部分消息未关联，约 15 分钟后自动补收")
         device.emit("private-sync", result="partial", gap=True, numberConflict=True)
         expect(row).to_contain_text("请在手机核对后重试历史")
+        device.emit("private-sync", result="partial", gap=True, missingNumbers=True)
+        expect(row).to_contain_text("部分号码尚未核实，请在手机核对后重试历史")
         device.emit("private-sync", result="scheduled", gap=True, missingNumbers=True, attempt=2, delaySeconds=1755)
         expect(row).to_contain_text("部分号码尚未核实")
         expect(row).to_contain_text("约 30 分钟后自动补收（第 2 次）")

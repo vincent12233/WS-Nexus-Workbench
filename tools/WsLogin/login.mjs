@@ -56,15 +56,17 @@ function resetRecovery(){
 
 // Per request, count distinct numbered chunks only. A gap is evidence to
 // recheck, not proof of lost messages (the SDK may coalesce notifications).
-function historyTransfer(){
+function historyTransfer(disputed){
     const chunks=new Set();
-    let unresolved=0,conflict=false;
+    let unresolved=0,conflict=false,liveGap=false;
     let first=Infinity,last=-1,overflow=false,progress=-1,content=false;
     return {
         noteContent(){content=true;},
         missingNumber(){unresolved++;},
+        markLiveGap(){if(liveGap)return false;liveGap=true;return true;},
         markConflict(){conflict=true;},
-        get numberConflict(){return conflict;},
+        get currentConflict(){return conflict;},
+        get numberConflict(){return conflict || disputed.size>0;},
         resolvedNumber(){unresolved--;},
         observe(batch){
             const {chunkOrder,progress:value}=batch;
@@ -79,7 +81,7 @@ function historyTransfer(){
             if(Number.isInteger(value) && value>=0 && value<=100)progress=Math.max(value,progress);
             return chunks.size>previous || progress>before;
         },
-        get missingNumbers(){return unresolved>0 || conflict;},
+        get missingNumbers(){return unresolved>0 || this.numberConflict || liveGap;},
         get gap(){return this.missingNumbers || overflow || chunks.size>0 && last-first+1!==chunks.size;},
         get partial(){return this.gap || content || chunks.size>0 || progress>0;},
         get progress(){return progress;},
@@ -146,6 +148,9 @@ function connect(restore){
     let online=false,openedAt=0;
     let recentRequest=0,requestId='',requestSession='',responseTimer,bootstrapTimer,requestPending=false;
     let initialSync=false,canRecover=false,recoveryTimer,transfer,completed=false;
+    // Keep only disputed alias IDs across verified same-account reconnects.
+    // SDK mapping events may simply repeat a conflicting cached number.
+    const disputed=new Set(restore?.disputed);
     let historyWork=Promise.resolve();
     const ht=proto.HistorySync.HistorySyncType;
     const canSync=()=>privateMode && !known && accountHistory && discover;
@@ -161,9 +166,10 @@ function connect(restore){
     function scheduleRecovery(missingLive=false,numberConflict=false){
         if(!recoverHistory || recoveryTimer || requestPending || !active() || !canSync() || restore || awaitingGrant)return;
         const delay=Math.max(0,nextHistory(),recentRequest+15000-Date.now());
+        const conflict=numberConflict || disputed.size>0 || !!transfer?.numberConflict;
+        const missing=missingLive || conflict || !!transfer?.missingNumbers;
         emit('private-sync',{result:'scheduled',attempt:recoveryAttempt+1,delaySeconds:Math.ceil(delay/1000),
-            gap:missingLive || !!transfer?.gap,missingNumbers:missingLive || !!transfer?.missingNumbers,
-            numberConflict:numberConflict || !!transfer?.numberConflict});
+            gap:missing || !!transfer?.gap,missingNumbers:missing,numberConflict:conflict});
         recoveryTimer=setTimeout(()=>{
             recoveryTimer=undefined;
             if(recoverHistory && active())void fetchDirectory(true);
@@ -193,8 +199,8 @@ function connect(restore){
             }
             if(!recoverHistory){clearTimeout(recoveryTimer);recoveryTimer=undefined;}
         }
-        const conflict=result==='partial' && transfer?.numberConflict;
-        emit('private-sync',conflict?{result,gap:true,missingNumbers:true,numberConflict:true}:{result});
+        const missing=result==='partial' && transfer?.missingNumbers;
+        emit('private-sync',missing?{result,gap:true,missingNumbers:true,numberConflict:transfer.numberConflict}:{result});
     }
     function waitForHistory(){
         clearTimeout(responseTimer);
@@ -241,7 +247,7 @@ function connect(restore){
         if(canRecover && recoverHistory)recoveryAttempt++;
         else resetRecovery();
         recoverHistory=false;
-        transfer=desktopPrivate?historyTransfer():undefined;
+        transfer=desktopPrivate?historyTransfer(disputed):undefined;
         clearTimeout(recoveryTimer);recoveryTimer=undefined;
         const nextRetry=canRecover && recoveryAttempt<maxRecoveryAttempts?recoveryAttempt+1:0;
         auth.markHistoryRequested(Date.now(),nextRetry);
@@ -320,9 +326,13 @@ function connect(restore){
     // All history listeners on this socket must use the same snapshot, even
     // if one of them waits for permissions or archive initialization.
     const pages=new WeakMap();
+    const aliasId=value=>value.replace(/:\d+(?=@)/,'');
     function historyPage(raw){
         if(!desktopPrivate)return raw;
-        if(!pages.has(raw))pages.set(raw,checkedHistory(privateBatch(raw)));
+        if(!pages.has(raw)){
+            const fresh=requestPending && currentRequest(raw) && !transfer?.currentConflict;
+            pages.set(raw,checkedHistory(privateBatch(raw),disputed,fresh));
+        }
         return pages.get(raw).batch;
     }
     function ignoreJid(jid){
@@ -399,7 +409,13 @@ function connect(restore){
             history?.recheck();
         });
         current.ev.on('messaging-history.set',batch=>{
-            if(history?.owns(batch)){void history.receive(privateBatch(batch),current);return;}
+            if(history?.owns(batch)){
+                const manual=privateBatch(batch);
+                // A manual page cannot clear a conflict from account sync.
+                const page=desktopPrivate && disputed.size?{...manual,messages:checkedHistory(manual,disputed).batch.messages}:manual;
+                void history.receive(page,current);
+                return;
+            }
             if(!transportLive() || desktopGroups)return;
             const page=historyPage(batch);
             for(const pair of page.lidPnMappings??[])archive.link(pair.lid,pair.pn);
@@ -505,7 +521,7 @@ function connect(restore){
             const job={historyRow,lid:address.replace(/:\d+(?=@)/,''),retry(pn){
                 if(!waiting.delete(job))return;
                 clearTimeout(job.timer);
-                if(job.conflict && !pn)return;
+                if(job.conflict || disputed.has(job.lid))return;
                 if(active() && archived===archiveGrant)run(pn??'');
             }};
             job.timer=setTimeout(job.retry,5000);job.timer.unref();
@@ -515,13 +531,28 @@ function connect(restore){
         function missedLive(archived,numberConflict=false){
             // Never request broader history for a scoped listener, a manual
             // request, a refused sync or a session that has since been closed.
-            if(!completed || !canRecover || historyStop || recoverHistory || !active() ||
-                !canSync() || !inboxReady() || archived!==archiveGrant)return;
+            if(!active() || !canSync() || !inboxReady() || archived!==archiveGrant || historyStop || recoverHistory)return;
+            if(requestPending){
+                // A final history page cannot account for an expired live row.
+                // Keep this gap until a new request, even at 100% progress.
+                if(transfer.markLiveGap()){
+                    emit('private-sync',{result:'receiving',progress:transfer.progress,
+                        gap:true,missingNumbers:true,numberConflict:transfer.numberConflict});
+                }
+                return;
+            }
+            if(!completed || !canRecover){
+                if(!numberConflict)emit('private-sync',{result:'partial',gap:true,missingNumbers:true});
+                return;
+            }
             recoverHistory=true;
+            auth.markHistoryRequested(Math.max(auth.historyRequested(),lastHistoryReceived),recoveryAttempt+1);
             scheduleRecovery(true,numberConflict);
         }
-        function reportConflict(archived){
+        function reportConflict(archived,numbers){
             if(!canSync() || !active() || archiveGrant!==archived)return;
+            for(const [id,phone] of numbers)if(phone===null)disputed.add(id);
+            for(const job of waiting)if(disputed.has(job.lid))job.conflict=true;
             const flags={gap:true,missingNumbers:true,numberConflict:true};
             if(requestPending){
                 transfer.markConflict();
@@ -535,8 +566,7 @@ function connect(restore){
             for(const job of waiting){
                 if(historyOnly && !job.historyRow)continue;
                 const phone=evidence.numbers.get(job.lid);
-                if(phone===null)job.conflict=true;
-                else if(phone)job.retry(phone+'@s.whatsapp.net');
+                if(phone)job.retry(phone+'@s.whatsapp.net');
             }
         }
         function defer(item,type,archived,onMedia,deliver,owner){
@@ -561,7 +591,7 @@ function connect(restore){
             if(queued===false && type!=='history')missedLive(archived);
         }
         function mapped({lid,pn}){
-            if(!transportLive() || !isLid(lid) || !privateNumber(pn))return;
+            if(!transportLive() || !isLid(lid) || !privateNumber(pn) || disputed.has(aliasId(lid)))return;
             archive.link(lid,pn);
             void conversationList?.mapped({lid,pn});
             releaseWaiting(lid,pn);
@@ -583,13 +613,12 @@ function connect(restore){
             const rows=desktopPrivate ? messages.map(privateEcho) : messages;
             const numbers=desktopPrivate && received ? batchNumbers({messages:rows}) : null;
             if(numbers && canSync() && numbers.values().some(phone=>phone===null)){
-                for(const job of waiting)if(numbers.get(job.lid)===null)job.conflict=true;
-                reportConflict(archived);
+                reportConflict(archived,numbers);
             }
             for(let item of rows){
                 const alias=[item.key?.remoteJid,item.key?.remoteJidAlt].find(isLid);
                 const resolved=alias && numbers?.get(alias.replace(/:\d+(?=@)/,''));
-                if(resolved===null)continue;
+                if(resolved===null || alias && disputed.has(aliasId(alias)))continue;
                 const response=item.key?.fromMe && item.message?.protocolMessage?.peerDataOperationRequestResponseMessage;
                 for(const result of response?.peerDataOperationResult??[]){
                     const reply=result.fullHistorySyncOnDemandRequestResponse;
@@ -730,7 +759,10 @@ function connect(restore){
             if(!active() || (!directory && attempt!==requestId))return;
             const conflict=!!evidence?.conflicts.size;
             if(evidence){
-                if(conflict)reportConflict(archived);
+                if(conflict)reportConflict(archived,evidence.numbers);
+                if(currentRequest(batch) && requestPending && !transfer.currentConflict){
+                    for(const [id,phone] of evidence.numbers)if(phone)disputed.delete(id);
+                }
                 for(const pair of batch.lidPnMappings??[])mapped(pair);
                 // Live messages must not wait for history consumer credits.
                 applyEvidence(evidence);
@@ -1254,7 +1286,7 @@ function connect(restore){
             clearTimeout(offlineTimer);
             pending.length=0;
             if(desktopGroups && groupChat && watchSelection.size)restore={identity,rooms:new Set(watchSelection.keys())};
-            if(desktopPrivate && (known || discover || chats.size))restore??={identity,known,followCustomers,discover};
+            if(desktopPrivate && (known || discover || chats.size))restore??={identity,known,followCustomers,discover,disputed};
             if(desktopGroups)watchSelection.clear();
             if(!privateMode) current.ws.off('CB:notification,type:w:gp2',onNotice);
             clearInterval(directoryTimer);clearTimeout(bootstrapTimer);clearTimeout(responseTimer);clearTimeout(archiveRetry);archive.flush();online=false;for(const chat of chats.values())chat.close();control=undefined;++revision;socket=undefined;
