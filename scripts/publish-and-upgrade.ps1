@@ -21,7 +21,7 @@ $temp = $null
 Push-Location -LiteralPath "$PSScriptRoot/.."
 try {
     $version = Get-StableVersion
-    if ($version -cnotin '0.2.32','0.2.33') { throw '当前版本不支持此发布入口。' }
+    if ($version -cnotin '0.2.32','0.2.33','0.2.35') { throw '当前版本不支持此发布入口。' }
     if ($version -cne '0.2.32' -and !$PublishOnly) { throw '请指定 -PublishOnly，仅发布并校验，不覆盖安装。' }
     $tag = "v$version"
     $stem = "WS-Nexus-$version-Windows-x64"

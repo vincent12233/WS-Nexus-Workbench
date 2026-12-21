@@ -35,14 +35,21 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.33') {
+        if ($version -ceq '0.2.35') {
+            $changes = @(
+                '工作区顶部只显示当前页面，切换模块时自动更新。运行总览并排展示客户趋势与账号同步，桌面和手机工作台采用离线图标。'
+                '优化 WhatsApp 多账号断线恢复。号码稍后确认时，可按授权补收仍在等待的私聊。号码映射冲突时跳过冲突消息，手机未回传的消息仍需人工核对。'
+                '客户会话按完整号码关联。遇到同号档案已封存但尚未合并时，暂停自动补充头像、昵称和资料。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先保存加密备份并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级到 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.33') {
             $changes = @(
                 '消息工作台按助理独立显示多个 WhatsApp 账号，切换时其他网页保持打开。解锁后分批恢复网页和已授权的后台接收。断线后自动尝试重连和补收，可用历史取决于手机和授权范围。'
                 '未匹配号码仍可收发私聊，不单独建档。后续匹配客户中心已有档案后，自动关联会话并按授权补齐空白资料。'

@@ -93,7 +93,7 @@ function Get-PublishTools([string]$TempDirectory) {
 
 # Only download the three canonical public URLs. The release token never goes to the CDN.
 function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Destination, [string[]]$Cache = @(),
-    [ValidateSet('0.2.32','0.2.33')][string]$Version = '0.2.32') {
+    [ValidateSet('0.2.32','0.2.33','0.2.35')][string]$Version = '0.2.32') {
     $stem = "WS-Nexus-$Version-Windows-x64"
     $tag = "v$Version"
     if ($Release.tag_name -cne $tag -or $Release.draft -or $Release.prerelease -or $Release.assets.Count -ne 3) {
