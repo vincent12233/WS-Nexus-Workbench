@@ -29,6 +29,7 @@ import './style.css'
 import './shell.css'
 import './modules.css'
 import './desk.css'
+import './workspace.css'
 
 const pages = {
   home:[OverviewIcon,'运行总览',Overview,'今日待办 近期跟进 今日工作台 工作摘要'],
@@ -57,6 +58,11 @@ const panels = {
 }
 const routes={...pages,...panels}
 const sections=[['工作区','home','chat','groups'],['客户运营','customers','review','history'],['工具','phone','more']]
+const expandedSections=[
+  ['日常工作','home','chat','tasks','groups'],
+  ['客户运营','customers','review','business','analytics'],
+  ['接收与管理','accounts','automation','phone','history','more']
+]
 const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多'}
 
 class ModuleBoundary extends Component {
@@ -113,7 +119,7 @@ function canSynchronize(){
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
   const webEnabled=window.nexusWhatsAppWeb&&!demo&&!trial
   const webSessions=useWebSessions(webEnabled,preferences.options)
-  const defaults=webEnabled?{...defaultLayout,start:'chat'}:defaultLayout
+  const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webEnabled?'chat':'home'}
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
   const [connections,setConnections]=useState({rows:[],errors:[]})
@@ -140,7 +146,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const sequence=useRef(0)
   const optionsRef=useRef(preferences)
   const saving=useRef(Promise.resolve())
-  const tabsEl=useRef()
+  const pageSwitch=useRef()
   const menuButton=useRef()
   const returnToMenu=useRef(false)
   const actions=useRef({})
@@ -199,8 +205,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   function closeTab(key){
     const next=page===key?stack.at(-1)||'home':page
     if(page===key)go(next,undefined,true)
-    if(tabsEl.current.contains(document.activeElement))
-      tabsEl.current.querySelector('[data-tab="'+next+'"]')?.focus()
+    pageSwitch.current?.focus()
     setStack(list=>(page===key?list.slice(0,-1):list).filter(k=>k!==key))
     setTabs(list=>list.filter(k=>k!==key))
     setTargets(({[key]:removed,...others})=>others)
@@ -240,32 +245,6 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     window.addEventListener('keydown',dismiss,true)
     return ()=>window.removeEventListener('keydown',dismiss,true)
   },[drawer,panel])
-  const edges=()=>{
-    const strip=tabsEl.current
-    const {scrollLeft,scrollWidth,clientWidth}=strip
-    strip.classList.toggle('cut-left',scrollLeft>1)
-    strip.classList.toggle('cut-right',scrollWidth-clientWidth-scrollLeft>1)
-  }
-  const reveal=()=>{
-    const strip=tabsEl.current
-    if(strip.scrollWidth>strip.clientWidth)
-      strip.querySelector('[aria-current]')?.parentElement.scrollIntoView({block:'nearest',inline:'nearest'})
-    edges()
-  }
-  useLayoutEffect(reveal,[page,tabs])
-  useLayoutEffect(()=>{
-    const strip=tabsEl.current
-    const wheel=e=>{
-      if(e.ctrlKey||e.shiftKey||e.deltaX||strip.scrollWidth<=strip.clientWidth)return
-      e.preventDefault()
-      strip.scrollLeft+=e.deltaY*(e.deltaMode?32:1)
-    }
-    strip.addEventListener('wheel',wheel,{passive:false})
-    strip.addEventListener('scroll',edges)
-    const observer=new ResizeObserver(reveal)
-    observer.observe(strip)
-    return ()=>{observer.disconnect();strip.removeEventListener('wheel',wheel);strip.removeEventListener('scroll',edges)}
-  },[])
   useEffect(()=>{
     if(!notice) return
     const timer=setTimeout(()=>notify(''),5000)
@@ -417,12 +396,15 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     const timer=setTimeout(()=>actions.current.refresh().catch(fail),Math.min(+midnight,due)-now+200)
     return ()=>clearTimeout(timer)
   },[options.deferDue,data.trend.at(-1).day,alerts.dueDay])
+  const expanded=drawer||wide&&options.layout==='left'
+  const navigation=expanded?expandedSections:sections
+  const pinned=options.pins.filter(k=>Object.hasOwn(pages,k)&&!navigation.some(group=>group.includes(k)))
   const item=key=>{
     const [Icon,label]=routes[key]
     const count=key==='chat'?unreadCount:key==='review'?pendingCount+factCount:0
     const status=count>0?(key==='chat'?count+' 个未读会话':count+' 项待核对'):undefined
     return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':null}
-      title={status?label+' · '+status:label} aria-label={label} aria-description={status} onClick={()=>go(key)}>
+      title={status?label+' · '+status:label} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
       <Icon/><span class="full-label">{label}</span><span class="compact-label">{short[key]||label.slice(0,2)}</span>
       {count>0&&<Badge variant="secondary">{count>99?'99+':count}</Badge>}</button>
   }
@@ -430,23 +412,24 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   function toggleDock(){
     configure({dock:options.dock?null:{float:false,width:328}})
   }
+  const [PageIcon,pageTitle]=pages[page]
   const context={...data,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,lock,close,
-    options,configure,pages,tabs,page,change,appearance,panel,contact:editing}
+    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing}
   const label=trial?'临时试用':demo?'演示数据':'本机加密'
   const themeLabel=dark?'切换至浅色':'切换至深色'
-  const paletteLabel=berry?'换成靛蓝与珊瑚橙':'换成桑葚红与杏黄'
+  const paletteLabel=berry?'换成松绿与琥珀橙':'换成桑葚红与杏黄'
   const Panel=panels[panel]?.[2]
   const avatar=options.avatar||(demo?localPhoto:'')
   const toggleTheme=()=>change({dark:!dark})
   const toggleNav=()=>window.innerWidth<=920?setDrawer(!drawer):configure({layout:options.layout==='compact'?'left':'compact'})
   return <div class={'shell layout-'+options.layout+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
-    (drawer?' drawer-on':'')+(drawer||wide&&options.layout==='left'?' nav-toggle':'')}>
+    (drawer?' drawer-on':'')+(expanded?' nav-toggle':'')}>
     {drawer&&<button class="scrim" tabIndex={-1} aria-label="收起菜单" onClick={()=>setDrawer(false)}/>}
     <aside class="sidebar">
-      <Brand/>
+      <Brand workspace={expanded?options.name:undefined}/>
       <nav aria-label="主导航" onKeyDown={e=>moveFocus(e,'.nav-item',true)}>
-        {sections.map(([group,...keys],i)=><><h4>{group}</h4>{keys.map(item)}
-          {i===1 && options.pins.filter(k=>!short[k]&&k in pages).map(item)}</>)}
+        {navigation.map(([group,...keys],i)=><><h4>{group}</h4>{keys.map(item)}
+          {i===1 && pinned.map(item)}</>)}
       </nav>
       <div class="nav-bottom">
         <button class="profile" onClick={()=>go('settings')} aria-label="工作区设置" title={options.admin+' · '+label}>
@@ -457,29 +440,19 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     </aside>
     <main inert={drawer}>
       <header class="bar">
-        <button ref={menuButton} class="icon" aria-expanded={drawer||wide&&options.layout==='left'} aria-label="切换侧栏" title="切换侧栏" onClick={toggleNav}><PanelLeft/></button>
-        <div class="workspace-name" title={options.name}>{options.name}</div>
+        <button ref={menuButton} class="icon" aria-expanded={expanded} aria-label="切换侧栏" title="切换侧栏" onClick={toggleNav}><PanelLeft/></button>
+        {!expanded&&<div class="workspace-name" title={options.name}>{options.name}</div>}
         {stack.length>0 && <button class="icon desk-back" aria-label="返回来源" title={'返回'+routes[stack.at(-1)][1]+' · Alt + ←'} onClick={returnToSource}><Undo/></button>}
-        <div class="tabs" ref={tabsEl} role="group" aria-label="已打开的页面" onKeyDown={e=>moveFocus(e,'[data-tab]')}>{tabs.map(key=>{
-          const [Icon,title]=pages[key]
-          return <div key={key} class="desk-tab" draggable={!primary.includes(key)}
-            onDragStart={e=>e.dataTransfer.setData('application/nexus-tab',key)}
-            onDragOver={e=>e.preventDefault()} onDrop={e=>{
-              const from=e.dataTransfer.getData('application/nexus-tab')
-              if(!tabs.includes(from)||primary.includes(key)) return
-              const next=tabs.filter(k=>k!==from)
-              next.splice(tabs.indexOf(key),0,from)
-              setTabs(next)
-            }}>
-            <button aria-current={key===page?'page':null} data-tab={key} onClick={()=>go(key)} title={title}><Icon/><span>{title}</span></button>
-            {!primary.includes(key)&&<button class="icon close-tab" title={'关闭'+title} aria-label={'关闭'+title} onClick={()=>closeTab(key)}><X/></button>}
-          </div>
-        })}</div>
-        <label class="tab-switch" title="切换已打开的页面"><ChevronDown/>
-          <select value={page} aria-label="切换已打开的页面" onChange={e=>go(e.currentTarget.value)}>
-            {tabs.map(key=><option key={key} value={key}>{pages[key][1]}</option>)}
-          </select>
-        </label>
+        <div class="current-page">
+          <label class="page-switch" title={pageTitle}>
+            <PageIcon/><span>{pageTitle}</span><ChevronDown/>
+            <select ref={pageSwitch} value={page} aria-label="切换已打开的页面" onChange={e=>go(e.currentTarget.value)}>
+              {tabs.map(key=><option key={key} value={key}>{pages[key][1]}</option>)}
+            </select>
+          </label>
+          {!primary.includes(page)&&<button class="icon close-page" title={'关闭'+pageTitle}
+            aria-label={'关闭'+pageTitle} onClick={()=>closeTab(page)}><X/></button>}
+        </div>
         {page!=='home'&&page!=='phone'&&<button class="icon dock-button" aria-pressed={!!options.dock} title="客户资料分屏" aria-label="客户资料分屏" onClick={toggleDock}><Layout/></button>}
         {modelAccount&&<button class="device-indicator" title="AI 任务运行中 · 查看或暂停" aria-label="查看运行中的 AI 任务"
           onClick={()=>go('automation',{tab:'ai',account:modelAccount})}><Robot/>AI</button>}
@@ -490,8 +463,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           onClick={()=>canSynchronize()?pollNow.current():notify('请先完成编辑或取消勾选，系统将自动更新。')}>
           <RotateCcw/><span>有新数据</span>
         </button>}
-        <button class="demo-label" onClick={()=>go('settings')}>{label}</button>
-        <button class="quick" aria-label="搜索" title="搜索客户或功能" aria-keyshortcuts="Control+K Meta+K" onClick={()=>go('search')}><Search/><span>搜索客户或功能</span><Kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} K</Kbd></button>
+        <button class="demo-label" title={label+' · 工作区设置'} onClick={()=>go('settings')}>{trial?'试用':demo?'演示':label}</button>
+        <button class="quick" aria-label="搜索" title="搜索客户或功能" aria-keyshortcuts="Control+K Meta+K" onClick={()=>go('search')}><Search/><span>搜索</span><Kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} K</Kbd></button>
         <button class="icon palette" onClick={()=>change({berry:!berry})} aria-label={paletteLabel} title={paletteLabel}>
           <svg viewBox="0 0 28 24" aria-hidden="true">
             <circle cx="9" cy="13" r="7" fill="var(--signal)"/>
@@ -562,7 +535,7 @@ function App() {
   </main>
   if(maintenance) return <ResetWorkspace dark={appearance.dark} close={()=>setMaintenance(false)}/>
   if(workspace)return <>
-    {trial&&<div class="trial-bar">云端临时处理 · 仅用虚构资料 · 刷新清空<button onClick={()=>lock()}>退出试用</button></div>}
+    {trial&&<div class="trial-bar" title="云端临时处理，刷新、退出或闲置 30 分钟后清空">仅用虚构资料 · 刷新清空<button onClick={()=>lock()}>退出试用</button></div>}
     <Workbench key={workspace.session} {...workspace} lock={lock} appearance={appearance} setAppearance={setAppearance}/>
   </>
   return <Entry initial={entry} open={open} dark={appearance.dark} toggle={()=>setAppearance({...appearance,dark:!appearance.dark})}/>

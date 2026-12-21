@@ -18,7 +18,7 @@ def open_window(ctx,home,create=False):
     expect(d(".demo-label")).to_have_text("本机加密")
     if create:
         group_chat_ui(p,"客户甲","0980023456")
-    else:d(".tabs button").nth(1).click()
+    else:d(".page-switch select").select_option("chat")
     expect(d(".identity h2")).to_have_text("客户甲")
     expect(d(".compose textarea")).to_be_enabled()
     p.evaluate("""() => {
@@ -32,8 +32,8 @@ def open_window(ctx,home,create=False):
     }""")
     return (p,proc,errs)
 def switch_chat(p):
-    p.locator('.tabs button').nth(0).click()
-    p.locator('.tabs button').nth(1).click()
+    p.locator(".page-switch select").select_option("home")
+    p.locator(".page-switch select").select_option("chat")
     expect(p.locator(".compose textarea")).to_be_enabled()
 def draft(p):return p.locator(".compose textarea")
 def save(page, text):

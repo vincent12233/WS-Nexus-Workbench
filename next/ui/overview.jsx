@@ -3,7 +3,7 @@ import { call } from './api.js'
 import { curveMonotoneX, line } from 'd3-shape'
 import {
   Calendar, ChevronRight, ArrowUpRight, ArrowRight, Check, Monitor, CircleAlert,
-  OverviewIcon, Users, Radio, Message, UserPlus, Files, History, Briefcase, MapPin, TrendUp
+  Review, Messages, Users, Radio, Message, UserPlus, Files, History, Briefcase, MapPin, TrendUp
 } from './icons.js'
 import { NativeSelect, NativeSelectOption, Badge } from './ui.jsx'
 import './overview.css'
@@ -60,7 +60,7 @@ function Chart({rows,go}) {
     {[0,tick,2*tick,3*tick].map(n=><div key={n} class="gridline" style={{top:top(n)+'%'}}><span>{compact.format(n)}</span></div>)}
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="volume" x2="0" y2="1">
-        <stop stop-color="var(--line)" stop-opacity=".36"/>
+        <stop stop-color="var(--line)" stop-opacity=".22"/>
         <stop offset="1" stop-color="var(--line)" stop-opacity=".02"/>
       </linearGradient></defs>
       <path d={created+'V100 H0 Z'} fill="url(#volume)"/>
@@ -129,6 +129,10 @@ function Connections({go,accounts}) {
   const online = accounts.filter(a=>a.online).length
   return <section class="connections">
     <header><h2><Radio/>账号同步</h2><Badge variant="secondary">{online} 个账号在线</Badge><small>示例 · 近 1 小时</small></header>
+    {accounts.filter(a=>a.gapMinutes>0).map(a=>
+      <button key={a.name} class="gap-note" onClick={()=>go('account',a.name)}>
+        <History/><span>{a.name} {a.online?'已恢复连接':'尚未连接'}，{a.gapStart} 至 {a.gapEnd} 的消息待补回</span><ChevronRight/>
+      </button>)}
     {accounts.map(({name,online,gapMinutes})=>{
       const letter = name.startsWith('助理 ') ? name.slice(-1) : null
       return <button class="connection" key={name} onClick={()=>go('account',name)}>
@@ -139,10 +143,6 @@ function Connections({go,accounts}) {
         <ChevronRight/>
       </button>
     })}
-    {accounts.filter(a=>a.gapMinutes>0).map(a=>
-      <button key={a.name} class="gap-note" onClick={()=>go('account',a.name)}>
-        <History/><span>{a.name} {a.online?'已恢复连接':'尚未连接'}，{a.gapStart} 至 {a.gapEnd} 的消息待补回</span><ChevronRight/>
-      </button>)}
     {!accounts.length && <button class="row" onClick={()=>go('accounts')}><Radio/>添加本机账号<ChevronRight/></button>}
   </section>
 }
@@ -175,7 +175,7 @@ function Plan({go,alerts,trend,customerCount,pendingCount,factCount,display,demo
     </section>
     <section class="desk-summary" {...display('summary')}>
       <header><h2>工作摘要</h2>
-        <button class="link" onClick={()=>go('customers',{tab:'新建客户'})}><UserPlus/>新建客户</button>
+        <button class="link" onClick={()=>go('customers')}><Users/>查看客户</button>
         <button class="link" onClick={()=>go('business')}>业务登记<ArrowRight/></button>
       </header>
       <div class="desk-counters">{cards.map(([label,count,key,target])=>
@@ -202,19 +202,16 @@ export function Overview(props) {
   const [days,setDays] = useState(15)
   const today = trend.at(-1)
   const rows = useMemo(()=>trend.slice(-days),[trend,days])
-  return <div class="overview" data-full={options.hidden.includes('events')&&options.hidden.includes('inbox')}>
-    <div class="overview-main">
-      <header class="page-heading">
-        <h1><OverviewIcon/>运行总览</h1><time>{dayLabel(today.day)}</time>
-        <div class="period"><Calendar/>
-          <NativeSelect size="sm" value={days} onChange={e=>setDays(+e.currentTarget.value)} aria-label="趋势时段">
-            <NativeSelectOption value="15">近 15 天</NativeSelectOption>
-            <NativeSelectOption value="7">近 7 天</NativeSelectOption>
-          </NativeSelect>
-        </div>
-      </header>
-      <section class="trend" {...display('trend')} aria-label="客户趋势">
-        <div class="metrics">
+  return <div class="overview">
+    <header class="page-heading">
+      <h1>运行总览</h1><time>{dayLabel(today.day)}</time>
+      <div class="module-actions">
+        <button class="btn" onClick={()=>go('chat')}><Messages/>查看会话</button>
+        <button class="btn primary" onClick={()=>go('customers',{tab:'新建客户'})}><UserPlus/>新建客户</button>
+      </div>
+    </header>
+    <div class="headline-stats" hidden={options.hidden.includes('trend')}>
+      <div class="metrics">
           {series.map(({key,name,Icon},i)=>{
             const delta = today[key]-trend.at(-2)[key]
             return <div key={key}>
@@ -226,17 +223,29 @@ export function Overview(props) {
           })}
           <div><span><Users/>监控群组</span><div><strong title={groupCount}><button onClick={()=>go('groups')}>{compact.format(groupCount)}</button></strong></div></div>
         </div>
+      <button class="review-total" onClick={()=>go('review')}>
+        <span><Review/>待核对资料</span><b>{pendingCount+props.factCount}</b><ArrowRight/>
+      </button>
+    </div>
+    <div class="overview-main">
+      <section class="trend" {...display('trend')} aria-label="客户趋势">
+        <header class="trend-key">
+          <h2>客户趋势</h2>
+          {series.map(({key,name})=><span key={key}>{name}</span>)}
+        <div class="period"><Calendar/>
+          <NativeSelect size="sm" value={days} onChange={e=>setDays(+e.currentTarget.value)} aria-label="趋势时段">
+            <NativeSelectOption value="15">近 15 天</NativeSelectOption>
+            <NativeSelectOption value="7">近 7 天</NativeSelectOption>
+          </NativeSelect>
+        </div>
+        </header>
         {rows.some(r=>r.created||r.enriched) ? <Chart key={days} rows={rows} go={go}/> :
           <div class="chart empty-trend">
             <p>近 {days} 天暂无建档和补档记录</p>
             {!contacts.length && <button class="btn" onClick={()=>go('customers',{tab:'新建客户'})}><UserPlus/>新建第一位客户</button>}
           </div>}
       </section>
-      <div {...display('connections')}>{props.demo?<Connections {...props}/>:<LocalReceipts {...props} active={props.active&&!options.hidden.includes('connections')}/>}</div>
-      <Plan {...props} display={display}/>
-    </div>
-    <aside class="updates">
-      <section class="inbox" {...display('inbox')}>
+      <section class="inbox updates" {...display('inbox')}>
         <header><h2>待核对</h2><Badge variant="secondary">{pendingCount+props.factCount}</Badge>
           <button class="link" onClick={()=>go('review')}>全部<ArrowRight/></button></header>
         {queue.slice(0,3).map(c=>{
@@ -246,11 +255,16 @@ export function Overview(props) {
             <div><strong>{c.name}</strong><time>{c.evidenceTime || c.time}</time>
               <div class="diff"><Field/>{c.label}<span>{c[c.field]||'未填写'}</span><ArrowRight/><b>{c.suggestion}</b></div>
             </div>
+            <ChevronRight/>
           </button>
         })}
         {props.factCount>0&&<button class="row" onClick={()=>go('enrich',{tab:'facts'})}><Files/>智能补档建议<small>{props.factCount} 条</small><ChevronRight/></button>}
         {!props.factCount&&!queue.length && <p class="done"><Check/>暂无待核对资料</p>}
       </section>
+      <Plan {...props} display={display}/>
+    </div>
+    <aside class="updates">
+      <div {...display('connections')}>{props.demo?<Connections {...props}/>:<LocalReceipts {...props} active={props.active&&!options.hidden.includes('connections')}/>}</div>
       <section class="events" {...display('events')}>
         <header><h2>最近动态</h2><button class="link" onClick={()=>go('history')}>更多<ArrowRight/></button></header>
         <Recent go={go} openChat={openChat} activity={activity} accounts={accounts} limit={5}/>

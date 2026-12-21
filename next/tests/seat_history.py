@@ -121,7 +121,7 @@ def ui(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         button("解锁并进入").click()
         # Exercise the first shortcut immediately after the chat tab mounts, before the next frame.
-        chat = page.locator('[data-tab="chat"]')
+        chat = page.locator('[data-page="chat"]')
         chat.evaluate("""async button => {
             button.click()
             await Promise.resolve()

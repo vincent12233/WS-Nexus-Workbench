@@ -16,7 +16,7 @@ function* historyOrder(messages){
     }
 }
 
-function historyResolver(batch,lookup){
+export function batchNumbers(batch){
     const mappings=new Map();
     function link(a,b){
         if(number(a))[a,b]=[b,a];
@@ -28,6 +28,11 @@ function historyResolver(batch,lookup){
     for(const pair of batch.lidPnMappings??[])link(pair.lid,pair.pn);
     for(const chat of batch.chats??[])link(chat.id,number(chat.id)?chat.lidJid||chat.accountLid:chat.pnJid||chat.phoneNumber);
     for(const {key} of batch.messages??[])if(key?.remoteJidAlt)link(key.remoteJid,key.remoteJidAlt);
+    return mappings;
+}
+
+function historyResolver(batch,lookup){
+    const mappings=batchNumbers(batch);
     async function resolve(jid,alt){
         const phone=number(jid);
         if(phone){

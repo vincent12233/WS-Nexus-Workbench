@@ -40,3 +40,15 @@
 .trial-bar+.shell { height:calc(100dvh - 32px) }
 .trial-notice { line-height:1.75; font-size:13px; padding:12px 16px; border-radius:10px; color:var(--body); background:var(--tint) }
 .trial-notice strong { color:var(--alert) }
+.entry .entry-art { display: none }
+.entry header>span { color: #fff }
+.entry header>span svg { color: var(--lilac) }
+@media (min-width: 820px) and (min-height: 580px) {
+  .shell.entry:has(.entry-art) { grid-template-columns: minmax(0,800px) }
+  .entry>section:has(.entry-art) { display: grid; grid-template-columns: 38% 1fr; border-radius: 20px }
+  .entry header:has(.entry-art) { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 1fr auto; padding: 28px; overflow: hidden }
+  .entry .brand { font-size: 22px; justify-content: start }
+  .entry .entry-art { display: block; grid-area: 2/1/3/3; margin-inline: -28px; align-self: center; width: calc(100% + 56px); fill: none; stroke: var(--lilac); opacity: .58 }
+  .entry header>span { grid-row: 3 }
+  .entry form { align-self: center; padding: 40px }
+}

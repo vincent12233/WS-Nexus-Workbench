@@ -394,14 +394,14 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
   const gapSource=gapAccount&&result.rows.find(r=>r.stream===dialog.stream)
   const field=(key,label,attrs={})=><label class="field">{label}<input required {...attrs} value={dialog[key]??''} onInput={e=>show({...dialog,[key]:e.currentTarget.value})}/></label>
   const errorLine=error&&<p role="alert" class="attention">{error}</p>
-  return <Page class="automation" title="自动化中心" icon={Robot} subtitle={tab==='ai'?'模型任务单独授权':info.background?'后台执行已开启':'后台执行已暂停'}
+  return <Page navigation={<Tabs items={[[ 'rules','规则管理'],...(!demo&&!trial?[[ 'ai','AI 自动化']]:[]),['feeds','本地接收'],['batches','处理批次',info.failed||null],['sync','接收诊断'],['history','执行历史'],['suggestions','助理建议'],['templates','跟进模板']]}
+      value={tab==='filing'?'sync':tab} onChange={key=>open(key,key==='batches'?{current:true}:{})}/>}
+    class="automation" title="自动化中心" icon={Robot} subtitle={tab==='ai'?'模型任务单独授权':info.background?'后台执行已开启':'后台执行已暂停'}
     actions={<>
       <button class="icon" aria-label="刷新自动化中心" onClick={()=>reload(n=>n+1)}><RotateCcw/></button>
       {tab!=='ai'&&<button class="btn" disabled={busy} onClick={()=>run('config',{background:!info.background})}>{info.background?'暂停后台':'恢复后台'}</button>}
       {tab==='rules'&&<button class="btn primary" disabled={busy} onClick={()=>show({method:'rule',days:1,segment:info.segments[0]})}>新建规则</button>}
     </>}>
-    <Tabs items={[[ 'rules','规则管理'],...(!demo&&!trial?[[ 'ai','AI 自动化']]:[]),['feeds','本地接收'],['batches','处理批次',info.failed||null],['sync','接收诊断'],['history','执行历史'],['suggestions','助理建议'],['templates','跟进模板']]}
-      value={tab==='filing'?'sync':tab} onChange={key=>open(key,key==='batches'?{current:true}:{})}/>
     {!dialog&&errorLine}
     {tab==='ai'&&active&&!demo&&!trial&&<AiAutomation key={(params.account||'')+'/'+nonce} initial={params.account} {...{go,openChat,refresh,revision}}/>}
     {tab==='rules'&&<>

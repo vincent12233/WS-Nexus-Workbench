@@ -39,7 +39,7 @@ def check(context, home, create):
         click(page, "解锁并进入")
         expect(find(".demo-label")).to_have_text("本机加密")
         if create:
-            find('[data-tab="chat"]').click()
+            find(".page-switch select").select_option("chat")
             for index, name in enumerate(contacts, 1):
                 customer(name, index)
             expect(chat.get_by_role("button", name="新建客户")).to_have_count(0)
@@ -61,7 +61,7 @@ def check(context, home, create):
             if shots:
                 page.screenshot(path=shots / "customer-files.png")
             page.keyboard.press("Escape")
-            find('[data-tab="chat"]').click()
+            find(".page-switch select").select_option("chat")
             click(chat, "会话工具")
             click(dialog, "批量准备草稿")
             dialog.locator("input[type=file]").set_input_files(
@@ -119,7 +119,7 @@ def check(context, home, create):
                     dialog.get_by_label("授权接收范围").select_option("all")
                     click(dialog, "登记本机绑定")
                     expect(find("dialog[open]")).to_have_count(0)
-            find('[data-tab="chat"]').click()
+            find(".page-switch select").select_option("chat")
             for i, prefix in enumerate(seats.values(), 2):
                 select_box(i)
                 current.select_option(prefix+"2")
@@ -136,7 +136,7 @@ def check(context, home, create):
             page.keyboard.press("Control+l")
             expect(find("input[name=password]")).to_be_visible()
         else:
-            find('[data-tab="chat"]').click()
+            find(".page-switch select").select_option("chat")
             expect(current).to_have_value("T2")
             chat.locator(".person").click()
             expect(chat.locator(".compose textarea")).to_have_value("三方草稿")

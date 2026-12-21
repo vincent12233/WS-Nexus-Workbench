@@ -84,7 +84,7 @@ def check(context, home, device=None, mock=None):
         dialog.get_by_label("我确认这是助理 A 的账号").check()
         click("开始接收", dialog)
         expect(dialog).to_have_count(0)
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         if device:
             until(lambda: device.commands("sync-settings"))
             device.emit("archive-ready")

@@ -113,7 +113,7 @@ def check(context, home):
         expect(dialog).to_contain_text("当前为空")
         click("采纳并更新", dialog)
         expect(dialog).to_have_count(0)
-        find("[data-tab=assistant]").click()
+        find(".page-switch select").select_option("assistant")
         click("翻译", assistant)
         click("检查空白译文", assistant)
         click("准备离线翻译", dialog.locator("form").first)

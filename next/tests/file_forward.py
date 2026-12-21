@@ -87,7 +87,7 @@ def exercise(context, home, peer, source, target, file):
         }""")
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         chat.get_by_title("附件来源 · 助理 A", exact=True).click()
         chat.get_by_role("button", name="查看附件", exact=True).click()
         click("转存附件为草稿")

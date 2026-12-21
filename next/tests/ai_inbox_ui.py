@@ -119,7 +119,7 @@ def check(context, home, peer, model):
             page.screenshot(path=shots / "ai-inbox-task-preview.png")
         click("取消", proposal)
         expect(proposal).to_have_count(0)
-        page.locator("[data-tab=automation]").click()
+        page.locator(".page-switch select").select_option("automation")
         click("AI 自动化", screen)
         pause.click()
         expect(screen.locator(".ai-run")).to_contain_text("已暂停")

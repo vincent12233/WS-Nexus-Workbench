@@ -71,7 +71,7 @@ def check(context, home, create):
             click("送到工作区设置", proposal)
             click("保存设置", dialog)
             expect(notices).to_have_count(1)
-            find("[data-tab=home]").click()
+            find(".page-switch select").select_option("home")
         else:
             click("解锁并进入")
         expect(find(".workspace-name")).to_have_text("合成工作区")
@@ -90,8 +90,8 @@ def check(context, home, create):
             click("保存设置", dialog)
             expect(notices).to_have_count(0)
             expect(find(".sidebar [data-page=maintenance]")).to_have_count(1)
-            expect(find(".overview .events")).to_have_css("order", "5")
-            expect(find(".desk-summary")).to_have_css("order", "3")
+            expect(find(".overview .events")).to_have_css("order", "3")
+            expect(find(".desk-summary")).to_have_css("order", "5")
             expect(find(".overview .trend")).to_be_hidden()
         assert not errors, errors
     except Exception:

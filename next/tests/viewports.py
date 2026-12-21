@@ -50,12 +50,24 @@ def exercise(context, tmp):
         click("打开示例工作区")
         expect(find(".inbox .review")).to_have_count(3)
         print("Launch to overview %.0fms" % ((perf_counter()-start)*1000),flush=True)
+        expect(find(".sidebar .full-label").first).to_be_visible()
+        expect(find(".review-total b")).to_have_text("3")
+        trend = find(".trend").bounding_box()
+        sync = find(".connections").bounding_box()
+        assert sync["x"] > trend["x"] and abs(sync["y"] - trend["y"]) < 2
+        assert find(".gap-note").bounding_box()["y"] < find(".connection").first.bounding_box()["y"]
+        shot("overview")
         click("更多模块")
         expect(find(".desk-grid")).to_have_count(3)
         shot("01-launcher")
         find("[data-launch=analytics]").click()
         section=find("[data-screen=analytics]")
         expect(section.locator(".week-grid button")).to_have_count(8)
+        menu = section.locator(".module-index .module-tabs")
+        expect(menu).to_have_css("flex-direction", "column")
+        menu.locator("button").first.focus()
+        page.keyboard.press("ArrowDown")
+        expect(menu.locator("button").nth(1)).to_be_focused()
         shot("02-report")
         click("入金汇总",section)
         table=section.locator("tbody")
@@ -75,11 +87,15 @@ def exercise(context, tmp):
         click("切换至深色")
         expect(find(".shell.dark")).to_be_visible()
         for key in ["home","chat","phone","customers","business","groups","tasks","governance","assistant","automation","accounts","maintenance","enrich","review","analytics"]:
-            tab=find('[data-tab='+key+']')
-            if tab.count(): tab.click()
+            if find('.page-switch option[value='+key+']').count():
+                find('.page-switch select').select_option(key)
             else: open_module(key)
             expect(find(".screen:visible")).to_have_attribute("data-screen",key)
             page.wait_for_timeout(220)
+            if key == "chat":
+                expect(find(".inbox-bar button[aria-pressed]")).to_have_count(4)
+                expect(find(".inbox-bar")).to_be_visible()
+                assert find(".decision").bounding_box()["y"] < find(".details dl").bounding_box()["y"]
             shot("dark-"+key)
         page.keyboard.press("Control+k")
         search=page.get_by_label("搜索模块或客户")
@@ -100,14 +116,15 @@ def exercise(context, tmp):
         print('20 input to second frame median %.1fms P95 %.1fms' % (sorted(samples)[10], sorted(samples)[18]),flush=True)
         page.get_by_label("切换至浅色",exact=True).click()
         expect(find(".shell.dark")).to_have_count(0)
-        for width,height,theme in [(1440,900,"indigo"),(1152,720,"indigo"),(960,600,"berry"),(720,480,"berry"),(390,844,"berry")]:
+        for width,height,theme in [(1440,900,"pine"),(1152,720,"pine"),(960,600,"berry"),(720,480,"berry"),(390,844,"berry")]:
             if theme=="berry" and not find('.shell.berry').count():
                 find('.palette').click()
                 expect(find(".shell.berry")).to_be_visible()
             page.set_viewport_size(dict(width=width,height=height))
-            for tab in find(".desk-tab [data-tab]").all():
-                key=tab.get_attribute("data-tab")
-                tab.click()
+            for key in find(".page-switch option").evaluate_all("items=>items.map(i=>i.value)"):
+                find(".page-switch select").select_option(key)
+                expect(find(".current-page")).to_have_count(1)
+                expect(find(".page-switch span")).to_have_text(find(".page-switch option:checked").text_content())
                 expect(find(".screen:visible")).to_have_attribute("data-screen",key)
                 page.wait_for_timeout(80)
                 over=page.evaluate("""()=>{

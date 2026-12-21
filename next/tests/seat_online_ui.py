@@ -196,7 +196,7 @@ def check(context, home, server):
     try:
         page.locator("input[name=password]").fill(PASSWORD)
         button("解锁并进入").click()
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         server.incoming("support", FIRST, "\n".join(f"课表第 {i} 行" for i in range(32)), stamp=1730000001)
         server.RequestHandlerClass = Files
         server.files, server.fetches = {}, []

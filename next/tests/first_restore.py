@@ -91,7 +91,7 @@ def recover(ctx, home, backup, password, digest=""):
         page.locator("[name=password]").fill(NEW)
         click(page,"解锁并进入")
         expect(page.locator(".metrics strong").first).to_have_text("1")
-        page.locator("[data-tab=phone]").click()
+        page.locator(".page-switch select").select_option("phone")
         expect(page.locator(".ledger tbody")).to_contain_text("007")
         assert not errors,errors
     except Exception:

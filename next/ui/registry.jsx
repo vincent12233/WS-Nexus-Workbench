@@ -548,7 +548,7 @@ export function Registry({demo,empty,peerRevision,active}) {
   }
   return <div class="registry" aria-busy={busy}>
     <header class="page-heading"><h1><Phone/>手机号登记</h1><Badge variant="outline"><Lock/>独立台账</Badge></header>
-    <div class="subnav">
+    <div class="subnav module-tabs">
       <button disabled={busy} aria-pressed={!importing} onClick={()=>setImporting(false)}>{Object.values(scope).some(Boolean)?'匹配号码':'全部号码'} <span>{book.total}</span></button>
       <button disabled={busy} onClick={()=>review(0)}>批次记录</button>
       <button disabled={busy} aria-pressed={importing} onClick={()=>{change(fresh);setImporting(true)}}>批量导入</button>

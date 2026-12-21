@@ -9,7 +9,7 @@ import {openAuth,inboxIdentity} from './auth.mjs';
 import {findTargetGroup,joinedDirectory} from './directory.mjs';
 
 import {randomUUID} from 'node:crypto';
-import {conversationDirectory,directHistory} from './chat-history.mjs';
+import {batchNumbers,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupText} from './desktop-history.mjs';
 import {deviceContacts,portraitData,monitorProfiles} from './contact.mjs';
 import {deskReceipts} from './receipts.mjs';
@@ -58,9 +58,12 @@ function resetRecovery(){
 // recheck, not proof of lost messages (the SDK may coalesce notifications).
 function historyTransfer(){
     const chunks=new Set();
+    let unresolved=0;
     let first=Infinity,last=-1,overflow=false,progress=-1,content=false;
     return {
         noteContent(){content=true;},
+        missingNumber(){unresolved++;},
+        resolvedNumber(){unresolved--;},
         observe(batch){
             const {chunkOrder,progress:value}=batch;
             const previous=chunks.size,before=progress;
@@ -74,8 +77,9 @@ function historyTransfer(){
             if(Number.isInteger(value) && value>=0 && value<=100)progress=Math.max(value,progress);
             return chunks.size>previous || progress>before;
         },
-        get gap(){return overflow || chunks.size>0 && last-first+1!==chunks.size;},
-        get partial(){return content || chunks.size>0 || progress>0;},
+        get missingNumberCount(){return unresolved;},
+        get gap(){return unresolved>0 || overflow || chunks.size>0 && last-first+1!==chunks.size;},
+        get partial(){return this.gap || content || chunks.size>0 || progress>0;},
         get progress(){return progress;},
         get content(){return content;},
         get result(){
@@ -152,11 +156,11 @@ function connect(restore){
         requestPending || Date.now()-recentRequest<15000;
     const nextHistory=()=>Math.max(lastHistoryReceived+historyCooldown,
         auth.historyRequested()+historyCooldown*(recoverHistory?2**recoveryAttempt:1))-Date.now();
-    function scheduleRecovery(){
+    function scheduleRecovery(missingLive=false){
         if(!recoverHistory || recoveryTimer || requestPending || !active() || !canSync() || restore || awaitingGrant)return;
         const delay=Math.max(0,nextHistory(),recentRequest+15000-Date.now());
         emit('private-sync',{result:'scheduled',attempt:recoveryAttempt+1,delaySeconds:Math.ceil(delay/1000),
-            gap:!!transfer?.gap});
+            gap:missingLive || !!transfer?.gap,missingNumbers:missingLive || !!transfer?.missingNumberCount});
         recoveryTimer=setTimeout(()=>{
             recoveryTimer=undefined;
             if(recoverHistory && active())void fetchDirectory(true);
@@ -481,7 +485,8 @@ function connect(restore){
             media.clear(historyOnly);
         };
         waitForNumber=(address,run,archived=archiveGrant)=>{
-            if(!desktopPrivate || !active() || waiting.size>=64 || archived!==archiveGrant)return;
+            if(!desktopPrivate || !active() || archived!==archiveGrant)return;
+            if(waiting.size>=64)return false;
             const job={lid:address.replace(/:\d+(?=@)/,''),retry(pn){
                 if(!waiting.delete(job))return;
                 clearTimeout(job.timer);
@@ -489,22 +494,46 @@ function connect(restore){
             }};
             job.timer=setTimeout(job.retry,5000);job.timer.unref();
             waiting.add(job);
+            return true;
         };
-        function defer(item,type,archived,onMedia,deliver){
+        function missedLive(archived){
+            // Never request broader history for a scoped listener, a manual
+            // request, a refused sync or a session that has since been closed.
+            if(!completed || !canRecover || historyStop || recoverHistory || !active() ||
+                !canSync() || !inboxReady() || archived!==archiveGrant)return;
+            recoverHistory=true;
+            scheduleRecovery(true);
+        }
+        function defer(item,type,archived,onMedia,deliver,owner){
             if(!canSync())return;
-            waitForNumber(item.key.remoteJid,pn=>{
+            // An unresolved final page must not acknowledge an empty or complete
+            // transfer. Count even overflow, without retaining extra message bodies.
+            owner?.missingNumber();
+            const queued=waitForNumber(item.key.remoteJid,pn=>{
                 if(!canSync())return;
-                if(type==='history')historyWork=historyWork.then(()=>directHistory({messages:[item]},pn?()=>pn:lookup,
-                    deliver,()=>canSync() && active() && archiveGrant===archived,allowed,archive.permits,archived,
-                    {onMedia,withReactions,remember})).catch(()=>{if(active())emit('private-sync',{result:'error'});});
+                if(type==='history')historyWork=historyWork.then(async()=>{
+                    const valid=()=>canSync() && active() && archiveGrant===archived;
+                    if(!valid())return;
+                    let missing=false;
+                    await directHistory({messages:[item]},pn?()=>pn:lookup,deliver,valid,allowed,archive.permits,archived,
+                        {onMedia,withReactions,remember,onMissing:()=>{missing=true;}});
+                    if(!owner || missing || !valid() || transfer!==owner || completed || historyStop==='declined' || historyStop==='unsupported')return;
+                    owner.resolvedNumber();
+                    if(owner.result)finishSync(owner.result);
+                }).catch(()=>{if(active())emit('private-sync',{result:'error'});});
                 else void receive({messages:[item],type},pn);
             },archived);
+            if(queued===false && type!=='history')missedLive(archived);
         }
         function mapped({lid,pn}){
             if(!transportLive() || !isLid(lid) || !privateNumber(pn))return;
             archive.link(lid,pn);
             void conversationList?.mapped({lid,pn});
-            for(const job of waiting)if(job.lid===lid.replace(/:\d+(?=@)/,''))job.retry(pn);
+            releaseWaiting(lid,pn);
+        }
+        function releaseWaiting(lid,pn){
+            const id=lid.replace(/:\d+(?=@)/,'');
+            for(const job of waiting)if(job.lid===id)job.retry(pn);
         }
         current.ev.on('lid-mapping.update',mapped);
         for(const scope of scopes)add(scope);
@@ -514,8 +543,14 @@ function connect(restore){
             if(renewed && restore && received && !await checkPrivate())return;
             if(stopped || socket!==current)return;
             const archived=archiveGrant;
-            for(const original of messages){
-                let item=privateEcho(original);
+            // Check the entire upsert before linking the first row. An alias may
+            // be identified by a later row, or contradicted by another device.
+            const rows=desktopPrivate ? messages.map(privateEcho) : messages;
+            const numbers=desktopPrivate && received ? batchNumbers({messages:rows}) : null;
+            for(let item of rows){
+                const alias=[item.key?.remoteJid,item.key?.remoteJidAlt].find(isLid);
+                const resolved=alias && numbers?.get(alias.replace(/:\d+(?=@)/,''));
+                if(resolved===null)continue;
                 const response=item.key?.fromMe && item.message?.protocolMessage?.peerDataOperationRequestResponseMessage;
                 for(const result of response?.peerDataOperationResult??[]){
                     const reply=result.fullHistorySyncOnDemandRequestResponse;
@@ -543,7 +578,7 @@ function connect(restore){
                 const lid=base.endsWith('@lid')?base:'';
                 let pn=address;
                 if(lid){
-                    pn=item.key.remoteJidAlt??retry??'';
+                    pn=item.key.remoteJidAlt??retry??(resolved && canSync()?resolved+'@s.whatsapp.net':'');
                     const scoped=known || desktopPrivate && !discover && chats.size;
                     if(scoped || !pn && (discover || chats.size)){
                         try{
@@ -557,7 +592,11 @@ function connect(restore){
                     const registered=[...chats].find(([,chat])=>chat.matches(address));
                     if(registered)pn=registered[0].slice(1)+'@s.whatsapp.net';
                 }
-                if(!pn && lid && retry===undefined){defer(item,type,archived);continue;}
+                if(!pn && lid){
+                    if(retry===undefined)defer(item,type,archived);
+                    else if(received)missedLive(archived);
+                    continue;
+                }
                 const number=privateNumber(pn),phone='+'+number,peer=number+'@s.whatsapp.net';
                 const alt=item.key.remoteJidAlt;
                 if(!number || alt && !isLid(alt) && privateNumber(alt)!==number)continue;
@@ -571,6 +610,11 @@ function connect(restore){
                 if(item.reactions?.length)item=await withReactions(item,peer);
                 const regular=await allowed(address,lid?pn:alt,item.messageTimestamp);
                 if(regular ? !includes(phone) || !archive.permits(address,pn,item.messageTimestamp) : !archived?.(phone,item.key))continue;
+                // The SDK may supply the pair on a later message without a
+                // mapping event. Only a permitted, unambiguous pair can wake
+                // this socket's pending items. Each retry rechecks its grant.
+                if(waiting.size && resolved===number && archived===archiveGrant && canSync())
+                    releaseWaiting(alias,peer);
                 if(regular && archive.ready)contacts?.observe(phone,item);
                 if(mediaEnabled)media.offer(item,phone,received,!regular);
                 if(known || !regular){
@@ -649,8 +693,9 @@ function connect(restore){
                 const matched=currentRequest(batch);
                 const {deliver,onMedia}=desktopPrivate && (directory || matched)
                     ?trackHistory(attempt,offer,matched):{deliver:deliverBatch,onMedia:offer};
+                const owner=desktopPrivate && matched && attempt===requestId && !completed?transfer:undefined;
                 await directHistory(batch,lookup,deliver,active,allowed,archive.permits,archived,
-                    {onMedia,withReactions,remember,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver)});
+                    {onMedia,withReactions,remember,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver,owner)});
                 // Flush originals first so old controls do not exhaust the live out-of-order queue.
                 if(desktopPrivate && (directory || matched))for(const item of batch.messages??[]){
                     if(!active())return;
@@ -667,11 +712,12 @@ function connect(restore){
                     // A late final page can still resolve a timeout until another request takes ownership.
                     const advanced=transfer.observe(batch);
                     if(transfer.result)finishSync(transfer.result);
-                    else if(requestPending && advanced){
+                    else if(requestPending && (advanced || transfer.missingNumberCount)){
                         // Only forward progress extends the idle deadline. Replays
                         // and unrelated bootstrap pages cannot keep it alive.
-                        waitForHistory();
-                        if(transfer.content || transfer.gap)emit('private-sync',{result:'receiving',progress:transfer.progress,gap:transfer.gap});
+                        if(advanced)waitForHistory();
+                        if(transfer.content || transfer.gap)emit('private-sync',{result:'receiving',progress:transfer.progress,
+                            gap:transfer.gap,missingNumbers:!!transfer.missingNumberCount});
                     }
                 }
             }).catch(()=>{

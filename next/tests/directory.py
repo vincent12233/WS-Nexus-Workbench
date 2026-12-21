@@ -149,7 +149,7 @@ def check(context, root, create):
                 expect(composer).to_have_value("" if outgoing else "助理甲的独立草稿")
                 assert records(content)==1
         else:
-            page.locator('[data-tab="chat"]').click()
+            page.locator(".page-switch select").select_option("chat")
             click("助理通讯录")
             click("消息", dialog)
             query.fill("演练第")

@@ -198,7 +198,7 @@ def desktop(context, home, ws, zhike, digest):
     try:
         page.locator(".entry input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
-        page.locator("[data-tab=phone]").click()
+        page.locator(".page-switch select").select_option("phone")
         click("批量导入")
         draft = "多开手机8\n088 0999988888"
         ledger.get_by_label("号码清单").fill(draft)

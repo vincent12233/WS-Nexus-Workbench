@@ -170,7 +170,7 @@ def opened_device(context, home, runtime, from_chat=False, existing_customer=Tru
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
         if from_chat:
-            page.locator("[data-tab=chat]").click()
+            page.locator(".page-switch select").select_option("chat")
             click("登录 WhatsApp 并同步私聊", page)
             expect(dialog.get_by_label("接收范围")).to_have_value("all")
         else:

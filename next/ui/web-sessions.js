@@ -43,7 +43,7 @@ export function captureStatus(page,receiver,error) {
 // of each browser, including when the user closes the chat module itself.
 export function createWebSessions(send,render,options) {
   const pages=new Map(),views=new Map()
-  const recovery=new Map()
+  const recovery=new Map(),pendingReceivers=new Set()
   let inFlight=0
   const closed=new Set()
   const receivers=new Map(),resuming=new Set()
@@ -187,7 +187,10 @@ export function createWebSessions(send,render,options) {
     try{
       const {started}=await send('device.resume',{account:row.code,generation:row.generation})
       if(started&&current(row))window.dispatchEvent(new Event('nexus-devices'))
-    }finally{resuming.delete(id)}
+    }finally{
+      resuming.delete(id)
+      pump()
+    }
   }
   function ensure(row) {
     if(current(row)&&!closed.has(key(row))&&!get(row))open(row)
@@ -222,6 +225,7 @@ export function createWebSessions(send,render,options) {
   function offline(){
     disconnected=true
     recovery.clear()
+    pendingReceivers.clear()
     let changed=false
     for(const entry of pages.values()){
       if(entry.state!=='reconnecting')continue
@@ -238,12 +242,26 @@ export function createWebSessions(send,render,options) {
     entry.nextAttempt=attempt
     recovery.set(entry,()=>get(entry)===entry&&start(entry,attempt))
   }
+  // Keep one slot for sealed plans while web opens are slow. If no web
+  // page is waiting, both slots can serve different accounts.
+  let opening=0
   function pump(){
-    while(!locked&&!disconnected&&inFlight<2&&recovery.size){
-      const [id,run]=recovery.entries().next().value
-      recovery.delete(id)
-      inFlight++
-      Promise.resolve(run()).catch(()=>{}).finally(()=>{inFlight--;pump()})
+    while(!locked&&!disconnected&&inFlight<2){
+      let id
+      for(const key of pendingReceivers)if(!resuming.has(key)){id=key;break}
+      if(recovery.size && (!opening || id===undefined)){
+        const [entry,run]=recovery.entries().next().value
+        recovery.delete(entry)
+        opening++
+        inFlight++
+        Promise.resolve(run()).catch(()=>{}).finally(()=>{opening--;inFlight--;pump()})
+      }else if(id!==undefined){
+        pendingReceivers.delete(id)
+        const row=receivers.get(id)
+        if(!row)continue
+        inFlight++
+        resume(row).catch(()=>{}).finally(()=>{inFlight--;pump()})
+      }else break
     }
   }
   function online(){
@@ -256,20 +274,20 @@ export function createWebSessions(send,render,options) {
       entry.state='reconnecting'
       queuePage(entry,0)
     }
-    if(recovered)for(const [id,row] of receivers){
-      recovery.set(id,()=>receivers.has(id)&&resume(row))
-    }
+    if(recovered)for(const id of receivers.keys())pendingReceivers.add(id)
     pump()
   }
   function reconcile(rows) {
     authorized=new Set(rows.map(key))
     receivers.clear()
     for(const row of rows)if(eligible(row)&&row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
+    for(const id of pendingReceivers)if(!receivers.has(id))pendingReceivers.delete(id)
     for(const entry of pages.values())if(!current(entry))drop(entry)
   }
   function lock() {
     locked=true
     recovery.clear()
+    pendingReceivers.clear()
     receivers.clear()
     closeAll()
   }

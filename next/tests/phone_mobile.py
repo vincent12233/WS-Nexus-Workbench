@@ -146,7 +146,7 @@ def desktop(browser, folder, chat, nums):
         panel.get_by_label("我已确认这是助理").check()
         click(panel,"保存 3 条")
         expect(page.locator(".notice")).to_contain_text("待关联 3 条")
-        page.locator("[data-tab=phone]").click()
+        page.locator(".page-switch select").select_option("phone")
         ledger=page.locator(".registry")
         click(ledger,"批量导入")
         ledger.locator(".source textarea").fill("0960001234")

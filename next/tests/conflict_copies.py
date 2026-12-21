@@ -37,7 +37,7 @@ def open_window(context, home, create=False):
             group_chat_ui(p, "独立会话"+n, phone)
             expect(p.locator(".identity h2")).to_have_text("独立会话"+n)
     else:
-        p.locator('[data-tab="chat"]').click()
+        p.locator(".page-switch select").select_option("chat")
     switch(p, "甲")
     return p, proc, errors
 

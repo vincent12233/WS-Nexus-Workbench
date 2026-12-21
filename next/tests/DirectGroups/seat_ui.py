@@ -78,7 +78,7 @@ def check(context, home, fixture):
     try:
         page.locator("input[name=password]").fill(PASSWORD)
         button("解锁并进入").click()
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         login(SELF, True)
         fixture.incoming(FIRST, "客服群来信")
         expect(messages).to_contain_text("客服群来信")

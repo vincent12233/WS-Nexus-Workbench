@@ -85,7 +85,7 @@ def check(context, home, mock):
         expect(settings.get_by_label("允许导入一对一聊天记录")).not_to_be_checked()
         page.keyboard.press("Escape")
         assert not mock.requests
-        page.locator("[data-tab=accounts]").click()
+        page.locator(".page-switch select").select_option("accounts")
         mock.status = "SCAN_QR_CODE"
         inspect(first=True)
         expect(dialog.get_by_role("alert")).to_contain_text("需要扫码")
@@ -122,7 +122,7 @@ def check(context, home, mock):
         page.keyboard.press("Escape")
 
         # Revoke the binding from a second connection after this scan requested an unseen message.
-        page.locator("[data-tab=accounts]").click()
+        page.locator(".page-switch select").select_option("accounts")
         inspect(first=True)
         mock.messages[jid(CONTACT)].insert(0, message(CONTACT, "M4", "撤权期间不应写入", stamp=1730000010))
         with workspace(home) as other:
@@ -308,7 +308,7 @@ def check_chat_login(context, home, mock):
     try:
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         chat = page.locator(".chat-private")
         expect(chat.get_by_label("搜索会话")).to_be_visible()
         chat.get_by_label("搜索会话").fill("先前筛选")

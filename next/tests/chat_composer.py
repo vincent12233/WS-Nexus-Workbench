@@ -45,7 +45,7 @@ def check(context, home):
         }""")
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         draft.fill("sample")
         with page.expect_file_chooser() as chooser:
             button("添加草稿附件").click()

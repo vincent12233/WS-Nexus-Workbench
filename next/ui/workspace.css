@@ -1,0 +1,205 @@
+/* Shared desktop surfaces. Keep optional high-colour chart presets independent. */
+.shell {
+  --panel-edge: 1px solid var(--rule);
+  --panel-pad: clamp(16px, 1.45vw, 24px);
+}
+.shell .quick { border: var(--panel-edge) }
+.shell .nav-item[aria-current] { color: var(--lilac); background: var(--hover) }
+.shell .nav-item[aria-current]::before { background: currentColor }
+.screen:has(>.overview), .overview { background: var(--rail) }
+/* Overview rows share a single ordering context, including user-sorted cards. */
+.nav-toggle { --nav-wide: 204px }
+.nav-toggle .sidebar { padding-inline: 14px }
+.nav-toggle .nav-item { height: 39px; margin-block: 2px }
+.nav-toggle nav h4 { margin: 18px 10px 7px; letter-spacing: .08em }
+.nav-toggle .nav-item[aria-current] { background: var(--lilac); color: var(--nav) }
+.nav-toggle .nav-item[aria-current]::before { content: none }
+.nav-toggle .nav-item[aria-current]:hover { background: var(--lilac) }
+.overview {
+  padding: var(--page-top) var(--gutter);
+  gap: 18px;
+  align-content: start;
+  grid-template-columns: minmax(0,1.55fr) minmax(365px,1fr);
+}
+.overview>.page-heading { order: -2; grid-column: 1/-1; flex-wrap: wrap }
+.overview>.page-heading h1 { font-size: 25px }
+.overview .overview-main,.overview>aside.updates { display: contents }
+.headline-stats { order: -1; grid-column: 1/-1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 18px }
+.headline-stats .metrics { display: contents }
+.headline-stats .metrics>div,.review-total {
+  position: relative;
+  padding: 18px 20px;
+  background: var(--paper);
+  border: var(--panel-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
+  --tone: var(--accent);
+}
+.headline-stats .metrics>div:nth-child(2) { --tone: var(--alert) }
+.headline-stats .metrics>div:last-child { --tone: var(--plum) }
+.headline-stats .metrics span { color: var(--body) }
+.headline-stats span svg {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  box-sizing: content-box;
+  padding: 9px;
+  width: 21px;
+  height: 21px;
+  color: var(--tone);
+  border-radius: 12px;
+  background: color-mix(in srgb,var(--tone) 10%,transparent)
+}
+.headline-stats .metrics strong button::after { content: ''; position: absolute; inset: 0 }
+.headline-stats .metrics>div:has(button:hover,button:focus-visible) { border-color: var(--signal) }
+.headline-stats .metrics strong button:hover { color: var(--accent) }
+.headline-stats .review-total { display: grid; gap: 4px; background: var(--nav); color: white; --tone: var(--lilac) }
+.review-total b { font-size: 36px; line-height: 1.25; font-weight: 550 }
+.review-total>svg { position:absolute; right:23px; bottom:17px; color:var(--lilac) }
+.headline-stats .review-total:hover { background: var(--graph) }
+.overview .trend { margin: 0; padding: var(--panel-pad) var(--panel-pad) 44px }
+.overview .trend-key { margin: 0; border: 0; padding: 0; gap: 12px }
+.overview .chart { height: clamp(158px,21vh,262px); margin-right: 18px }
+.overview .connections { height: 100% }
+.overview .connections header { flex-wrap: wrap; margin-bottom: 10px }
+.overview .gap-note { margin: 0 0 8px; padding: 9px 10px; text-align: left }
+.overview .connection { grid-template-columns: 28px 52px 54px minmax(0,1fr) 84px 14px; gap: 5px }
+.overview :is(.desk-summary,.desk-agenda,.inbox,.events,.trend) { min-width: 0; container-type: inline-size }
+.overview .desk-agenda,.overview .desk-summary { grid-column: 1/-1 }
+.overview .desk-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 20px }
+.desk-summary>:is(header,.desk-counters,.desk-demo-note,.desk-visit) { grid-column: 1/-1 }
+.overview .inbox .review { align-items: center }
+.overview .review>svg { margin-left: auto; color: var(--quiet); width: 16px }
+@container (min-width: 500px) {
+  .inbox .review>div { display: grid; grid-template-columns: minmax(105px,1fr) 2fr auto; gap: 12px; align-items: center }
+  .review time { grid-column: 3; grid-row: 1 }
+  .review .diff { margin: 0; grid-column: 2; grid-row: 1 }
+}
+.overview :is(.connections,.desk-summary,.desk-agenda,.inbox,.events), .trend {
+  background-color: var(--paper);
+  border: var(--panel-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
+}
+.overview :is(.connections,.desk-summary,.desk-agenda,.inbox,.events) { padding: var(--panel-pad); margin: 0 }
+
+.overview .review { padding-block: 15px }
+.overview .review+.review { border-top: var(--panel-edge); border-radius: 0 }
+.overview .recent button { padding-block: 10px }
+.overview .connection { height: 44px }
+.trend-key { flex-wrap: wrap }
+.trend-key h2 { margin-right: auto }
+.trend-key span { display: flex; align-items: center; gap: 7px; font-size: 12px }
+.trend-key span::before { content: ''; width: 18px; border-top: 3px solid var(--line) }
+.trend-key span:last-of-type::before { border-top: 3px dashed var(--warm) }
+.tone-studio .trend {
+  --line: var(--signal); --graph: var(--paper); --warm: #e17822;
+  --quiet: color-mix(in srgb,var(--body) 78%,var(--paper));
+  color: var(--ink);
+}
+.dark.tone-studio .trend { --warm: #ffb36b }
+.tone-studio .trend :is(.trend-key,.gridline,.metrics>div) { border-color: var(--rule) }
+.tone-studio .guide { --border: var(--rule) }
+@media (max-width: 1060px) {
+  .overview { grid-template-columns: minmax(0,1fr) }
+  .headline-stats { gap: 10px }
+  .headline-stats span svg { padding: 5px; top: 10px; right: 10px; width: 17px; height: 17px }
+  .headline-stats .metrics>div,.headline-stats .review-total { padding: 12px }
+}
+@media (max-width: 760px) {
+  .overview { display: grid; gap: 12px }
+  .overview .desk-summary { display: block }
+  .headline-stats { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .overview>.page-heading { gap: 8px }
+  .overview>.page-heading .module-actions { margin-left: 0 }
+}
+@media (max-width: 560px) {
+  .trend-key { gap: 8px }
+  .trend-key h2 { font-size: 14px }
+  .trend-key span::before { width: 11px }
+  .overview :is(.connections,.desk-summary,.desk-agenda,.inbox,.events) { padding: 12px }
+}
+
+/* Separate the work surface from navigation without nesting scroll containers. */
+.screen:has(>:is(.module,.registry)) { background: var(--rail) }
+.screen>:is(.module,.registry) {
+  background: var(--paper);
+  border: var(--panel-edge);
+  box-shadow: var(--panel-shadow);
+  border-radius: var(--radius-lg);
+  padding: var(--panel-pad);
+  margin: var(--gutter) auto;
+  width: calc(100% - 2 * var(--gutter));
+}
+.page-heading h1 { letter-spacing: -.025em; font-size: 22px }
+:is(.module,.registry) .page-heading h1 svg { padding: 7px; box-sizing: content-box; background: var(--selected); border-radius: 11px; width: 21px; height: 21px }
+:is(.module,.registry) .module-tabs {
+  min-height: 40px;
+  gap: 5px;
+  padding: 4px;
+  border-radius: var(--radius);
+  border: 0;
+  background: var(--rail);
+}
+:is(.module,.registry) .module-tabs button { border-radius: var(--radius-sm); height: 34px; padding: 0 12px; flex: none; font-size: 13px }
+.module-tabs button[aria-pressed=true] { background: var(--paper); box-shadow: 0 1px 4px #102f371a }
+.module-tabs button[aria-pressed=true]::after { content: none }
+.module-tabs button:focus-visible { outline-offset: -2px }
+.module .toolbar .find { background: var(--paper); border: 1px solid var(--border) }
+.module .toolbar .find:focus-within { border-color: var(--signal) }
+.module-table { border: var(--panel-edge); border-radius: var(--radius) }
+.module-table th { background: var(--rail); color: var(--body); font-weight: 600 }
+.module-table tr:last-child td { border-bottom: none }
+.module-pager { padding-inline: 4px }
+.module-side { border: var(--panel-edge) }
+@container (min-width: 730px) {
+  .module .crm-summary { padding: 0; gap: 12px; background: none }
+  .module .crm-summary button {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    padding: 12px 16px;
+    border-radius: var(--radius);
+    border: var(--panel-edge);
+    text-align: left;
+  }
+  .module .crm-summary button::before { content: none }
+  .module .crm-summary strong { grid-row: 2; grid-column: 1/-1; line-height: 1.3 }
+  .module .crm-summary button:last-child { background: var(--selected); border-color: transparent }
+  .module .crm-summary button:hover { border-color: var(--signal) }
+}
+@media (max-width: 900px) {
+  .screen>:is(.module,.registry) { margin: 0; width: 100%; border: 0; border-radius: 0 }
+  :is(.module,.registry) .module-tabs button { padding-inline: 9px }
+}
+
+.registry>.module-tabs { margin-top: 16px }
+.registry>.module-tabs small { padding-right: 10px }
+.modal>header:first-child { padding-bottom: 12px; border-bottom: var(--panel-edge) }
+.desk-launch>section h3 { display: flex; align-items: center; gap: 12px }
+.desk-launch>section h3::after { content: ''; flex: 1; border-top: var(--panel-edge) }
+.desk-launch .desk-tile { border-radius: var(--radius); background: var(--rail); border-color: transparent }
+.desk-launch .desk-tile:is(:hover,:focus-within,:has([aria-current])) { border-color: var(--signal); background: var(--paper) }
+.desk-launch .desk-tile [aria-current] i { color: var(--paper); background: var(--accent) }
+.desk-preferences .desk-choice button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--signal) }
+
+/* Keep long lists of reports and customer segments visible next to the work. */
+.module-index,.module-content { min-width: 0 }
+.module-content>.toolbar:first-child { margin-top: 0 }
+@container (min-width: 1040px) {
+  .module-workspace { display: grid; grid-template-columns: 172px minmax(0,1fr); gap: 20px; border-top: var(--panel-edge); padding-top: 18px }
+  .module-index { padding-right: 16px; border-right: var(--panel-edge) }
+  .module .module-index .module-tabs { flex-direction: column; align-items: stretch; height: auto; padding: 0; background: transparent; border-radius: 0; gap: 3px }
+  .module .module-index .module-tabs button { height: 38px; justify-content: flex-start; font-size: 14px; padding-inline: 12px }
+  .module-index .module-tabs button span { margin-left: auto; font-size: 12px }
+  .module-index .module-tabs button:hover { background: var(--rail) }
+  .module-index .module-tabs button[aria-pressed=true] { background: var(--selected); box-shadow: none }
+  .module-index .module-tabs button[aria-pressed=true] span { color: inherit }
+  .module .module-index .crm-summary { display: flex; flex-direction: column; gap: 4px; border-top: var(--panel-edge); padding-top: 14px; border-radius: 0 }
+  .module .module-index .crm-summary button { padding: 8px 10px; min-height: 36px; border: 0; gap: 4px }
+  .module .module-index .crm-summary strong { grid-row: 1; grid-column: 2; font-size: 16px }
+  .module .module-index .crm-summary svg { display: none }
+  .module .module-index .crm-summary button:last-child { margin-top: 10px; background: var(--rail); gap: 8px }
+  .module .module-index .crm-summary button:last-child strong { grid-row: 2; grid-column: 1/-1; line-height: 1.6; font-size: 13px }
+  .module .module-index .crm-summary button:hover { background: var(--hover) }
+  .module-content .module-table.crm-list { max-height: max(340px,100dvh - 320px) }
+}

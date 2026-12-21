@@ -459,8 +459,9 @@ public static partial class Assistant
     // A second spelling never authorizes automatic enrichment, even when the
     // exact international number has its own active record.
     internal const string UniqueProfile="""
-        NOT EXISTS(SELECT 1 FROM ws_customer other WHERE other.archived=0 AND other.id<>c.id
-            AND other.phone<>'' AND other.phone IN (ltrim(c.phone,'+'),'+'||ltrim(c.phone,'+')))
+        NOT EXISTS(SELECT 1 FROM ws_customer other LEFT JOIN crm_profile alias_profile ON alias_profile.customer=other.id
+            WHERE other.id<>c.id AND other.phone<>'' AND other.phone IN (ltrim(c.phone,'+'),'+'||ltrim(c.phone,'+'))
+            AND (other.archived=0 OR alias_profile.merged_into IS NULL))
         """;
 
     // Both the reception grant and the final insert must agree on the original owner.

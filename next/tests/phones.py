@@ -24,15 +24,15 @@ def check(context, home, first):
         ledger.locator(".source input[type=file]").set_input_files(path)
 
     def verify_customer():
-        find('[data-tab="home"]').click()
+        find(".page-switch select").select_option("home")
         expect(find(".metrics strong").first).to_have_text("1")
-        find('[data-tab="chat"]').click()
+        find(".page-switch select").select_option("chat")
         expect(find(".identity h2")).to_have_text("同号客户")
         expect(find(".details dl")).to_contain_text("成都")
         click("查看主档", find(".details"))
         expect(dialog).to_contain_text("0980001234")
         click("返回来源", dialog)
-        find('[data-tab="phone"]').click()
+        find(".page-switch select").select_option("phone")
 
     try:
         password = "test-phones-123"
@@ -43,7 +43,7 @@ def check(context, home, first):
         if first:
             group_chat_ui(page, "同号客户", "0980001234", city="成都")
             expect(find(".identity h2")).to_have_text("同号客户")
-        find('[data-tab="phone"]').click()
+        find(".page-switch select").select_option("phone")
         if first:
             click("批量导入")
             ledger.get_by_label("号码清单").fill("多开手机1     多开手机2\n001 098 000 1234 助理 甲     A02 +91 91000 56789 客服 乙")

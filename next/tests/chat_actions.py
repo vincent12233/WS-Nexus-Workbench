@@ -41,7 +41,7 @@ def check(page):
 
     page.locator("input[name=password]").fill(PASSWORD)
     page.get_by_role("button", name="解锁并进入").click()
-    page.locator("[data-tab=chat]").click()
+    page.locator(".page-switch select").select_option("chat")
     menu("明天下午")
     expect(button("本机删除")).to_be_visible()
     expect(button("编辑回复")).to_have_count(0)

@@ -477,3 +477,51 @@ test('simultaneous renderer retries are paced, while a selected account jumps th
   assert.equal(sessions.get(rows[11]).identity,selected)
   sessions.lock()
 })
+
+test('a second outage coalesces one follow-up per unfinished receiver and respects revocation',async()=>{
+  const rows=[a,b].map(row=>({...row,role:'assistant',enabled:true,scope:'all',binding:'owner',transport:'device',phoneTail:'0123'}))
+  const calls=[],pending=[]
+  const sessions=createWebSessions(async(action,{account})=>{
+    assert.equal(action,'device.resume')
+    calls.push(account)
+    return new Promise(resolve=>pending.push(()=>resolve({started:false})))
+  },()=>{})
+  const tick=()=>new Promise(resolve=>setImmediate(resolve))
+  sessions.reconcile(rows)
+  sessions.offline();sessions.online()
+  pending.pop()()
+  await tick()
+  sessions.reconcile([rows[0]])
+  for(let i=0;i<2;i++){sessions.offline();sessions.online();await tick()}
+  assert.deepEqual(calls,['A','B'])
+  pending.splice(0).forEach(done=>done())
+  await tick()
+  assert.deepEqual(calls,['A','B','A'])
+  sessions.offline();sessions.online();sessions.lock()
+  pending.shift()()
+  await tick()
+  assert.equal(calls.length,3)
+})
+
+test('a slow web restore cannot put every receiver behind the web queue',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const rows=[a,b].map(row=>({...row,role:'assistant',enabled:true,scope:'all',binding:'owner',transport:'device',phoneTail:'0123'}))
+  const calls=[]
+  let held=false
+  const sessions=createWebSessions(async(action,{account})=>{
+    if(!held)return
+    calls.push([action,account])
+    if(action==='web.open')return new Promise(()=>{})
+    return {started:false}
+  },()=>{})
+  sessions.reconcile(rows)
+  sessions.offline()
+  for(const row of rows){
+    sessions.open(row)
+    sessions.status({view:sessions.get(row).identity.view,state:'failed'})
+  }
+  held=true
+  sessions.online()
+  assert.deepEqual(calls,[['web.open','A'],['device.resume','A']])
+  sessions.lock()
+})

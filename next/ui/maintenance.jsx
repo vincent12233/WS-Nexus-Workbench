@@ -89,8 +89,8 @@ function useTab(target,tabs) {
 }
 export function Maintenance(props) {
   const [tab,change]=useTab(props.target,maintenanceTabs)
-  return <Page title="数据维护" icon={Vault} class="mt" actions={<button class="btn" onClick={()=>props.go('governance')}>资料治理</button>}>
-    <Tabs items={maintenanceTabs} value={tab} onChange={change}/>
+  return <Page navigation={<Tabs items={maintenanceTabs} value={tab} onChange={change}/>}
+    title="数据维护" icon={Vault} class="mt" actions={<button class="btn" onClick={()=>props.go('governance')}>资料治理</button>}>
     {tab==='backups' && <Backups {...props}/>}
     {tab==='health' && <Health {...props}/>}
     {tab==='logs' && <Logs {...props}/>}
@@ -554,9 +554,9 @@ export function Accounts(props) {
     if (props.target?.role in roles || props.target?.code!=null)
       filter({role:props.target.role in roles?props.target.role:'',state:'',search:''})
   },[props.target])
-  return <Page class="mt" title="账号与接收" icon={Radio}
+  return <Page navigation={<Tabs items={accountTabs} value={tab} onChange={key=>{select(null);change(key)}}/>}
+    class="mt" title="账号与接收" icon={Radio}
     actions={<button class="btn" onClick={()=>props.go('maintenance',{tab:'health'})}>工作区诊断</button>}>
-    <Tabs items={accountTabs} value={tab} onChange={key=>{select(null);change(key)}}/>
     {tab==='accounts' && <AccountRows {...props} filters={filters} filter={filter} selected={selected}
       log={code=>{select(code);change('logs')}}/>}
     {tab==='excluded' && <Excluded {...props}/>}

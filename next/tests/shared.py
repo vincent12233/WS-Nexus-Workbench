@@ -68,7 +68,7 @@ def check(ctx, home):
 
         for p in [b, a]:
             activate(p)
-            p.locator("[data-tab=phone]").click()
+            p.locator(".page-switch select").select_option("phone")
             expect(p.locator(".ledger")).to_be_visible()
         click(a, "新增手机号")
         for label, value in [("手机位置","本机一"), ("手机号码","0980003321"), ("备注","原始备注")]:
@@ -107,7 +107,7 @@ def check(ctx, home):
         expect(a.locator(".identity h2")).to_have_text("乙组")
         activate(b)
         expect(b.locator(".crm-name")).to_have_count(2)
-        b.locator("[data-tab=phone]").click()
+        b.locator(".page-switch select").select_option("phone")
         expect(selected).to_be_checked()
         click(b,"取消选择")
         expect(selected).not_to_be_checked()

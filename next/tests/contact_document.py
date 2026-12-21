@@ -79,7 +79,7 @@ def check(context, home, peer, proof):
         }""")
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         click("助理通讯录", chat)
         choose("空白.txt", b"")
         expect(dialog).to_contain_text("非空文档")

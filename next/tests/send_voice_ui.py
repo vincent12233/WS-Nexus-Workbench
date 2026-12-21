@@ -51,7 +51,7 @@ def check(context, home, mock):
         }""")
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         ticket = online(api, mock)
         record()
         click("确认保存录音")

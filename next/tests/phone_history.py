@@ -55,7 +55,7 @@ def check(context, home, first):
         if first:
             page.locator("input[name=confirm]").fill(password)
         click("创建并进入" if first else "解锁并进入", page)
-        page.locator("[data-tab=phone]").click()
+        page.locator(".page-switch select").select_option("phone")
         if first:
             click("批量导入")
             file = Path(home) / "设备一清单.csv"

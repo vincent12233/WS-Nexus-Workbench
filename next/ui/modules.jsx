@@ -9,14 +9,17 @@ export const fileData=file=>new Promise((resolve,reject)=>{
   reader.readAsDataURL(file)
 })
 
-export function Page({title, icon:Icon, subtitle, actions, class:extra='', children}) {
+export function Page({title, icon:Icon, subtitle, actions, navigation, class:extra='', children}) {
   return <section class={'module '+extra}>
     <header class="page-heading">
       <h1>{Icon && <Icon/>}{title}</h1>
       {subtitle && <span class="module-subtitle">{subtitle}</span>}
       {actions && <div class="module-actions">{actions}</div>}
     </header>
-    {children}
+    {navigation?<div class="module-workspace">
+      <div class="module-index">{navigation}</div>
+      <div class="module-content">{children}</div>
+    </div>:children}
   </section>
 }
 
@@ -35,7 +38,7 @@ export function moveFocus(e,selector,vertical=false){
 }
 
 export function Tabs({items,value,onChange}) {
-  return <div class="subnav module-tabs" onKeyDown={e=>moveFocus(e,'button')}>{items.map(item=>{
+  return <div class="subnav module-tabs" onKeyDown={e=>moveFocus(e,'button',['ArrowUp','ArrowDown'].includes(e.key) && getComputedStyle(e.currentTarget).flexDirection==='column')}>{items.map(item=>{
     const [key,title,count] = Array.isArray(item) ? item : [item,item]
     return <button type="button" key={key} aria-pressed={key===value} onClick={()=>onChange(key)}>{title}{count!=null && <span>{count}</span>}</button>
   })}</div>

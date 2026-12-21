@@ -71,10 +71,10 @@ def check(context, home, runtime):
         expect(live).to_contain_text("新增 2 条")
         # Keep the thread mounted while deleting the account in another tab.
         chat = page.locator(".chat-private")
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         chat.locator(".person").filter(has_text="测试联系人").click()
         expect(chat.get_by_label("回复草稿", exact=True)).to_be_editable()
-        page.locator("[data-tab=accounts]").click()
+        page.locator(".page-switch select").select_option("accounts")
         state = peer("workspace.snapshot")
         original, = [c for c in state["contacts"] if c["account"] == "A"]
         remove("A")
@@ -83,7 +83,7 @@ def check(context, home, runtime):
         assert peer("workspace.snapshot")["customerCount"] == state["customerCount"]
         history = peer("workspace.thread", threadId=original["threadId"])
         assert history["messages"][-1]["text"] == "取消后仍可接收"
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         expect(chat.locator(".messages")).to_contain_text("取消后仍可接收")
         expect(chat.locator(".compose")).to_contain_text("账号已删除，仅可查看历史")
         expect(chat.get_by_role("button", name="在线发送")).to_have_count(0)
@@ -92,13 +92,13 @@ def check(context, home, runtime):
         expect(chat.locator(".compose")).to_contain_text("账号已删除，仅可查看历史")
         expect(chat.locator(".compose textarea")).to_have_count(0)
         expect(chat.get_by_role("button", name="连接助理")).to_have_count(0)
-        page.locator("[data-tab=accounts]").click()
+        page.locator(".page-switch select").select_option("accounts")
         click("工作区诊断", accounts)
         maintenance = page.locator("[data-screen=maintenance]")
         click("私聊保留", maintenance)
         retained = maintenance.get_by_label("已停用或删除的普通助理")
         expect(retained.locator("option[value=A]")).to_have_text("A · 已删除")
-        page.locator("[data-tab=accounts]").click()
+        page.locator(".page-switch select").select_option("accounts")
 
         click("新增账号", accounts)
         add = page.get_by_role("dialog", name="登记本机绑定")

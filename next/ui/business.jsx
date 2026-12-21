@@ -977,9 +977,9 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
         <button class="btn primary" onClick={()=>createEntry()}>新增登记</button>
       </>}
   </>
-  return <Page class="bz" title={work?'跟进中心':'业务管理'} icon={work?CalendarCheck:Notebook} actions={actions}
+  return <Page navigation={<Tabs items={work?[...workTabs,'全部任务']:businessTabs} value={tab} onChange={switchTab}/>}
+    class="bz" title={work?'跟进中心':'业务管理'} icon={work?CalendarCheck:Notebook} actions={actions}
     subtitle={progress?'已完成 '+progress.done+' / '+progress.total+' · '+(progress.total?Math.round(progress.done/progress.total*100):0)+'%':null}>
-    <Tabs items={work?[...workTabs,'全部任务']:businessTabs} value={tab} onChange={switchTab}/>
     {error&&!editor&&<p role="alert" class="bz-error">{error}</p>}
     {board?<Board {...{active,revision,go,task}} move={(c,phase)=>{
       if(c.phase!==phase)submit('stage',{id:c.id,version:c.version,phase})

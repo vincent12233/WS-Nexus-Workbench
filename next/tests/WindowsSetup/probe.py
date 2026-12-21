@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.evaluate("detail => window.dispatchEvent(new CustomEvent('nexus-activate',{detail}))", payload)
         wait(follow)
         wait(rendered)
-        page.locator('[data-tab=chat]').click()
+        page.locator(".page-switch select").select_option("chat")
         composer = page.locator('.compose textarea')
         composer.fill("合成退出草稿")
         page.evaluate(flush)

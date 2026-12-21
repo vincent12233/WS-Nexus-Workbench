@@ -47,7 +47,7 @@ def check(context, home, mock):
     def unlock():
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         switch("A")
 
     try:

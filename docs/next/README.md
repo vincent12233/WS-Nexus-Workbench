@@ -51,7 +51,7 @@
 
 第七轮纯交互稿保留在提交 `6a21b1a` 的 `docs/next/prototype`。桌面工程接入本地数据后，示例工作区保留原有展示，另提供独立空库入口。
 
-当前构建附带 Preact、Geist、D3、Phosphor 和 shadcn/ui 的许可。第五、六轮使用 Lucide 图标。示例头像来自 [Unsplash](https://unsplash.com/license)，原图地址为 `https://images.unsplash.com/photo-` 加 [portraits](../../next/ui/portraits/) 中去掉扩展名的文件名。头像仅作示例，姓名、职业和对话均为虚构。排版检查参考 Damir Sokolovsky 的 Unslop（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。
+0.2.35 构建附带 Preact、Geist、D3、Lucide 和 shadcn/ui 的许可。示例头像来自 [Unsplash](https://unsplash.com/license)，原图地址为 `https://images.unsplash.com/photo-` 加 [portraits](../../next/ui/portraits/) 中去掉扩展名的文件名。头像仅作示例，姓名、职业和对话均为虚构。排版检查参考 Damir Sokolovsky 的 Unslop（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。
 
 ## 第四轮存档 · 石墨黑与雾银白
 

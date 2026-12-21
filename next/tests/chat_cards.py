@@ -46,7 +46,7 @@ def run(context, root):
     try:
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         click("助理通讯录", chat)
         click("核对名片")
         upload("BEGIN:VCARD\nTEL:12345")

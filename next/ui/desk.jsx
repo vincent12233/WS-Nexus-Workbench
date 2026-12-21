@@ -10,7 +10,7 @@ import { Page, Tabs, Empty, Pager, CustomerPicker } from './modules.jsx'
 
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'compact',pins:[],tone:'studio',
-  cards:['trend','connections','agenda','summary','inbox','events'],hidden:[],idle:0,
+  cards:['trend','connections','inbox','events','agenda','summary'],hidden:[],idle:0,
   notifications:false,tray:false,windowsCloseToTray:true,dock:null,presets:[]
 }
 const sections=[
@@ -42,7 +42,7 @@ const features=[
 const resultsSelector='.desk-hits .row,.desk-features button,[data-launch]'
 const searchable=value=>value.toLowerCase().replace(/\s+/g,'')
 
-export function Launcher({panel,go,openChat,pages,routes,configure,options,notify,tabs,page}) {
+export function Launcher({panel,go,openChat,pages,routes,configure,options,notify,tabs,setTabs,page}) {
   const [query,setQuery]=useState('')
   const [matches,receive]=useState(null)
   const [section,setSection]=useState('')
@@ -162,7 +162,17 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
           const [Icon,label,,hint]=pages[key]
           const pinned=options.pins.includes(key)
           const pinLabel=(pinned?'取消固定':'固定')+label
-          return <div class="desk-tile" key={key} data-tone={moduleTone(key)}>
+          const draggable=section==='tabs'&&!q&&!['home','chat','phone'].includes(key)
+          return <div class="desk-tile" key={key} data-tone={moduleTone(key)} draggable={draggable}
+            onDragStart={e=>e.dataTransfer.setData('application/nexus-tab',key)}
+            onDragOver={e=>{if(draggable)e.preventDefault()}} onDrop={e=>{
+              const from=e.dataTransfer.getData('application/nexus-tab')
+              if(!draggable||!tabs.includes(from)||['home','chat','phone'].includes(from))return
+              e.preventDefault()
+              const next=tabs.filter(k=>k!==from)
+              next.splice(tabs.indexOf(key),0,from)
+              setTabs(next)
+            }}>
             <button aria-label={label} aria-current={key===page?'page':null} onClick={()=>go(key)} data-launch={key}>
               <i><Icon/></i><span>{label}<small>{hint.split(' ',2).join(' · ')}</small></span>
             </button>
@@ -173,7 +183,7 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
       </div></section>
     })}
     {q?<small class="desk-key-hint"><span><ArrowUp/><ArrowDown/>选择结果</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span></small>
-      :panel==='more'&&<small>点图钉将常用模块固定在工作区。拖动已打开的页签可以调整顺序。</small>}
+      :panel==='more'&&<small>点图钉将常用模块固定在工作区。在「已打开」分组中拖动模块可调整顺序。</small>}
   </div>
 }
 
@@ -361,7 +371,7 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
           <option value="studio">Studio · 标准</option><option value="aurora">Fluent Aurora · 明亮</option>
           <option value="chroma">Chromatic Pro · 浓彩</option><option value="gradient">Gradient Theme · 渐变</option>
         </select></label>
-        <button class="btn" onClick={()=>change({berry:!appearance.berry})}>{appearance.berry?'使用靛蓝与珊瑚橙':'使用桑葚红与杏黄'}</button>
+        <button class="btn" onClick={()=>change({berry:!appearance.berry})}>{appearance.berry?'使用松绿与琥珀橙':'使用桑葚红与杏黄'}</button>
         <button class="btn" onClick={()=>change({dark:!appearance.dark})}>{appearance.dark?<Sun/>:<Moon/>}切换{appearance.dark?'浅':'深'}色</button>
       </div>
       <div class="toolbar">

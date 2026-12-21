@@ -14,15 +14,15 @@ import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './
 import { EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, useReplyTransfers } from './online-send.jsx'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
-import SingleCheck from '~icons/ph/check-bold'
-import DoubleCheck from '~icons/ph/checks-bold'
-import Clock from '~icons/ph/clock'
-import Paperclip from '~icons/ph/paperclip'
-import Pencil from '~icons/ph/pencil-simple-line'
-import ImageIcon from '~icons/ph/image-duotone'
-import VideoIcon from '~icons/ph/video-camera-duotone'
-import AudioIcon from '~icons/ph/waveform'
-import DocumentIcon from '~icons/ph/file-text-duotone'
+import SingleCheck from '~icons/lucide/check'
+import DoubleCheck from '~icons/lucide/check-check'
+import Clock from '~icons/lucide/clock'
+import Paperclip from '~icons/lucide/paperclip'
+import Pencil from '~icons/lucide/pencil'
+import ImageIcon from '~icons/lucide/image'
+import VideoIcon from '~icons/lucide/video'
+import AudioIcon from '~icons/lucide/audio-lines'
+import DocumentIcon from '~icons/lucide/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { DeviceContact } from './device-contact.jsx'
@@ -64,14 +64,11 @@ function Profile({contact, decide, busy, locate, close, go,extra,revision,notify
     </header>
     <div class="identity">
       <ChatAvatar {...{contact,extra,notify}} label="查看客户头像"/>
-      <h2>{contact.name}</h2>
-      {contact.group && <p><Users/>{contact.group}</p>}
+      <div>
+        <h2>{contact.name}</h2>
+        {contact.group && <p><Users/>{contact.group}</p>}
+      </div>
     </div>
-    <dl>{Object.entries(fields).map(([key,[Icon,name]])=>
-      <div key={key}><dt><Icon/>{name}</dt><dd>{contact[key]||'未填写'}</dd></div>)}
-      {extra.age&&<div><dt><User/>年龄</dt><dd>{extra.age}</dd></div>}
-      {extra.investor&&<div><dt><TrendUp/>是否股民</dt><dd>{extra.investor}</dd></div>}
-    </dl>
     {field && <section class="decision">
       {result ? <>
         <h3><Check/>{result==='accept' ? '已更新' : '已保留原值'}</h3>
@@ -95,6 +92,11 @@ function Profile({contact, decide, busy, locate, close, go,extra,revision,notify
         </div>
       </>}
     </section>}
+    <dl>{Object.entries(fields).map(([key,[Icon,name]])=>
+      <div key={key}><dt><Icon/>{name}</dt><dd>{contact[key]||'未填写'}</dd></div>)}
+      {extra.age&&<div><dt><User/>年龄</dt><dd>{extra.age}</dd></div>}
+      {extra.investor&&<div><dt><TrendUp/>是否股民</dt><dd>{extra.investor}</dd></div>}
+    </dl>
     <CustomerLinks contact={contact} go={go} revision={revision} facts={extra.facts}/>
   </aside>
 }
@@ -1385,8 +1387,15 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
     } else if (scroll.current==='proof') {
       proof.current?.scrollIntoView({block:'center'})
       proof.current?.focus({preventScroll:true})
-    } else if (scroll.current==='bottom') el.scrollTop=el.scrollHeight
-    else if (typeof scroll.current==='number') el.scrollTop=el.scrollHeight-scroll.current
+    } else if (scroll.current==='bottom') {
+      el.scrollTop=el.scrollHeight
+      // The composer and receipt may reflow before paint. Finish only this
+      // explicit jump, without pulling back a reader who has scrolled away.
+      const top=el.scrollTop
+      requestAnimationFrame(()=>{
+        if(el.isConnected&&el.scrollTop===top)el.scrollTop=el.scrollHeight
+      })
+    } else if (typeof scroll.current==='number') el.scrollTop=el.scrollHeight-scroll.current
     scroll.current=null
   },[history,excerpt])
   useEffect(()=>{
@@ -2264,8 +2273,19 @@ function ChatInbox(props) {
     {role==='assistant'&&<button class="row" onClick={directory}>助理通讯录<Users/></button>}
     <button class="row" onClick={()=>{setChoose(false);props.go('accounts',{role,tab:'accounts'})}}>管理账号<Settings/></button>
   </Modal>
-  if(role!=='assistant')return <>{picker}<RoomDesk {...{notes,quotes,panels,drawer,setDrawer,role}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></>
-  return <div ref={panels} class={'chat chat-private '+drawer+(collapsed||unlinked||paused||!current?' collapsed':'')} style={{
+  const inboxBar=<div class="inbox-bar" role="group" aria-label="收件箱快捷切换">
+    {Object.entries(boxNames).map(([key,name],i)=>{
+      const Icon=[MessageIcon,Users,Star,Contacts][i]
+      return <button key={key} aria-label={'切换到'+name} aria-pressed={role===key}
+        title={name+' · Alt + '+(i+1)} onClick={()=>{if(role!==key)switchTo(key)}}>
+        <Icon/>{name}
+      </button>
+    })}
+    <button class="link" onClick={()=>props.go('accounts',{role,tab:'accounts'})}><Settings/>管理账号</button>
+  </div>
+  if(role!=='assistant')return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk {...{notes,quotes,panels,drawer,setDrawer,role}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
+  return <div class="chat-workspace">{inboxBar}
+  <div ref={panels} class={'chat chat-private '+drawer+(collapsed||unlinked||paused||!current?' collapsed':'')} style={{
     '--people-size':options.peopleWidth?options.peopleWidth+'px':null,
     '--profile-size':options.profileWidth?options.profileWidth+'px':null
   }}>
@@ -2283,6 +2303,7 @@ function ChatInbox(props) {
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
       <InboxStatus {...props} account={seat.account} hasChats={!!(contacts.length||props.waitingCount||props.directoryOnlyCount)}
         login={()=>setLogin(true)} expandScope={setLogin} showList={showList} choose={()=>setChoose(true)}/>}
+  </div>
   </div>
 }
 

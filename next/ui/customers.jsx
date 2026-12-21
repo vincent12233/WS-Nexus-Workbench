@@ -1287,13 +1287,8 @@ function Directory({quality=false,...props}) {
     }
   }
   const summary=quality?'核对异常、恢复封存和追溯批次':data?counts.主档+' 位客户':''
-  return <Options.Provider value={options.data||{}}><Page title={quality?'数据治理':'客户中心'} icon={quality?Shield:Contacts} class="crm" subtitle={summary}
-    actions={quality?<button class="btn" onClick={()=>go('customers')}>客户名单</button>:<>
-      <button class="link" onClick={()=>go('governance')}>资料治理</button>
-      <button class="btn" disabled={busy} onClick={openFiles}><Files/>文件</button>
-      <button class="btn" onClick={()=>setModal('intake')}><FileUp/>快速录入</button>
-      <button class="btn primary" onClick={()=>setModal('new')}><UserPlus/>新建客户</button>
-    </>}>
+  return <Options.Provider value={options.data||{}}><Page navigation={<>
+    <Tabs items={quality?governanceTabs:sections.map(t=>[t,t,counts[t]||0])} value={section} onChange={tab}/>
     {!quality && data && <div class="crm-summary">
       {[['fresh','本周新增'],['due','待跟进'],['member','当前在群']].map(([k,t])=>
         <button key={k} aria-pressed={filters[k]==='是'} onClick={()=>{tab('主档');change(filters[k]==='是'?{}:{[k]:'是'})}}>
@@ -1302,7 +1297,14 @@ function Directory({quality=false,...props}) {
         <span>本周核实入金</span><strong>{data.money.map(m=>m.currency+' '+(m.amount/100).toLocaleString('zh-CN',{minimumFractionDigits:2})).join(' · ')||'—'}</strong><ArrowUpRight/>
       </button>
     </div>}
-    <Tabs items={quality?governanceTabs:sections.map(t=>[t,t,counts[t]||0])} value={section} onChange={tab}/>
+    </>}
+    title={quality?'数据治理':'客户中心'} icon={quality?Shield:Contacts} class="crm" subtitle={summary}
+    actions={quality?<button class="btn" onClick={()=>go('customers')}>客户名单</button>:<>
+      <button class="link" onClick={()=>go('governance')}>资料治理</button>
+      <button class="btn" disabled={busy} onClick={openFiles}><Files/>文件</button>
+      <button class="btn" onClick={()=>setModal('intake')}><FileUp/>快速录入</button>
+      <button class="btn primary" onClick={()=>setModal('new')}><UserPlus/>新建客户</button>
+    </>}>
     {audit?<Audit {...props} key={section} tab={section}/>:<>
       {quality && <p>{section==='封存'?'打开封存档案可以恢复客户，或核对与有效档案同号的客户后合并。':'检查缺失或异常号码、同号封存档案、重复 VIP 编号。打开档案核对来源后再修改。'}</p>}
       <div class="toolbar">

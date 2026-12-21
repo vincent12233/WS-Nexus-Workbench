@@ -428,12 +428,12 @@ export function Enrich(props) {
       notify(linked?'已关联 '+linked+' 条':'未找到唯一可用的客户，请核对号码、排除设置和账号状态。')
     } catch(e) {notify(e.message)}
   }
-  return <Page title="智能补档" icon={Files} class="assistant-view" subtitle="私聊证据 · 仅补空白，冲突转人工核对"
+  return <Page navigation={<Tabs items={[['facts','待核对',factCount],['done','审核历史'],['pending','待关联'],['coverage','归档核对'],['all','归档记录'],['import','导入私聊']]} value={tab}
+      onChange={x=>{setTab(x);setOffset(0);setQuery('');setField('');if(x!=='facts'&&x!=='done')setThread(0)}}/>}
+    title="智能补档" icon={Files} class="assistant-view" subtitle="私聊证据 · 仅补空白，冲突转人工核对"
     actions={<><button class="btn" onClick={()=>go('review')}>手工标记</button>
       {active&&!trial&&!props.demo&&!!accounts?.length&&<Sweep {...{accounts,account,review,refresh}} authorize={setSettings}/>}
       <button class="btn" onClick={()=>setSettings(account)}><Settings/>助理授权</button></>}>
-    <Tabs items={[['facts','待核对',factCount],['done','审核历史'],['pending','待关联'],['coverage','归档核对'],['all','归档记录'],['import','导入私聊']]} value={tab}
-      onChange={x=>{setTab(x);setOffset(0);setQuery('');setField('');if(x!=='facts'&&x!=='done')setThread(0)}}/>
     {tab==='coverage'?<ArchiveCoverage {...props} {...{account,setAccount,accounts,retry,review}}/>:tab==='import'?accounts&&(accounts.length?<Import key={account} {...props} accounts={accounts} initial={account} openSettings={setSettings}/>:
       <Empty><p>先在本机登记普通助理并选择接收范围，再回来开启私聊归档。无需提前创建客户。</p>
         <button class="btn" onClick={()=>go('accounts',{tab:'accounts',role:'assistant'})}>登记普通助理</button></Empty>):<>
@@ -1064,11 +1064,11 @@ export function Assistant(props) {
   const row=snapshot?.contacts.find(x=>x.threadId===threadId)
   const auth=accounts?.find(x=>x.account===row?.account)
   useEffect(()=>{setMode(target?.mode||'运营分析');setPlan(target?.planId||0);setSettings(null);setSource(i=>i+1)},[target])
-  return <Page class="assistant-view" title="AI 助手与翻译" icon={Languages}
+  return <Page navigation={<Tabs value={mode} onChange={setMode} items={[...generalModes,...privateModes]}/>}
+    class="assistant-view" title="AI 助手与翻译" icon={Languages}
     actions={<><button class="btn" onClick={()=>setService(true)}>模型设置</button>
       <button class="btn" onClick={()=>setSettings(row?.account||'')}><Settings/>助理授权</button></>}>
     {active&&service&&defaults&&<ServiceDefaults defaults={defaults} close={()=>setService(false)} refresh={props.refresh}/>}
-    <Tabs value={mode} onChange={setMode} items={[...generalModes,...privateModes]}/>
     <div class="module-split">
       <section>
         {personal&&!row?<Empty><p>请先选择一个私聊会话。</p><button class="btn" onClick={()=>go('chat')}>打开消息工作台</button></Empty>:

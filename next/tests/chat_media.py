@@ -49,7 +49,7 @@ def check(page):
 
     page.locator("input[name=password]").fill(PASSWORD)
     button("解锁并进入").click()
-    page.locator("[data-tab=chat]").click()
+    page.locator(".page-switch select").select_option("chat")
     draft = page.locator(".chat-private").get_by_label("回复草稿")
     expect(draft).to_have_value("保留的草稿")
     page.evaluate("""() => {

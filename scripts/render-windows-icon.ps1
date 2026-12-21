@@ -18,9 +18,9 @@ foreach ($size in 16,20,24,28,32,40,48,64,96,128,256) {
     $tile.AddArc(22,22,18,18,0,90)
     $tile.AddArc(0,22,18,18,90,90)
     $tile.CloseFigure()
-    $navy = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#20294d'))
+    $navy = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#102f37'))
     $g.FillPath($navy,$tile)
-    $g.TranslateTransform(4,8)
+    $g.TranslateTransform(4,4)
     foreach ($path in $paths) {
         $paint = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml($path.Groups[1].Value))
         $d = $path.Groups[2].Value

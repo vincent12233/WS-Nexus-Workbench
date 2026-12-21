@@ -167,7 +167,7 @@ def run(page, temporary):
         click("关闭", dialog)
 
         # Exercise CSV preview/expansion, row conflicts, apply and snapshot undo.
-        page.locator('[data-tab="business"]').click()
+        page.locator(".page-switch select").select_option("business")
         click("跟票", ledger)
         click("导入", ledger)
         today = datetime.date.today().isoformat()
@@ -190,7 +190,7 @@ def run(page, temporary):
         click("撤销批次 #2", ledger)
         save()
         expect(ledger_rows.filter(has_text="买入")).to_have_count(2)
-        page.locator('[data-tab="tasks"]').click()
+        page.locator(".page-switch select").select_option("tasks")
         click("回访记录", tasks)
         expect(task_rows).to_have_count(1)
         expect(task_rows.first).to_contain_text("已核对，资料齐全")
@@ -218,7 +218,7 @@ def run(page, temporary):
         # In a narrow pane the details card becomes a drawer. Returning from
         # the filtered task list must restore the original assistant and chat.
         page.set_viewport_size({"width": 820, "height": 720})
-        page.locator('[data-tab="chat"]').click()
+        page.locator(".page-switch select").select_option("chat")
         click("客户资料", chat)
         click("跟进任务", chat)
         expect(task_rows).to_have_count(2)
@@ -240,7 +240,7 @@ def run(page, temporary):
         expect(dialog.get_by_role("combobox", name="授权接收范围")).to_have_value("none")
         click("登记本机绑定", dialog)
         expect(dialog).to_have_count(0)
-        page.locator('[data-tab="tasks"]').click()
+        page.locator(".page-switch select").select_option("tasks")
         click("三方跟进", tasks)
         click("登记回访", tasks)
         expect(dialog.get_by_label("使用三方账号跟进")).to_be_checked()
@@ -262,7 +262,7 @@ def run(page, temporary):
                 writer.writerow(["号码", "台账", "登记日期", "业务内容", "业务编号"])
                 for index in range(100000):
                     writer.writerow([PHONE, "跟票", today, f"大表产品{index}", f"local-{index}"])
-            page.locator('[data-tab="business"]').click()
+            page.locator(".page-switch select").select_option("business")
             click("跟票", ledger)
             click("导入", ledger)
             dialog.locator('input[type=file]').set_input_files(table)

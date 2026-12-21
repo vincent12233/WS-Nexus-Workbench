@@ -363,7 +363,7 @@ const timerHook=`
     Date.now=()=>now;
     const timers=new Map();
     globalThis.setTimeout=(fn,ms,...args)=>{
-        if(ms<30000)return schedule(fn,ms,...args);
+        if(ms<30000 && ms!==5000)return schedule(fn,ms,...args);
         const timer={unref(){return this}};
         timers.set(timer,{at:now+ms,run:()=>fn(...args)});
         return timer;
@@ -2028,4 +2028,92 @@ test('withdrawn scope cancels scheduled history and cannot resume from stale pac
     simulate({advance:3600000});await until('advanced');
     assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
     assert.deepEqual(archiveRows(packets),[]);
+});
+
+test('one live batch resolves earlier aliases but never links conflicting customer numbers',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const other='12025550102@s.whatsapp.net';
+    simulate({upsert:[privateRow('earlier','38:2@lid'),privateRow('later','38@lid',other),
+        privateRow('conflict1','33@lid',directPeer),privateRow('conflict2','33:1@lid','12025550103@s.whatsapp.net')]});
+    await until('flushed');
+    assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.phone]),[['earlier','+12025550102'],['later','+12025550102']]);
+});
+
+for(const repair of [true,false])
+test('final history with an unresolved alias '+(repair?'waits for a mapping':'schedules catch-up'),{timeout:5000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{clock:true});
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    const send=async event=>{simulate(event);await until('flushed');};
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,
+        messages:[privateRow('known'),privateRow('waiting','38:1@lid')]});
+    assert.deepEqual([last().result,last().gap,last().missingNumbers],['receiving',true,true]);
+    await send({upsert:[privateRow('live')]});
+    if(repair){
+        await send({alias:{lid:'38@lid',pn:'12025550102@s.whatsapp.net'}});
+        assert.equal(last().result,'received');
+    }
+    await advance(45000);
+    assert.equal(last().result,repair?'received':'scheduled');
+    await advance(855000);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,repair?1:2);
+    if(!repair)await send({syncType:6,peerDataRequestSessionId:'session2',progress:100,
+        messages:[privateRow('waiting','38@lid','12025550102@s.whatsapp.net')]});
+    assert.equal(last().result,'received');
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['known','live','waiting']);
+});
+
+test('later live evidence repairs a waiting alias only under the original grant',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const send=async messages=>{simulate({upsert:messages});await until('flushed');};
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const alias='38@lid',peer='12025550102@s.whatsapp.net';
+    await send([privateRow('early',alias)]);
+    await send([privateRow('proof',peer,'38:2@lid')]);
+    assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.phone]).sort(),[['early','+12025550102'],['proof','+12025550102']]);
+    await send([privateRow('withdrawn',alias)]);
+    write({action:'sync-settings'});write(allPrivate);write(readBook);await until('desktop-book');
+    await send([privateRow('fresh',alias,peer)]);
+    assert.deepEqual(archiveRows(packets).map(r=>r.key).sort(),['early','fresh','proof']);
+});
+
+test('a burst exceeding the alias wait list queues one cooldown-limited catch-up after successful sync',{timeout:5000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[privateRow('initial')]});
+    await send({upsert:Array.from({length:70},(_,i)=>privateRow('hold'+i,'38@lid'))});
+    await send({upsert:[privateRow('live')]});
+    const scheduled=packets.filter(p=>p.state==='private-sync' && p.result==='scheduled');
+    assert.equal(scheduled.length,1);
+    assert.equal(scheduled[0].missingNumbers,true);
+    await advance(899999);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+    await advance(1);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,2);
+    await send({syncType:6,peerDataRequestSessionId:'session2',progress:100,messages:[privateRow('hold69',directPeer)]});
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['initial','live','hold69']);
+});
+
+for(const automatic of [true,false])
+test('live alias expiry after '+(automatic?'automatic sync queues one repair':'manual sync cannot grant retries'),{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true});
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({...allPrivate,initialSync:true,automatic});await until('sync-attempt');
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[privateRow('before')]});
+    await until('flushed');
+    simulate({upsert:[privateRow('unknown','38@lid')]});await until('flushed');
+    const scheduled=()=>packets.filter(p=>p.state==='private-sync' && p.result==='scheduled');
+    await advance(4999);
+    assert.equal(scheduled().length,0);
+    await advance(1);
+    assert.equal(scheduled().length,automatic?1:0);
+    // Revocation during the cooldown cancels the outstanding intent.
+    write({action:'sync-settings'});write(readBook);await until('desktop-book');
+    await advance(1800000);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['before']);
 });

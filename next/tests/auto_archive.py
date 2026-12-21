@@ -95,7 +95,7 @@ def check(context, home):
         expect(dialog).to_contain_text("5 saal")
         expect(dialog).not_to_contain_text("3 saal")
         page.keyboard.press("Escape")
-        page.locator("[data-tab=automation]").click()
+        page.locator(".page-switch select").select_option("automation")
         click("归档核对", report.locator("tbody tr").first)
         expect(enrich.get_by_label("归档助理")).to_have_value("A")
         expect(enrich).to_contain_text("尚未找到同号客户")

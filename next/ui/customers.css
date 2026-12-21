@@ -12,7 +12,7 @@
 .crm-summary button:nth-child(2) strong { color: var(--alert) }
 .crm-summary button:last-child strong { color: var(--accent); font-size: 16px; letter-spacing: normal; text-wrap: balance }
 .crm .toolbar select { max-width: 180px }
-.crm > .toolbar .find { flex: 1 1 180px; max-width: 280px }
+.crm .module-content > .toolbar .find { flex: 1 1 180px; max-width: 280px }
 .crm-criteria { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: auto; scrollbar-width: thin }
 .crm-criteria button { max-width: 220px; height: 28px; padding: 0 8px; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--accent); background: var(--selected) }
 .crm-criteria button:focus-visible { outline-offset: -2px }
@@ -98,8 +98,8 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 @media (max-height: 500px) {
   .crm-summary { padding-block: 6px; margin-block: 6px }
   .crm > .toolbar { gap: 6px }
-  .crm > .toolbar .find { flex-basis: 90px; padding-inline: 6px; gap: 4px }
-  .crm > .toolbar .find input { text-overflow: ellipsis }
+  .crm .module-content > .toolbar .find { flex-basis: 90px; padding-inline: 6px; gap: 4px }
+  .crm .module-content > .toolbar .find input { text-overflow: ellipsis }
 }
 @container (max-width: 700px) {
   .crm-filters .glyph, .crm-sort:only-child span { display: none }

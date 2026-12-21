@@ -4,9 +4,9 @@ import { Lock, ArrowRight, Monitor, Phone, Radio } from './icons.js'
 import { FirstRestore } from './maintenance.jsx'
 import { call, lockSession, trial } from './api.js'
 
-export function Brand() {
+export function Brand({workspace}) {
   return <div class="brand">
-    <BrandMark/><span>WS Nexus</span>
+    <BrandMark/><span class={workspace?'workspace-name':undefined} title={workspace}>{workspace||'WS Nexus'}</span>
   </div>
 }
 
@@ -71,7 +71,15 @@ export function Entry({initial,open, dark,toggle}) {
   }}/>
   return <div class={'shell entry'+(dark?' dark':'')}>
     <section>
-      <header><Brand/><button class="entry-theme" type="button" onClick={toggle}>{dark?"浅色":"深色"}</button><span><Lock/>{trial?'云端试用':'本机加密'}</span></header>
+      <header>
+        <Brand/>
+        <svg class="entry-art" viewBox="0 0 300 260" aria-hidden="true">
+          {Array.from({length:12},(_,i)=>
+            <path key={i} d={`M-30 ${110+i*11} Q65 ${-42+i*8} 140 ${90+i*9} T350 ${30+i*7}`}/>
+          )}
+        </svg>
+        <button class="entry-theme" type="button" onClick={toggle}>{dark?"浅色":"深色"}</button>
+        <span><Lock/>{trial?'云端试用':'本机加密'}</span></header>
       <form onSubmit={enter} autoComplete="off">
         {trial?<><h1>试用工作台</h1>
           <p>用示例客户体验跟进和业务登记，或从空白工作区开始，试试独立手机号登记。</p>

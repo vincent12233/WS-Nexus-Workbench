@@ -40,7 +40,7 @@ internal sealed partial class DesktopApp
             })()
             """;
         const string rendered = """
-            Boolean(document.querySelector('.bar .tabs button[aria-current=page]')?.getClientRects().length
+            Boolean(document.querySelector('.bar .page-switch span')?.getClientRects().length
                  && document.querySelector('.stage [data-screen=home]:not([hidden]) .overview h1')?.innerText.trim())
             """;
         // Exercise the actual route listener after mount without registering with the OS.

@@ -86,7 +86,7 @@ def unlock(page):
     if page.evaluate("!!window.nexusWhatsAppWeb"):
         expect(page.locator(".wa-accounts")).to_be_visible()
     else:
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         expect(page.locator(".chat-private")).to_be_visible()
 
 
@@ -219,9 +219,9 @@ def check(context, home, runtime):
             page.screenshot(path=shots / "web-start.png")
         click("切换到助理 B", accounts)
         selected("B")
-        page.locator("[data-tab=home]").click()
+        page.locator(".page-switch select").select_option("home")
         expect(pane).to_have_count(0)
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         selected("B")
         page.evaluate("view => webStatus(view,'signed-23')", first)
         expect(accounts.locator(".wa-unread")).to_have_text("23")
@@ -481,7 +481,7 @@ def check(context, home, runtime):
         click("切换到助理 A", accounts)
         layout(reopened)
         live(reopened, other)
-        page.locator("[data-tab=home]").click()
+        page.locator(".page-switch select").select_option("home")
         expect(pane).to_have_count(0)
         live(reopened,other)
         # Lose B's web process outside the workbench. Both independent
@@ -504,7 +504,7 @@ def check(context, home, runtime):
         page.evaluate("window.dispatchEvent(new Event('online'))")
         page.wait_for_function("webPages.size===2")
         assert not page.evaluate("placed")
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         layout(reopened)
         other = opened(6, "B")
         live(reopened,other)

@@ -8,19 +8,19 @@ body, h1, h2, h3, h4, p, dl, dd { margin: 0 }
 body { font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", Geist, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums }
 [hidden] { display: none !important }
 .shell {
-  --paper: #fff; --rail: #f4f6fc; --hover: #edf0fa; --rule: #e5e8f2; --border: #d4d9e9;
-  --ink: #18203d; --body: #404967; --quiet: #606b84;
-  --nav: #161b32; --nav-active: #455bd8; --lilac: #a5adff; --graph: #20294d; --line: #89adff;
-  --signal: #485de5; --accent: #354dcc; --selected: #e9edff;
-  --warm: #fc794b; --alert: #ac3818; --tint: #fff0e7; --success: #188261;
+  --paper: #fff; --rail: #f3f6f7; --hover: #eaf1f1; --rule: #e0e8e9; --border: #ccd9db;
+  --ink: #152d35; --body: #39525b; --quiet: #596f78;
+  --nav: #102f37; --nav-active: #189b89; --lilac: #61e6c1; --graph: #163d46; --line: #68ecc9;
+  --signal: #008675; --accent: #007265; --selected: #dcf5ee;
+  --warm: #f38345; --alert: #ac3818; --tint: #fff0e7; --success: #188261;
   --plum: #8646af; --blush: #f6eaff;
-  --bubble: #4559ce; --bubble-text: #eef0ff;
-  --surface: var(--paper); --focus: var(--accent); --pressed: color-mix(in srgb,var(--ink) 10%,var(--paper));
-  --radius-sm: 6px; --radius: 8px; --radius-lg: 12px; --radius-dialog: 14px;
+  --bubble: #076e64; --bubble-text: #e6fff8;
+  --panel-shadow: 0 2px 4px #102f3706; --surface: var(--paper); --focus: var(--accent); --pressed: color-mix(in srgb,var(--ink) 10%,var(--paper));
+  --radius-sm: 7px; --radius: 9px; --radius-lg: 15px; --radius-dialog: 14px;
   --shadow-float: 0 2px 6px #1017350d, 0 14px 42px #10173521;
   --veil: #11172b52; --fast: 120ms; --enter: 160ms;
   --control: 34px; --bar-height: 60px; --nav-width: 80px; --nav-wide: 216px;
-  --page-top: 24px; --gutter: clamp(20px, 2.25vw, 40px);
+  --page-top: 24px; --gutter: clamp(18px, 1.7vw, 32px);
   accent-color: var(--accent);
   display: grid; grid-template-columns: var(--nav-width) minmax(0, 1fr); height: 100dvh; background: var(--paper); color: var(--ink);
 }
@@ -30,10 +30,10 @@ body { font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", Geist, "Microsoft Ya
   --surface: color-mix(in srgb,var(--paper) 97%,var(--ink));
   --shadow-float: 0 2px 6px #0002, 0 18px 52px #0004;
   --veil: #04061180;
-  --paper: #181e34; --rail: #13192d; --hover: #242d4b; --rule: #2b3550; --border: #414e71;
-  --ink: #f4f6ff; --body: #d0d6ed; --quiet: #abb7d3;
-  --nav: #10152e; --nav-active: #394891;
-  --signal: #879aff; --accent: #aabcff; --selected: #293868;
+  --paper: #16292e; --rail: #102025; --hover: #203a40; --rule: #294349; --border: #426069;
+  --ink: #f1faf9; --body: #cddede; --quiet: #a4bec0;
+  --nav: #0b1b20; --nav-active: #167a6f;
+  --signal: #48dabc; --accent: #72e6ce; --selected: #164a43;
   --warm: #ff966c; --alert: #ffac81; --tint: #422c2d;
   --plum: #dbabff; --blush: #402953;
 }
@@ -70,7 +70,7 @@ button:where(:enabled):active { background: var(--pressed) }
 button:disabled { opacity: .52; cursor: default }
 input:focus, textarea:focus, select:focus { outline: none }
 :focus-visible, input:is([type=radio],[type=checkbox],[type=range]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
-:is(nav,.nav-bottom,.tabs,.subnav,.module-table,.desk-hits) button:focus-visible, .chat-divider:focus-visible { outline-offset: -2px }
+:is(nav,.nav-bottom,.subnav,.module-table,.desk-hits) button:focus-visible, .chat-divider:focus-visible { outline-offset: -2px }
 :where(input,button,select,textarea,a) { scroll-margin-block: 6px }
 :where(.shell, .shell *) { scrollbar-width: thin; scrollbar-color: color-mix(in srgb,var(--quiet) 36%,transparent) transparent }
 :where(.shell *:hover) { scrollbar-color: color-mix(in srgb,var(--quiet) 60%,transparent) transparent }
@@ -99,23 +99,21 @@ input:focus, textarea:focus, select:focus { outline: none }
 .find:focus-within, .editor:focus-within, .compose:focus-within, .period:focus-within { outline: 2px solid var(--focus); outline-offset: -1px }
 .empty { margin: clamp(20px,4vh,36px) 16px; text-align: center; color: var(--quiet); line-height: 1.75; text-wrap: balance }
 .sidebar {
-  --ink: white; --body: #d8ddf3; --quiet: #aeb6d3; --hover: #ffffff14; --rule: #ffffff24;
+  --ink: white; --body: #d7e9e8; --quiet: #a5c7c6; --hover: #ffffff14; --rule: #ffffff24;
   --focus: #d4dfff; --pressed: #ffffff20;
   display: flex; flex-direction: column; padding: 0 10px; min-height: 0;
   background: var(--nav); color: var(--ink);
 }
 .berry .sidebar { --body: #f4e7ef; --quiet: #d7b8ce }
 .brand { display: flex; gap: 10px; padding: 0 12px; align-items: center; justify-content: center; min-height: var(--bar-height); font-size: 18px; font-weight: 600; letter-spacing: -.6px }
-.brand svg { width: 32px; height: 24px }
+.brand svg { width: 32px; height: 32px }
 .brand span, .profile span, .profile svg, .full-label, nav h4:first-child, .scrim { display: none }
 nav { overflow: auto; flex: 1; overscroll-behavior: contain; margin-inline: -6px; padding-inline: 6px }
 nav h4 { font-size: 0; border-top: 1px solid var(--rule); margin: 12px 10px }
 .nav-item, .profile { position: relative; width: 100%; height: 56px; align-items: center; justify-content: center; flex-direction: column; gap: 3px; margin: 4px 0; color: var(--body); font-size: 12px; border-radius: var(--radius) }
 .nav-item svg { width: 22px; height: 22px }
 .nav-item:focus-visible { outline-offset: -2px; background: var(--hover) }
-.nav-item { --icon: #a8bdff }
-.nav-item[data-tone=plum] { --icon: #d1afff }
-.nav-item[data-tone=coral] { --icon: #ffb591 }
+.nav-item { --icon: var(--body) }
 .nav-item:not([aria-current],[data-page=more]) svg { color: var(--icon) }
 .nav-item [data-slot] { position: absolute; top: 1px; right: 1px; color: #301524; background: #ffab84; min-width: 16px; padding: 0 4px; box-shadow: 0 0 0 2px var(--nav); font-size: 11px; font-weight: 600; line-height: 16px; border-radius: 10px }
 .nav-item[aria-current] { background: color-mix(in srgb,var(--nav-active) 32%,#ffffff09); color: var(--ink); font-weight: 600 }
@@ -129,7 +127,9 @@ nav h4 { font-size: 0; border-top: 1px solid var(--rule); margin: 12px 10px }
 .nav-toggle { grid-template-columns: var(--nav-wide) minmax(0,1fr) }
 .nav-toggle .brand { justify-content: start }
 .nav-toggle .brand span, .nav-toggle .profile svg, .nav-toggle .full-label { display: block }
-.nav-toggle .compact-label, .nav-toggle .workspace-name { display: none }
+.nav-toggle .compact-label { display: none }
+.brand .workspace-name { min-width: 0; padding: 0; margin: 0; border: none; white-space: nowrap }
+.brand svg { flex: none }
 .nav-toggle nav h4 { display: block; font-size: 12px; border: none; margin: 20px 12px 6px }
 .nav-toggle .nav-item, .nav-toggle .profile { flex-direction: row; justify-content: start; font-size: 14px; gap: 12px; height: 42px; padding-inline: 12px; border-radius: 8px }
 .nav-toggle .nav-item svg { width: 20px; height: 20px }
@@ -141,16 +141,12 @@ main { min-height: 0; display: grid; grid-template-rows: var(--bar-height) minma
 .bar { padding: 0 20px; border-bottom: 1px solid var(--rule); gap: 6px; min-width: 0 }
 .bar>.icon .glyph { width: 19px; height: 19px }
 .workspace-name { font-size: 17px; font-weight: 600; letter-spacing: -.4px; padding-right: 18px; margin-right: 8px; border-right: 1px solid var(--rule) }
-.tabs { display: flex; gap: 3px; height: 100%; min-width: 0; align-items: center }
-.tabs button { color: var(--body); padding-inline: 10px; font-size: 13px; height: var(--control); border-radius: var(--radius); font-weight: 500 }
-.tabs button[aria-current] { color: var(--accent); background: var(--selected) }
-.tabs button svg { width: 18px; height: 18px }
 .subnav button { border-radius: 0; color: var(--quiet); font-weight: 500; position: relative; height: 100% }
 .subnav button:is([aria-pressed=true],:hover) { color: var(--accent); background: none }
 .subnav button[aria-pressed=true] { font-weight: 600 }
 .subnav button[aria-pressed=true]::after { content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; border-radius: 2px; background: var(--signal) }
 .demo-label { margin-left: auto; font-size: 12px; color: var(--quiet); margin-right: 12px }
-.quick { color: var(--quiet); background: var(--rail); height: var(--control); padding-inline: 10px; font-size: 13px; width: clamp(182px,15vw,224px); border-radius: var(--radius) }
+.quick { color: var(--quiet); background: var(--rail); height: var(--control); padding-inline: 10px; font-size: 13px; width: 142px; border-radius: var(--radius) }
 .quick svg { width: 17px }
 kbd { font: 11px/1.4 "Segoe UI", Geist, sans-serif; padding: 2px 5px; margin-left: auto; border-radius: 4px; border: 1px solid var(--border); background: var(--paper); white-space: nowrap }
 .palette svg { width: 26px }
@@ -181,22 +177,20 @@ dialog::backdrop, .scrim, .chat-scrim { background: var(--veil) }
 .period svg { position: absolute; top: 8px; color: var(--body); left: 10px; width: 18px; height: 18px }
 .period [data-slot=native-select-icon] { left: auto; right: 10px; width: 14px }
 .trend, .report-week { --warm: #ff966d; --quiet: #c1cae6; color: white; background: var(--graph); border-radius: var(--radius-lg) }
-.trend { margin-top: 20px; padding: 24px 32px 48px }
+.trend { margin-top: 20px; padding: 22px 26px 46px }
 .berry :is(.trend,.report-week) { --warm: #ffc770; --quiet: #e9cede }
-.metrics { display: grid; grid-template-columns: 36% 36% 28% }
+.metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) }
 .metrics>div { --tone: var(--line) }
 .metrics>div+div { border-left: 1px solid #ffffff26; padding-left: 12%; --tone: var(--warm) }
 .metrics>div:last-child { --tone: #d7b4ff }
 .metrics span { white-space: nowrap; color: #f0f1ff; display: flex; align-items: center; gap: 8px; font-size: 14px }
 .metrics span svg { color: var(--tone); width: 22px; height: 22px }
-.metrics>div:not(:last-child) span::after { content: ''; width: 22px; border-top: 3px solid var(--tone); margin-left: 4px }
-.metrics>div:nth-child(2) span::after { border-top-style: dashed }
 .metrics>div>div { display: flex; align-items: center; gap: 12px; margin-top: 4px }
 .metrics strong { font-size: 36px; letter-spacing: -.03em; line-height: 1.25; font-weight: 550 }
 .metrics small { display: inline-flex; align-items: center; margin-top: 6px; font-size: 13px; font-weight: 500; color: var(--tone) }
 .metrics small svg { width: 15px }
 .metrics em { font-style: normal; margin-left: 6px; color: var(--quiet); font-size: 12px; font-weight: 400 }
-.chart { height: clamp(152px, calc(100dvh - 684px), 300px); margin: 30px 12px 0 36px; position: relative }
+.chart { height: clamp(152px, calc(100dvh - 726px), 300px); margin: 30px 12px 0 36px; position: relative }
 .chart svg { position: absolute; width: 100%; height: 100%; overflow: visible }
 .gridline { border-top: 1px dashed #ffffff26; position: absolute; width: 100% }
 .gridline:first-child { border-top-style: solid }
@@ -416,7 +410,7 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
 }
 @media(max-width:1140px) {
   .workspace-name, .demo-label { display: none }
-  .quick { margin-left: auto; width: 196px }
+  .quick { margin-left: auto }
   .trend { padding-inline: 20px }
   .metrics span { gap: 4px }
   .metrics span svg { width: 18px; height: 18px }
@@ -446,16 +440,12 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
 @media(max-width:760px) {
   .overview { display: block }
   .updates { border-top: 1px solid var(--rule); padding: 24px; border-left: 0 }
-  .tabs [data-tab] svg { display: none }
-  .tabs button { padding-inline: 8px }
 }
 @media(max-width:600px) {
   .shell { --gutter: 16px }
   .bar { padding: 0 6px; gap: 2px }
   .bar>.icon:last-child, .subnav small { display: none }
   .bar .icon, .bar .quick { width: 32px; padding: 0 }
-  .tabs { gap: 2px }
-  .tabs button { font-size: 12px; padding-inline: 5px }
   .page-heading h1 { font-size: 23px }
   .shell { --page-top: 18px }
   .updates { padding: 20px 16px }
@@ -489,7 +479,6 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
 @media(max-width:380px) {
   .bar { padding: 0 4px; gap: 0 }
   .editor textarea { font-size: 13px }
-  .tabs button { padding-inline: 4px }
   .sender { font-size: 12px }
   .chat-bar h2 { font-size: 15px }
   .metrics small { display: none }
@@ -501,8 +490,6 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
   .metrics span { font-size: 12px; gap: 3px }
   .metrics span svg { width: 16px; height: 16px }
   .hint { width: 112px; padding: 8px }
-  .tabs { gap: 0 }
-  .tabs button { padding-inline: 3px }
   .filters button { padding-inline: 5px }
 }
 @container (max-width: 440px) {

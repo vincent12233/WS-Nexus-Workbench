@@ -83,7 +83,7 @@ def check(context, home, peer):
     try:
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
-        page.locator("[data-tab=chat]").click()
+        page.locator(".page-switch select").select_option("chat")
         categories.get_by_text("待关联", exact=True).click()
         chat.get_by_label("搜索会话").fill(SHARED)
         expect(rows).to_have_count(2)

@@ -55,6 +55,13 @@ static class ConversationPortraitChecks
         Customers.Run(db,"customers.save",Args(new {name="人工清除",phone=extra,photo=""}));
         Check(Workspace.MissingConversationPortrait(sql,"B",extra)==null &&
             sql.Id("SELECT count(*) FROM crm_profile WHERE avatar_data<>''")==1,"以人工选择为准");
+        // Archiving a second spelling does not prove it belonged to the same person.
+        const string ambiguous="+12025550114";
+        var prior=Args(Customers.Run(db,"customers.save",Args(new {name="旧号码",phone=ambiguous[1..]}))).Int("id");
+        Customers.Run(db,"customers.archive",Args(new {id=prior,version=1,reason="归属待核对"}));
+        Customers.Run(db,"customers.save",Args(new {name=ambiguous,phone=ambiguous}));
+        Check(Assistant.Receive(sql,"B",ambiguous,"exact","2026-01-02 10:00",false,"准确号码")==2,"完整号码仍关联原会话");
+        Check(Workspace.MissingConversationPortrait(sql,"B",ambiguous,true,true)==null,"归档异写号码不能自动补头像或昵称");
         const string revoked="+12025550113";
         Workspace.SavePrivateDirectory(sql,"B",1,[(revoked,3)]);
         Workspace.SaveConversationPortrait(sql,"B",1,Workspace.MissingConversationPortrait(sql,"B",revoked)!,image);

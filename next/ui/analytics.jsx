@@ -191,10 +191,10 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
     if(money&&r[i]&&(detail?!people&&i===10:i===7))return <strong>{moneyText(r[i])}</strong>
     return r[i]||'—'
   }
-  return <Page class="reports" icon={ChartBars} title="数据分析" actions={<>
+  return <Page navigation={<Tabs value={tab} items={reports} onChange={v=>{remember([]);set(reset(v))}}/>}
+    class="reports" icon={ChartBars} title="数据分析" actions={<>
     {trail.length>0&&<button class="btn" onClick={back}><Undo/>返回{trail.at(-1).tab}</button>}
     <button class="btn" disabled={busy||!data} onClick={save}><FileUp/>导出全部结果</button></>}>
-    <Tabs value={tab} items={reports} onChange={v=>{remember([]);set(reset(v))}}/>
     <div class="toolbar">
       {!detail&&<>
         {weekly&&<select aria-label="统计周数" value={q.weeks} onChange={e=>change({weeks:+e.currentTarget.value})}>

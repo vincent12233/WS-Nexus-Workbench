@@ -45,7 +45,7 @@ def check(context, home):
         page.get_by_label("手动选择 JSON").set_input_files(
             dict(name="history.json", mimeType="application/json", buffer=json.dumps(rows+[rows[-1]]).encode()))
         expect(find(".notice")).to_contain_text("已处理 53 条，待核对 50 条，跳过 1 条")
-        find("[data-tab=enrich]").click()
+        find(".page-switch select").select_option("enrich")
         click("检查私聊问答", enrich)
         expect(enrich.locator("tbody")).to_contain_text("归档客户")
         click("归档核对", enrich)
@@ -96,7 +96,7 @@ def check(context, home):
         click("查看接收批次", coverage)
         expect(page.get_by_label("批次账号")).to_have_value("A")
         expect(find(".automation tbody")).to_contain_text("history.json")
-        find("[data-tab=enrich]").click()
+        find(".page-switch select").select_option("enrich")
         click("打开会话", row)
         expect(find(".identity h2")).to_have_text("归档客户")
         assert not errors, errors

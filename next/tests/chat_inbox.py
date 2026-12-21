@@ -177,7 +177,7 @@ def check(context, home):
             latest.click()
             expect(messages).to_contain_text("最新来信")
             messages.evaluate("el=>el.scrollTop=0")
-            page.wait_for_function("document.querySelector('.messages.scrolled-away') !== null")
+            expect(chat.locator(".messages.scrolled-away")).to_be_attached()
             receive([dict(stamp="2026-01-03 12:57", external="question", body="您的职业是什么？", direction="回复"),
                      dict(stamp="2026-01-03 12:58", external="answer", body="教师", direction="来信")])
             expect(latest).to_be_visible()

@@ -52,7 +52,7 @@ def check(context, tmp, first):
     def click(name):
         page.get_by_role("button", name=name, exact=True).click()
     def tab(index):
-        find(".tabs button").nth(index).click()
+        find(".page-switch select").select_option(index=index)
     def snap(name):
         if shots:
             page.mouse.move(1,1)
