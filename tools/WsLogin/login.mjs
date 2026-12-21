@@ -9,7 +9,7 @@ import {openAuth,inboxIdentity} from './auth.mjs';
 import {findTargetGroup,joinedDirectory} from './directory.mjs';
 
 import {randomUUID} from 'node:crypto';
-import {batchNumbers,conversationDirectory,directHistory} from './chat-history.mjs';
+import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupText} from './desktop-history.mjs';
 import {deviceContacts,portraitData,monitorProfiles} from './contact.mjs';
 import {deskReceipts} from './receipts.mjs';
@@ -58,11 +58,13 @@ function resetRecovery(){
 // recheck, not proof of lost messages (the SDK may coalesce notifications).
 function historyTransfer(){
     const chunks=new Set();
-    let unresolved=0;
+    let unresolved=0,conflict=false;
     let first=Infinity,last=-1,overflow=false,progress=-1,content=false;
     return {
         noteContent(){content=true;},
         missingNumber(){unresolved++;},
+        markConflict(){conflict=true;},
+        get numberConflict(){return conflict;},
         resolvedNumber(){unresolved--;},
         observe(batch){
             const {chunkOrder,progress:value}=batch;
@@ -77,8 +79,8 @@ function historyTransfer(){
             if(Number.isInteger(value) && value>=0 && value<=100)progress=Math.max(value,progress);
             return chunks.size>previous || progress>before;
         },
-        get missingNumberCount(){return unresolved;},
-        get gap(){return unresolved>0 || overflow || chunks.size>0 && last-first+1!==chunks.size;},
+        get missingNumbers(){return unresolved>0 || conflict;},
+        get gap(){return this.missingNumbers || overflow || chunks.size>0 && last-first+1!==chunks.size;},
         get partial(){return this.gap || content || chunks.size>0 || progress>0;},
         get progress(){return progress;},
         get content(){return content;},
@@ -156,11 +158,12 @@ function connect(restore){
         requestPending || Date.now()-recentRequest<15000;
     const nextHistory=()=>Math.max(lastHistoryReceived+historyCooldown,
         auth.historyRequested()+historyCooldown*(recoverHistory?2**recoveryAttempt:1))-Date.now();
-    function scheduleRecovery(missingLive=false){
+    function scheduleRecovery(missingLive=false,numberConflict=false){
         if(!recoverHistory || recoveryTimer || requestPending || !active() || !canSync() || restore || awaitingGrant)return;
         const delay=Math.max(0,nextHistory(),recentRequest+15000-Date.now());
         emit('private-sync',{result:'scheduled',attempt:recoveryAttempt+1,delaySeconds:Math.ceil(delay/1000),
-            gap:missingLive || !!transfer?.gap,missingNumbers:missingLive || !!transfer?.missingNumberCount});
+            gap:missingLive || !!transfer?.gap,missingNumbers:missingLive || !!transfer?.missingNumbers,
+            numberConflict:numberConflict || !!transfer?.numberConflict});
         recoveryTimer=setTimeout(()=>{
             recoveryTimer=undefined;
             if(recoverHistory && active())void fetchDirectory(true);
@@ -190,7 +193,8 @@ function connect(restore){
             }
             if(!recoverHistory){clearTimeout(recoveryTimer);recoveryTimer=undefined;}
         }
-        emit('private-sync',{result});
+        const conflict=result==='partial' && transfer?.numberConflict;
+        emit('private-sync',conflict?{result,gap:true,missingNumbers:true,numberConflict:true}:{result});
     }
     function waitForHistory(){
         clearTimeout(responseTimer);
@@ -313,6 +317,14 @@ function connect(restore){
     }
     const privateBatch=batch=>desktopPrivate && batch.messages?.length
         ?{...batch,messages:batch.messages.map(privateEcho)}:batch;
+    // All history listeners on this socket must use the same snapshot, even
+    // if one of them waits for permissions or archive initialization.
+    const pages=new WeakMap();
+    function historyPage(raw){
+        if(!desktopPrivate)return raw;
+        if(!pages.has(raw))pages.set(raw,checkedHistory(privateBatch(raw)));
+        return pages.get(raw).batch;
+    }
     function ignoreJid(jid){
         if(monitorActions)return true; // Member changes use the separate raw notification listener.
         // The SDK checks the phone's address before decoding the actual peer.
@@ -389,8 +401,11 @@ function connect(restore){
         current.ev.on('messaging-history.set',batch=>{
             if(history?.owns(batch)){void history.receive(privateBatch(batch),current);return;}
             if(!transportLive() || desktopGroups)return;
-            for(const pair of batch.lidPnMappings??[])archive.link(pair.lid,pair.pn);
-            for(const row of batch.chats??[])archive.observe(row,true);
+            const page=historyPage(batch);
+            for(const pair of page.lidPnMappings??[])archive.link(pair.lid,pair.pn);
+            // Keep archive boundaries even for a header with an unsafe alias.
+            if(page.chats!==batch.chats)for(const {id,archived} of batch.chats??[])archive.observe({id,archived},true);
+            for(const row of page.chats??[])archive.observe(row,true);
         });
     }
     function add(scope){
@@ -405,7 +420,7 @@ function connect(restore){
         if(online)void chat.open();
     }
     const contacts=desktopPrivate ? deviceContacts(current,{connectionId,emit,allowed,permits:archive.permits,
-        active,includes,media:()=>mediaEnabled,manualBatch:history.owns,all:canSync,own:ownMember,
+        active,includes,media:()=>mediaEnabled,manualBatch:history.owns,historyPage,all:canSync,own:ownMember,
         ready:()=>archive.ready,archiveWork:()=>archiveWork??firstArchiveAttempt}) : null;
     if(privateMode){
         const renewed=desktopPrivate && restore && new Promise(resolve=>pending.push(resolve));
@@ -484,25 +499,45 @@ function connect(restore){
             waiting.clear();
             media.clear(historyOnly);
         };
-        waitForNumber=(address,run,archived=archiveGrant)=>{
+        waitForNumber=(address,run,archived=archiveGrant,historyRow=false)=>{
             if(!desktopPrivate || !active() || archived!==archiveGrant)return;
             if(waiting.size>=64)return false;
-            const job={lid:address.replace(/:\d+(?=@)/,''),retry(pn){
+            const job={historyRow,lid:address.replace(/:\d+(?=@)/,''),retry(pn){
                 if(!waiting.delete(job))return;
                 clearTimeout(job.timer);
+                if(job.conflict && !pn)return;
                 if(active() && archived===archiveGrant)run(pn??'');
             }};
             job.timer=setTimeout(job.retry,5000);job.timer.unref();
             waiting.add(job);
             return true;
         };
-        function missedLive(archived){
+        function missedLive(archived,numberConflict=false){
             // Never request broader history for a scoped listener, a manual
             // request, a refused sync or a session that has since been closed.
             if(!completed || !canRecover || historyStop || recoverHistory || !active() ||
                 !canSync() || !inboxReady() || archived!==archiveGrant)return;
             recoverHistory=true;
-            scheduleRecovery(true);
+            scheduleRecovery(true,numberConflict);
+        }
+        function reportConflict(archived){
+            if(!canSync() || !active() || archiveGrant!==archived)return;
+            const flags={gap:true,missingNumbers:true,numberConflict:true};
+            if(requestPending){
+                transfer.markConflict();
+                emit('private-sync',{result:'receiving',progress:transfer.progress,...flags});
+            }else{
+                missedLive(archived,true);
+                if(!recoverHistory)emit('private-sync',{result:'partial',...flags});
+            }
+        }
+        function applyEvidence(evidence,historyOnly=false){
+            for(const job of waiting){
+                if(historyOnly && !job.historyRow)continue;
+                const phone=evidence.numbers.get(job.lid);
+                if(phone===null)job.conflict=true;
+                else if(phone)job.retry(phone+'@s.whatsapp.net');
+            }
         }
         function defer(item,type,archived,onMedia,deliver,owner){
             if(!canSync())return;
@@ -522,7 +557,7 @@ function connect(restore){
                     if(owner.result)finishSync(owner.result);
                 }).catch(()=>{if(active())emit('private-sync',{result:'error'});});
                 else void receive({messages:[item],type},pn);
-            },archived);
+            },archived,type==='history');
             if(queued===false && type!=='history')missedLive(archived);
         }
         function mapped({lid,pn}){
@@ -547,6 +582,10 @@ function connect(restore){
             // be identified by a later row, or contradicted by another device.
             const rows=desktopPrivate ? messages.map(privateEcho) : messages;
             const numbers=desktopPrivate && received ? batchNumbers({messages:rows}) : null;
+            if(numbers && canSync() && numbers.values().some(phone=>phone===null)){
+                for(const job of waiting)if(numbers.get(job.lid)===null)job.conflict=true;
+                reportConflict(archived);
+            }
             for(let item of rows){
                 const alias=[item.key?.remoteJid,item.key?.remoteJidAlt].find(isLid);
                 const resolved=alias && numbers?.get(alias.replace(/:\d+(?=@)/,''));
@@ -641,7 +680,7 @@ function connect(restore){
             return Promise.all([drain,blocked.promise]);
         }
         // Conversation headers do not count as received message history.
-        function trackHistory(attempt,offer,matched){
+        function trackHistory(attempt,offer,matched,conflict){
             let received=false;
             function report(){
                 if(received || attempt!==requestId || !canSync() || !active())return;
@@ -653,7 +692,7 @@ function connect(restore){
                     // A delayed number mapping can resolve after the final page.
                     if(completed && transfer.result==='received')
                         finishSync('received');
-                }else if(!requestId && !completed && !recoverHistory && !historyStop)finishSync('received');
+                }else if(!conflict && !requestId && !completed && !recoverHistory && !historyStop)finishSync('received');
             }
             return {
                 deliver(data){
@@ -664,8 +703,10 @@ function connect(restore){
                 onMedia:offer && ((...args)=>{if(offer(...args))report();})
             };
         }
-        current.ev.on('messaging-history.set',async batch=>{
-            if(history?.owns(batch))return;
+        current.ev.on('messaging-history.set',async raw=>{
+            if(history?.owns(raw))return;
+            const batch=historyPage(raw);
+            const evidence=pages.get(raw);
             const directory=directoryType(batch.syncType) && !batch.fullHistorySyncOnDemandRequestMetadata?.requestId &&
                 !batch.peerDataRequestSessionId;
             if(awaitingGrant || desktopPrivate && restore && !restore.discover){
@@ -679,7 +720,6 @@ function connect(restore){
             const archived=archiveGrant,attempt=requestId;
             const source=directory || currentRequest(batch);
             const offer=source?historyMedia:undefined;
-            batch=privateBatch(batch);
             if(desktopPrivate && source && !canSync())return;
             if(source)void conversationList?.observe(batch,!inboxReady());
             if(!inboxReady())await (archiveWork??firstArchiveAttempt);
@@ -687,12 +727,22 @@ function connect(restore){
             for(const c of chats.values())c.historyBatch(batch);
             if(!canSync() || desktopPrivate && !source)return;
             const active=()=>canSync() && live() && archived===archiveGrant;
-            for(const pair of batch.lidPnMappings??[])mapped(pair);
+            if(!active() || (!directory && attempt!==requestId))return;
+            const conflict=!!evidence?.conflicts.size;
+            if(evidence){
+                if(conflict)reportConflict(archived);
+                for(const pair of batch.lidPnMappings??[])mapped(pair);
+                // Live messages must not wait for history consumer credits.
+                applyEvidence(evidence);
+            }
             historyWork=historyWork.then(async ()=>{
                 if(!active())return;
                 const matched=currentRequest(batch);
+                // A prior queued page may have deferred additional rows since
+                // this event arrived. Each job consumes its grant only once.
+                if(evidence && attempt===requestId)applyEvidence(evidence,true);
                 const {deliver,onMedia}=desktopPrivate && (directory || matched)
-                    ?trackHistory(attempt,offer,matched):{deliver:deliverBatch,onMedia:offer};
+                    ?trackHistory(attempt,offer,matched,conflict):{deliver:deliverBatch,onMedia:offer};
                 const owner=desktopPrivate && matched && attempt===requestId && !completed?transfer:undefined;
                 await directHistory(batch,lookup,deliver,active,allowed,archive.permits,archived,
                     {onMedia,withReactions,remember,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver,owner)});
@@ -712,12 +762,12 @@ function connect(restore){
                     // A late final page can still resolve a timeout until another request takes ownership.
                     const advanced=transfer.observe(batch);
                     if(transfer.result)finishSync(transfer.result);
-                    else if(requestPending && (advanced || transfer.missingNumberCount)){
+                    else if(requestPending && (advanced || transfer.missingNumbers)){
                         // Only forward progress extends the idle deadline. Replays
                         // and unrelated bootstrap pages cannot keep it alive.
                         if(advanced)waitForHistory();
                         if(transfer.content || transfer.gap)emit('private-sync',{result:'receiving',progress:transfer.progress,
-                            gap:transfer.gap,missingNumbers:!!transfer.missingNumberCount});
+                            gap:transfer.gap,missingNumbers:transfer.missingNumbers,numberConflict:transfer.numberConflict});
                     }
                 }
             }).catch(()=>{

@@ -36,7 +36,7 @@ const limit=10000;
 // One short-lived cache per connection. A book request reads existing private
 // events only. It never asks the phone for history or probes unfamiliar numbers.
 export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,includes,media,manualBatch,
-    all=()=>false,own=()=>false,ready=()=>true,archiveWork}){
+    all=()=>false,own=()=>false,ready=()=>true,archiveWork,historyPage=batch=>batch}){
     const seen=new Map(),lookups=new Map();
     let page,truncated=false,generation=0;
     function save(phone,name,pushname,lid){
@@ -77,7 +77,9 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
     socket.ev.on('contacts.upsert',contacts);
     socket.ev.on('contacts.update',contacts);
     socket.ev.on('messaging-history.set',batch=>{
-        if(!manualBatch(batch))void contacts(batch.contacts??[],batch.lidPnMappings);
+        if(manualBatch(batch))return;
+        const page=historyPage(batch);
+        void contacts(page.contacts??[],page.lidPnMappings);
     });
     function directory(people){
         // These chat numbers have already been resolved by the history reader.

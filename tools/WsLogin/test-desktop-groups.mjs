@@ -2117,3 +2117,87 @@ test('live alias expiry after '+(automatic?'automatic sync queues one repair':'m
     assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
     assert.deepEqual(archiveRows(packets).map(r=>r.key),['before']);
 });
+
+for(const mode of ['consistent','conflicting-pending','conflicting-status','later-inline','later-header','reverse-inline','duplicate-conflict'])
+test('history evidence for pending private messages: '+mode,{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const lid='38@lid',a='12025550102@s.whatsapp.net',b='12025550103@s.whatsapp.net';
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    if(mode!=='conflicting-status')await send({upsert:[privateRow('early','38:2@lid')]});
+    const conflict=mode.includes('conflict');
+    const lidPnMappings=conflict?[{lid,pn:b}]:mode==='consistent'?[{lid,pn:a}]:[];
+    if(mode==='duplicate-conflict')lidPnMappings.push({lid,pn:a});
+    const chats=mode==='later-header'?[{id:lid,pnJid:a}]:[];
+    const later=mode==='reverse-inline'?privateRow('later',a,lid):privateRow('later',lid,chats.length?undefined:a);
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,lidPnMappings,chats,
+        messages:[privateRow('known'),later]});
+    simulate({advance:6000});await until('advanced');
+    await send({upsert:[privateRow('end')]});
+    const rows=archiveRows(packets),last=packets.filter(p=>p.state==='private-sync').at(-1);
+    const phones=key=>rows.filter(r=>r.key===key).map(r=>r.phone);
+    assert.deepEqual(phones('known'),['+12025550101']);
+    if(conflict){
+        assert.deepEqual(phones('early'),[]);
+        assert.deepEqual(phones('later'),[]);
+        assert.ok(last.gap && last.missingNumbers && last.numberConflict);
+        assert.notEqual(last.result,'received');
+        simulate({advance:45000});await until('advanced');
+        assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,'scheduled');
+    }else{
+        assert.deepEqual(phones('later'),['+12025550102']);
+        assert.deepEqual(phones('early'),['+12025550102']);
+        assert.equal(last.result,'received');
+    }
+});
+
+test('a conflicted history page retries only on automatic grants and a clean retry recovers the missing text',{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    const lid='38@lid',pn='12025550102@s.whatsapp.net';
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,
+        lidPnMappings:[{lid,pn:directPeer}],messages:[privateRow('held',lid,pn)]});
+    assert.equal(archiveRows(packets).length,0);
+    await advance(45000);
+    assert.equal(last().result,'scheduled');
+    assert.equal(last().numberConflict,true);
+    await advance(855000);
+    await send({syncType:6,peerDataRequestSessionId:'session2',progress:100,messages:[privateRow('held',lid,pn)]});
+    assert.equal(last().result,'received');
+    assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.phone]),[['held','+12025550102']]);
+});
+
+test('inline numbers on a later page resolve pending history without a second request',{timeout:6000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{clock:true});
+    const send=async (progress,messages)=>{simulate({syncType:6,peerDataRequestSessionId:'session1',progress,messages});await until('flushed');};
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send(50,[privateRow('first','38@lid')]);
+    await send(100,[privateRow('second','38:2@lid','12025550102@s.whatsapp.net')]);
+    simulate({advance:45000});await until('advanced');
+    assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,'received');
+    assert.equal(calls.filter(c=>c==='sync-attempt').length,1);
+    assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.phone]).sort(),
+        [['first','+12025550102'],['second','+12025550102']]);
+});
+
+test('manual sync reports conflicting mappings without retrying or saving an ambiguous name',{timeout:6000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{clock:true});
+    const lid='38@lid',pn='12025550102@s.whatsapp.net';
+    write({...allPrivate,initialSync:true,automatic:false});await until('sync-attempt');
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:100,
+        contacts:[{id:lid,name:'conflicted name'}],lidPnMappings:[{lid,pn}],
+        messages:[privateRow('held',lid,directPeer)]});
+    await until('flushed');
+    simulate({advance:45000});await until('advanced');
+    const last=packets.filter(p=>p.state==='private-sync').at(-1);
+    assert.equal(last.result,'partial');
+    assert.equal(last.numberConflict,true);
+    write(readBook);
+    assert.deepEqual((await until('desktop-book')).rows,[]);
+    simulate({advance:1800000});await until('advanced');
+    assert.equal(calls.filter(c=>c==='sync-attempt').length,1);
+    assert.deepEqual(archiveRows(packets),[]);
+});

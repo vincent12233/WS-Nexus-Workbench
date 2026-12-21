@@ -59,7 +59,7 @@ internal sealed partial class DirectClient : IDisposable
         throw new InvalidOperationException("设备本人号码已变化，请重新核对。");
     volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
     volatile string verifiedArchive="";
-    sealed record HistoryState(string Result="",int Attempt=0,int Progress=-1,bool Gap=false,long Due=0,bool MissingNumbers=false);
+    sealed record HistoryState(string Result="",int Attempt=0,int Progress=-1,bool Gap=false,long Due=0,bool MissingNumbers=false,bool NumberConflict=false);
     HistoryState history=new();
     // Only the reader advances this counter. A fast reconnect or archive
     // recheck must invalidate confirmations even between two desktop polls.
@@ -190,6 +190,7 @@ internal sealed partial class DirectClient : IDisposable
     internal int HistoryProgress=>History.Progress;
     internal bool HistoryGap=>History.Gap;
     internal bool HistoryMissingNumbers=>History.MissingNumbers;
+    internal bool HistoryNumberConflict=>History.NumberConflict;
     internal long HistoryWaitSeconds=>Math.Max(0,(History.Due-Environment.TickCount64+999)/1000);
     internal bool CanRetryArchive=>AllPrivate && active && Status=="WORKING" &&
         !archiveWaiting && (verifiedArchive==Connection || ArchiveLimited) &&
@@ -358,7 +359,7 @@ internal sealed partial class DirectClient : IDisposable
                         int attempt=result is "accepted" or "receiving" ? HistoryAttempt : Math.Clamp(data.Int("attempt"),0,2);
                         int progress=result=="receiving"?Math.Clamp(data.Int("progress",-1),-1,100):-1;
                         long due=result=="scheduled"?Environment.TickCount64+1000L*Math.Clamp(data.Int("delaySeconds"),0,1800):0;
-                        Volatile.Write(ref history,new(result,attempt,progress,data.Flag("gap"),due,data.Flag("missingNumbers")));
+                        Volatile.Write(ref history,new(result,attempt,progress,data.Flag("gap"),due,data.Flag("missingNumbers"),data.Flag("numberConflict")));
                     }
                     continue;
                 }

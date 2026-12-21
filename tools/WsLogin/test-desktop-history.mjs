@@ -46,3 +46,18 @@ test('a delayed phone reply belongs to the expired operation, never to automatic
     await history.receive({...info,messages:[]},socket);
     assert.deepEqual(results.map(r=>[r.result,r.texts.length]),[['timeout',0]]);
 });
+
+test('a manual private page rejects a stale local alias when the phone maps it elsewhere',async()=>{
+    const phone='+12025550101',results=[];
+    const history=desktopHistory({
+        connectionId,onDemand:6,emit:(_,body)=>results.push(body),active:()=>true,
+        groupChat:false,includes:value=>value===phone,archive:{permits:()=>true,
+            link(){assert.fail('conflicting alias must not reach archive');}},allowed:async()=>true
+    });
+    const socket={fetchMessageHistory:async()=>info.peerDataRequestSessionId,
+        signalRepository:{lidMapping:{getLIDForPN:async()=>'38@lid'}}};
+    await history.command({...command,phone},socket);
+    await history.receive({...info,lidPnMappings:[{lid:'38@lid',pn:'12025550102@s.whatsapp.net'}],
+        messages:[{key:{id:'held',remoteJid:'38:1@lid'},messageTimestamp:1729999999,message:{conversation:'private'}}]},socket);
+    assert.deepEqual(results.map(r=>[r.result,r.texts]),[['unavailable',[]]]);
+});

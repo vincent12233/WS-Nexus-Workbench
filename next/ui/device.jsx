@@ -373,11 +373,12 @@ const historyStatus={
 }
 
 function historyNotice(row){
-  const {historySync,historyAttempt,historyGap,historyMissingNumbers,historyProgress,historyWaitSeconds}=row
+  const {historySync,historyAttempt,historyGap,historyMissingNumbers,historyNumberConflict,historyProgress,historyWaitSeconds}=row
   if(historySync==='scheduled'){
     const wait=historyWaitSeconds>0?'约 '+Math.ceil(historyWaitSeconds/60)+' 分钟后':'稍后'
-    return (historyMissingNumbers?'部分号码尚未核实，':historyGap?'历史批次不连续，':'')+wait+'自动补收'+(historyAttempt?'（第 '+historyAttempt+' 次）':'')+'。可继续聊天。'
+    return (historyNumberConflict?'号码对应关系冲突，部分消息未关联，':historyMissingNumbers?'部分号码尚未核实，':historyGap?'历史批次不连续，':'')+wait+'自动补收'+(historyAttempt?'（第 '+historyAttempt+' 次）':'')+'。可继续聊天。'
   }
+  if(historyNumberConflict)return '号码对应关系冲突，部分消息未关联。请在手机核对后重试历史。'
   if(historySync==='receiving'){
     if(historyMissingNumbers)return '部分历史消息正在等待号码核对，可继续聊天。'
     if(historyGap)return '历史批次不连续，正在等待缺少的批次。'

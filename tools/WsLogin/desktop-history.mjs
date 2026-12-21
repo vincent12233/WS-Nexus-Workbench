@@ -1,3 +1,4 @@
+import {batchNumbers} from './chat-history.mjs';
 import {privateText} from './private-chat.mjs';
 
 const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
@@ -84,7 +85,12 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                 const mapping=socket.signalRepository.lidMapping;
                 job.lid=plain(await mapping.getLIDForPN(peer).catch(()=>''));
                 if(!job.lid.endsWith('@lid'))job.lid='';
-                if(job.lid)archive.link(peer,job.lid);
+                if(job.lid){
+                    // A stale local mapping must not override the phone's page.
+                    const numbers=batchNumbers(batch);
+                    if(numbers.has(job.lid) && numbers.get(job.lid)!==job.phone.slice(1))return finish(job,'unavailable');
+                    archive.link(peer,job.lid);
+                }
             }
             if(pending!==job || !permitted(job) || !job.scope.archived && batch.chats?.some(c=>c.archived &&
                 (plain(c.id)===peer || plain(c.pnJid)===peer || job.lid && plain(c.id)===job.lid)))

@@ -26,9 +26,32 @@ export function batchNumbers(batch){
     }
     // Any item may carry the missing number. Resolve the whole page before reading bodies.
     for(const pair of batch.lidPnMappings??[])link(pair.lid,pair.pn);
-    for(const chat of batch.chats??[])link(chat.id,number(chat.id)?chat.lidJid||chat.accountLid:chat.pnJid||chat.phoneNumber);
+    for(const chat of batch.chats??[]){
+        link(chat.id,chat.lidJid);
+        link(chat.id,chat.accountLid);
+        link(chat.id,chat.pnJid);
+        link(chat.id,chat.phoneNumber);
+    }
     for(const {key} of batch.messages??[])if(key?.remoteJidAlt)link(key.remoteJid,key.remoteJidAlt);
     return mappings;
+}
+
+// Validate all sources before any listener links an archive, assigns a contact
+// or wakes a pending message. Never retry a contradictory row via Signal lookup.
+export function checkedHistory(batch){
+    const numbers=batchNumbers(batch);
+    const conflicts=new Set();
+    for(const [id,phone] of numbers)if(phone===null)conflicts.add(id);
+    if(!conflicts.size)return {batch,numbers,conflicts};
+    const blocked=id=>conflicts.has(base(id));
+    const badChat=c=>blocked(c.id)||blocked(c.lidJid)||blocked(c.accountLid);
+    const clean={...batch,
+        lidPnMappings:batch.lidPnMappings?.filter(p=>!blocked(p.lid)),
+        chats:batch.chats?.filter(c=>!badChat(c)),
+        contacts:batch.contacts?.filter(c=>!blocked(c.id)&&!blocked(c.lid)),
+        messages:batch.messages?.filter(({key})=>!blocked(key?.remoteJid)&&!blocked(key?.remoteJidAlt))
+    };
+    return {batch:clean,numbers,conflicts};
 }
 
 function historyResolver(batch,lookup){
