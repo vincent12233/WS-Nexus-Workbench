@@ -211,10 +211,33 @@ def ui(context, home):
         author.fill("VIP 成员")
         incoming = page.get_by_label("来信原文", exact=True)
         incoming.fill("尚未保存的原文")
+        # Delay the default account as well as its first search. Switching
+        # alone must not select a conversation, but one explicit Enter must.
+        page.evaluate("""()=>{
+            const send=window.dispatch
+            const pending=new Promise(resolve=>window.releaseRooms=()=>{
+                window.dispatch=send
+                resolve()
+            })
+            window.dispatch=async request=>{
+                const result=await send(request)
+                if(request.action==='assistant.rooms' && request.args.role==='support'){
+                    if(request.args.query==='周五测试班')window.requestedAccount=request.args.account
+                    await pending
+                }
+                return result
+            }
+        }""")
         page.keyboard.press("Alt+2")
         inbox = page.get_by_label("搜索群聊", exact=True)
         inbox.fill("周五测试班")
+        page.wait_for_function("()=>window.requestedAccount===''")
+        expect(page.locator(".messages")).to_have_count(0)
+        expect(incoming).to_have_count(0)
         inbox.press("Enter")
+        expect(inbox).to_be_focused()
+        page.evaluate("()=>releaseRooms()")
+        expect(page.get_by_label("当前账号", exact=True)).to_have_value("S")
         expect(page.locator(".messages")).to_contain_text("暂无消息")
         expect(incoming).to_have_count(0)
         page.keyboard.press("Alt+3")

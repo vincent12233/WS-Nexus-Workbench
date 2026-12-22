@@ -51,7 +51,7 @@ internal sealed partial class WahaClient
 
     MessageStream? stream;
 
-    Parsed<Message> PrivateMessage(JsonElement row,string me,string peer,bool media,string? lid=null)
+    Parsed<Message> PrivateMessage(JsonElement row,string me,string peer,bool media,string? lid=null,State? verifiedSession=null)
     {
         if(Present(Field(row,"session")) && Text(row,"session")!=session)return new(null,true);
         if(Present(Field(row,"reaction")))
@@ -60,7 +60,7 @@ internal sealed partial class WahaClient
         var data=Field(row,"_data");
         if(Present(Field(MessagePayload(data),"reactionMessage")) ||
             Present(Field(Field(data,"Message"),"reactionMessage")))return new(null,true);
-        var parsed=ParseMessage(row,me,peer,media,lid);
+        var parsed=ParseMessage(row,me,peer,media,lid,verifiedSession);
         if(parsed.Value is not {} message || message.Change=="revoke")return parsed;
 
         // An absent list is not a removal. Only retain dated, attributed values on this original.

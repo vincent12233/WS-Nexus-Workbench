@@ -23,6 +23,8 @@ HOST = """phone => {
   const pages = window.webPages = new Map()
   window.placed = null
   window.webCalls = []
+  window.accountLoads = 0
+  window.resumeCalls = []
   window.heading = phone
   window.webOwner = (view,phone) => dispatchEvent(new CustomEvent('nexus-wa-status',{detail:{view,state:'owner',phone}}))
   window.webActivity = 0
@@ -41,6 +43,12 @@ HOST = """phone => {
       return {}
     }
     const {id,action,args} = request
+    if (action==='maintenance.accounts') {
+      const reply=await local(request)
+      window.accountLoads++
+      return reply
+    }
+    if (action==='device.resume') window.resumeCalls.push(args.account)
     if (!action.startsWith('web.')) return local(request)
     webCalls.push({action,args})
     if (action === 'web.peer'||action==='web.phrases'||action==='web.checkOwner') return local(request)
@@ -80,12 +88,20 @@ HOST = """phone => {
 }"""
 
 
-def unlock(page):
+def unlock(page, legacy=False):
+    loads = page.evaluate("window.accountLoads || 0")
+    start = page.evaluate("window.webCalls?.length || 0")
     page.locator("input[name=password]").fill(PASSWORD)
     click("解锁并进入", page)
     if page.evaluate("!!window.nexusWhatsAppWeb"):
+        page.wait_for_function("n=>window.accountLoads>n", arg=loads)
         expect(page.locator(".live-column")).to_have_count(4)
         expect(page.locator(".wa-accounts")).to_have_count(0)
+        if not legacy:
+            expect(page.locator(".wa-switch")).to_have_count(0)
+            assert page.evaluate("webPages.size") == 0
+            assert not page.evaluate("n=>webCalls.slice(n).some(c=>c.action.startsWith('web.'))", start)
+            return
         page.locator(".wa-switch button").click()
         expect(page.locator(".wa-accounts")).to_be_visible()
     else:
@@ -94,11 +110,34 @@ def unlock(page):
         expect(page.locator(".chat-private")).to_be_visible()
 
 
+def compatibility(page, enabled):
+    click("工作区设置", page)
+    settings = page.get_by_role("dialog", name="工作区设置", exact=True)
+    option = settings.get_by_label("旧版网页窗口", exact=True)
+    assert option.is_checked() != enabled
+    option.set_checked(enabled)
+    click("保存设置", settings)
+    expect(settings).to_have_count(0)
+    # Saving preferences cannot switch the current session underneath the user.
+    if enabled:
+        expect(page.locator(".wa-switch")).to_have_count(0)
+        assert not page.evaluate("webCalls.some(c=>c.action.startsWith('web.'))")
+    else:
+        expect(page.locator(".wa-accounts")).to_be_visible()
+        assert page.evaluate("webPages.size") == 2
+    page.keyboard.press("Control+l")
+    expect(page.locator("input[name=password]")).to_be_visible()
+    unlock(page, legacy=enabled)
+
+
 def check(context, home, runtime):
     with workspace(home, create=True) as call:
         for code in ("A", "B"):
             bind(call, code, "assistant")
         bind(call, "SUP", "support")
+        # An upgraded workspace already has saved web profiles and ordering,
+        # but never opted in to compatibility mode.
+        call("desk.save", revision=0, options=dict(webCards=[dict(account="A", generation=1)]))
     expect.set_options(timeout=15000)
     # A Bridge alone is not a web host. Never offer an iframe fallback.
     page, process, errors = connect(context, home)
@@ -211,6 +250,7 @@ def check(context, home, runtime):
     try:
         page.evaluate(HOST, CONTACT)
         unlock(page)
+        compatibility(page, True)
         chat = page.locator(".chat-private")
         if shots:
             page.screenshot(path=shots / "web-inbox.png")
@@ -616,9 +656,19 @@ def check(context, home, runtime):
         closed(other)
         live()
         expect(page.locator("input[name=password]")).to_be_visible()
-        unlock(page)
+        unlock(page, legacy=True)
         expect(accounts.get_by_text("已登录", exact=True)).to_have_count(2)
         assert len(page.evaluate("[...webPages.keys()]")) == 2
+        assert device.commands("sync-settings") == [initial]
+        assert second_device.commands("sync-settings") == [initial_b]
+        compatibility(page, False)
+        # The fixture stays offline. Dispatch only the browser's online signal
+        # to exercise the receiver resume path on the real local bridge.
+        start = page.evaluate("resumeCalls.length")
+        before = page.evaluate("webCalls.length")
+        page.evaluate("dispatchEvent(new Event('online'))")
+        page.wait_for_function("n=>['A','B'].every(c=>resumeCalls.slice(n).includes(c))", arg=start)
+        assert not page.evaluate("n=>webCalls.slice(n).some(c=>c.action.startsWith('web.'))", before)
         assert device.commands("sync-settings") == [initial]
         assert second_device.commands("sync-settings") == [initial_b]
         assert not errors, errors
@@ -645,6 +695,7 @@ def many(context, home):
         page.evaluate(HOST, CONTACT)
         page.evaluate("codes=>window.savedProfiles=codes", codes)
         unlock(page)
+        compatibility(page, True)
         rail = page.locator(".wa-accounts")
         cards = rail.locator(".wa-card")
         search = rail.get_by_label("搜索助理账号")
@@ -697,7 +748,7 @@ def many(context, home):
         page.keyboard.press("Control+l")
         expect(page.locator("input[name=password]")).to_be_visible()
         wait(lambda: page.evaluate("webPages.size"), lambda count: count == 0)
-        unlock(page)
+        unlock(page, legacy=True)
         expect(rail.get_by_text("已登录", exact=True)).to_have_count(10)
         expect(cards.first).to_contain_text("CS10")
         wait(lambda: page.evaluate("webPages.get(placed)?.account"), lambda code: code == "CS10")

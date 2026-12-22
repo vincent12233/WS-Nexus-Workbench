@@ -131,6 +131,15 @@ public static partial class Maintenance
     internal static string ExclusionKeys(string column)=>$"(ltrim({column},'+'),'+'||ltrim({column},'+'))";
     internal const string ExcludedCustomer="EXISTS(SELECT 1 FROM crm_excluded WHERE phone IN (ltrim(c.phone,'+'),'+'||ltrim(c.phone,'+')))";
 
+    // Monitor exclusions also block filing, but must not change unrelated
+    // private-chat grants. Match the active monitor generation at write time.
+    internal static string FilingExcluded(string column,string generation="coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)")=>$"""
+        (EXISTS(SELECT 1 FROM crm_excluded x WHERE x.phone IN {ExclusionKeys(column)})
+         OR EXISTS(SELECT 1 FROM ws_group_exclusion x WHERE x.generation={generation} AND x.phone IN {ExclusionKeys(column)}))
+        """;
+    internal static bool IsFilingExcluded(ModuleDb sql,string phone)=>
+        phone.Length>0 && sql.Id("SELECT "+FilingExcluded("$p0"),Registry.PhoneKey(phone))==1;
+
     public static bool IsExcluded(ModuleDb sql,string phone) =>
         phone.Length > 0 && sql.Id("SELECT 1 FROM crm_excluded WHERE phone IN ($p0,'+'||$p0) LIMIT 1",Registry.PhoneKey(phone).TrimStart('+'))==1;
     // Legacy local accounts have no maintenance row. RequireReceiver must still
@@ -933,7 +942,7 @@ public static partial class Maintenance
                 SELECT c.id,c.name,c.phone,c.archived,
                     (SELECT count(*) FROM ws_thread WHERE customer=c.id),
                     (SELECT count(*) FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
-                     WHERE e.customer=c.id AND g.account='' AND g.generation=coalesce(
+                     WHERE e.customer=c.id AND {Groups.EventVisible} AND g.account='' AND g.generation=coalesce(
                          (SELECT generation FROM maintenance_account WHERE code=''),0)),
                     (SELECT count(*) FROM ws_entry WHERE customer=c.id AND removed=0),
                     (SELECT count(*) FROM ws_task WHERE customer=c.id),

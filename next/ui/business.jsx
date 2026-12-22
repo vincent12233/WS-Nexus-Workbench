@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { legacyEntry, legacyTable, profileTables, transferPhone } from './legacy.js'
@@ -41,19 +42,26 @@ function expand(row) {
 function blank(kind,customer) {return {kind,customer,day:day(),status:statuses[kind][0]}}
 const request = (action,args)=>call('business.'+action,args)
 
-function useData(action,args,revision=0,enabled=true) {
+function useData(action,args,revision=0,enabled=true,scope='') {
   const [state,setState] = useState({})
   const [attempt,retry] = useState(0)
-  const key = JSON.stringify([action,args,revision,attempt])
+  const key = JSON.stringify([action,args,revision,attempt,scope])
+  const latest=useRef(null)
+  latest.current=enabled?key:null
   useEffect(()=>{
     if (!enabled) return
     let live=true
     const timer=setTimeout(()=>call(action,args).then(data=>{
-      if(live) setState({key,data})
-    }).catch(e=>{if(live) setState({key,error:e.message})}),args.q?140:0)
+      if(live&&latest.current===key) setState({key,data,scope,offset:args.offset})
+    }).catch(e=>{if(live&&latest.current===key) setState({key,error:e.message})}),args.q?140:0)
     return ()=>{live=false;clearTimeout(timer)}
   },[key,enabled])
-  if(state.key!==key)return {feedback:<Empty>正在读取…</Empty>}
+  // Only callers that disable the previous results opt into retaining them.
+  // Never reuse an editor preview, a different tab or another customer's data.
+  if(state.key!==key){
+    if(enabled&&scope&&scope===state.scope&&state.data)return {...state,loading:true}
+    return {loading:true,feedback:<Empty>正在读取…</Empty>}
+  }
   return {...state,feedback:state.error&&<div class="bz-error" role="alert">{state.error} <button type="button" class="link" onClick={()=>retry(attempt+1)}>重试</button></div>}
 }
 
@@ -196,22 +204,22 @@ function TaskFields({form,set,mode,transfer}) {
 function ProofFields({form,set}) {
   const [q,search]=useState('')
   const [offset,page]=useState(0)
-  const {data,feedback}=useData('business.messages',{customer:form.customer,q,offset},0,!!form.customer)
+  const {data,feedback,loading}=useData('business.messages',{customer:form.customer,q,offset},0,!!form.customer,form.customer)
   return <>
     <div class="field wide">客户<CustomerPicker value={form.customer} onChange={customer=>{page(0);set({...form,customer,message:0})}}/></div>
     <FormField model={form} set={set} label="业务类型" field="kind" items={kinds} required/>
     <FormField model={form} set={set} label="核实备注" field="note"/>
     {form.customer>0&&<div class="field wide">
-      <input type="search" placeholder="搜索客户发来的原文" value={q} onInput={e=>{search(e.currentTarget.value);page(0);set({...form,message:0})}}/>
-      <div class="bz-messages">{feedback}{data?.rows.length===0&&<Empty>暂无匹配的客户消息</Empty>}
+      <SearchInput type="search" placeholder="搜索客户发来的原文" value={q} onInput={e=>{search(e.currentTarget.value);page(0);set({...form,message:0})}}/>
+      <div class="bz-messages" aria-busy={loading} inert={loading}>{feedback}{data?.rows.length===0&&<Empty>暂无匹配的客户消息</Empty>}
         {data?.rows.map(m=><label key={m.id}>
           <input type="radio" name="proof" checked={form.message===m.id} onChange={()=>set({...form,message:m.id,expectedText:m.body})}/>
           <span><small>{m.account} · {m.stamp} · 消息 #{m.id}</small>{m.body}</span>
         </label>)}
       </div>
       <div class="bz-links">
-        <button type="button" class="link" disabled={!offset} onClick={()=>page(offset-80)}>上一页</button>
-        <button type="button" class="link" disabled={data?.rows.length!==80} onClick={()=>page(offset+80)}>下一页</button>
+        <button type="button" class="link" disabled={loading||!offset} onClick={()=>page(offset-80)}>上一页</button>
+        <button type="button" class="link" disabled={loading||data?.rows.length!==80} onClick={()=>page(offset+80)}>下一页</button>
         {form.message>0&&'已选消息 #'+form.message}
       </div>
     </div>}
@@ -685,8 +693,8 @@ function Editor({item,close,submit,error,busy,openChat}) {
 function Lane({phase,options,q,revision,move,go,task,active,dragged}) {
   const [offset,page]=useState(0)
   useEffect(()=>page(0),[q])
-  const {data,feedback}=useData('business.people',{phase,q,offset},revision,active)
-  return <section class="bz-lane" onDragOver={e=>e.preventDefault()} onDrop={e=>{
+  const {data,feedback,loading,offset:shown}=useData('business.people',{phase,q,offset},revision,active,phase)
+  return <section class="bz-lane" aria-busy={loading} inert={loading} onDragOver={e=>e.preventDefault()} onDrop={e=>{
       e.preventDefault()
       if(dragged.current)move(dragged.current,phase)
       dragged.current=null
@@ -704,7 +712,7 @@ function Lane({phase,options,q,revision,move,go,task,active,dragged}) {
         <button class="link" onClick={()=>task(c.id)}>建任务</button>
       </div>
     </article>)}
-    <Pager total={data?.total||0} offset={offset} limit={80} onChange={page}/>
+    <Pager total={data?.total||0} offset={shown??offset} limit={80} onChange={page}/>
   </section>
 }
 
@@ -715,7 +723,7 @@ function Board({active,revision,go,task,move}) {
   const options=[...new Set([...phases,...(data?.phases.map(p=>p.phase)||[])])]
   return <>
     <div class="toolbar">
-      <div class="find"><Search/><input type="search" value={q} placeholder="搜索客户、号码或负责人" onInput={e=>search(e.currentTarget.value)}/></div>
+      <div class="find"><Search/><SearchInput type="search" value={q} placeholder="搜索客户、号码或负责人" onInput={e=>search(e.currentTarget.value)}/></div>
       <span>拖动卡片调整阶段 · 已记录 {data?.moves||0} 次流转</span>
     </div>
     {feedback}
@@ -749,7 +757,8 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     args.status=periods.includes(tab)?'待跟进':tab
     if(periods.includes(tab))args.period=tab
   }
-  const {data,feedback}=useData('business.'+action,{...args,offset},[revision,serial],active&&!board)
+  const scope=JSON.stringify([tab,args.customer,args.id,args.entry,args.batch,args.taskIds,revision,serial])
+  const {data,feedback,loading,offset:shown}=useData('business.'+action,{...args,offset},[revision,serial],active&&!board,scope)
   const rows=data?.rows||[]
   const selected=rows.filter(row=>selection.includes(row.id))
   const eligible=rows.filter(row=>tasks?row.status==='待跟进':!!row.id)
@@ -764,7 +773,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
   const close=()=>{if(!busy)show(null)}
   const opened=useRef(null)
   useEffect(()=>{
-    if(!active||work||!target?.reportEntry||opened.current===target||!data||
+    if(!active||work||loading||!target?.reportEntry||opened.current===target||!data||
         filters.id!==target.entryId||filters.customer!==target.customerId||tab!==target.tab)return
     opened.current=target
     const row=data.rows[0]
@@ -776,7 +785,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     const form=expand(row)
     if(review)form.status='已确认'
     dialog('save',review?'核对报名回表':tab+'原单',form,{review,fromReport:true})
-  },[target,data,active,tab,filters])
+  },[target,data,active,tab,filters,loading])
 
   useEffect(()=>{
     if(!target)return
@@ -969,7 +978,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
   const input=(key,label,type='text')=><input type={type} placeholder={label} aria-label={label} value={filters[key]||''} onInput={e=>patch({[key]:e.currentTarget.value})}/>
   const progress=data?.progress
   const actions=<>
-    {!board&&<button class="btn" disabled={exporting||!data?.total} onClick={exportRows}>{exporting?'导出中…':'导出结果'}</button>}
+    {!board&&<button class="btn" disabled={exporting||loading||!data?.total} onClick={exportRows}>{exporting?'导出中…':'导出结果'}</button>}
     {work?<><button class="btn" onClick={()=>dialog('visit','登记回访',{customer:filters.customer,priority:'普通',third:tab==='三方跟进'})}>登记回访</button>
       <button class="btn" onClick={()=>show({mode:'plan',selection:[]})}>批量安排</button>
       <button class="btn primary" onClick={()=>task()}>新建任务</button></>:
@@ -1001,7 +1010,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
         {ledger&&(!args.kind||args.kind==='入金')&&input('currency','币种')}
         {ledger&&(!args.kind||args.kind==='跟票')&&<Choice label="全部方向" items={['买入','卖出']} value={filters.direction} onChange={direction=>patch({direction})}/>}
       </div>}
-      <div class="toolbar bz-summary">
+      <div class="toolbar bz-summary" aria-busy={loading} inert={loading}>
         <strong>{data?.total??'…'} 条记录</strong>
         {tasks&&<button class="link" onClick={()=>go('automation',{tab:'batches'})}>接收批次</button>}
         {tasks&&<button class="link" onClick={()=>go('automation',{tab:'history'})}>执行历史</button>}
@@ -1024,7 +1033,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
       </div>
       {feedback}
       {data&&!rows.length&&<Empty>没有匹配的{work?'跟进记录':'业务记录'}。请调整筛选范围或新增记录。</Empty>}
-      {!!rows.length&&<div class="module-table"><table>
+      {!!rows.length&&<div class="module-table" aria-busy={loading} inert={loading}><table>
         <thead><tr>
           {selectable&&<th><input type="checkbox" aria-label="选择本页" disabled={!eligible.length} checked={all} onChange={()=>select(all?[]:eligible.map(r=>r.id))}/></th>}
           {headings.map(h=><th key={h}>{h}</th>)}
@@ -1038,7 +1047,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
           </tr>
         })}</tbody>
       </table></div>}
-      <Pager total={data?.total||0} offset={offset} onChange={v=>{page(v);select([])}}/>
+      <Pager pending={loading} total={data?.total||0} offset={shown??offset} onChange={v=>{page(v);select([])}}/>
     </>}
     {editor?.mode==='plan'?<TaskPlan item={editor} {...{submit,close,error,busy,warn}}
       open={taskIds=>{close();change({taskIds},'全部任务')}}/>:

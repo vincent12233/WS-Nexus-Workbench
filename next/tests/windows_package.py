@@ -98,7 +98,8 @@ def check_installer(files, get, code):
         require(arg.encode('utf-16le') in code and b'start "" /wait "%~dp0Nexus.Windows.exe" '+arg.encode() in cmd
                 and b'if "%errorlevel%"=="0"' in cmd, '本机安装入口不匹配 '+action)
     # AssemblyMetadata serializes each SHA-256 value as a 64-byte UTF-8 string.
-    pins = {'device/node.exe': b'DeviceNodeSHA256@', 'device/login.mjs': b'DeviceScriptSHA256@'}
+    pins = {'device/node.exe': b'DeviceNodeSHA256@', 'device/login.mjs': b'DeviceScriptSHA256@',
+            'device/nexus.linked.exe': b'DeviceNativeSHA256@'}
     packaged = set()
     for line in get('nexus.files.sha256').decode('utf-8-sig').splitlines():
         digest, _, name = line.partition('  ')
@@ -106,7 +107,8 @@ def check_installer(files, get, code):
         require(name not in packaged and ':' not in name and all(p and p.rstrip(' .')==p for p in name.split('/')),
                 '安装清单路径无效 '+name)
         if name.startswith('device/'):
-            require(name in {'device/login.mjs','device/licenses.txt','device/node.exe','device/node-license.txt'},
+            require(name in {'device/login.mjs','device/licenses.txt','device/node.exe','device/node-license.txt',
+                             'device/nexus.linked.exe','device/native-licenses.txt','device/native-source.zip'},
                     '安装清单包含未知设备组件 '+name)
         else:
             require(name.endswith(('.dll','.exe','.winmd','.cmd','.json','.png','.pri','.xbf','.html','.mui','.pdb','.config')),
@@ -115,6 +117,9 @@ def check_installer(files, get, code):
         packaged.add(name)
         if name in pins:
             require(pins[name] + digest.encode('ascii') in code, '组件与入口程序内嵌摘要不符 '+name)
+    require(('device/nexus.linked.exe' in packaged) == ('device/native-licenses.txt' in packaged)
+            == ('device/native-source.zip' in packaged) == (b'DeviceNativeSHA256@' in code),
+            '内置备用设备组件和许可证必须同时提供')
     for name, pin in pins.items():
         require(pin not in code or name in packaged, '缺少入口程序指定的设备组件 '+name)
     require(('device/login.mjs' in packaged)==('device/licenses.txt' in packaged) and

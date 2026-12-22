@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Modal, Pager } from './modules.jsx'
 import { RotateCcw } from './icons.js'
+import { ConnectionPicker, PairOnProbe, backupDevice, consumePairing, deviceName, deviceEngine, pairingVisible, usePairOnProbe } from './connection-picker.jsx'
 
 const api=(method,args)=>call('groupSync.'+method,args)
 const announce=()=>window.dispatchEvent(new Event('nexus-group-sync'))
@@ -78,8 +79,13 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
   const [allow,confirm]=useState(false)
   const [authorized,permit]=useState(false)
   const job=useRef(null)
+  const requestPairing=usePairOnProbe(job)
+  const lookup=useRef(0)
   const {phase}=data
   const direct=(data.transport||config?.transport)==='device'
+  const backup=backupDevice(config)
+  const continuous=direct||data.engine==='GOWS'&&!config?.savedWaha
+  const operation=data.status==='MISSING'?'create':data.status==='STOPPED'?'start':null
   const me=config?.phone||config?.me||''
   const filing=members||events
   const defaultChannel=filing?channel.trim():''
@@ -108,7 +114,8 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
     let active=true
     Promise.all([api('info',grant),api('list')]).then(([info,state])=>{
       if(!active)return
-      setConfig(info)
+      setConfig({...info,port:info.port||3000,savedWaha:!!info.port,
+        source:info.transport==='device'&&!info.port?'monitor':info.source})
       const running=state.rows.find(row=>row.generation===generation)
       if(running){
         const ticket=running.ticket
@@ -121,15 +128,15 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
     }).catch(e=>{if(active)fail(e)})
     const lock=()=>{clearTimeout(job.current?.timer);job.current=null}
     window.addEventListener('nexus-lock',lock)
-    return ()=>{active=false;window.removeEventListener('nexus-lock',lock);stop(true)}
+    return ()=>{active=false;lookup.current++;window.removeEventListener('nexus-lock',lock);stop(true)}
   },[])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!['loadingCode','code'].includes(phase))return
     const hide=()=>fail(Error('配对码已隐藏，请重新核对身份。'))
     const timer=setTimeout(hide,30000)
     window.addEventListener('blur',hide)
     document.addEventListener('visibilitychange',hide)
-    if(document.hidden)hide()
+    if(!pairingVisible())hide()
     return ()=>{
       clearTimeout(timer)
       window.removeEventListener('blur',hide)
@@ -144,42 +151,64 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
       const next=await api(method,args)
       if(job.current!==task||task.version!==version){
         if(method==='probe')cancel(next.ticket)
+        if(method==='start'&&next.background)announce()
         return
       }
       task.ticket=next.ticket
       task.background=next.background
+      if(next.phase==='ready'&&task.newWaha){
+        task.newWaha=false
+        if(next.engine==='GOWS'){frequency(15);delegate(true)}
+      }
       if(next.rosterIssues)task.issues={revision:next.issueRevision,rows:next.rosterIssues}
       else if(task.issues?.revision===next.issueRevision)next.rosterIssues=task.issues?.rows
       if(method==='probe'||next.background&&method==='start')announce()
+      if(next.phase==='code'&&!pairingVisible())throw Error('配对码已隐藏，请重新核对身份。')
+      if(next.phase==='ready')task.showPairing=false
+      if(next.phase==='pair'&&consumePairing(task)){
+        show({phase:'loadingCode'})
+        return step(task,'code',{ticket:task.ticket,confirm:true})
+      }
       show(old=>next.phase==='code'&&!next.image?{...next,image:old.image}:next)
       if(['done','offline'].includes(next.phase)){job.current=null;return}
+      if(next.phase==='session')return
       const delay=next.background?1200:{code:1000,waiting:3000,pair:3000,ready:3000,roster:180,profiles:180}[next.phase]||100
       task.timer=setTimeout(()=>step(task,'poll',{ticket:task.ticket,issueRevision:task.issues?.revision}),delay)
     }catch(e){if(job.current===task&&task.version===version)fail(e)}
   }
   function probe(event){
     event.preventDefault()
+    if(!allow||direct&&(!config.installed||!/^\+[1-9][0-9]{6,14}$/.test(me)))return
     const secret=event.currentTarget.elements.namedItem('secret')
-    const credentials=direct?{me}:{port:Number(config.port),source:config.source,secret:secret.value}
+    const credentials=direct?{me,engine:deviceEngine(config)}:{port:Number(config.port),source:config.source,secret:secret.value}
     const args={...grant,transport:config.transport,consent:allow,monitorActions:!!config.monitorActions,...credentials}
     if(secret)secret.value=''
+    // Direct pairing keeps the directory connected by default. The separate
+    // scope and background confirmation is collected after identity checks.
+    frequency(direct||config.monitorActions?15:0)
+    delegate(direct)
     warn('');confirm(false);show({phase:'checking'})
-    step(job.current={version:0},'probe',args)
+    step(job.current={version:0,newWaha:!direct&&!config.savedWaha,showPairing:direct&&requestPairing(event.currentTarget)},'probe',args)
   }
-  async function reset(){
+  async function reset(choice){
+    const transport=choice?choice==='waha'?'waha':'device':config.transport
+    const engine=choice?choice==='whatsmeow'?'whatsmeow':'baileys':deviceEngine(config)
+    const request=++lookup.current
     warn('');confirm(false);include(false);permit(false);frequency(0);delegate(false);monitorEvents(false)
     setProfiles(true);setChannel('')
     show({phase:'loading'})
     try {
-      const info=await api('info',grant)
-      setConfig({...config,phone:info.phone,remembered:info.remembered,installed:info.installed,monitorActions:false})
+      const info=await api('info',{...grant,transport,...(transport==='device'?{engine}:{})})
+      if(lookup.current!==request)return
+      if(transport==='device'&&(info.engine||'baileys')!==engine)throw Error('接入方式已变化，请重新核对专用号。')
+      setConfig({...config,transport,engine,phone:info.phone,remembered:info.remembered,installed:info.installed,savedWaha:!!info.port,monitorActions:false})
       show({phase:'setup'})
-    }catch(e){fail(e)}
+    }catch(e){if(lookup.current===request)fail(e)}
   }
   async function forget(){
     show({phase:'loading'})
     try {
-      await api('forget',{...grant,confirm:true})
+      await api('forget',{...grant,transport:'device',engine:deviceEngine(config),confirm:true})
       setConfig({...config,remembered:false})
       notify('已清除专用号在本机的配对资料')
       show({phase:'setup'})
@@ -188,10 +217,14 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
   function proceed(method){
     const task=job.current
     if(!task?.ticket)return
+    // Closing after explicit approval must not cancel an in-flight start.
+    if(method==='start')task.background=background
     show({...data,image:null,phase:method==='code'?'loadingCode':method==='start'?'directory':'checking'})
-    step(task,method,{ticket:task.ticket,phone:data.phone,confirm:allow,members,confirmMembers:authorized,interval,
-      ...(method==='start'&&filing?{profiles,defaultChannel}:{}),
-      background,confirmBackground:background&&allow,events,confirmEvents:events&&allow})
+    // QR approval never grants access to a roster or to background sync.
+    const scope=method==='start'?{phone:data.phone,members,confirmMembers:authorized,interval,
+      ...(filing?{profiles,defaultChannel}:{}),
+      background,confirmBackground:background&&allow,events,confirmEvents:events&&allow}:method==='control'?{operation}:{}
+    step(task,method,{ticket:task.ticket,confirm:allow,...scope})
     confirm(false);permit(false)
   }
   function leave(batch=false){
@@ -203,7 +236,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
     <section class="mt-stack grp-sync">
       {phase==='loading'&&<p>正在读取本机专用号授权…</p>}
       {phase==='forget'&&<>
-        <p>清除「{monitor.name}」的本机配对后，下次设备直连需重新扫码。已保存的群组、客户和专用号绑定会保留。</p>
+        <p>仅清除「{monitor.name}」在「{deviceName(config)}」的配对，下次使用此方式需重新扫码。已保存的群组、客户和专用号绑定会保留。</p>
         <small class="mt-hint">如需解除手机授权，请同时在手机的“已关联设备”中退出这台电脑。</small>
         <div class="form-actions">
           <button class="btn" onClick={()=>show({phase:'setup'})}>取消</button>
@@ -211,17 +244,18 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
         </div>
       </>}
       {phase==='setup'&&<form class="mt-stack" autoComplete="off" onSubmit={probe}>
-        <label class="field">接入方式<select value={config.transport} onChange={e=>{setConfig({...config,transport:e.currentTarget.value});confirm(false)}}>
-          <option value="waha">本机 WAHA</option><option value="device">设备直连</option>
-        </select></label>
+        <ConnectionPicker config={config} choose={reset}/>
         {direct?<>
-          <p>用专用号手机的“已关联设备”扫码，配对资料加密保存在本机。核对身份后再选择同步范围，不读取群聊正文。</p>
+          <p>通过电脑网络连接 WhatsApp。请用专用号手机的“已关联设备”扫码。配对资料在本机加密保存。核对身份后选择同步范围，不读取群聊正文。</p>
           {config.installed?<label class="field">专用号登录号码<input type="tel" required maxLength={24} value={me}
             disabled={!!config.phone} placeholder="带 + 和国家区号" onInput={e=>{setConfig({...config,me:e.currentTarget.value.replace(/[ ()-]/g,'')});confirm(false)}}/></label>:
-            <p role="alert" class="mt-error">本机缺少设备组件或运行环境。请使用包含设备组件的完整版，或选择本机 WAHA。</p>}
-          {config.remembered&&<small class="mt-hint">{config.phone?'本机有已保存的配对。手机授权有效时无需再次扫码。':'上次配对后尚未确认登录身份。请在手机上解除旧关联，清除本机配对后重新扫码。'}</small>}
+            <p role="alert" class="mt-error">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'本机缺少设备组件或运行环境。请使用包含设备组件的完整版，或选择内置备用。'}</p>}
+          {config.installed&&!config.remembered&&<small class="mt-hint">两种接入方式分别配对，首次使用此方式需单独扫码。</small>}
+          {config.remembered&&<small class="mt-hint">{config.phone?'本机有已保存的配对。直接核对身份即可恢复连接，手机授权有效时无需再次扫码。':'本机有已保存的配对。请输入上次扫码的专用号并核对身份。'}</small>}
         </>:<>
-        <p>连接本机 WAHA 中已启动的专用监控会话。先核对登录号码，再选择是否同步名册。请勿使用普通助理账号。</p>
+        <p>普通 WhatsApp 账号也能扫码。请给监控号使用独立会话，不与助理或其他账号共用。</p>
+        <small class="mt-hint">首次使用本机 WAHA GOWS 时，在 Windows 启动 Docker Desktop，双击 <code>Start-WAHA.cmd</code>。提示就绪后输入 C 并回车，复制访问密钥粘贴到下方。已有服务可直接填写连接信息。</small>
+        <small class="mt-hint">WAHA 可能在本机保留更多聊天历史。群组监控只按确认的范围同步，不读取群聊正文。</small>
         {config.phone&&<p>上次核对的专用号　<strong>{config.phone}</strong></p>}
         <div class="form-grid">
           <label class="field">本机端口<input type="number" min="1" max="65535" placeholder="例如 3000" required value={config.port||''} onInput={e=>{setConfig({...config,port:e.currentTarget.value});confirm(false)}}/></label>
@@ -232,16 +266,25 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
         {(!direct||config.installed)&&<>
           <label><input type="checkbox" checked={!!config.monitorActions} onChange={e=>{
             setConfig({...config,monitorActions:e.currentTarget.checked});confirm(false)
-            frequency(e.currentTarget.checked?15:0)
           }}/> 允许本次连接批量开关群和群发文字</label>
           {config.monitorActions&&<small class="mt-hint">需开启后台同步。每批另行确认，锁定后撤销操作授权。群发时平台可能读取目标群成员以加密消息。</small>}
           <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我同意核对本机专用监控号的身份</label>
+          {direct&&!config.remembered&&<PairOnProbe key={me}/>}
         </>}
         <div class="form-actions">
           {direct&&config.remembered&&<button type="button" class="btn" onClick={()=>{confirm(false);show({phase:'forget'})}}>清除本机配对</button>}
           {(!direct||config.installed)&&<button class="btn primary" disabled={!allow||direct&&!/^\+[1-9][0-9]{6,14}$/.test(me)}>核对身份</button>}
         </div>
       </form>}
+      {phase==='session'&&<>
+        <p>本机 WAHA · 端口 {config.port} · 会话 <strong>{config.source}</strong></p>
+        {operation?<>
+          <p>{operation==='create'?'未找到此会话。请核对名称，确认后将创建并启动该会话。':'此会话已停止。确认后将按原配置启动。'}关闭同步窗口不会停止 WAHA 会话。</p>
+          <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我确认{operation==='create'?'创建并启动':'启动'}此专用监控号会话</label>
+          <button class="btn primary" disabled={!allow} onClick={()=>proceed('control')}>{operation==='create'?'创建并启动':'启动会话'}</button>
+        </>:<p role="status">会话正在启动，请稍后重新核对。</p>}
+        <button class="btn" onClick={()=>proceed('check')}>重新核对</button>
+      </>}
       {phase==='pair'&&<>
         <p>{direct?'准备关联专用号与这台电脑。关闭窗口会停止本次连接，已保存的配对将保留。':'本机会话正在等待扫码。扫码后账号会关联到 WAHA，关闭此窗口不会退出该账号。'}</p>
         <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我确认要为此专用监控号配对</label>
@@ -253,17 +296,19 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
         <button class="btn primary" onClick={()=>proceed('check')}>已扫码，核对身份</button>
       </>}
       {phase==='ready'&&<>
-        <p>登录号码　<strong>{data.phone}</strong>　·　{direct?'设备直连':'本机 WAHA'}　·　第 {generation} 代绑定</p>
+        <p>登录号码　<strong>{data.phone}</strong>　·　{direct?deviceName(config):'本机 WAHA '+(data.engine||'')}　·　第 {generation} 代绑定</p>
         <div class="form-grid">
-          <label class="field">同步范围<select value={members?'members':'headers'} onChange={e=>{include(e.currentTarget.value==='members');confirm(false);permit(false);delegate(false);monitorEvents(false)}}>
+          <label class="field">同步范围<select value={members?'members':'headers'} onChange={e=>{include(e.currentTarget.value==='members');confirm(false);permit(false);if(!continuous)delegate(false);monitorEvents(false)}}>
             <option value="headers">仅群目录</option><option value="members">群目录和在群名册</option>
           </select></label>
-          <label class="field">同步频率<select value={String(interval)} onChange={e=>{frequency(Number(e.currentTarget.value));confirm(false);permit(false);delegate(false);monitorEvents(false)}}>
+          <label class="field">同步频率<select value={String(interval)} onChange={e=>{const minutes=Number(e.currentTarget.value)
+            delegate(continuous&&minutes>0&&(interval===0||background))
+            frequency(minutes);confirm(false);permit(false);monitorEvents(false)}}>
             <option value="0">仅本次</option>{[15,30,60].map(v=><option key={v} value={v}>每 {v} 分钟</option>)}
           </select></label>
         </div>
-        <p class="mt-hint">按完整群编号更新目录，含新增群组。已暂停群不会更新。不读取群聊正文，不会因缺人判定退群。{background?'完全退出应用、手动停止或撤权后，后台同步停止。':'关闭弹窗、离开页面或锁定工作区即停止。'}</p>
-        {interval>0&&<label><input type="checkbox" checked={background} onChange={e=>{delegate(e.currentTarget.checked);monitorEvents(false);confirm(false);permit(false)}}/> 我同意在工作区锁定或离开页面后继续后台同步</label>}
+        <p class="mt-hint">按完整群编号更新目录，含新增群组。已暂停群不会更新。不读取群聊正文，不会因缺人判定退群。{background?'完全退出应用、手动停止或撤权后，后台同步停止。':interval?'关闭弹窗、离开页面或锁定工作区即停止。':'仅本次同步，完成后自动断开。'}</p>
+        {interval>0&&<label><input type="checkbox" checked={background} onChange={e=>{delegate(e.currentTarget.checked);monitorEvents(false);confirm(false);permit(false)}}/> {direct?'离开页面或锁定工作区后继续同步':'我同意在工作区锁定或离开页面后继续后台同步'}</label>}
         {data.monitorActions&&<small class="mt-hint">{background?'同步完成后可在「批量操作」逐批确认。':'当前未开启后台同步，无法使用批量开关群和群发。'}</small>}
         {members&&background&&<p class="mt-hint">开启后可在群目录中单独补核本群名册。重新连接后会再次核对目录和已授权名册。</p>}
         {background&&<>
@@ -271,6 +316,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
           <small class="mt-hint">只处理专用号当前目录内已启用群的进退群事件。缺号和冲突交由人工核对。中断期间可能漏报，恢复后不补推退群。{!direct&&'WAHA 要求在本机连接地址中传递密钥，服务端日志可能记录密钥。'}</small>
         </>}
         {filing&&<section class="grp-check-summary grp-filing" aria-label="客户建档设置">
+          <small class="mt-hint">全局或当前监控号已排除的号码不显示在群名册，也不会新建客户档案。</small>
           <label class="field">默认建档渠道（选填）
             <input maxLength={120} value={channel} placeholder="例如线上公开课"
               onInput={e=>{setChannel(e.currentTarget.value);confirm(false);permit(false)}}/>
@@ -281,14 +327,15 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
             <>通过{direct?'专用号设备':'本机 WAHA'}逐一查询已核实号码的在群成员，只补空白资料。{direct&&'也可从授权群后续消息头获取公开昵称，不读取正文。'}受隐私设置限制时，姓名或头像可能不可见。</>:
             '仅使用名册或进群记录附带的姓名和内嵌头像，不额外查询。'}</small>
         </section>}
-        <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我已核实这是专用号「{monitor.name}」，同意按所选频率读取群目录{filing&&profiles&&'，并查询成员姓名和头像'}{defaultChannel&&'，未填渠道的群使用「'+defaultChannel+'」'}</label>
+        <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我已核实这是专用号「{monitor.name}」，同意按所选频率读取群目录{background&&'，离开页面或锁定工作区后仍每 '+interval+' 分钟后台同步'}{filing&&profiles&&'，并查询成员姓名和头像'}{defaultChannel&&'，未填渠道的群使用「'+defaultChannel+'」'}</label>
         {members&&<label><input type="checkbox" checked={authorized} onChange={e=>permit(e.currentTarget.checked)}/> 我允许读取授权群及新增群的成员标识、号码和角色，按可靠号码匹配或新建客户，缺号与冲突交由人工核对</label>}
       </>}
-      {phase==='checking'&&<p role="status">正在核对身份…</p>}
+      {phase==='checking'&&<p role="status">正在核对身份…{direct&&' 请保持手机联网，无需重复扫码。'}</p>}
       {phase==='loadingCode'&&<p role="status">正在获取配对码…</p>}
-      {phase==='offline'&&<p role="alert">本机会话未登录或未就绪（{data.status}）。请在 WAHA 中启动专用会话后重新核对。</p>}
+      {phase==='offline'&&<p role="alert">本机会话未登录或未就绪（{data.status}）。{direct?'请在手机上检查已关联设备并重新核对身份。':'请在 WAHA 中启动专用会话后重新核对。'}</p>}
       {problem&&<p role="alert" class="mt-error">{problem}</p>}
       {(syncing||finished&&data.started)&&<>
+        {direct&&phase==='done'&&<p class="mt-hint">已完成单次同步并断开。需要持续接收时，请重新核对身份并选择定时后台同步。</p>}
         {syncing&&data.background&&<p>后台同步中 · 每 {data.interval} 分钟 · {data.members?'群目录和在群名册':'群目录'}{data.events&&<> · <span>实时进退群</span></>}<br/>离开页面或锁定工作区后继续，完全退出应用、手动停止或撤权后停止。</p>}
         <strong role="status">{{directory:'正在读取群目录…',roster:data.recheck?.state==='running'?'正在补核单群名册…':'正在同步在群名册…',profiles:'名册已保存，正在补齐客户资料…',reconnecting:direct&&!data.waitSeconds?'设备连接中断，正在重新核对专用号…':'暂时无法核对专用号，约 '+data.waitSeconds+' 秒后重试',waiting:'等待下一轮 · 约 '+Math.ceil(data.waitSeconds/60)+' 分钟',done:'本轮同步完成',stopped:'已停止',failed:'本轮未完成'}[phase]}</strong>
         {data.reconnectingCheck&&!finished&&<p role="status">重连后正在复核{data.members?'群目录和已授权名册':'群目录'}。</p>}
@@ -317,7 +364,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
         {!finished&&!['setup','loading','forget'].includes(phase)&&<button class="btn" onClick={()=>{stop();show({...data,image:null,phase:'stopped'})}}>停止同步</button>}
         {phase==='ready'&&<button class="btn primary" disabled={!allow||members&&!authorized} onClick={()=>proceed('start')}>开始同步</button>}
         {syncing&&data.background&&<button class="btn primary" onClick={()=>leave()}>离开并继续同步</button>}
-        {finished&&config&&<button class="btn" onClick={reset}>重新核对</button>}
+        {finished&&config&&<button class="btn" onClick={()=>reset()}>重新核对</button>}
         {finished&&<button class="btn" onClick={()=>leave()}>返回群目录</button>}
         {finished&&data.started&&<button class="btn primary" onClick={()=>leave(true)}>查看接收批次</button>}
       </div>

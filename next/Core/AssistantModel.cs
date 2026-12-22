@@ -233,17 +233,22 @@ public static partial class Assistant
             catch { lease?.Dispose(); throw; }
         }
 
+        // Use the computer's default proxy only for the approved HTTPS providers.
+        // Never pass loopback prompts to a proxy, even when no bypass is configured.
+        internal static SocketsHttpHandler CreateTransport(bool remote)=>new() {
+            AllowAutoRedirect=false, UseProxy=remote, UseCookies=false, ActivityHeadersPropagator=null,
+            ConnectTimeout=TimeSpan.FromSeconds(5), AutomaticDecompression=DecompressionMethods.None
+        };
+
         async Task<Output> Send(int port,Input? input,string secret,CancellationToken token,Provider? provider=null)
         {
             bool remote=provider!=null, responses=provider?.Name=="OpenAI";
             var service=provider?.Name??"本机模型";
+            const string proxyError="在线模型无法通过代理连接，请检查电脑的代理设置和登录状态。";
             string invalid=service+"返回格式不完整，请核对模型是否兼容。";
             try
             {
-                using var http=new HttpClient(transport??new SocketsHttpHandler{
-                    AllowAutoRedirect=false, UseProxy=false, UseCookies=false, ActivityHeadersPropagator=null,
-                    ConnectTimeout=TimeSpan.FromSeconds(5), AutomaticDecompression=DecompressionMethods.None
-                },disposeHandler:transport==null) {
+                using var http=new HttpClient(transport??CreateTransport(remote),disposeHandler:transport==null) {
                     BaseAddress=new Uri(provider?.Base??$"http://127.0.0.1:{port}/v1/"),
                     MaxResponseContentBufferSize=512*1024,Timeout=Timeout.InfiniteTimeSpan };
                 using var request=input==null?new HttpRequestMessage(HttpMethod.Get,"models"):
@@ -257,6 +262,8 @@ public static partial class Assistant
                     };
                 if(remote)request.Headers.Authorization=new("Bearer",secret);
                 using var response=await http.SendAsync(request,token).ConfigureAwait(false);
+                if(remote && response.StatusCode==HttpStatusCode.ProxyAuthenticationRequired)
+                    return new(Error:proxyError);
                 if(response.StatusCode!=HttpStatusCode.OK)
                     return new(Error:remote?$"{service} 返回 HTTP {(int)response.StatusCode}，请核对密钥、额度及模型名称。":$"本机服务返回 HTTP {(int)response.StatusCode}，请核对端口、服务及模型名称。",
                         Retryable:!remote && input!=null && !response.Headers.Contains("Retry-After") && (int)response.StatusCode is 408 or 429 or 502 or 503 or 504);
@@ -306,6 +313,8 @@ public static partial class Assistant
                     Fields:indices.Select(i=>input.Options[i-1]).ToArray());
             }
             catch(OperationCanceledException) { return new(Error:service+"超时或已停止。"); }
+            catch(HttpRequestException error) when(remote && (error.HttpRequestError==HttpRequestError.ProxyTunnelError ||
+                error.StatusCode==HttpStatusCode.ProxyAuthenticationRequired)) { return new(Error:proxyError); }
             catch(HttpRequestException) { return new(Error:remote?$"未取得 {service} 有效回复，请先核对用量。":"无法读取本机服务或响应超过 512 KiB，请检查端口和服务。"); }
             catch(Exception error) when(error is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException)
             { return new(Error:invalid); }

@@ -69,10 +69,11 @@ internal sealed partial class GroupSync
                     FROM maintenance_account m LEFT JOIN wa_identity w ON w.account=m.code AND w.generation=$p0
                     WHERE m.code=''
                     """,r=>new {phone=r.GetString(0),source=r.GetString(1),port=r.GetInt32(2),mode=r.GetString(3)},generation).Single();
-                bool installed=DirectClient.Installed;
+                var engine=DirectClient.Choose(db,"",generation,args);
+                bool installed=DirectClient.Available(engine);
                 bool device=prior.phone==""?prior.mode=="device":prior.port==0;
                 return new {prior.phone,source=prior.port>0?prior.source:"default",prior.port,installed,
-                    transport=installed&&device?"device":"waha",remembered=DirectClient.HasSession(db,"",generation)};
+                    engine,transport=device?"device":"waha",remembered=DirectClient.HasSession(db,"",generation,engine)};
             }
             if(current!=null)throw new InvalidOperationException("请先停止正在进行的群组同步。");
             if(action=="groupSync.forget")
@@ -80,7 +81,7 @@ internal sealed partial class GroupSync
                 if(!args.Flag("confirm"))throw new InvalidOperationException("请确认清除专用号的本机配对。");
                 using var lease=DeviceImport.Claim(db.DataSource,"account/");
                 GroupsCatalog.RequireCurrent(sql,args,Maintenance.Generation(sql,""));
-                DirectClient.Forget(db,"",generation);
+                DirectClient.Forget(db,"",generation,DirectClient.Choose(db,"",generation,args));
                 return new {cleared=true};
             }
             if(!args.Flag("consent"))throw new InvalidOperationException("需先同意核对专用号身份。");
@@ -121,6 +122,7 @@ internal sealed partial class GroupSync
         readonly Dictionary<string,string> directory=new(StringComparer.Ordinal);
         readonly record struct Target(int Id,string Key,int Version);
         readonly Queue<Target> queue=new();
+        readonly Queue<Target> rosterRetries=new();
         sealed record RosterIssue(int groupId,string externalId,string name,bool failed);
         readonly Dictionary<string,RosterIssue> rosterIssues=new();
         int issueRevision,failedRosters;
@@ -133,11 +135,12 @@ internal sealed partial class GroupSync
         bool reconnectingCheck;
         int reconnectChecks,recoveredInterruptions;
         string lastRecheck="";
+        WahaClient.State? inspected;
         WahaClient.ParticipantStream? stream;
         Dictionary<string,(int Version,int Scope)> eventScopes=new();
         readonly List<WahaClient.GroupChange> changes=new();
         Task? request,sessionCheck;
-        long deadline,nextCheck;
+        long deadline,nextCheck,externalVersion;
         int eventCount,eventPending,eventCreated,eventSkipped,eventDuplicates,eventConflicts,retrySeconds=5;
         string eventLast="";
         string phase="checking",phone="",status="",lastComplete="",stamp="";
@@ -155,7 +158,7 @@ internal sealed partial class GroupSync
         public bool Committed {get;set;}
         public string Ticket {get;private set;}=Guid.NewGuid().ToString("N");
         public bool Finished=>phase is "done" or "offline";
-        public object Progress(string? image=null,bool details=false)=>new {phase,ticket=Ticket,status,phone,image,rounds,lastComplete,changed,
+        public object Progress(string? image=null,bool details=false)=>new {phase,ticket=Ticket,status,phone,engine=direct?.Engine??inspected?.Engine,image,rounds,lastComplete,changed,
             account="",generation,members,interval,monitorActions,background=Background,started=stamp!="",transport=direct==null?"waha":"device",
             profiles,defaultChannel,profilePending=ProfilePending,profileChecked,profileSkipped,profileNames,profilePhotos,profileRetries,
             discovered=directory.Count,received,created,pending,skipped,unchanged,checkedGroups,
@@ -189,7 +192,7 @@ internal sealed partial class GroupSync
             {
                 if(!device)sessionLease=DeviceImport.Claim(db.DataSource,$"session/{port}/{source}");
                 Validate(new ModuleDb(db));
-                if(device)direct=new DirectClient(db,"",generation,phone,false,role:"monitor",monitorActions:monitorActions);
+                if(device)direct=new DirectClient(db,"",generation,phone,false,role:"monitor",monitorActions:monitorActions,engine:DirectClient.Choose(db,"",generation,args));
                 else
                 {
                     client=new WahaClient(port,source,secret);
@@ -209,7 +212,15 @@ internal sealed partial class GroupSync
         public void Validate(ModuleDb sql)
         {
             GroupsCatalog.RequireCurrent(sql,grant,Maintenance.Generation(sql,""));
-            if(phase=="code" && Environment.TickCount64>=deadline)
+            // Another window can pause and resume a group between two ticks.
+            // Keep the tokens of unchanged groups when reconciling the scope.
+            if(Background && (events || members && direct!=null))
+            {
+                var version=sql.Id("PRAGMA data_version");
+                if(externalVersion!=version)ChangeScope();
+                externalVersion=version;
+            }
+            if(phase=="code" && Environment.TickCount64>=deadline && direct?.Status!="WORKING")
                 throw new InvalidOperationException("配对码已隐藏，请重新核对。");
             if(sql.Id("SELECT 1 FROM wa_identity WHERE account<>'' AND (($p0>0 AND port=$p0 AND session=$p1) OR phone=$p2)",port,source,phone)>0)
                 throw new InvalidOperationException("该会话或号码属于其他账号，请使用独立的监控号。");
@@ -221,14 +232,31 @@ internal sealed partial class GroupSync
         {
             switch(action)
             {
+                case "groupSync.control" when phase=="session" && client!=null && inspected!=null:
+                    if(!args.Flag("confirm"))throw new ArgumentException("请先确认本次 WAHA 会话操作。");
+                    var operation=args.Text("operation",16);
+                    if((operation,inspected.Status) is not (("create","MISSING") or ("start","STOPPED")))
+                        throw new ArgumentException("当前 WAHA 会话状态不允许此操作，请重新核对。");
+                    // Control rechecks the full probed state before a single POST.
+                    // Neither creating nor starting a session approves a QR or sync.
+                    phase="checking";
+                    request=client.Control(operation,inspected,true,cancel.Token);
+                    break;
                 case "groupSync.code" when phase=="pair" && args.Flag("confirm"):
                     phase="loadingCode";
                     request=client?.PairingCode(cancel.Token);
                     break;
-                case "groupSync.check" when phase=="code":
+                case "groupSync.check" when phase=="code" || phase=="session" && client!=null:
                     phase="checking";
+                    // The SDK can still be rotating the QR while it commits a
+                    // successful scan. Hide the image and await the identity.
+                    if(direct!=null)confirmingUntil=Environment.TickCount64+30000;
                     request=client?.Inspect(cancel.Token);
                     break;
+                case "groupSync.check" when direct!=null && stamp=="" && phase is "checking" or "ready":
+                    // The periodic poll may have completed ahead of this click.
+                    // Neither path starts ingestion or requests another code.
+                    return Poll(db);
                 case "groupSync.start" when phase=="ready" && args.Flag("confirm") && args.Text("phone")==phone:
                     interval=args.Int("interval");
                     members=args.Flag("members");
@@ -250,6 +278,7 @@ internal sealed partial class GroupSync
                     {
                         var sql=new ModuleDb(db,tx);
                         Validate(sql);
+                        externalVersion=sql.Id("PRAGMA data_version");
                         sql.Exec("""
                             INSERT INTO wa_identity(account,generation,phone,session,port,stamp) VALUES('',$p0,$p1,$p2,$p3,$p4)
                             ON CONFLICT(account) DO UPDATE SET session=$p2,port=$p3,stamp=$p4
@@ -334,6 +363,7 @@ internal sealed partial class GroupSync
             offset=changed=received=created=pending=skipped=unchanged=checkedGroups=0;
             if(rosterIssues.Count>0){rosterIssues.Clear();failedRosters=0;issueRevision++;}
             queue.Clear();
+            rosterRetries.Clear();
             stamp=Now;
             phase="directory";
             if(direct!=null)
@@ -362,9 +392,14 @@ internal sealed partial class GroupSync
                     return Progress(image);
                 case Task<WahaClient.State> identity:
                     var state=identity.GetAwaiter().GetResult();
+                    inspected=state;
                     status=state.Status;
-                    phase=status switch {"WORKING"=>"ready","SCAN_QR_CODE"=>"pair",_=>"offline"};
-                    phone=phase=="ready"?state.Me:"";
+                    phase=status switch {
+                        "WORKING"=>"ready","SCAN_QR_CODE"=>"pair",
+                        "MISSING" or "STOPPED" or "STARTING"=>"session",_=>"offline"
+                    };
+                    // A stopped session can still identify an earlier owner.
+                    phone=state.Me;
                     Validate(new ModuleDb(db));
                     return Progress();
                 case Task<WahaClient.Headers> page:
@@ -389,6 +424,16 @@ internal sealed partial class GroupSync
                     {
                         EndSingle("failed",ex.Message);
                         return Progress();
+                    }
+                    catch(WahaClient.RosterUnavailable ex) when(Background)
+                    {
+                        // Read healthy groups first. Retry a temporary endpoint
+                        // error once per round, under the same group version.
+                        var item=queue.Dequeue();
+                        if(ex.Retry && !rosterIssues.ContainsKey(item.Key))rosterRetries.Enqueue(item);
+                        else skipped++;
+                        NoteRoster(item,"failed");
+                        break;
                     }
                     catch(WahaClient.Transient) when(Background)
                     {
@@ -415,6 +460,14 @@ internal sealed partial class GroupSync
                     return Progress();
                 }
                 queue.Dequeue();skipped++;
+            }
+            if(rosterRetries.Count!=0)
+            {
+                while(rosterRetries.TryDequeue(out var retry))queue.Enqueue(retry);
+                // Return to the pump so events and authorization checks continue
+                // during backoff. Each retry passes Watched again before dispatch.
+                request=Task.Delay(TimeSpan.FromSeconds(5),cancel.Token);
+                return Progress();
             }
             EndRound();
             return Progress();
@@ -465,6 +518,20 @@ internal sealed partial class GroupSync
 
         string SourcePrefix=>direct==null?"WAHA-":"Device-";
 
+        bool EventWatched(Target target,WahaClient.GroupChange change)
+        {
+            if(target.Id==0)return false;
+            if(stream!=null)
+            {
+                if(!eventScopes.TryGetValue(change.Group,out var watch) || change.Scope<watch.Scope)return false;
+                if(watch.Version==target.Version)return true;
+            }
+            else if(watchVersions.GetValueOrDefault(change.Group)==target.Version)return true;
+            // The scope can change after the pump check and before this write.
+            if(!ScopeChanged)ChangeScope();
+            return false;
+        }
+
         void SaveEvents(SqliteConnection db)
         {
             using var tx=db.BeginTransaction();
@@ -477,8 +544,7 @@ internal sealed partial class GroupSync
                 var target=directory.ContainsKey(change.Group)?sql.Rows("""
                     SELECT id,version FROM ws_group WHERE account='' AND generation=$p0 AND external_id=$p1 AND watched=1
                     """,r=>new Target(r.GetInt32(0),change.Group,r.GetInt32(1)),generation,change.Group).SingleOrDefault():default;
-                if(target.Id==0 || stream!=null && (!eventScopes.TryGetValue(change.Group,out var watch) ||
-                    change.Scope<watch.Scope)){ignored++;continue;}
+                if(!EventWatched(target,change)){ignored++;continue;}
                 var member=change.Member;
                 // A replay can list several participants in a different order.
                 var key=SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {change.Id,member.identity}));
@@ -692,17 +758,20 @@ internal sealed partial class GroupSync
                 last==rows.Length.ToString(CultureInfo.InvariantCulture))
             {
                 var pattern="名单/"+prior+"/*";
-                // If the last snapshot lost a race to a newer leave, its hash
-                // cannot disqualify a later snapshot that really sees a rejoin.
-                bool retry=string.CompareOrdinal(stamp,previous.at)>0 && sql.Id("""
-                    SELECT 1 FROM ws_group_event WHERE group_id=$p0 AND source GLOB $p1 AND status='stale' LIMIT 1
+                // A newer observation can establish a rejoin or confirm presence
+                // after an exclusion ends. Never replay the rejected observation.
+                bool retry=string.CompareOrdinal(stamp,previous.at)>0 && sql.Id($"""
+                    SELECT 1 FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
+                    WHERE e.group_id=$p0 AND e.source GLOB $p1 AND e.status IN ('stale','excluded')
+                      AND {Groups.EventNumbersAllowed} LIMIT 1
                     """,item.Id,pattern)!=0;
                 if(!retry)
                 {
-                    int advanced=sql.Exec("""
+                    int advanced=sql.Exec($"""
                         UPDATE ws_member SET stamp=$p2 WHERE group_id=$p0 AND active=1 AND stamp<$p2
-                          AND id IN (SELECT member FROM ws_group_event WHERE group_id=$p0
-                            AND source GLOB $p1 AND kind='baseline' AND status='applied')
+                          AND id IN (SELECT e.member FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
+                            WHERE e.group_id=$p0 AND e.source GLOB $p1 AND e.kind='baseline'
+                              AND e.status='applied' AND {Groups.EventNumbersAllowed})
                         """,item.Id,pattern,stamp);
                     if(Groups.ReconcileRoster(sql,item.Id,item.Key,rows,stamp)>0 || advanced>0)
                     {

@@ -17,7 +17,11 @@ from waiting_send import draft, start
 # Keep four pages outstanding until the last page. A blocked pipe would hold
 # the live packet, outbound echo and send confirmation behind the whole replay.
 STREAM = BURST.replace("    if(q.key){", """
-    if(q.key)assert.equal(q.privateHistoryWindow,4)
+    if(q.key){
+        assert.equal(q.privateHistoryWindow,4)
+        assert.equal(q.requestHistory===true,!existsSync('device.sealed'))
+        assert(!q.discover && !q.accountHistory && !q.mediaEnabled && q.privateAccounts.length===0)
+    }
     if(q.action==='desktop-history-drained'){
         assert.equal(q.connectionId,connectionId)
         appendFileSync(path('commands'),JSON.stringify(q)+'\\n')
@@ -48,7 +52,11 @@ def check(call, runtime):
     blocked, hidden = "+12025550126", "+12025550127"
     call("maintenance.exclude", phone=blocked[1:], reason="excluded")
     device = HistoryDevice(runtime).profile(SELF)
-    args = dict(scope="all", includeArchived=True)
+    for fields in [dict(scope="single", peer=CONTACT, includeArchived=True), dict(scope="all"),
+                   dict(scope="customers", includeArchived=True)]:
+        call("device.probe", **grant(call), **fields, me=SELF, consent=True,
+             requestHistory=True, expect_error="授权已变化")
+    args = dict(scope="all", includeArchived=True, requestHistory=True)
     ticket = call("device.probe", **grant(call), **args, me=SELF, consent=True)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
     device.emit("private-directory", chats=[dict(phone=hidden, at=0)])
@@ -135,6 +143,7 @@ def check(call, runtime):
     call("device.stop", ticket=ticket)
 
     # A single-peer grant cannot be broadened by a directory packet.
+    call("device.probe", **grant(call), **args, me=SELF, consent=True, expect_error="授权已变化")
     args = dict(scope="single", peer=CONTACT, includeArchived=True)
     ticket = call("device.probe", **grant(call), **args, me=SELF, consent=True)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
@@ -145,7 +154,28 @@ def check(call, runtime):
     device.private("scoped")
     assert wait(state, lambda row: row["added"] == 1)["directoryCount"] == 0
     assert {r["phone"] for r in inbox()} == {CONTACT}
+    # A fixed, approved conversation must commit the last authenticated
+    # packet even if the socket stays offline and the user later stops it.
+    device.emit("burst", rows=[
+        dict(incoming, key="BEFORE", body="before disconnect"),
+        dict(incoming, phone=OTHER, key="WRONG", body="other conversation"),
+        dict(state="reconnecting"),
+        dict(incoming, key="AFTER-DROP", body="stale socket")])
+    stopped = wait(state, lambda row: row["phase"] == "reconnecting")
+    assert stopped["added"] == 2 and stopped["directoryCount"] == 0, stopped
     call("device.stop", ticket=ticket)
+    saved = [m["body"] for m in call("assistant.pending", phone=CONTACT)["rows"]]
+    assert "before disconnect" in saved and "stale socket" not in saved
+    records = call("workspace.thread", account="A", threadId=contact["threadId"], customerId=contact["id"])
+    assert "other conversation" not in [row["text"] for row in records["messages"]]
+
+    # A later start cannot add a registration grant to an existing pairing.
+    args = dict(scope="all", includeArchived=True)
+    ticket = call("device.probe", **grant(call), **args, me=SELF, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", ticket=ticket, **args, requestHistory=True,
+         background=True, confirm=True, expect_error="授权已变化")
+    assert not call("device.list")["rows"]
 
 
 if __name__ == "__main__":

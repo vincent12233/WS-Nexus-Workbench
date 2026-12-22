@@ -24,9 +24,21 @@ public static class Desk
 
     public static object Run(SqliteConnection db,string action,JsonElement args) => Run(db,action,args,0);
 
-    internal static object Run(SqliteConnection db,string action,JsonElement args,int sweepRevision,string? modelAccount=null)
+    internal static object Run(SqliteConnection db,string action,JsonElement args,int sweepRevision,string? modelAccount=null,object? connections=null)
     {
         var sql=new ModuleDb(db);
+        if(action=="desk.version")
+        {
+            var version=sql.Id("PRAGMA data_version");
+            var changes=args.Flag("export") ? sql.Id("SELECT total_changes()") : 0;
+            if(connections==null)return new {version,sweepRevision,modelAccount,changes};
+            // Revisions track database commits. Phase, permissions, expiry and
+            // receipt progress can change without a commit. Compare the full payload.
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(connections);
+            var connectionStamp=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            return new {version,sweepRevision,modelAccount,changes,connectionStamp,
+                connections=connectionStamp==args.Text("connectionStamp",64)?null:connections};
+        }
         return action switch
         {
             "desk.people" => People(sql,args),
@@ -44,8 +56,6 @@ public static class Desk
             "desk.options" => sql.Rows("SELECT options,revision FROM desk_options WHERE id=1",
                 r=>new { options=JsonSerializer.Deserialize<JsonElement>(r.GetString(0)), revision=r.GetInt64(1) }).Single(),
             "desk.save" => Save(sql,args),
-            "desk.version" => new { version=sql.Id("PRAGMA data_version"),sweepRevision,modelAccount,
-                changes=args.Flag("export") ? sql.Id("SELECT total_changes()") : 0 },
             "desk.reviews" => Reviews(sql,args),
             "desk.alerts" => Alerts(sql),
             "desk.notices" => new {rows=Notices(sql,args.Int("offset"))},
@@ -138,7 +148,7 @@ public static class Desk
                 """,
                 r=>new {day=r.GetString(0),count=r.GetInt32(1)}),
             hot=sql.Id("SELECT count(*) FROM crm_profile p INDEXED BY ws_hot CROSS JOIN ws_customer c ON c.id=p.customer WHERE p.hot=1 AND c.archived=0"),
-            memberships=sql.Id("SELECT count(*) FROM ws_member m CROSS JOIN ws_customer c ON c.id=m.customer JOIN ws_group g ON g.id=m.group_id WHERE m.active=1 AND c.archived=0 AND g.watched=1 AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)"),
+            memberships=sql.Id($"SELECT count(*) FROM ws_member m CROSS JOIN ws_customer c ON c.id=m.customer JOIN ws_group g ON g.id=m.group_id WHERE m.active=1 AND c.archived=0 AND g.watched=1 AND {Groups.MemberVisible} AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)"),
             waiting=sql.Id("SELECT count(*) FROM as_pending WHERE message IS NULL"),
             notices=sql.Id("SELECT count(*) "+NoticeSource),
             saved=sql.Id("SELECT count(*) FROM as_pending"),
@@ -157,10 +167,10 @@ public static class Desk
         };
     }
 
-    const string NoticeSource="""
+    static readonly string NoticeSource=$"""
         FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
         LEFT JOIN maintenance_account a ON a.code=g.account
-        WHERE e.notice=1 AND g.watched=1 AND g.generation=coalesce(a.generation,0) AND coalesce(a.enabled,1)=1
+        WHERE e.notice=1 AND g.watched=1 AND {Groups.EventVisible} AND g.generation=coalesce(a.generation,0) AND coalesce(a.enabled,1)=1
         """;
 
     static object Notices(ModuleDb sql,int offset) =>

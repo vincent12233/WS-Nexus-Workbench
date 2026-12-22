@@ -42,7 +42,7 @@
 .live-filter button[aria-pressed=true] { color:var(--accent); background:var(--selected); font-weight:600 }
 .live-filter select { max-width:48%; margin-left:auto; color:var(--quiet); cursor:pointer }
 .live-filter option { background:var(--paper) }
-.live-rows { overflow-anchor:none; overflow:auto; overscroll-behavior:contain; min-height:0; flex:1; scrollbar-width:thin }
+.live-rows { scrollbar-gutter:stable; overflow-anchor:none; overflow:auto; overscroll-behavior:contain; min-height:0; flex:1; scrollbar-width:thin }
 .live-rows .live-row { width:100%; display:flex; text-align:left; align-items:center; gap:11px; padding:0 5%; border-radius:0; white-space:nowrap }
 .live-row:hover,.live-channels button:hover,.live-info button:hover { background:var(--hover) }
 .live-row>:first-child { flex:none }
@@ -73,6 +73,7 @@
 .shell[data-reception]:not(.dark,.berry) .chat-workspace .messages { background-color:#edf5f2 }
 .shell[data-reception]:not(.dark,.berry) .chat-workspace .message.outgoing>div { background:#cdf2e5 }
 .live-empty { display:flex; flex-direction:column; align-items:center; padding:44px 16px 12px; gap:12px; font-size:13px; color:var(--quiet) }
+.live-empty .live-hint { font-size:13px; line-height:1.55; text-align:center; overflow-wrap:anywhere }
 .live-empty button { display:flex; align-items:center; font-size:13px }
 .live-column footer { display:flex; align-items:center; justify-content:space-around; font-size:13px; border-top:1px solid var(--rule); padding:6px 0 }
 .chat-workspace .message .live-author { display:block; font-size:12px; font-weight:600; color:var(--body); margin-bottom:4px; overflow-wrap:anywhere }

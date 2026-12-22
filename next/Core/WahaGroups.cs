@@ -21,6 +21,10 @@ internal sealed partial class WahaClient
     }
     internal sealed record Headers(GroupHeader[] Rows,int Count);
     internal sealed record Roster(GroupMember[] Rows,int Skipped);
+    internal sealed class RosterUnavailable(bool retry,string message):Failure(message)
+    {
+        internal bool Retry=>retry;
+    }
 
     internal async Task SetPosting(string me,string group,bool adminsOnly,CancellationToken token)
     {
@@ -79,10 +83,25 @@ internal sealed partial class WahaClient
         return new Headers(rows.ToArray(),count);
     },token);
 
+    async Task<JsonDocument> RosterPage(string me,string group,CancellationToken ct)
+    {
+        try
+        {
+            return await Get(session+"/groups/"+Uri.EscapeDataString(group)+"/participants/v2",4*1024*1024,ct).ConfigureAwait(false);
+        }
+        catch(Failure ex) when(ex is MissingSession or Transient and not Throttled)
+        {
+            // A group can disappear between the directory and the roster read.
+            // Isolate this endpoint only after confirming the original login.
+            await RequireSameSession(me,ct).ConfigureAwait(false);
+            throw new RosterUnavailable(ex is Transient,ex.Message);
+        }
+    }
+
     internal Task<Roster> GroupRoster(string me,string group,CancellationToken token)=>Read(async ct=>{
         if(!GroupsCatalog.GroupId(group))throw InvalidResponse();
         await RequireSameSession(me,ct).ConfigureAwait(false);
-        using var doc=await Get(session+"/groups/"+Uri.EscapeDataString(group)+"/participants/v2",4*1024*1024,ct).ConfigureAwait(false);
+        using var doc=await RosterPage(me,group,ct).ConfigureAwait(false);
         var list=doc.RootElement;
         if(list.ValueKind!=JsonValueKind.Array || list.GetArrayLength()>10000)throw InvalidResponse();
         var unique=new Dictionary<(string,string,string),GroupMember>();

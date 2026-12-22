@@ -59,7 +59,7 @@ def check(context, home, mock):
         dialog.get_by_label("访问密钥").fill("test")
         dialog.get_by_label("我允许检查此会话的登录身份").check()
         click("核对身份")
-        dialog.get_by_label("测试联系人号码").fill(CONTACT)
+        dialog.get_by_label("指定联系人号码").fill(CONTACT)
         dialog.get_by_label("保持在线连接").check()
         expect(dialog).to_contain_text("锁定后继续接收")
         dialog.get_by_label("允许逐条发送").check()

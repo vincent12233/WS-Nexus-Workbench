@@ -42,6 +42,7 @@ internal sealed partial class DeviceImport
         public object Book(SqliteConnection db,string action,JsonElement args)
         {
             ExpireBook();
+            if(Native)throw new InvalidOperationException("读取通讯录请使用设备直连。");
             if(action=="device.book")
             {
                 CheckAccess(db);

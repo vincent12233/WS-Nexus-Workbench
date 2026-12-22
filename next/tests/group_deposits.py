@@ -139,8 +139,27 @@ def run(ctx, home):
         click("核对原因", summary)
         expect(detail).to_contain_text("多个群首次记录时间相同")
         click("返回群组入金明细", reports)
-        reports.get_by_label("查找群组").fill("sample-A")
-        click("查群", reports)
+        search = reports.get_by_label("查找群组")
+        search.fill("sample-A")
+        page.evaluate("""() => {
+            const dispatch = window.dispatch
+            window.dispatch = async req => {
+                const reply = await dispatch(req)
+                if(req.action === 'analytics.read' && req.args.groupQuery === 'sample-A') {
+                    window.dispatch = dispatch
+                    document.body.dataset.searchHeld='yes'
+                    await new Promise(done => window.applyGroupSearch=done)
+                }
+                return reply
+            }
+        }""")
+        original = summary.element_handle()
+        search.press("Enter")
+        expect(page.locator("body")).to_have_attribute("data-search-held", "yes")
+        expect(search).to_be_focused()
+        assert original.evaluate("el=>el.isConnected && el.inert"), "Report replaced or remained interactive"
+        expect(reports.get_by_role("button", name="导出全部结果")).to_be_disabled()
+        page.evaluate("applyGroupSearch()")
         expect(summary.locator("tbody tr")).to_have_count(1)
         group.get_by_role("button", name="待核对成员 1 条").click()
         expect(detail).to_contain_text("待核验")

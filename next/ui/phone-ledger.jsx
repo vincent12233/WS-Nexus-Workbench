@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { FileUp, Search, Undo, X } from './icons.js'
 import { decodeList, formatRows, labels, parseNumbers } from './numbers.js'
@@ -153,7 +154,7 @@ export function PhoneLedger({rows,change}){
     {note&&<p role="status">{note}</p>}
     <div class="states">{Object.entries(counts).map(([name,n])=>
       <button key={name} aria-pressed={name===filter} onClick={()=>{select(name);page(0)}}>{name}<b>{n}</b></button>)}</div>
-    <div class="search"><Search/><input type="search" aria-label="搜索清单" placeholder="号码、位置、编号、备注" value={q}
+    <div class="search"><Search/><SearchInput type="search" aria-label="搜索清单" placeholder="号码、位置、编号、备注" value={q}
       onInput={e=>{search(e.currentTarget.value);page(0)}}/></div>
     {filter==='重复'&&!q&&counts.重复>0&&<button class="btn soft" onClick={()=>update(
       rows.filter((_,i)=>list[i].state!=='重复'),'已移除 '+counts.重复+' 条完全重复记录',true

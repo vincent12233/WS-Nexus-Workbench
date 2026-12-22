@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useState } from 'preact/hooks'
 import { LegacyDatabase, useLegacyDatabase } from './legacy-database.jsx'
 import { Empty, Pager } from './modules.jsx'
@@ -27,7 +28,7 @@ export function LegacyRosters({run,monitor,access,setError,preview}) {
     <LegacyDatabase state={database}>
       <div class="grp-line">
         <strong>可选群组 {groups.length}</strong>
-        <label class="find"><Search/><input type="search" aria-label="搜索旧库群组" placeholder="群名或群编号" value={search}
+        <label class="find"><Search/><SearchInput type="search" aria-label="搜索旧库群组" placeholder="群名或群编号" value={search}
           onInput={e=>{query(e.currentTarget.value);page(0)}}/></label>
       </div>
       {matches.length?<><div class="module-table grp-preview">

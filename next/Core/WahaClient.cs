@@ -11,7 +11,7 @@ namespace Nexus;
 // pairing-code display and synchronization remain strictly read-only.
 internal sealed partial class WahaClient : IDisposable
 {
-    internal sealed record State(string Status,string Me)
+    internal sealed record State(string Status,string Me,string Engine="",bool StoreDisabled=false,string? SelfLid=null)
     {
         public override string ToString()=>"WAHA session";
     }
@@ -30,7 +30,7 @@ internal sealed partial class WahaClient : IDisposable
         public override string ToString()=>"WAHA message";
     }
     internal sealed record Page<T>(T[] Rows,int RawCount,int Skipped,int Invalid,string Fingerprint,
-        IReadOnlyList<string>? RawIds=null);
+        IReadOnlyList<string>? RawIds=null,int UnresolvedLids=0);
 
     readonly HttpClient http;
     readonly HttpClient? nonPersistent;
@@ -242,21 +242,27 @@ internal sealed partial class WahaClient : IDisposable
         var me=Address(Field(Field(root,"me"),"id"));
         if(status=="WORKING" && me.Phone=="") throw IdentityChanged();
         // WEBJS calls chat.sendSeen() even with an explicit messageId.
-        if(singleRead && Text(Field(root,"engine"),"engine") is not ("NOWEB" or "GOWS"))
+        string engine=Text(Field(root,"engine"),"engine");
+        if(engine is not ("GOWS" or "NOWEB" or "WEBJS" or "WPP"))engine="";
+        if(singleRead && engine is not ("NOWEB" or "GOWS"))
             throw new Failure("仅 WAHA NOWEB 和 GOWS 支持单条已读回执，未对整个会话标记已读。");
-        return new(status,me.Phone);
+        var store=Field(Field(Field(root,"config"),"noweb"),"store");
+        var selfLid=engine=="GOWS"?Lid(Address(Field(Field(root,"me"),"lid"))):null;
+        return new(status,me.Phone,engine,engine=="NOWEB" && Field(store,"enabled").ValueKind==JsonValueKind.False,selfLid);
     }
 
-    async Task RequireSameSession(string expectedMe,CancellationToken token,bool singleRead=false)
+    async Task<State> RequireSameSession(string expectedMe,CancellationToken token,bool singleRead=false)
     {
         var state=await Probe(token,singleRead).ConfigureAwait(false);
         if(state.Status=="STARTING" && (state.Me=="" || state.Me==expectedMe))
             throw new Transient("WAHA 会话正在启动，请稍后重试。");
         if(state.Status!="WORKING" || state.Me!=expectedMe) throw IdentityChanged();
+        return state;
     }
 
     internal Task<Page<Chat>> Chats(string expectedMe,int offset,int limit,CancellationToken token) =>
-        ReadPage(expectedMe,"chats",offset,limit,node=>ParseChat(node,expectedMe),token);
+        ReadPage(expectedMe,"chats",offset,limit,node=>ParseChat(node,expectedMe),token,
+            resolveChat:(row,phone)=>ParseChat(row,expectedMe,phone));
 
     internal Task<Page<Message>> Messages(string expectedMe,string chatId,int offset,int limit,CancellationToken token,bool media=false,
         string mappedPhone="")
@@ -268,7 +274,9 @@ internal sealed partial class WahaClient : IDisposable
         var resource="chats/"+Uri.EscapeDataString(chatId)+"/messages";
         return ReadPage(expectedMe,resource,offset,limit,
             node=>PrivateMessage(node,expectedMe,peer.Phone,media,directoryLid),token,
-            media?(row,message,ct)=>DownloadMedia(row,message,resource,expectedMe,peer.Phone,ct,directoryLid:directoryLid):null);
+            media?(row,message,ct)=>DownloadMedia(row,message,resource,expectedMe,peer.Phone,ct,directoryLid:directoryLid):null,
+            lidRoute:directoryLid==null?null:(directoryLid,peer.Phone),
+            verifiedRow:(node,state)=>PrivateMessage(node,expectedMe,peer.Phone,media,directoryLid,state));
     }
 
     // A verified delivery can outlive the file. Only an already stored outgoing key may consume it.
@@ -278,13 +286,16 @@ internal sealed partial class WahaClient : IDisposable
     // so even a short or fully filtered page must be followed until an empty page.
     async Task<Page<T>> ReadPage<T>(string me,string resource,int offset,int limit,
         Func<JsonElement,Parsed<T>> parse,CancellationToken token,
-        Func<JsonElement,T,CancellationToken,Task<T?>>? download=null) where T:class
+        Func<JsonElement,T,CancellationToken,Task<T?>>? download=null,
+        Func<JsonElement,string,Parsed<T>>? resolveChat=null,(string Lid,string Phone)? lidRoute=null,
+        Func<JsonElement,State,Parsed<T>>? verifiedRow=null) where T:class
     {
         if(limit is <1 or >100 || offset is <0 or >1000000) throw new Failure("WAHA 分页范围超出限制。");
         if(string.IsNullOrEmpty(me) || me[0]!='+' || !Digits(me[1..])) throw IdentityChanged();
         return await Read(async ct=>{
             long started=Environment.TickCount64;
-            await RequireSameSession(me,ct).ConfigureAwait(false);
+            var before=await RequireSameSession(me,ct).ConfigureAwait(false);
+            if(before.StoreDisabled)throw new Failure(StoreWarning);
             string path=FormattableString.Invariant($"{session}/{resource}?limit={limit}&offset={offset}");
             if(resource!="chats") path+="&downloadMedia=false";
             using var doc=await Get(path,8*1024*1024,ct).ConfigureAwait(false);
@@ -292,12 +303,29 @@ internal sealed partial class WahaClient : IDisposable
             if(page.ValueKind!=JsonValueKind.Array || page.GetArrayLength()>limit) throw InvalidResponse();
             var ids=new List<string>();
             var rows=new List<T>();
-            int invalid=0,skipped=0,files=0,bytes=0;
+            int invalid=0,skipped=0,files=0,bytes=0,lookups=0,unresolved=0;
+            // Recheck the pair against this message page. Do not advance a cursor
+            // if the local session no longer confirms the same recipient.
+            if(before.Engine=="GOWS" && lidRoute is {} route && page.GetArrayLength()>0 &&
+                (route.Lid==before.SelfLid || await VerifiedPhone(route.Lid,me,ct).ConfigureAwait(false)!=route.Phone))
+            {
+                await RequireSameSession(me,ct).ConfigureAwait(false);
+                return new Page<T>([],0,0,0,"",UnresolvedLids:1);
+            }
             foreach(var row in page.EnumerateArray())
             {
                 ct.ThrowIfCancellationRequested();
                 ids.Add(RawId(row));
-                var item=parse(row);
+                var item=before.Engine=="GOWS" && lidRoute!=null && verifiedRow!=null?verifiedRow(row,before):parse(row);
+                if(resolveChat!=null && before.Engine=="GOWS" && item.Skipped && !NonPrivate(row) &&
+                    !Present(Field(row,"phoneNumber")) && Address(Field(row,"id")) is {} address &&
+                    Lid(address) is {} lid && address.Id==lid)
+                {
+                    lookups++;
+                    string phone=lid==before.SelfLid?"":await VerifiedPhone(lid,me,ct).ConfigureAwait(false);
+                    if(phone=="")unresolved++;
+                    else item=resolveChat(row,phone);
+                }
                 var value=item.Value;
                 if(item.Download && value!=null && download!=null)
                 {
@@ -310,11 +338,12 @@ internal sealed partial class WahaClient : IDisposable
                 else if(item.Skipped) skipped++;
                 else invalid++;
                 // Stop at a prefix of the page, leaving time for the final identity check.
-                if(files>=8 || bytes>=MediaLimit || files>0 && Environment.TickCount64-started>=timeout.TotalMilliseconds/2) break;
+                if(files>=8 || lookups>=12 || bytes>=MediaLimit || (files>0||lookups>0) && Environment.TickCount64-started>=timeout.TotalMilliseconds/2) break;
             }
             var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(ids)));
-            await RequireSameSession(me,ct).ConfigureAwait(false);
-            return new Page<T>(rows.ToArray(),ids.Count,skipped,invalid,fingerprint,ids);
+            var after=await RequireSameSession(me,ct).ConfigureAwait(false);
+            if(before.Engine!=after.Engine || before.SelfLid!=after.SelfLid || after.StoreDisabled)throw IdentityChanged();
+            return new Page<T>(rows.ToArray(),ids.Count,skipped,invalid,fingerprint,ids,unresolved);
         },token).ConfigureAwait(false);
     }
 
@@ -359,9 +388,32 @@ internal sealed partial class WahaClient : IDisposable
 
     static string? Lid(Contact address)=>address.Other && RoomAuthor(address.Id) is {Length:>0} lid?lid:null;
 
-    static Parsed<Chat> ParseChat(JsonElement row,string me)
+    internal const string StoreWarning="此 WAHA 会话已关闭 NOWEB 消息存储，无法读取聊天记录。请先在本机 WAHA 开启 store，或改用 GOWS。";
+
+    // GOWS lists chat IDs without a phoneNumber. Resolve only this session's
+    // explicit mapping in both directions, with no global or cross-page cache.
+    async Task<string> VerifiedPhone(string lid,string me,CancellationToken token)
+    {
+        try
+        {
+            using var forward=await Get(session+"/lids/"+Uri.EscapeDataString(lid),4096,token).ConfigureAwait(false);
+            string phone=Address(Field(forward.RootElement,"pn")).Phone;
+            if(Text(forward.RootElement,"lid")!=lid || phone=="" || phone==me)return "";
+            using var reverse=await Get(session+"/lids/pn/"+Uri.EscapeDataString(phone[1..]+"@c.us"),4096,token).ConfigureAwait(false);
+            return Text(reverse.RootElement,"lid")==lid && Address(Field(reverse.RootElement,"pn")).Phone==phone?phone:"";
+        }
+        catch(MissingSession){return "";} // An unavailable mapping isn't permission to infer a number.
+    }
+
+    static Parsed<Chat> ParseChat(JsonElement row,string me,string resolved="")
     {
         var contact=Address(Field(row,"id"));
+        if(resolved!="" && Lid(contact)!=null)
+        {
+            if(Field(row,"isMe").ValueKind==JsonValueKind.True || Field(row,"isBlocked").ValueKind==JsonValueKind.True ||
+               Text(row,"number") is {Length:>0} number && number!=resolved && number!=resolved[1..])return new(null,true);
+            contact=new(contact.Id,resolved);
+        }
         // NOWEB may list only the LID route. Apply the same explicit phone mapping as the address book.
         if(contact.Other && Present(Field(row,"phoneNumber")) && BookEntry(row,me) is {} entry)
             contact=new(entry.Uid,entry.Phone);
@@ -448,7 +500,7 @@ internal sealed partial class WahaClient : IDisposable
         payload.EnumerateObject().Any(p=>Present(p.Value) && p.Name is "imageMessage" or "videoMessage" or
             "audioMessage" or "stickerMessage" or "documentMessage" or "documentWithCaptionMessage" or "ptvMessage");
 
-    static Parsed<Message> ParseMessage(JsonElement row,string me,string peer,bool media,string? directoryLid=null)
+    static Parsed<Message> ParseMessage(JsonElement row,string me,string peer,bool media,string? directoryLid=null,State? verifiedSession=null)
     {
         var data=Field(row,"_data");
         bool file=false,interactive=false,revoked=false;
@@ -479,7 +531,7 @@ internal sealed partial class WahaClient : IDisposable
         // WEBJS keeps the original row for edits. A revoke can instead carry a new envelope ID.
         var edit=Field(data,"latestEditSenderTimestampMs");
         var reference=revoked?Field(data,"protocolMessageKey"):Field(data,"latestEditMsgKey");
-        var (id,outgoing,other)=MessageIdentity(row,me,peer,directoryLid,reference,revoked);
+        var (id,outgoing,other)=MessageIdentity(row,me,peer,directoryLid,reference,revoked,verifiedSession:verifiedSession);
         if(id=="") return new(null,other);
         var at=Seconds(Field(row,"timestamp"));
         if(revoked)return file || interactive || at==0?new(null,true):new(new Message(id,"",outgoing,at,Change:"revoke"));
@@ -506,7 +558,7 @@ internal sealed partial class WahaClient : IDisposable
     }
 
     static (string Id,bool FromMe,bool Other) MessageIdentity(JsonElement row,string me,string peer,string? directoryLid=null,
-        JsonElement reference=default,bool revoked=false,bool ackHint=false)
+        JsonElement reference=default,bool revoked=false,bool ackHint=false,State? verifiedSession=null)
     {
         var data=Field(row,"_data");
         var rawKey=Field(data,"key");
@@ -522,7 +574,24 @@ internal sealed partial class WahaClient : IDisposable
             lid=Lid(remote);
             if(remote.Phone!=peer && (lid==null || directoryLid!=null && directoryLid!=lid))return ("",false,false);
         }
-        Contact Resolve(Contact address)=>lid!=null && Lid(address)==lid?new(address.Id,peer):address;
+        var info=Field(data,"Info");
+        if(verifiedSession!=null && directoryLid!=null && Present(info))
+        {
+            // A GOWS envelope must identify this exact private chat. Validate
+            // its direction, sender and raw key as well as the public fields.
+            if(Lid(Address(Field(info,"Chat")))!=directoryLid || Field(info,"IsGroup").ValueKind!=JsonValueKind.False ||
+               Field(info,"IsFromMe").ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+               Text(info,"ID")=="")return ("",false,false);
+            lid=directoryLid;
+        }
+        Contact Resolve(Contact address)
+        {
+            if(Lid(address) is not {} value)return address;
+            if(value==lid)return new(address.Id,peer);
+            // A device-suffixed sender or recipient may be our own LID. Only
+            // the session checked on both sides of this page can identify it.
+            return value==verifiedSession?.SelfLid?new(address.Id,me):address;
+        }
         bool? outgoing=null;
         bool identified=false,other=false;
         string key="";
@@ -590,6 +659,17 @@ internal sealed partial class WahaClient : IDisposable
             else return ("",false,false);
         }
         if(key=="") return ("",false,false);
+        if(verifiedSession!=null && directoryLid!=null && Present(info))
+        {
+            if(Text(info,"ID")!=key || !Direction(Field(info,"IsFromMe").GetBoolean()))return ("",false,false);
+            foreach(var field in new[]{"Sender","SenderAlt","RecipientAlt"})
+            {
+                var endpoint=Field(info,field);
+                if(!Present(endpoint) || endpoint.ValueKind==JsonValueKind.String && endpoint.GetString()=="")continue;
+                bool mine=field=="RecipientAlt"?!outgoing!.Value:outgoing!.Value;
+                if(Resolve(Address(endpoint)).Phone!=(mine?me:peer))return ("",false,false);
+            }
+        }
         foreach(var obj in new[]{row,data})
         {
             var from=Field(obj,"from");
@@ -600,14 +680,13 @@ internal sealed partial class WahaClient : IDisposable
             if(Present(from) && Present(to) && !Direction(sender.Phone==me)) return ("",false,false);
             if(outgoing==null) return ("",false,false);
             // NOWEB/GOWS private histories may use the chat JID as "from" for our own rows.
-            var info=Field(data,"Info");
             bool remoteChat=outgoing.Value && sender.Phone==peer && !Present(to) &&
                 // NOWEB ACK hints omit the raw key. They can only schedule an authorized HTTP read.
                 (ackHint && Text(row,"id").Replace("@s.whatsapp.net_","@c.us_",StringComparison.Ordinal)==DirectClient.Key(peer,true,key) ||
                 Field(rawKey,"fromMe").ValueKind==JsonValueKind.True && Text(rawKey,"id")==key &&
                     Resolve(Address(Field(rawKey,"remoteJid"))).Phone==peer ||
                 Field(info,"IsFromMe").ValueKind==JsonValueKind.True && Field(info,"IsGroup").ValueKind==JsonValueKind.False &&
-                    Text(info,"ID")==key && Address(Field(info,"Chat")).Phone==peer);
+                    Text(info,"ID")==key && Resolve(Address(Field(info,"Chat"))).Phone==peer);
             if(!remoteChat && Present(from) && sender.Phone!=(outgoing.Value?me:peer)) return ("",false,false);
             if(Present(to) && recipient.Phone!=(outgoing.Value?peer:me)) return ("",false,false);
             if(sender.Phone==peer || recipient.Phone==peer) identified=true;

@@ -93,7 +93,7 @@ function Import({role,account,id,name,notify,done,close,readOnly}) {
       </div>
       {records?<Batches {...{role,account,id}}/>:<>
       {!plan&&<>
-        <p>选择 WhatsApp 从这个群导出的 TXT。请先解压，只用已获授权的测试资料。支持至少三位发言人，最多 2 MiB、5,000 条文字。</p>
+        <p>选择 WhatsApp 从这个群导出的 TXT。请先解压，只导入已获授权的聊天记录。支持至少三位发言人，最多 2 MiB、5,000 条文字。</p>
         {trial?<button class="btn" disabled={busy} onClick={()=>load(new File([
           '16/11/26, 9:10 AM - 小雨: 周末几点见？\n16/11/26, 9:15 AM - 我: 上午十点。\n16/11/26, 9:20 AM - 小林: 收到。'
         ],'群聊演练.txt'))}>载入示例群聊</button>:<input type="file" accept=".txt,text/plain" aria-label="群聊 TXT 文件" disabled={busy}

@@ -133,7 +133,7 @@ def check(home, server):
         wait(eventCount=1, eventCreated=1, eventPending=1, eventSkipped=4)
         assert len(rows(status="excluded")) == len(rows("identity")) == len(rows("members")) == 1
         assert not rows("identity")[0]["phone"]
-        assert len(rows()) == 3 and "discard-only" not in json.dumps(rows())
+        assert len(rows()) == 2 and "discard-only" not in json.dumps(rows())
         assert rows(status="notice")[0]["kind"] == "join"
         customer = rows("members")[0]["customer"]
         before = batches()
@@ -143,7 +143,7 @@ def check(home, server):
         joined["payload"]["participants"].reverse()
         peer.send(joined)
         wait(eventDuplicates=3, eventCount=1)
-        assert batches() == before and len(rows()) == 3
+        assert batches() == before and len(rows()) == 2
         peer.send(event("depart", "leave", dict(MEMBER, role="left"), age=90))
         wait(eventCount=2)
         assert rows("members", status="left")[0]["role"] == "admin"

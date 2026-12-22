@@ -63,11 +63,31 @@ def check(context, home, runtime, automatic=False):
         grant.get_by_label("允许保存三方私聊记录").check()
         click("保存设置", grant)
         setup.get_by_label("本人登录号码").fill(SELF)
+        # Account management and the inbox should open the same full-range
+        # picker. Nothing is read until the user confirms the scope.
+        assert setup.get_by_label("接收范围").input_value() == "all"
+        assert not device.commands("sync-settings")
+        page.evaluate("""() => {
+            const dispatch = window.dispatch
+            window.historyGrants = []
+            window.dispatch = request => {
+                if (['device.probe', 'device.start'].includes(request.action))
+                    window.historyGrants.push([request.action, request.args.requestHistory])
+                return dispatch(request)
+            }
+        }""")
+        permission = setup.get_by_label("我允许检查此会话的登录身份")
+        expect(permission).not_to_be_checked()
+        permission.check()
+        setup.get_by_label("接收范围").select_option("single")
+        expect(permission).not_to_be_checked()
         setup.get_by_label("接收范围").select_option("all")
-        setup.get_by_label("我允许检查此会话的登录身份").check()
+        expect(permission).not_to_be_checked()
+        permission.check()
         click("核对身份", setup)
         expect(setup.get_by_label("对照客户中心生成补档建议")).to_have_count(0)
         expect(setup.get_by_label("允许逐条发送")).not_to_be_checked()
+        expect(setup.get_by_label("下次解锁自动恢复接收")).not_to_be_checked()
         if automatic:
             setup.get_by_label("允许逐条发送").check()
             receipts = setup.get_by_label("本次连接自动回传私聊已读")
@@ -78,7 +98,19 @@ def check(context, home, runtime, automatic=False):
         expect(setup).not_to_be_visible()
         until(lambda: device.commands("sync-settings"))
         device.emit("archive-ready")
-        click("查看会话", page.locator("[data-screen=accounts] .device-row").filter(has_text="三方 T"))
+        assert page.evaluate("window.historyGrants") == [["device.probe", True], ["device.start", True]]
+        live = page.locator("[data-screen=accounts] .device-row").filter(has_text="三方 T")
+        if not automatic:
+            restore = live.get_by_label("下次解锁自动恢复接收")
+            expect(restore).not_to_be_checked(timeout=5000)
+            # The server persists the plan before the checkbox is committed.
+            restore.click()
+            expect(live).to_contain_text("已启用自动恢复")
+            expect(restore).to_be_checked()
+            restore.click()
+            expect(live).not_to_contain_text("已启用自动恢复")
+            expect(restore).not_to_be_checked()
+        click("查看会话", live)
         expect(chat).to_be_visible()
         click("本机记录", page.locator(".live-tools"))
         expect(chat).not_to_be_visible()
@@ -87,6 +119,16 @@ def check(context, home, runtime, automatic=False):
         expect(chat).to_be_visible()
         click("四栏总览", page.locator(".live-tools"))
         if automatic:
+            page.evaluate("""() => {
+                window.statusCalls = []
+                const dispatch = window.dispatch
+                window.dispatch = async request => {
+                    const response = await dispatch(request)
+                    if (['device.list','groupSync.list','desk.version'].includes(request.action))
+                        window.statusCalls.push(request.action)
+                    return response
+                }
+            }""")
             # A read on another linked device must repaint every badge without a click.
             def verify_badges(total):
                 expect(page.locator(".live-total b")).to_have_text(str(total))
@@ -104,6 +146,8 @@ def check(context, home, runtime, automatic=False):
             expect(page.locator(".live-total b")).to_have_text("0")
             expect(page.locator(".live-channels [data-role=third] .live-count")).to_have_count(0)
             assert not device.commands("desktop-read")
+            calls = page.evaluate("window.statusCalls")
+            assert calls and set(calls) == {"desk.version"}, calls
         device.private("未匹配来信", key="T-NEW")
         device.private("已匹配来信", phone=OTHER, key="T-LINKED")
         expect(third.locator(".live-row")).to_have_count(2)

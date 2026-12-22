@@ -34,6 +34,7 @@ public static class OnlineModelChecks
         internal bool Hold;
         internal CancellationToken Pending;
         internal HttpStatusCode Status=HttpStatusCode.OK;
+        internal HttpRequestException? Failure;
         internal string Answer=Reply;
         internal string Base="https://api.teamorouter.com/v1/",Secret=Key;
         internal bool ListOnly,Responses;
@@ -42,11 +43,12 @@ public static class OnlineModelChecks
         {
             Count++;
             Check(request.Headers.Authorization?.ToString()=="Bearer "+Secret,"只用本次密钥");
+            if(Failure!=null)throw Failure;
             if(ListOnly)
             {
                 Check(request.Method==HttpMethod.Get && request.RequestUri?.AbsoluteUri==Base+"models" &&
                     request.Content==null,"查询模型不带私聊和正文");
-                return new HttpResponseMessage(HttpStatusCode.OK) {
+                return new HttpResponseMessage(Status) {
                     Content=JsonContent.Create(new {data=new[]{new {id="test"},new {id="test"},new {id=Secret},new {id="bad name"}}})
                 };
             }
@@ -76,6 +78,13 @@ public static class OnlineModelChecks
 
     public static void Run(SqliteConnection db)
     {
+        using(var online=Assistant.LocalModel.CreateTransport(true))
+        using(var local=Assistant.LocalModel.CreateTransport(false))
+        {
+            Check(online.UseProxy && online.Proxy==null && !local.UseProxy,"在线模型使用系统默认代理，本机模型直连");
+            Check(!online.AllowAutoRedirect && !local.AllowAutoRedirect && !online.UseCookies && !local.UseCookies,
+                "模型请求不跟随重定向或保存 Cookie");
+        }
         using var fake=new Fake();
         var client=new Assistant.LocalModel(fake);
         var sql=new ModuleDb(db);
@@ -218,6 +227,21 @@ public static class OnlineModelChecks
                 fake.Count==before+2 && !State().GetRawText().Contains(key) &&
                 sql.Id("SELECT count(*) FROM ws_activity WHERE instr(verb||detail,$p0)",key)==0,"逐个核对在线来源及答复");
             A("replyFile",new {id,threadId,op="reject"});
+        }
+
+        fake.ListOnly=true;
+        fake.Base="https://api.teamorouter.com/v1/";
+        fake.Secret=Key;
+        fake.Status=HttpStatusCode.ProxyAuthenticationRequired;
+        foreach(bool tunnel in new[]{false,true})
+        {
+            if(tunnel)fake.Failure=new HttpRequestException(HttpRequestError.ProxyTunnelError,
+                "https://proxy.invalid/ "+Key);
+            int before=fake.Count;
+            var result=M("poll",Lookup("TeamoRouter",Key));
+            var error=result.Text("error");
+            Check(fake.Count==before+1 && error.Contains("代理") && !error.Contains("密钥") &&
+                !error.Contains("proxy.invalid"),"代理失败提示不泄露地址、不误报密钥、不重试");
         }
     }
 }

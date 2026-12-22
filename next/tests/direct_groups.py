@@ -26,12 +26,15 @@ import {createHash,randomUUID} from 'node:crypto'
 import {readFileSync,writeFileSync,existsSync,appendFileSync,unlinkSync} from 'node:fs'
 const config=JSON.parse(readFileSync(new URL('profile',import.meta.url)))
 const {phone,qr,groups,monitor,desktop}=config
+const native=process.argv[2]==='whatsmeow'
+const paired=native?'whatsmeow.paired':'device.sealed'
 const path=name=>new URL(config.run+'/'+name,import.meta.url)
 const sourceIdentity=createHash('sha256').update('WSNexus/inbox/1/'+phone.slice(1)).digest('hex')
 let connectionId,watch=new Map(),ready=false,assistant=false,members=false
 function emit(state, fields={}) {
     if(state==='online'){
-        writeFileSync('device.sealed','synthetic marker')
+        writeFileSync(paired,'synthetic marker')
+        if(native)writeFileSync('whatsmeow.sealed','synthetic fixture')
         connectionId=randomUUID()
         ready=false
         watch.clear()
@@ -49,10 +52,15 @@ for await (const line of createInterface({input:process.stdin})){
     if(q.key){
         assert.equal(Buffer.from(q.key,'base64').length,32)
         assistant=desktop && q.desktopPrivate===true
-        if(assistant)assert(!monitor && !q.desktopGroups && q.privateAccounts.length===0)
+        if(native){
+            assert.equal(q.me,phone)
+            assert.equal(q.desktopPrivate,assistant)
+            assert.equal(q.desktopGroups,!assistant)
+            assert.equal(q.groupChat,!monitor&&!assistant)
+        }else if(assistant)assert(!monitor && !q.desktopGroups && q.privateAccounts.length===0)
         else assert(q.desktopGroups && q.allGroups && q.groupChat===!monitor && !q.privateAccounts && !q.watchGroups?.length)
         emit('connecting')
-        if(qr && !existsSync('device.sealed'))emit('qr',{image:'__PNG__'})
+        if(qr && !existsSync(paired))emit('qr',{image:'__PNG__'})
         else emit('online')
         continue
     }
@@ -69,6 +77,11 @@ for await (const line of createInterface({input:process.stdin})){
         else assert(!q.phone && q.token && watch.get(q.jid)===q.token)
     }else if(q.action==='groups-refresh'){
         assert.match(q.request,/^[0-9a-f]{32}$/)
+        if(monitor && existsSync(path('incomplete'))){
+            unlinkSync(path('incomplete'))
+            emit('directory',{result:'invalid',request:q.request})
+            continue
+        }
         emit('directory',{result:'catalog',request:q.request,groups})
         ready=true
     }else if(q.action==='watch-groups'){
@@ -361,7 +374,8 @@ def check_monitor(call, runtime):
     call("groupSync.probe", **probe, expect_error="同意")
 
     def start(pair=False, actions=False, **settings):
-        fixture.profile(MONITOR, qr=pair)
+        # Only the local marker can skip a second QR challenge.
+        fixture.profile(MONITOR, qr=True)
         ticket = call("groupSync.probe", **probe, consent=True, monitorActions=actions)["ticket"]
 
         def phase(target):
@@ -371,8 +385,19 @@ def check_monitor(call, runtime):
             assert not phase("pair").get("image")
             call("groupSync.code", ticket=ticket, confirm=True)
             assert phase("code")["image"] == "data:image/png;base64," + solid_png()
+            call("groupSync.check", ticket=ticket)
+            checking = call("groupSync.poll", ticket=ticket)
+            assert checking["phase"] == "checking" and not checking.get("image"), checking
+            fixture.emit("paired")
+            fixture.emit("reconnecting")
+            restarting = wait(lambda: call("groupSync.poll", ticket=ticket),
+                              lambda state: state["status"] == "RECONNECTING")
+            assert restarting["phase"] == "checking" and not restarting.get("image")
             fixture.emit("online")
         assert phase("ready")["phone"] == MONITOR
+        if pair:
+            # A pending QR click can arrive after the poll already saw ready.
+            assert call("groupSync.check", ticket=ticket)["phase"] == "ready"
         assert not fixture.commands("groups-refresh")
         call("groupSync.start", ticket=ticket, phone=MONITOR, confirm=True, **settings)
         return ticket if settings.get("background") else phase("done")
@@ -388,6 +413,9 @@ def check_monitor(call, runtime):
 
     assert start(pair=True)["changed"] == 2
     assert not fixture.commands("watch-groups") and set(groups()) == {FIRST, SECOND}
+    assert not call("groupSync.list")["rows"]
+    saved = call("groupSync.info", **GRANT)
+    assert saved["remembered"] and saved["phone"] == MONITOR and saved["transport"] == "device"
     assert call("workspace.snapshot")["customerCount"] == 0
     settings = dict(background=True, interval=15, confirmBackground=True)
     rejected(lambda: start(members=True, **settings), "名册")
@@ -450,7 +478,12 @@ def check_monitor(call, runtime):
 
     fixture.emit("reconnecting")
     progress(phase="reconnecting")
+    (fixture.run / "incomplete").touch()
     fixture.emit("online")
+    retried = progress(phase="reconnecting", status="WORKING", eventStatus="retrying")
+    assert retried["monitoredGroups"] == 0 and retried["rounds"] == 1
+    assert not call("groupSync.list")["errors"]
+    call("groupSync.now", ticket=ticket)
     progress(phase="waiting", eventStatus="live", rounds=2)
     until(lambda: fixture.watch().get(FIRST) not in (None, token))
     assert fixture.commands("groups-refresh")[-1]["connectionId"] != selection["connectionId"]
@@ -563,6 +596,7 @@ def monitor_ui(context, home, fixture):
         expect(dialog.get_by_alt_text("专用号配对码")).to_be_visible()
         fixture.emit("online")
         expect(dialog).to_contain_text(MONITOR)
+        dialog.get_by_label("同步频率").select_option("0")
         dialog.get_by_label("同步范围").select_option("members")
         expect(dialog.get_by_label("查询并补齐成员姓名和头像")).to_be_checked()
         dialog.get_by_label("默认建档渠道").fill("活动入口")

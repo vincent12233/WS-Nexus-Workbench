@@ -26,6 +26,25 @@ internal sealed partial class DirectClient : IDisposable
         : File.Exists("/usr/local/bin/node") ? "/usr/local/bin/node" : "/usr/bin/node";
     internal static bool Installed => Digest?.Length==64 && File.Exists(Script) && File.Exists(Node);
 
+    internal const string Primary="baileys", Native="whatsmeow";
+    static readonly string NativePath=Path.Combine(Runtime,OperatingSystem.IsWindows()?"Nexus.Linked.exe":"Nexus.Linked");
+    static readonly string? NativeDigest=Metadata("DeviceNativeSHA256");
+    internal static bool Available(string engine)=>engine==Native
+        ? NativeDigest?.Length==64 && File.Exists(NativePath) : engine==Primary && Installed;
+    internal string Engine { get; }
+    readonly string preference;
+    // Only a confirmed start changes the local preference. A missing program
+    // or a different engine never authorizes fallback to another pairing.
+    internal static string Choose(SqliteConnection db,string account,long generation,JsonElement args)
+    {
+        if(args.TryGetProperty("engine",out var key))
+            return key.ValueKind==JsonValueKind.String && key.GetString() is Primary or Native
+                ?key.GetString()!:throw new ArgumentException("请选择可用的扫码方式。");
+        return Preferred(db,account,generation);
+    }
+    internal static string Preferred(SqliteConnection db,string account,long generation)=>
+        File.Exists(Path.Combine(Folder(db,account,generation),"whatsmeow.default"))?Native:Primary;
+
     readonly Process child=new();
     readonly FileStream lease;
     readonly CancellationTokenSource stop=new();
@@ -55,9 +74,9 @@ internal sealed partial class DirectClient : IDisposable
     internal string? TakeCustomerRequest()=>Interlocked.Exchange(ref customerRequest,null);
     bool PrivateSocket=>role is "assistant" or "third";
     bool AllPrivate=>PrivateSocket && scope=="" && known==null;
-    // Full-inbox packets and directory rows were authenticated at enqueue.
+    // Full-inbox and fixed-peer packets were authenticated at enqueue.
     // Roster-bound sessions keep waiting for the renewed contact scope.
-    internal bool CanDrain=>Status=="WORKING" || (AllPrivate && active && Status=="RECONNECTING");
+    internal bool CanDrain=>Status=="WORKING" || (PrivateSocket && known==null && active && Status=="RECONNECTING");
     internal string CheckedStatus(string expected)=>expected==self ? state.Status :
         throw new InvalidOperationException("设备本人号码已变化，请重新核对。");
     volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
@@ -167,38 +186,55 @@ internal sealed partial class DirectClient : IDisposable
     {
         if(OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
         else Directory.CreateDirectory(folder,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-        foreach(var file in new[]{"device.lock","device.sealed","device.sealed.tmp"})
+        foreach(var file in new[]{"device.lock","device.sealed","device.sealed.tmp","whatsmeow.default",
+                "whatsmeow.sealed","whatsmeow.paired","whatsmeow.sealed-journal","whatsmeow.sealed-wal","whatsmeow.sealed-shm"})
             if(new FileInfo(Path.Combine(folder,file)).LinkTarget!=null)throw new InvalidOperationException("设备文件不能使用链接。");
         try{return File.Open(Path.Combine(folder,"device.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
         catch(IOException){throw new InvalidOperationException("此账号的设备连接正在使用，请先停止连接。");}
     }
-    internal static bool HasSession(SqliteConnection db,string account,long generation)=>
-        File.Exists(Path.Combine(Folder(db,account,generation),"device.sealed"));
+    internal static bool HasSession(SqliteConnection db,string account,long generation,string engine=Primary)
+    {
+        string folder=Folder(db,account,generation);
+        return engine==Native?File.Exists(Path.Combine(folder,"whatsmeow.paired")):
+            engine==Primary&&File.Exists(Path.Combine(folder,"device.sealed"));
+    }
 
-    internal static void Forget(SqliteConnection db,string account,long generation)
+    internal static void Forget(SqliteConnection db,string account,long generation,string? engine=null)
     {
         string folder=Folder(db,account,generation);
         if(!Directory.Exists(folder))return;
         using var held=Lock(folder);
-        File.Delete(Path.Combine(folder,"receive.sealed"));
-        File.Delete(Path.Combine(folder,"device.sealed"));
-        File.Delete(Path.Combine(folder,"device.sealed.tmp"));
-        foreach(var file in Directory.EnumerateFiles(folder,"device.sealed.revoked-*"))File.Delete(file);
+        var marker=Path.Combine(folder,"whatsmeow.default");
+        if(engine==null || (engine==Native)==File.Exists(marker))File.Delete(Path.Combine(folder,"receive.sealed"));
+        if(engine is null or Primary)
+        {
+            File.Delete(Path.Combine(folder,"device.sealed"));
+            File.Delete(Path.Combine(folder,"device.sealed.tmp"));
+            foreach(var file in Directory.EnumerateFiles(folder,"device.sealed.revoked-*"))File.Delete(file);
+        }
+        if(engine is null or Native)
+        {
+            foreach(var file in new[]{"whatsmeow.paired","whatsmeow.sealed","whatsmeow.sealed-journal","whatsmeow.sealed-wal","whatsmeow.sealed-shm"})
+                File.Delete(Path.Combine(folder,file));
+            if(engine==null)File.Delete(marker);
+        }
     }
 
-    internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false)
+    internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false,bool requestHistory=false,string engine=Primary)
     {
         if(role is not ("assistant" or "third" or "support" or "vip" or "monitor") || (role=="monitor")!=(account=="")
             || role is not ("assistant" or "third") && (media || peer!=""))
             throw new InvalidOperationException("请核对当前账号用途和接收范围。");
         this.role=role;
-        if(!Installed)throw new InvalidOperationException("此安装包缺少设备组件或 Node.js 22 以上运行环境。");
+        Engine=engine;
+        bool native=engine==Native;
+        if(!Available(engine))throw new InvalidOperationException(native?"此安装包未包含内置备用连接组件，请使用完整版。":"此安装包缺少设备组件或 Node.js 22 以上运行环境。");
         if(!Phone(expectedMe) || peer!=""&&(!Phone(peer)||peer==expectedMe))
             throw new ArgumentException("请核对本机号码和联系人号码，均需包含 + 和国家区号。");
         // Pin both handles through process start. A missing bundled runtime never falls back to the system one.
-        using var script=File.OpenRead(Script);
-        using var node=NodeDigest==null?null:File.OpenRead(Node);
-        if(Convert.ToHexString(SHA256.HashData(script))!=Digest ||
+        using var script=File.OpenRead(native?NativePath:Script);
+        using var node=native||NodeDigest==null?null:File.OpenRead(Node);
+        if(Convert.ToHexString(SHA256.HashData(script))!=(native?NativeDigest:Digest) ||
             node!=null && Convert.ToHexString(SHA256.HashData(node))!=NodeDigest)
             throw new InvalidOperationException("设备组件校验失败，请重新安装完整程序。");
         self=expectedMe;
@@ -207,35 +243,45 @@ internal sealed partial class DirectClient : IDisposable
         identity=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("WSNexus/inbox/1/"+self[1..])));
         var folder=Folder(db,account,generation);
         var sql=new ModuleDb(db);
+        preference=Path.Combine(folder,"whatsmeow.default");
         lease=Lock(folder);
         try
         {
-            if(HasSession(db,account,generation) && sql.Id("""
+            var paired=HasSession(db,account,generation,engine);
+            if(requestHistory && (!PrivateSocket || peer!="" || paired))
+                throw new InvalidOperationException("首次关联的授权已变化，请重新核对。");
+            // A phone-side unlink retires the pairing independently of this workspace.
+            // Drop the old receive preference before a new QR can be issued, even
+            // when the user cancels after pairing the same number but before Start.
+            if(PrivateSocket && !paired && native==File.Exists(preference))File.Delete(Path.Combine(folder,"receive.sealed"));
+            if(paired && sql.Id("""
                 SELECT 1 FROM wa_identity WHERE account=$p0 AND generation=$p1 AND phone=$p2
                 """,account,generation,self)!=1)
                 throw new InvalidOperationException("本机有未确认的旧配对，未读取。请核对本人号码，或清除本机配对后重新扫码。");
             var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
-            var key=HMACSHA256.HashData(owner,JsonSerializer.SerializeToUtf8Bytes(new {purpose="direct-v1",account,generation}));
+            var key=HMACSHA256.HashData(owner,JsonSerializer.SerializeToUtf8Bytes(new {purpose=native?"whatsmeow-v1":"direct-v1",account,generation}));
             CryptographicOperations.ZeroMemory(owner);
             try
             {
-                var start=new ProcessStartInfo(Node){
+                var start=new ProcessStartInfo(native?NativePath:Node){
                     WorkingDirectory=folder,CreateNoWindow=true,UseShellExecute=false,
                     RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
                     StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=new UTF8Encoding(false)
                 };
-                start.ArgumentList.Add(Script);
-                foreach(var name in start.Environment.Keys.Where(k=>k.StartsWith("NODE_",StringComparison.OrdinalIgnoreCase)).ToArray())
-                    start.Environment.Remove(name);
-                start.Environment.Remove("SSLKEYLOGFILE");
+                if(!native)start.ArgumentList.Add(Script);
+                DeviceNetwork.Configure(start.Environment,native);
                 child.StartInfo=start;
                 child.Start();
                 child.ErrorDataReceived+=(_,_)=>{};
                 child.BeginErrorReadLine();
                 child.StandardInput.AutoFlush=true;
-                // No discovery, media or history until the operator confirms the verified identity.
-                child.StandardInput.WriteLine(PrivateSocket
-                    ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow})
+                // The registration flag negotiates history with the phone.
+                // Discovery and decoding still require a separate verified start.
+                child.StandardInput.WriteLine(native
+                    ?JsonSerializer.Serialize(new {key,me=self,desktopPrivate=PrivateSocket,desktopGroups=!PrivateSocket,
+                        groupChat=role is "support" or "vip",monitorActions,privateHistoryWindow=HistoryWindow,requestHistory})
+                    :PrivateSocket
+                    ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow,requestHistory})
                     :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
                 _=Task.Run(ReadLoop);
             }
@@ -278,6 +324,11 @@ internal sealed partial class DirectClient : IDisposable
         if(Status!="WORKING" || media&&!offeredMedia)throw new InvalidOperationException("请重新核对设备登录与媒体授权。");
         if(known!=null && (!AllPrivate || known.Count==0&&!followCustomers || known.Count>10000 || known.Any(p=>!Phone(p)||p==self)))
             throw new InvalidOperationException("请重新核对本机已有私聊范围。");
+        if(Engine==Native)
+        {
+            if(!File.Exists(preference))using(File.Open(preference,FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
+        }
+        else File.Delete(preference);
         this.known=known;
         this.followCustomers=followCustomers;
         this.media=media;
@@ -360,8 +411,13 @@ internal sealed partial class DirectClient : IDisposable
                     foreach(var request in reading.Values)request.Result.TrySetResult(false);
                     continue;
                 }
+                if(kind=="identity-mismatch"){Fail("扫码账号与登记的本人号码不一致，未开始接收。");return;}
                 if(kind=="revoked"){Fail("关联已在手机上解除，请重新配对。","REVOKED");return;}
-                if(kind is "store-error" or "session-error" or "offline" or "failed" or "replaced")
+                if(kind=="offline")
+                {Fail("无法连接 WhatsApp。请检查电脑网络和代理设置，保留原配对后重试。");return;}
+                if(kind=="replaced")
+                {Fail("此连接已被另一台设备替换。请检查是否在别处启动了同一连接。");return;}
+                if(kind is "store-error" or "session-error" or "failed")
                 {Fail("设备会话不可用，请核对手机关联和本机配对。");return;}
                 if(data.Text("sourceIdentity")!=identity)
                 {Fail("手机登录身份与本人号码不符，接收和发送均已停止。");return;}
@@ -789,6 +845,11 @@ internal sealed partial class DirectClient : IDisposable
         try
         {
             Fail("设备已停止。");
+            if(Engine==Native)
+            {
+                try { child.StandardInput.Close();child.WaitForExit(350); }
+                catch(Exception e) when(e is IOException or InvalidOperationException) { }
+            }
             Terminate();
             child.Dispose();
         }

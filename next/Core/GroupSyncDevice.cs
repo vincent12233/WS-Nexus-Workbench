@@ -15,6 +15,7 @@ internal sealed partial class GroupSync
         string connection="",directoryRequest="";
         string? deviceEvents;
         int deviceInterruptions;
+        long confirmingUntil;
 
         object PollDevice(SqliteConnection db,DirectClient device)
         {
@@ -24,11 +25,13 @@ internal sealed partial class GroupSync
             {
                 if(status=="WORKING" && device.Me==phone)
                 {
+                    confirmingUntil=0;
                     connection=device.Connection;
                     phase="ready";
                 }
                 else if(status=="SCAN_QR_CODE")
                 {
+                    if(phase=="checking" && Environment.TickCount64<confirmingUntil)return Progress();
                     if(phase=="loadingCode")
                     {
                         phase="code";
@@ -93,7 +96,10 @@ internal sealed partial class GroupSync
                 if(kind=="directory")
                 {
                     if(phase!="directory" || packet.Text("request")!=directoryRequest)continue;
-                    if(packet.Text("result")=="query-error" && Background)RetryDirectory(device);
+                    // A reconnect can return an incomplete participating list
+                    // before the phone finishes synchronizing. Revoke watches
+                    // and retry; never commit a partial directory as authoritative.
+                    if(Background && packet.Text("result") is "query-error" or "invalid")RetryDirectory(device);
                     else DeviceDirectory(db,device,packet);
                     break;
                 }
@@ -130,6 +136,8 @@ internal sealed partial class GroupSync
         void RetryDirectory(DirectClient device)
         {
             if(watches.Count>0)device.WatchGroups(connection,[]);
+            ResetProfiles();
+            awaiting.Clear();
             watches.Clear();
             watchVersions.Clear();
             if(deviceEvents=="live")deviceInterruptions++;

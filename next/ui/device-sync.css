@@ -10,3 +10,14 @@
 @container (width < 460px) {
   .device-metrics { display:grid; grid-template-columns:repeat(2,1fr) }
 }
+
+.inbox-connect h3 { margin:0 0 4px; font-size:13px; color:var(--quiet) }
+.inbox-connect .row { width:100%; display:flex; justify-content:space-between; gap:12px; align-items:center }
+.inbox-connect .row bdi { overflow-wrap:anywhere }
+.inbox-connect .row small { white-space:nowrap; color:var(--quiet) }
+
+.connection-picker { display:flex; gap:8px 16px; align-items:flex-end; flex-wrap:wrap }
+.connection-picker .field { flex:1 1 220px }
+.connection-picker details { font-size:13px; line-height:var(--control); color:var(--quiet) }
+.connection-picker summary { cursor:pointer }
+.connection-picker details[open] { flex-basis:100%; line-height:1.7 }

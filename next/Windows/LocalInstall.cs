@@ -48,6 +48,7 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
                 relative.Split('/').All(p=>p is not ("" or "." or "..") && p.TrimEnd(' ','.')==p));
             Check(relative.StartsWith("Device/",StringComparison.OrdinalIgnoreCase)
                 ? relative is "Device/login.mjs" or "Device/LICENSES.txt" or "Device/node.exe" or "Device/NODE-LICENSE.txt"
+                    or "Device/Nexus.Linked.exe" or "Device/NATIVE-LICENSES.txt" or "Device/NATIVE-SOURCE.zip"
                 : Path.GetExtension(relative).ToLowerInvariant() is ".dll" or ".exe" or ".winmd" or
                   ".cmd" or ".json" or ".png" or ".pri" or ".xbf" or ".html" or ".mui" or ".pdb" or ".config");
             var file = Path.Combine(folder,relative);
@@ -66,6 +67,9 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
               files.Contains("WebView2Loader.dll") && files.Contains("e_sqlcipher.dll"));
         Check(files.Contains("Device/login.mjs")==files.Contains("Device/LICENSES.txt") &&
               files.Contains("Device/node.exe")==files.Contains("Device/NODE-LICENSE.txt") &&
+              files.Contains("Device/Nexus.Linked.exe")==files.Contains("Device/NATIVE-LICENSES.txt") &&
+              files.Contains("Device/Nexus.Linked.exe")==files.Contains("Device/NATIVE-SOURCE.zip") &&
+              (!files.Contains("Device/Nexus.Linked.exe") || files.Contains("Device/login.mjs")) &&
               (!files.Contains("Device/node.exe") || files.Contains("Device/login.mjs")));
         foreach (var file in Directory.EnumerateFiles(folder))
             if (Path.GetExtension(file).ToLowerInvariant() is ".dll" or ".exe") Check(files.Contains(Path.GetFileName(file)));

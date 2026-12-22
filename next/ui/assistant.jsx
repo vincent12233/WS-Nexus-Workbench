@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
 import { Page, Tabs, Modal, Empty, Pager, CustomerPicker, downloadFile } from './modules.jsx'
@@ -38,17 +39,40 @@ async function readText(file,limit) {
   return file.text()
 }
 
-function useList(action,params,{active,revision,notify}) {
-  const [data,setData]=useState(null)
+function useListState(action,params,{active,revision,notify}) {
+  const [page,setPage]=useState(null)
   const dependency=JSON.stringify(params)
+  const {account,phone,threadId,done,all,queue,requestId,offset}=params
+  // A previous page can hold its place during a search, but never cross
+  // accounts, conversations, or views. Even A → B → A gets a new request.
+  const scope=JSON.stringify([action,account,phone,threadId,done,all,queue,requestId])
+  const request=useMemo(()=>({scope,offset}),[active,revision,action,dependency])
+  const current=useRef(request)
+  current.current=request
   useEffect(()=>{
     if(!active) return
     let live=true
-    const timer=setTimeout(()=>ask(action,params).then(result=>{ if(live) setData({action,dependency,result}) })
-      .catch(e=>{if(live) notify(e.message)}),params.query||params.text?160:0)
+    const accept=()=>live&&current.current===request
+    const timer=setTimeout(()=>ask(action,params).then(data=>{
+      if(accept())setPage({request,data})
+    }).catch(e=>{
+      if(!accept())return
+      setPage({request,data:null})
+      notify(e.message)
+    }),params.query||params.text?160:0)
     return ()=>{ live=false;clearTimeout(timer) }
-  },[active,revision,action,dependency])
-  return data?.action===action&&data.dependency===dependency?data.result:null
+  },[request])
+  const sameScope=page?.request.scope===scope
+  return {data:sameScope?page.data:null,loading:page?.request!==request,offset:sameScope?page.request.offset:offset}
+}
+
+function useList(action,params,props) {
+  return useListState(action,params,props).data
+}
+
+function ResultPager({page:{offset,data,loading},onChange,limit=50}) {
+  if(!data||(!offset&&data.total<=limit))return null
+  return <Pager pending={loading} offset={offset} total={data.total} limit={limit} onChange={onChange}/>
 }
 
 export function Authorize({accounts,initial,close,refresh,go}) {
@@ -300,25 +324,28 @@ function ArchiveMessages({item,close,...props}) {
   const [offset,setOffset]=useState(0)
   const [text,search]=useState('')
   const [direction,choose]=useState('')
-  const data=useList('pending',{account,phone,offset,all:true,text,direction},props)
+  const page=useListState('pending',{account,phone,offset,all:true,text,direction},props)
+  const {data,loading}=page
   function filter(setter,next){setOffset(0);setter(next)}
   return <Modal title={'助理 '+account+' · '+phone} close={close} wide>
     <div class="as-form as-originals">
       <p>本机已取回 {item.received} 条 · 来信 {item.received-item.outgoing} 条 · 回复 {item.outgoing} 条。按原消息时间从晚到早排列。</p>
       <div class="toolbar">
-        <label class="find"><Search/><input type="search" aria-label="查找原文或消息编号" placeholder="查找原文或消息编号" maxLength={120} value={text} onInput={e=>filter(search,value(e))}/></label>
+        <label class="find"><Search/><SearchInput type="search" aria-label="查找原文或消息编号" placeholder="查找原文或消息编号" maxLength={120} value={text} onInput={e=>filter(search,value(e))}/></label>
         <select aria-label="消息方向" value={direction} onChange={e=>filter(choose,value(e))}>
           <option value="">全部方向</option><option value="in">客户来信</option><option value="out">助理回复</option>
         </select>
-        <small role="status">{data?'符合 '+data.total+' 条':'查询中…'}</small>
+        <small role="status">{loading?'查询中…':data?'符合 '+data.total+' 条':'查询失败'}</small>
       </div>
-      {data?.total===0&&<p>没有匹配的记录。<button class="link" onClick={()=>{search('');choose('');setOffset(0)}}>清除条件</button></p>}
-      {data?.rows.map(x=><div class={'as-evidence'+(x.outgoing?'':' received')} key={x.id}>
-        <small>{x.stamp} · {x.outgoing?'助理回复':'客户来信'} · 编号 {x.external}{!x.threadId?' · 待关联':''}</small>
-        {x.cleared?'原文已从本机清理':x.body}
-        {!x.cleared&&x.translation&&<small>参考译文 · {x.translation}</small>}
-      </div>)}
-      <Pager offset={offset} total={data?.total||0} onChange={setOffset}/>
+      <div class="as-original-list" inert={loading} aria-busy={loading}>
+        {data?.total===0&&<p>没有匹配的记录。<button class="link" onClick={()=>{search('');choose('');setOffset(0)}}>清除条件</button></p>}
+        {data?.rows.map(x=><div class={'as-evidence'+(x.outgoing?'':' received')} key={x.id}>
+          <small>{x.stamp} · {x.outgoing?'助理回复':'客户来信'} · 编号 {x.external}{!x.threadId?' · 待关联':''}</small>
+          {x.cleared?'原文已从本机清理':x.body}
+          {!x.cleared&&x.translation&&<small>参考译文 · {x.translation}</small>}
+        </div>)}
+      </div>
+      <ResultPager page={page} onChange={setOffset}/>
     </div>
   </Modal>
 }
@@ -329,8 +356,9 @@ function ArchiveCoverage({account,setAccount,accounts,retry,review,...props}) {
   const [query,setQuery]=useState('')
   const [kind,setKind]=useState('')
   const [source,setSource]=useState(null)
-  const data=useList('coverage',{account,query,kind,offset},props)
-  useEffect(()=>{if(data&&offset&&!data.rows.length)setOffset(0)},[data,offset])
+  const page=useListState('coverage',{account,query,kind,offset},props)
+  const {data,loading}=page
+  useEffect(()=>{if(!loading&&data&&offset&&!data.rows.length)setOffset(0)},[data,offset,loading])
   const totals=data?.rows[0],batch=data?.batch
   const auth=accounts?.find(x=>x.account===account)
   function change(setter,next) {setSource(null);setOffset(0);setter(next)}
@@ -342,10 +370,10 @@ function ArchiveCoverage({account,setAccount,accounts,retry,review,...props}) {
         <option value="">全部会话</option><option value="waiting">有待关联记录</option>
         <option value="review">有待核对线索</option><option value="cleared">含已清理记录</option>
       </select>
-      <label class="find"><Search/><input type="search" placeholder="客户姓名或原号码" value={query} onInput={e=>change(setQuery,value(e))}/></label>
+      <label class="find"><Search/><SearchInput type="search" placeholder="客户姓名或原号码" value={query} onInput={e=>change(setQuery,value(e))}/></label>
       {account&&<button class="btn" onClick={()=>go('automation',{tab:'batches',account})}>查看接收批次</button>}
     </div>
-    <div class="as-counts">
+    <div class="as-counts" aria-busy={loading}>
       {[['会话',data?.total],['已取回',totals?.messages],['待关联',totals?.pending],['已清理',totals?.removed]].map(([label,n])=>
         <div key={label}><small>{label}</small><strong>{data?(n||0).toLocaleString():'…'}</strong></div>)}
     </div>
@@ -354,7 +382,7 @@ function ArchiveCoverage({account,setAccount,accounts,retry,review,...props}) {
       {batch?'最近批次 · '+batch.source+' · '+batch.stamp+' · '+batch.state+' · 当时已关联 '+batch.applied+' · 待关联 '+batch.pending+' · 跳过 '+batch.skipped+
         (batch.reason?' · '+batch.reason:batch.skipped?'（重复记录或排除号码）':''):'当前绑定暂无接收批次。'}
     </p>}
-    {!!data?.rows.length?<div class="module-table"><table><thead><tr>
+    {!!data?.rows.length?<div class="module-table" inert={loading} aria-busy={loading}><table><thead><tr>
       {['助理 · 客户','最早至最晚消息','已取回','匹配与核对','操作'].map(x=><th key={x}>{x}</th>)}
     </tr></thead><tbody>{data.rows.map(x=><tr key={x.account+'-'+x.phone}>
       <td><span class="status" data-account={x.account}>{x.account}</span> {x.name||'未关联'}<small>{x.phone}</small></td>
@@ -375,7 +403,7 @@ function ArchiveCoverage({account,setAccount,accounts,retry,review,...props}) {
         </>}
       </div></td>
     </tr>)}</tbody></table></div>:data&&<Empty>没有符合条件的本机私聊记录。</Empty>}
-    <Pager offset={offset} total={data?.total||0} onChange={setOffset}/>
+    <ResultPager page={page} onChange={setOffset}/>
     {active&&source&&<ArchiveMessages {...props} item={source} close={()=>setSource(null)}/>}
   </section>
 }
@@ -403,15 +431,16 @@ export function Enrich(props) {
   const stop=useRef(false)
   const accounts=useList('settings',{},props)
   const archive=['pending','all'].includes(tab)
-  const data=useList(archive?'pending':'facts',{account,query,field,threadId,done:tab==='done',all:tab==='all',offset},{...props,active:active&&tab!=='import'&&tab!=='coverage'})
+  const page=useListState(archive?'pending':'facts',{account,query,field,threadId,done:tab==='done',all:tab==='all',offset},{...props,active:active&&tab!=='import'&&tab!=='coverage'})
+  const {data,loading}=page
   useEffect(()=>{
     setThread(target?.threadId||0);setTab(target?.tab||'facts');setAccount(target?.account||'')
     setField('');setQuery('');setOffset(0);setItem(null);setSettings(target?.authorize?target.account:null)
   },[target])
   useEffect(()=>()=>{stop.current=true},[active])
   useEffect(()=>{
-    if(data&&offset>0&&offset>=data.total)setOffset(Math.max(0,Math.ceil(data.total/50)-1)*50)
-  },[offset,data?.total])
+    if(!loading&&data&&offset>0&&offset>=data.total)setOffset(Math.max(0,Math.ceil(data.total/50)-1)*50)
+  },[offset,data?.total,loading])
   async function scan() {
     setScanning(true);stop.current=false
     try {
@@ -442,12 +471,12 @@ export function Enrich(props) {
         <select aria-label="筛选助理" value={account} onChange={e=>{setAccount(value(e));setOffset(0);setThread(0)}}>
           <option value="">全部助理</option>{accountOptions(accounts||[])}</select>
         {!archive&&<select aria-label="资料项" value={field} onChange={e=>{setField(value(e));setOffset(0)}}><option value="">全部资料项</option>{fields}</select>}
-        <label class="find"><Search/><input type="search" placeholder={archive?'搜索号码':'客户姓名或号码'} value={query} onInput={e=>{setQuery(value(e));setOffset(0)}}/></label>
+        <label class="find"><Search/><SearchInput type="search" placeholder={archive?'搜索号码':'客户姓名或号码'} value={query} onInput={e=>{setQuery(value(e));setOffset(0)}}/></label>
         {!!threadId&&<button class="link" onClick={()=>{setThread(0);setOffset(0)}}>取消会话限定</button>}
         {tab==='facts'&&<button class="btn primary" onClick={scanning?()=>{stop.current=true}:scan}>{scanning?'停止扫描':'检查私聊问答'}</button>}
-        {active&&!archive&&<FillReview rows={data?.rows} done={tab==='done'} names={fieldNames} busy={scanning} refresh={refresh} notify={notify}/>}
+        {active&&!archive&&<FillReview rows={data?.rows} done={tab==='done'} names={fieldNames} busy={scanning||loading} refresh={refresh} notify={notify}/>}
       </div>
-      {!!data?.rows.length?<div class="module-table"><table><thead><tr>
+      {!!data?.rows.length?<div class="module-table" inert={loading} aria-busy={loading}><table><thead><tr>
         {['助理',archive?'号码':'客户',archive?'方向 · 编号':'资料项',archive?'原文':'核对建议','时间','操作'].map(x=><th key={x}>{x}</th>)}
       </tr></thead><tbody>{data.rows.map(x=><tr key={x.id}>
         <td><span class="status" data-account={x.account}>{x.account}</span></td>
@@ -459,9 +488,9 @@ export function Enrich(props) {
         <td>{!archive?<button class="link" onClick={()=>setItem(x)}>{x.result?'查看':'核对'}<ArrowRight/></button>:
           x.inactive?'客户已归档':x.threadId?<button class="link" onClick={()=>openChat(x.threadId)}>打开会话</button>:
           <button class="link" onClick={()=>retry(x)}>重试关联</button>}</td>
-      </tr>)}</tbody></table></div>:<Empty>{tab==='facts'?'还没有待核对线索。检查私聊问答，可找出有原文依据的候选资料。':
+      </tr>)}</tbody></table></div>:data&&<Empty>{tab==='facts'?'还没有待核对线索。检查私聊问答，可找出有原文依据的候选资料。':
         tab==='pending'?'暂无等待关联的私聊。客户中心有对应档案后，会按可信号码匹配。':'暂无匹配记录'}</Empty>}
-      <Pager offset={offset} total={data?.total||0} onChange={setOffset}/>
+      <ResultPager page={page} onChange={setOffset}/>
     </>}
     {active&&item&&<ReviewHint {...props} item={item} close={()=>setItem(null)}/>}
     {active&&settings!==null&&accounts&&<Authorize {...props} accounts={accounts} initial={settings} close={()=>setSettings(null)}/>}
@@ -944,7 +973,8 @@ function Requests(props) {
   const {threadId,notify,refresh,accounts,go}=props
   const [offset,setOffset]=useState(0)
   const [filters,setFilters]=useState({requestId:props.requestId})
-  const data=useList('requests',{threadId,offset,...filters},props)
+  const result=useListState('requests',{threadId,offset,...filters},props)
+  const {data,loading}=result
   const [selected,setSelected]=useState(null)
   const [picked,pick]=useState([])
   const candidates=filters.queue&&props.canModel&&data?data.rows.filter(r=>r.status==='待接入'&&!r.legacy&&localTask(r)):[]
@@ -952,8 +982,8 @@ function Requests(props) {
   const batchable=candidates.length>1
   const [busy,setBusy]=useState(false)
   useEffect(()=>{
-    if(data&&offset>0&&offset>=data.total)setOffset(Math.floor(Math.max(0,data.total-1)/20)*20)
-  },[data,offset])
+    if(!loading&&data&&offset>0&&offset>=data.total)setOffset(Math.floor(Math.max(0,data.total-1)/20)*20)
+  },[data,offset,loading])
   function page(n) {pick([]);setOffset(n)}
   function filter(change) {page(0);setFilters(change)}
   function reuse(r,plan=false) {
@@ -973,11 +1003,11 @@ function Requests(props) {
       if(result.status==='已转核对')notify('请在智能补档核对原文，客户资料尚未变更。')
     } catch(e) {notify(e.message)} finally {setBusy(false)}
   }
-  return <section class="as-history">
+  return <section class="as-history" aria-busy={loading}>
     <header><h2><History/>{filters.requestId?(props.target?.mode==='回复建议'?'回复建议 #':'翻译请求 #')+filters.requestId:filters.queue?'全部任务':'最近对话'}</h2>
       <button class="link" onClick={()=>filter({queue:!filters.queue&&!filters.requestId})}>{filters.queue||filters.requestId?'返回最近对话':'全部助手任务'}</button></header>
     {filters.queue&&<div class="toolbar">
-      <input type="search" value={filters.query||''} placeholder="编号、客户、问题或模型" maxLength={100}
+      <SearchInput type="search" value={filters.query||''} placeholder="编号、客户、问题或模型" maxLength={100}
         aria-label="搜索助手任务" onInput={e=>filter({...filters,query:value(e)})}/>
       <select value={filters.channel||''} aria-label="处理渠道" onChange={e=>filter({...filters,channel:value(e)})}>
         <option value="">全部渠道</option><option value="local">本机模型</option><option value="remote">在线服务</option><option value="file">离线文件</option></select>
@@ -990,12 +1020,12 @@ function Requests(props) {
       <button class="link" onClick={()=>filter({queue:true})}>清除筛选</button>
       <button class="link" disabled={busy} onClick={()=>refresh().catch(e=>notify(e.message))}>刷新任务</button>
     </div>}
-    {batchable&&<div class="as-batch">
+    {batchable&&<div class="as-batch" inert={loading}>
       <span>本机模型 · 已选 {batch.length} / 5</span>
       <button class="btn" disabled={busy||batch.length<2} onClick={()=>setSelected(batch)}>逐条预览</button>
       <small>本页至少选两项，按勾选顺序处理。</small>
     </div>}
-    {data?.rows.map((r,i)=><details key={r.id} open={i===0}>
+    {data?.rows.map((r,i)=><details key={r.id} open={i===0} inert={loading}>
       <summary>
         {batchable&&candidates.includes(r)&&<input type="checkbox" aria-label={'选择本机请求 #'+r.id}
           checked={batch.includes(r)} disabled={!batch.includes(r)&&batch.length>=5}
@@ -1042,7 +1072,7 @@ function Requests(props) {
       <LocalCall rows={selected} port={props.port} setPort={props.setPort} close={()=>{pick([]);setSelected(null)}} refresh={refresh} notify={notify}/>:
       remoteTask(selected)?<RemoteCall row={selected} close={()=>setSelected(null)} refresh={refresh} notify={notify}/>:
       <Exchange row={selected} close={()=>setSelected(null)} refresh={refresh} notify={notify}/>)}
-    <Pager offset={offset} total={data?.total||0} limit={20} onChange={page}/>
+    <ResultPager page={result} limit={20} onChange={page}/>
   </section>
 }
 

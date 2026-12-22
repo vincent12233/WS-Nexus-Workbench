@@ -249,6 +249,7 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-pages button[aria-current] { font-weight: 630; color: var(--accent); background: var(--crm-focus) }
 
 .crm-side { position: relative; width: 360px; flex: none; padding: 0 22px 18px; overflow-y: auto }
+.crm-side-empty .crm-side-head { color: var(--ink) }
 .crm-cover { position: absolute; inset: 0 0 auto; width: 100%; height: 102px; background: linear-gradient(115deg,#cbf0e8,#e5f7f2); pointer-events: none }
 .crm-side-head,.crm-section-head,.crm-basic dl>div,.crm-next>span { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .crm-side-head,.crm-section-head { font-size: 15px; font-weight: 660 }
@@ -297,6 +298,7 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
   .crm-side { width: 302px; padding-inline: 16px }
 }
 @container crm-master (width < 1090px) {
+  .crm-side-empty { display: none }
   .crm-side { position: absolute; inset: 0 0 0 auto; width: min(360px,100%); z-index: 4; box-shadow: var(--shadow-float) }
 }
 @container crm-board (min-width: 650px) {

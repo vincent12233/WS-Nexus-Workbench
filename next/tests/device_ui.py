@@ -155,7 +155,7 @@ def check_pairing(context, home, mock):
     page.set_default_timeout(15000)
     dialog = page.get_by_role("dialog", name="接收私聊 · A", exact=True)
     image = page.get_by_alt_text("本机会话配对码", exact=True)
-    confirm = dialog.get_by_label("我确认这是自己的本机测试会话")
+    confirm = dialog.get_by_label("我确认这是自己的本机会话")
     qr_path = QR + "?format=base64"
 
     def button(name, scope=dialog):
@@ -225,7 +225,7 @@ def check_pairing(context, home, mock):
         expect(button("开始接收")).to_be_disabled()
         permission.check()
         expect(button("开始接收")).to_be_disabled()
-        dialog.get_by_label("测试联系人号码").fill(CONTACT)
+        dialog.get_by_label("指定联系人号码").fill(CONTACT)
         expect(permission).not_to_be_checked()
         permission.check()
         expect(button("开始接收")).to_be_enabled()
@@ -269,7 +269,7 @@ def check_pairing(context, home, mock):
         button("退出登录").click()
         expect(button("确认退出登录")).to_be_visible()
         button("取消操作").click()
-        dialog.get_by_label("测试联系人号码").fill(CONTACT)
+        dialog.get_by_label("指定联系人号码").fill(CONTACT)
         dialog.get_by_label("保持在线连接").check()
         expect(dialog.get_by_label("允许逐条发送")).not_to_be_checked()
         permission.check()

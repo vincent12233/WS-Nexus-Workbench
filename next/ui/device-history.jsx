@@ -7,7 +7,7 @@ import { Modal } from './modules.jsx'
 export function useDeviceHistory(row,scope,name,locate) {
   const [target,open]=useState(null)
   const [saved,remember]=useState(null)
-  const ready=row?.transport==='device'&&row.phase==='online'&&!row.archiveWaiting
+  const ready=row?.transport==='device'&&row.engine!=='whatsmeow'&&row.phase==='online'&&!row.archiveWaiting
   const current=ready&&target&&target.ticket===row.ticket&&target.role===row.role&&
     target.account===row.account&&Object.keys(scope).every(key=>target[key]===scope[key])
   function start(){

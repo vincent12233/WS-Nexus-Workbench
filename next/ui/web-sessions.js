@@ -200,7 +200,7 @@ export function createWebSessions(send,render,options) {
   }
   // WinUI handles calls in order. Limit outstanding probes so the selected page
   // can open and accept input while the rest of the profiles are being restored.
-  async function discover(){
+  async function discover(openWeb){
     const {rows}=await send('maintenance.accounts')
     const queue=cards(rows.filter(r=>eligible(r)||thirdReceiver(r)),options)
     let index=0
@@ -209,7 +209,7 @@ export function createWebSessions(send,render,options) {
         const row=queue[index++]
         if(!current(row))continue
         const args={account:row.code,generation:row.generation}
-        const profile=eligible(row)&&send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
+        const profile=openWeb&&eligible(row)&&send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
           if(saved)ensure(row)
         })
         if(row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
@@ -219,8 +219,8 @@ export function createWebSessions(send,render,options) {
     }
     await Promise.all([worker(),worker()])
   }
-  function restore() {
-    return restoring??=discover().catch(error=>{restoring=null;throw error})
+  function restore(openWeb=true) {
+    return restoring??=discover(openWeb).catch(error=>{restoring=null;throw error})
   }
   function foreground(){
     return Promise.race([opened,restore()])

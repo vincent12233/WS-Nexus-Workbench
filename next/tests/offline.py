@@ -81,6 +81,27 @@ def check(context, home):
         assistant.get_by_label("任务状态").select_option("处理失败")
         assistant.get_by_label("任务账号").select_option("A")
         expect(first).to_contain_text("合成失败原因")
+        search = assistant.get_by_label("搜索助手任务")
+        first.evaluate("""el=>{
+            window.lastRequest=el
+            const send=window.dispatch
+            window.dispatch=async req=>{
+                const result=await send(req)
+                if(req.action==='assistant.requests' && req.args.query==='不存在的模型'){
+                    window.dispatch=send
+                    await new Promise(res=>window.releaseRequest=res)
+                }
+                return result
+            }
+        }""")
+        search.fill("不存在的模型")
+        page.wait_for_function("()=>!!window.releaseRequest")
+        expect(search).to_be_focused()
+        assert page.evaluate("()=>lastRequest.isConnected && !!lastRequest.closest('[inert]')")
+        search.fill("")
+        expect(assistant.locator(".as-history")).to_have_attribute("aria-busy", "false")
+        page.evaluate("()=>releaseRequest()")
+        expect(search).to_be_focused()
         click("重新准备请求", first)
         expect(first).to_contain_text("待接入")
         click("离线文件", first)

@@ -30,19 +30,29 @@ public static partial class Groups
             return 1;
         }
 
-        const string DirectoryIssue="""
-            (g.external_id='' OR EXISTS(SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending'))
+        static readonly string DirectoryIssue=$"""
+            (g.external_id='' OR EXISTS(SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending' AND {EventVisible}))
             """;
         const string HasName="c.name NOT IN ('',c.phone)";
-        static string HasPhoto=>$"(c.avatar IS NOT NULL OR (coalesce(p.avatar_data,'')<>'' AND {PortraitAllowed}))";
-        // An unresolved reassignment of the very same identity in another group
-        // also suspends enrichment. Do not search across monitor generations.
-        static string ProfileReadable=>Readable+$"""
+        // Coverage and profile filters already require ProfileReadable.
+        static string HasPhoto=>$"(c.avatar IS NOT NULL OR (coalesce(p.avatar_data,'')<>'' AND {PortraitGrant}))";
+        // Scope by generation and group, including historical recipients after
+        // departure. Drive each lookup from groups into ws_event_pending rather
+        // than scanning the event history once per portrait or profile probe.
+        // A single non-null key permits indexed NOT IN even with many disputes.
+        static string ProfileReadable=>Allowed+$"""
              AND {Assistant.UniqueProfile}
-             AND (g.generation,m.phone) NOT IN (
-                SELECT d.generation,i.phone FROM ws_group_event conflict JOIN ws_group d ON d.id=conflict.group_id
-                JOIN ws_group_identity i ON i.generation=d.generation AND i.identity=conflict.identity
-                WHERE d.account='' AND conflict.status='pending' AND conflict.phone NOT IN ('',i.phone))
+             AND g.id||':'||m.phone NOT IN (
+                SELECT d.id||':'||e.phone FROM ws_group d CROSS JOIN ws_group_event e
+                WHERE d.account='' AND e.group_id=d.id AND e.status='pending' AND e.phone<>''
+                UNION ALL
+                SELECT d.id||':'||i.phone FROM ws_group d CROSS JOIN ws_group_event e
+                CROSS JOIN ws_group_identity i ON i.generation=d.generation AND i.identity=e.identity
+                WHERE d.account='' AND e.group_id=d.id AND e.status='pending' AND e.identity<>'')
+             AND g.generation||':'||m.phone NOT IN (
+                SELECT d.generation||':'||i.phone FROM ws_group d CROSS JOIN ws_group_event e
+                CROSS JOIN ws_group_identity i ON i.generation=d.generation AND i.identity=e.identity
+                WHERE d.account='' AND e.group_id=d.id AND e.status='pending' AND e.phone NOT IN ('',i.phone))
             """;
 
         static string ProfileRows=>$"""
@@ -148,8 +158,9 @@ public static partial class Groups
             return new {available=true,detail,memberships,accounts};
         }
 
-        static string PortraitAllowed=>ProfileReadable+"""
-             AND g.watched=1 AND NOT EXISTS(SELECT 1 FROM maintenance_account a
+        static string PortraitAllowed=>ProfileReadable+" AND "+PortraitGrant;
+        const string PortraitGrant="""
+             g.watched=1 AND NOT EXISTS(SELECT 1 FROM maintenance_account a
                 LEFT JOIN auto_feed f ON f.account=a.code WHERE a.code='' AND
                 (a.role<>'monitor' OR a.enabled=0 OR a.binding='' OR a.scope<>'all' OR a.transport='deleted'
                 OR f.paused=1 OR f.generation<>g.generation))

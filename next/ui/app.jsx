@@ -118,14 +118,17 @@ async function snapshot(selected) {
 
 function canSynchronize(){
   return !document.hidden && !requestsInFlight() &&
-    !document.activeElement?.matches('input:not([data-screen=chat] input[type=search],[data-screen=customers] input[type=search],[data-screen=groups] input[type=search],[data-screen=business] input[type=search],.chat-suggest input), textarea:not([data-chat-draft]), select:not([data-screen=chat] select,.crm-mainbar select,.crm-pages select), [contenteditable=true]') &&
+    !document.activeElement?.matches('input:not([data-screen=chat] input[type=search],[data-screen=customers] input[type=search],[data-screen=groups] input[type=search],[data-screen=groups] input[type=checkbox],[data-screen=accounts] input[type=search],[data-screen=business] input[type=search],.chat-suggest input), textarea:not([data-chat-draft]), select:not([data-screen=chat] select,[data-screen=groups] select,.crm-mainbar select,.crm-pages select), [contenteditable=true]') &&
     !document.querySelector('dialog[open], .screen:not([hidden]) :is([aria-busy=true],[data-hold-refresh],.chat-write)')
 }
 
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
-  const webEnabled=window.nexusWhatsAppWeb&&!demo&&!trial
-  const webSessions=useWebSessions(webEnabled,preferences.options)
-  const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webEnabled?'chat':'home'}
+  const webAvailable=window.nexusWhatsAppWeb===true&&!demo&&!trial
+  // Read only the options captured at unlock. Saving settings (even in
+  // another window) must not start browsers or interrupt a running receiver.
+  const legacyWeb=webAvailable&&preferences.options.legacyWeb===true
+  const webSessions=useWebSessions(legacyWeb,preferences.options,!demo&&!trial)
+  const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webAvailable?'chat':'home'}
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
   const [connections,setConnections]=useState({rows:[],errors:[]})
@@ -288,9 +291,10 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   useEffect(()=>{
     let version=dataVersion,live=true,idle=Date.now(),working=false
     let background=false,checking=false,interaction=0,automationRevision=0,again=false
-    let watchDevices=!demo&&!trial,deviceVersion='0/0',sweepRevision=0
+    let watchDevices=!demo&&!trial,deviceVersion='0/0',sweepRevision=0,connectionStamp=''
     const devicesChanged=()=>{
       watchDevices=true
+      connectionStamp=''
       if(checking)again=true
       else poll(true)
     }
@@ -341,27 +345,27 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       try {
         const tickAtStart=automationRevision
         // data_version only changes for commits from a different connection.
-        const state=demo&&initial!==true?{version,sweepRevision}:await call('desk.version')
+        const watching=watchDevices
+        const state=demo&&initial!==true?{version,sweepRevision}:await call('desk.version',
+          watching?{watchConnections:true,connectionStamp}:{})
+        if(!live)return
         const current=state.version
         if(live)setModelAccount(state.modelAccount||null)
         if(state.sweepRevision!==sweepRevision){
           sweepRevision=state.sweepRevision
           background=true
         }
-        if(live&&watchDevices){
-          watchDevices=false
-          try {
-            const peers=await call('device.list')
-            if(!live)return
-            const groups=await call('groupSync.list')
-            if(!live)return
-            const next=peers.revision+'/'+groups.revision
-            if(next!==deviceVersion)background=true
-            deviceVersion=next
-            const rows=[...peers.rows,...groups.rows]
-            setConnections({rows,errors:[...peers.errors,...groups.errors]})
-            if(rows.length)watchDevices=true
-          } catch(e){watchDevices=true;throw e}
+        // One desktop request observes both receivers under the same session lock.
+        // Never replace the connection tree on an idle poll.
+        if(watching&&state.connections){
+          const {peers,groups}=state.connections
+          const next=peers.revision+'/'+groups.revision
+          if(next!==deviceVersion)background=true
+          deviceVersion=next
+          connectionStamp=state.connectionStamp
+          const rows=[...peers.rows,...groups.rows]
+          setConnections({rows,errors:[...peers.errors,...groups.errors]})
+          watchDevices=again||rows.length>0
         }
         if(!live||(!background&&version===current))return
         const stamp=[current,sweepRevision,deviceVersion,tickAtStart].join('/')
@@ -456,7 +460,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const tabTitle=key=>key==='customers'&&(!targets.customers?.tab||targets.customers.tab==='主档')?'客户主档':pages[key][1]
   const pageTitle=tabTitle(page)
   const context={...data,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,lock,close,
-    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing}
+    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing,legacyWeb}
   const label=trial?'临时试用':demo?'演示数据':'本机加密'
   const themeLabel=dark?'切换至浅色':'切换至深色'
   const paletteLabel=berry?'换成松绿与琥珀橙':'换成桑葚红与杏黄'
@@ -539,7 +543,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     {Panel&&<Modal key={panel} wide={['more','search','settings'].includes(panel)}
       title={panels[panel][1]} close={close}>
       {notice&&<p role="alert" class="attention">{notice}</p>}
-      <Panel {...context} layoutTask={layoutTask}/>
+      <Panel {...context} layoutTask={layoutTask} webAvailable={webAvailable}/>
     </Modal>}
   </div>
 }

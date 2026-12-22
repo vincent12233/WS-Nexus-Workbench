@@ -66,6 +66,8 @@ def exclusions(path, binding, digest, phones):
              customerId=member["customer"], expect_error="排除")
         event = call("groups.event", **target, kind="leave", source="by-id", identity=identity)
         assert event["excluded"] == 1 and not event["count"]
+        assert call("groups.list", **target, tab="members", status="active")["total"] == 0
+        call("groups.restore", generation=1, phones=[phones[0]])
         assert call("groups.list", **target, tab="members", status="active")["total"] == 1
         assert call("customers.list")["total"] == 1 and call("registry.list") == registry
 

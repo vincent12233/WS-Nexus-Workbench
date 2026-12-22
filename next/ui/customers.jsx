@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { createContext } from 'preact'
 import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
 import Person from '~icons/lucide/user-round'
@@ -81,11 +82,15 @@ function useData(action,args,active,revision,delay=0) {
   const [result,set]=useState({})
   const [retry,setRetry]=useState(0)
   const key=JSON.stringify([action,args,revision,retry])
+  const latest=useRef(null)
+  latest.current=active?key:null
   useEffect(()=>{
     if (!active) return
     let live=true
     const timer=setTimeout(()=>{
-      rpc(action,args).then(data=>{if(live) set({data,key})}).catch(e=>{if(live) set({error:e.message,key})})
+      rpc(action,args).then(data=>{
+        if(live&&latest.current===key)set({data,key,offset:args.offset,section:args.section,batch:args.batch,tab:args.tab})
+      }).catch(e=>{if(live&&latest.current===key)set({error:e.message,key})})
     },delay)
     return ()=>{live=false;clearTimeout(timer)}
   },[key,active])
@@ -1087,7 +1092,7 @@ function Audit({tab,active,revision,refresh,go,notify}) {
   const mode=batch?(duplicates?'重复号码':mixed?'混合明细':'明细'):tab
   const method=mode==='混合明细'?'mixed.details':'audit'
   const result=useData(method,{tab:mode,offset,batch,query},active,revision,query?160:0)
-  const data=result.loading?null:result.data
+  const data=!result.loading||mode==='混合明细'&&result.batch===batch&&result.tab===mode?result.data:null
   const {run,error,busy}=useAction()
   const close=()=>setAction(null)
   const headers={批次:['批次','操作','影响条数','操作时间','状态'],待复核:['批次','原始行','原因'],记录:['时间','客户','操作','详情'],
@@ -1108,14 +1113,14 @@ function Audit({tab,active,revision,refresh,go,notify}) {
   return <>
     <div class="toolbar">
       {!!batch && <button class="btn" onClick={()=>{setBatch(0);setDuplicates(false);setOffset(0);search('')}}>返回批次记录</button>}
-      {mode==='混合明细'&&<label class="find"><Search/><input type="search" aria-label="查找本批记录" placeholder="旧库编号、姓名或号码" maxLength={120}
+      {mode==='混合明细'&&<label class="find"><Search/><SearchInput type="search" aria-label="查找本批记录" placeholder="旧库编号、姓名或号码" maxLength={120}
         value={query} onInput={e=>{setOffset(0);search(e.currentTarget.value)}}/></label>}
       <strong>{batch?'批次 #'+batch+' · ':''}{data?.total||0} 条</strong>
-      <button class="link" onClick={exportAll} disabled={!data?.total||busy}>导出{mode}</button>
+      <button class="link" onClick={exportAll} disabled={result.loading||!data?.total||busy}>导出{mode}</button>
     </div>
     <ErrorMessage {...result}/>
     {!action && <ErrorMessage error={error}/>}
-    {data && (data.rows.length?<div class="module-table"><table><thead><tr>{headers[mode].map(h=><th>{h}</th>)}<th/></tr></thead>
+    {data && (data.rows.length?<div class="module-table" aria-busy={result.loading} inert={result.loading}><table><thead><tr>{headers[mode].map(h=><th>{h}</th>)}<th/></tr></thead>
       <tbody>{data.rows.map(r=><tr key={r.id}>
         {values(r).map(v=><td class="crm-wrap">{v}</td>)}
         <td><div class="crm-inline">
@@ -1128,7 +1133,7 @@ function Audit({tab,active,revision,refresh,go,notify}) {
           {(mode==='明细'||mode==='记录'||mode==='重复号码'&&!!r.customer) && <button class="link" onClick={()=>go('customers',{customerId:r.customer||r.id})}>客户档案</button>}
         </div></td>
       </tr>)}</tbody></table></div>:<Empty>没有{mode}记录</Empty>)}
-    <Pager offset={offset} total={data?.total||0} onChange={setOffset}/>
+    <Pager pending={result.loading} offset={result.offset??offset} total={data?.total||0} onChange={setOffset}/>
     {action && <Modal title={tab==='批次'?'撤销批次 #'+action.id:'忽略这一行'} close={close}>
       <p>{action.verb==='清空回收站'?'在封存列表重新显示这一批档案。已恢复或重新封存的客户保持当前状态。':
         tab==='批次'?'恢复本次写入前的资料，导入新增的客户将封存。后续修改会阻止整批撤销。':'忽略后保留原始记录，不再列为待复核。'}</p>
@@ -1314,11 +1319,11 @@ function ClientPanel({row,active,revision,select,copy,blocked,close,chat,follow,
   </aside>
 }
 
-function ListPages({limit,offset,total,change}){
+function ListPages({limit,offset,total,change,loading}){
   const page=Math.floor(offset/limit)+1,last=Math.max(1,Math.ceil(total/limit))
   const pages=last<=6?Array.from({length:last},(_,i)=>i+1):
     page<=2?[1,2,3,last]:page>=last-1?[1,last-2,last-1,last]:[1,page-1,page,page+1,last]
-  return <footer class="crm-pages">
+  return <footer class="crm-pages" inert={loading} aria-busy={loading}>
     <span>共 {total.toLocaleString('zh-CN')} 位客户</span>
     <label><select aria-label="每页客户数" value={limit} onChange={e=>change(0,Number(e.currentTarget.value))}>
       {[10,20,50,100].map(n=><option value={n}>{n} 条 / 页</option>)}
@@ -1530,7 +1535,12 @@ function Directory({quality=false,...props}) {
   }
   // A refresh can move the current customer off this page. Never replace a
   // known identity with the next person just because their rows changed order.
-  const current=peek==null?rows[0]:rows.find(c=>c.id===peek)
+  // Keep the highlighted row and its preview together until the new results
+  // arrive. Resetting the page must not briefly open a different old record.
+  const preview=useRef(null)
+  const next=peek==null?rows[0]:rows.find(c=>c.id===peek)
+  if(!result.loading)preview.current=next
+  const current=result.loading&&result.section===section?preview.current:next
   useEffect(()=>{
     if(!quality&&peek==null&&current&&!result.loading)setPeek(current.id)
     if(!result.loading&&offset&&data&&offset>=data.total)setOffset(Math.max(0,Math.floor((data.total-1)/limit)*limit))
@@ -1539,8 +1549,8 @@ function Directory({quality=false,...props}) {
   const filtered=Object.values(filters).filter(Boolean).length
   const criteria=[...filterKeys,'weekly'].filter(k=>filters[k])
   const order=sort.sort===initialSort.sort&&sort.asc===initialSort.asc?'':title(sort.sort)+' · '+(sort.asc?'升序':'降序')
-  const reset=()=>{setOffset(0);setPeek(quality||peek===0?0:null);if(table.current) table.current.scrollTop=0}
-  const change=(params)=>{setFilters(params);reset()}
+  const reset=(preserveScroll=false)=>{setOffset(0);setPeek(quality||peek===0?0:null);if(table.current&&!preserveScroll)table.current.scrollTop=0}
+  const change=(params)=>{setFilters(params);reset(filters.q!==params.q)}
   const removeCriterion=(button,key)=>{
     const next=button.nextElementSibling||button.previousElementSibling||filterButton.current
     next.focus()
@@ -1642,13 +1652,14 @@ function Directory({quality=false,...props}) {
   }
   const follow=(c,existing=false)=>go('tasks',{customerId:c.id,...(existing&&c.nextTask?{taskId:c.nextTask}:{newTask:true})})
   const more=c=>{setActionRow(c);setModal('actions')}
-  const search=<label class="find"><Search/><input type="search" aria-label="查找客户" placeholder={quality?'姓名、号码、城市或职业':'搜索姓名、号码或客户编号'}
+  const search=<label class="find"><Search/><SearchInput type="search" aria-label="查找客户" placeholder={quality?'姓名、号码、城市或职业':'搜索姓名、号码或客户编号'}
     value={filters.q||''} onInput={e=>change({...filters,q:e.currentTarget.value})}/></label>
+  const applied=filtered-(filters.q?1:0)
   const filterButtons=<>
-    <button class="btn crm-filters" ref={filterButton} onClick={()=>setModal('filters')} aria-label="筛选与视图"><Sliders/>{quality?'筛选与视图':'筛选'}{filtered?' · '+filtered:''}</button>
+    <button class="btn crm-filters" ref={filterButton} onClick={()=>setModal('filters')} aria-label="筛选与视图"><Sliders/>{quality?'筛选与视图':'筛选'}{applied?' · '+applied:''}</button>
     <button class={quality?'icon':'btn'} aria-label="显示列和宽度" title="列设置" onClick={()=>setModal('columns')}><ColumnsIcon/>{!quality&&'列设置'}</button>
   </>
-  const extraFilters=!!filtered||order||groupBy||ledgers.includes(section)
+  const extraFilters=!!applied||order||groupBy||ledgers.includes(section)
   return <Options.Provider value={options.data||{}}><Surface
     navigation={<Tabs items={governanceTabs} value={section} onChange={tab}/>}
     title="数据治理" icon={Shield} class="crm" subtitle="核对异常、恢复封存和追溯批次"
@@ -1700,9 +1711,9 @@ function Directory({quality=false,...props}) {
           data?.groups.map(g=><button class="btn" aria-pressed={filters[groupBy]===g.label} onClick={()=>change({...filters,[groupBy]:filters[groupBy]===g.label?'':g.label})}>
             {g.label} · {g.count}</button>)}
       </div>}
-      {!!selected.length && <div class="toolbar crm-selection" aria-busy={busy}>
+      {!!selected.length && <div class="toolbar crm-selection" aria-busy={busy||result.loading} inert={result.loading}>
         <div role="status"><strong>已选 {selected.length} 人</strong>
-          <small>{result.loading?'正在读取…':'本页 '+onPage+' 人'+(selected.length>onPage?' · 页外 '+(selected.length-onPage)+' 人':'')}</small>
+          <small>本页 {onPage} 人{selected.length>onPage?' · 页外 '+(selected.length-onPage)+' 人':''}</small>
         </div>
         <button class="link" disabled={blocked} title="复制标准号码，跳过空号和重复号码" onClick={()=>copy(true)}><Copy/>复制号码</button>
         <button class="link" disabled={blocked} title="按当前顺序复制可见列" onClick={()=>copy(false)}>复制选中行</button>
@@ -1721,7 +1732,7 @@ function Directory({quality=false,...props}) {
           <ClientTable {...{rows,cols,visible,sort,sortBy,table,tableKey,current,checked,check,blocked,partial,onPage,select,chat,follow,more,section}} peek={setPeek}/>
           {!rows.length&&<Empty>{!counts.主档?'还没有客户，可新建客户或在「更多」中快速录入。':filtered?'没有匹配项，请清除或调整筛选。':'这一分类暂时没有记录。'}</Empty>}
         </div>
-        <ListPages offset={offset} limit={limit} total={data.total} change={(n,size)=>{
+        <ListPages offset={result.offset??offset} limit={limit} total={data.total} loading={result.loading} change={(n,size)=>{
           setLimit(size);setOffset(n);if(peek!==0)setPeek(null);table.current.scrollTop=0
         }}/>
       </>}
@@ -1771,6 +1782,11 @@ function Directory({quality=false,...props}) {
       </div>}
       </div>
       {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}/>}
+      {!quality&&!result.error&&!current&&peek!==0&&data?.total===0&&!!counts.主档&&(filters.q||result.loading)&&
+        <aside class="crm-side crm-side-empty" aria-label="客户档案预览">
+          <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={()=>setPeek(0)}><X/></button></div>
+          <Empty>选择客户后可查看资料和最近动态。</Empty>
+        </aside>}
     </>}
     {modal==='actions'&&<CustomerActions row={actionRow} {...{select,go,close,refresh,notify}}/>}
     {modal==='tools'&&<CustomerTools {...{data,counts,list,groupBy,tab,change,filters,setGrouping,openFiles,go,close}} choose={setModal}/>}

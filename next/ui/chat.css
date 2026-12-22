@@ -85,6 +85,8 @@
 .chat-book-info { color:var(--quiet); font-size:13px; justify-content:space-between }
 .chat-book label:not(.customer-form label) { display:flex; align-items:center; gap:6px }
 .chat-book-list { overflow:auto; max-height:44vh; min-height:100px }
+.chat-book-list:not(.book-cards) { height:44vh }
+.chat .people,.chat-book-list,.chat-results { scrollbar-gutter:stable }
 .chat-book-list article { display:grid; grid-template-columns:38px minmax(0,1fr) auto; gap:14px; align-items:start; padding:15px 8px; border-top:1px solid var(--rule); overflow-wrap:anywhere }
 .book-cards article { padding-block:10px; align-items:center }
 .book-cards .book-linked { color:var(--accent); background:var(--selected) }
@@ -180,7 +182,7 @@
 .modal:has(>.chat-actions>.chat-history-find) { display:flex; flex-direction:column; max-height:calc(90dvh - 2px) }
 .chat-actions:has(>.chat-history-find) { display:flex; flex-direction:column; min-height:0; gap:12px }
 .chat-actions:has(>.chat-history-find)>:not(.chat-results) { flex-shrink:0 }
-.chat-history-find~.chat-results { min-height:min(96px,24dvh) }
+.chat-history-find~.chat-results { height:42vh; min-height:min(96px,24dvh) }
 .chat-results mark { padding:0 }
 .chat-history-find span { white-space:nowrap; font-size:12px }
 .chat-history-find button { padding:4px }

@@ -17,10 +17,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         ]).catch(()=>{}); // The tab can close while the native host is replying.
     }
     chrome.runtime.sendNativeMessage(host, message).then(response=>{
-        if (response.state==="ready") status("查","已连接本机，正在定位指定测试群");
+        if (response.state==="ready") status("查","已连接本机，正在定位指定群组");
         else if (response.state==="waiting") status("等","已连接本机，等待该群可核对的 JID");
         else if (response.state==="saved") status("✓","群名与 JID 已送达本机");
-        else if (response.state==="offline") status("离线","请打开 WS Nexus 测试群隔离窗口");
+        else if (response.state==="offline") status("离线","请打开 WS Nexus 群组隔离窗口");
         else status("!","请求未被当前工作区接受");
         reply(response);
     },()=>{

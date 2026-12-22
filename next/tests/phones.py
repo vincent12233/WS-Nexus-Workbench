@@ -65,6 +65,29 @@ def check(context, home, first):
             click("确认导入 2 条")
             expect(rows).to_have_count(2)
             expect(rows.filter(has_text="设备2")).to_contain_text("A02")
+            search = ledger.get_by_placeholder("查找号码、设备或角色")
+            page.evaluate("""() => {
+                const dispatch = window.dispatch
+                window.dispatch = async req => {
+                    const reply = await dispatch(req)
+                    if(req.action==='registry.list' && req.args.search==='设备2') {
+                        window.dispatch = dispatch
+                        document.body.dataset.searchHeld='yes'
+                        await new Promise(done => window.applyNumberSearch=done)
+                    }
+                    return reply
+                }
+            }""")
+            search.fill("设备2")
+            expect(page.locator("body")).to_have_attribute("data-search-held", "yes")
+            expect(rows).to_have_count(2)
+            expect(ledger.locator(".records:visible")).to_have_attribute("inert", "")
+            expect(search).to_be_focused()
+            page.evaluate("applyNumberSearch()")
+            expect(rows).to_have_count(1)
+            expect(rows).to_contain_text("A02")
+            search.fill("")
+            expect(rows).to_have_count(2)
             ledger.get_by_label("选择本页").check()
             click("批量编辑")
             dialog.get_by_label("接码渠道").fill("测试渠道")

@@ -10,6 +10,25 @@
              Link="Device/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(DeviceNative)' != ''">
+    <_LinkedName Condition="'$(RuntimeIdentifier)' == 'win-x64' Or '$(OS)' == 'Windows_NT'">Nexus.Linked.exe</_LinkedName>
+    <_LinkedName Condition="'$(_LinkedName)' == ''">Nexus.Linked</_LinkedName>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DeviceNative)' != ''">
+    <Content Include="$(DeviceNative)/NATIVE-SOURCE.zip" Condition="'$(RuntimeIdentifier)' == 'win-x64' Or Exists('$(DeviceNative)/NATIVE-SOURCE.zip')"
+             Link="Device/NATIVE-SOURCE.zip" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(DeviceNative)/$(_LinkedName);$(DeviceNative)/NATIVE-LICENSES.txt"
+             Link="Device/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PinNativeDevice" BeforeTargets="GetAssemblyAttributes" Condition="'$(DeviceNative)' != ''">
+    <GetFileHash Files="$(DeviceNative)/$(_LinkedName)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_NativeHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="DeviceNativeSHA256" Value="$(_NativeHash)" />
+    </ItemGroup>
+  </Target>
   <!-- Pin the runtime and the corresponding license from the same Node.js LTS archive. -->
   <Target Name="PinDeviceNode" BeforeTargets="GetAssemblyAttributes" Condition="'$(DeviceNode)' != ''">
     <Error Condition="'$(DeviceRuntime)' == '' Or '$(RuntimeIdentifier)' != 'win-x64'"

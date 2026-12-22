@@ -68,8 +68,8 @@ internal sealed partial class DeviceImport
         string prior=sql.Scalar("""
             SELECT operation FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest GLOB $p2 AND phase IN ('sending','unknown')
             """,job.Account,item.Peer,Workspace.ChangeMarker(item.Pending)) as string??"";
-        if(action=="send.changeStatus")return new {edit=item.CanModify&&item.Within(15),revoke=item.CanModify&&item.Within(2880),
-            read=job.CanReportRead(item),react=true,myReaction=item.Mine,pending=prior};
+        if(action=="send.changeStatus")return new {edit=!job.Native&&item.CanModify&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
+            read=job.CanReportRead(item),react=!job.Native,myReaction=item.Mine,pending=prior};
         if(resolve)
         {
             if(!args.Flag("confirm") || args.Text("verified")!="failed" || prior=="" || args.Text("operation")!=prior)throw Changed();
@@ -80,6 +80,7 @@ internal sealed partial class DeviceImport
         }
         if(prior!="")throw new InvalidOperationException("上次变更结果未确认，请先到手机核对，已阻止重复提交。");
         string kind=args.Text("change"),text=args.Text("text",16000);
+        if(job.Native && kind!="read")throw new InvalidOperationException("编辑、撤回或回应消息请使用设备直连。");
         if(kind=="read")
         {
             if(!job.CanReportRead(item) || text!="" || job.Ticket!=args.Text("connection",32) ||

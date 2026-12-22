@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { X, Search, ChevronRight } from './icons.js'
 import { call } from './api.js'
@@ -63,7 +64,7 @@ export function Modal({title,close,wide,children}) {
 export function CustomerPicker({value,onChange,placeholder='选择客户',disabled=false,revision=0,active=true}) {
   const [query,setQuery] = useState('')
   const [open,setOpen] = useState(false)
-  const [list,setList] = useState([])
+  const [list,setList] = useState(null)
   const [current,setCurrent] = useState(null)
   const [error,setError] = useState('')
   // A peer can edit or archive the selected record without changing its ID.
@@ -78,40 +79,42 @@ export function CustomerPicker({value,onChange,placeholder='选择客户',disabl
     }).catch(e=>{if(live)setCurrent({id,error:e.message})})
     return ()=>{live=false}
   },[value,revision,active])
-  useEffect(()=>{
-    if(!open||!active) return
+  useLayoutEffect(()=>{
+    if(!open||!active){setList(null);return}
     let live=true
     const timer = setTimeout(()=>{
-      call('desk.people',{query}).then(rows=>{if(live) {setList(rows);setError('')}})
-        .catch(e=>{if(live) setError(e.message)})
+      call('desk.people',{query}).then(rows=>{if(live) {setList({rows,query,revision});setError('')}})
+        .catch(e=>{if(live){setList(null);setError(e.message)}})
     },query ? 120 : 0)
     return ()=>{live=false;clearTimeout(timer)}
   },[query,open,revision,active])
+  const ready=!!list&&list.query===query&&list.revision===revision&&active&&!disabled
   const selected=value&&current?.id===Number(value)?current:null
   const pick = row => {
-    setOpen(false); setQuery(''); setList([]); setError(''); setCurrent(row)
+    if(row&&!ready)return
+    setOpen(false); setQuery(''); setList(null); setError(''); setCurrent(row)
     onChange(row?.id || 0,row)
   }
   return <div class="customer-picker" onFocusOut={e=>{
       if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
     }} onKeyDown={e=>{if(e.key==='Escape' && open){e.preventDefault();e.stopPropagation();setOpen(false)}}}>
     <div class="find">
-      <Search/><input aria-label={placeholder} disabled={disabled} value={open?query:selected&&!selected.error?selected.name+' '+selected.phone:''}
+      <Search/><SearchInput aria-label={placeholder} disabled={disabled} value={open?query:selected&&!selected.error?selected.name+' '+selected.phone:''}
         placeholder={placeholder} maxLength={120} autoComplete="off" onFocus={()=>setOpen(true)}
         onInput={e=>{setOpen(true);setQuery(e.currentTarget.value)}}/>
       {!!value && !disabled && <button type="button" aria-label="清除客户" onClick={()=>pick(null)}><X/></button>}
     </div>
     {(error||selected?.error)&&<small role="alert">{error||selected.error}</small>}
-    {open && <div class="picker-results">
-      {list.map(c=><button class="row" type="button" key={c.id} onMouseDown={e=>e.preventDefault()} onClick={()=>pick(c)}>{c.name}<small>{c.phone}</small></button>)}
-      {!list.length && <p>没有匹配的客户</p>}
+    {open && <div class="picker-results" inert={!ready} aria-busy={!ready&&!error}>
+      {list?.rows.map(c=><button class="row" type="button" key={c.id} onMouseDown={e=>e.preventDefault()} onClick={()=>pick(c)}>{c.name}<small>{c.phone}</small></button>)}
+      {ready&&!list.rows.length && <p>没有匹配的客户</p>}
     </div>}
   </div>
 }
 
-export function Pager({offset,total,limit=50,onChange}) {
+export function Pager({offset,total,limit=50,onChange,pending=false}) {
   if (total<=limit && !offset) return null
-  return <footer class="pagination module-pager">
+  return <footer class="pagination module-pager" inert={pending}>
     <span>{total===0 ? 0 : offset+1} – {Math.min(total,offset+limit)} / {total}</span>
     <button type="button" class="btn" disabled={!offset} onClick={()=>onChange(Math.max(0,offset-limit))}>上一页</button>
     <button type="button" class="btn" disabled={offset+limit>=total} onClick={()=>onChange(offset+limit)}>下一页<ChevronRight/></button>

@@ -37,7 +37,7 @@ def check(context, home, fixture):
             consent.check()
             method.select_option("device")
         expect(method).to_have_value("device")
-        expect(dialog.get_by_label("测试联系人号码")).to_have_count(0)
+        expect(dialog.get_by_label("指定联系人号码")).to_have_count(0)
         expect(dialog.get_by_label("本机端口")).to_have_count(0)
         expect(consent).not_to_be_checked()
         consent.check()
@@ -48,7 +48,7 @@ def check(context, home, fixture):
         button("核对身份").click()
         if pair:
             expect(button("显示配对码")).to_be_disabled()
-            dialog.get_by_label("我确认这是自己的本机测试会话").check()
+            dialog.get_by_label("我确认这是自己的本机会话").check()
             button("显示配对码").click()
             expect(dialog.get_by_alt_text("本机会话配对码")).to_be_visible()
             fixture.emit("online")
@@ -129,7 +129,8 @@ def check(context, home, fixture):
         button("确认清除本机配对").click()
         expect(phone).to_have_value(VIP)
         expect(button("清除本机配对")).to_have_count(0)
-        method.select_option("waha")
+        dialog.get_by_text("高级选项", exact=True).click()
+        button("使用本机 WAHA").click()
         expect(dialog.get_by_label("会话名称")).to_have_value("default")
         expect(dialog.get_by_label("访问密钥")).to_have_value("")
         assert not errors, errors

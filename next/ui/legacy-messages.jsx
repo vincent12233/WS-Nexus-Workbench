@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useEffect, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Check, Messages, Search } from './icons.js'
@@ -22,7 +23,7 @@ function Conversations({database,identity,preview,receipt}) {
     {receipt&&<p role="status"><Check/>{receipt.phone} · 已关联 {receipt.linked} 条，待关联 {receipt.pending} 条，重复 {receipt.duplicate} 条，跳过 {receipt.skipped} 条</p>}
     <div class="toolbar">
       <strong>可核对的私聊 · {info.total}</strong>
-      <label class="find"><Search/><input type="search" placeholder="原助理或对方号码" aria-label="搜索旧库会话" value={search}
+      <label class="find"><Search/><SearchInput type="search" placeholder="原助理或对方号码" aria-label="搜索旧库会话" value={search}
         maxLength={100} onInput={e=>{query(e.currentTarget.value);page(0)}}/></label>
     </div>
     {!result?<p role="status">正在核对会话…</p>:result.error?<p role="alert">{result.error}</p>:result.total?<div>

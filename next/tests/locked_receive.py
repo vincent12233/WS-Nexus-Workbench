@@ -59,6 +59,7 @@ def check_assistants(home, a, b):
             for action in ("workspace.snapshot", "device.list", "groupSync.list", "maintenance.resetPreview"):
                 rejected(lambda: call(action), "已锁定")
             rejected(lambda: call("session.lock", disconnect=True), "已锁定")
+            rejected(lambda: call("desk.version", watchConnections=True), "已锁定")
             rejected(lambda: call("device.now", ticket=back), "已锁定")
             rejected(lambda: call("registry.save", row=dict(phone=CONTACT)), "已锁定")
         rejected(lambda: call("session.demo"), "解锁")

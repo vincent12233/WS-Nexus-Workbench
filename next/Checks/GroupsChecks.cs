@@ -84,11 +84,26 @@ public static class GroupsChecks
         Assert(N(Call("list",new{groupId=a,tab="speech"}),"total")==0,"排除后隐藏发言");
         Assert(N(Call("event",Event("x","leave","2026-02-02 12:00")),"excluded")==1 &&
             sql.Id("SELECT active FROM ws_member WHERE group_id=$p0 AND customer=$p1",a,customer)==1,"保留排除事件，不改状态");
+        Assert(N(Call("list",new{groupId=a,tab="members",query=phone}),"total")==0 &&
+            N(Call("list",new{groupId=a,tab="members",profile="review"}),"total")==0 &&
+            N(Call("list",new{groupId=a,tab="members",limit=1,offset=1}),"total")==1,"排除在检索、待核实名册和分页之前生效");
+        Assert(N(Call("directory",new{groupId=a,selectedStatsOnly=true}).GetProperty("selected"),"members")==1 &&
+            N(Call("coverage",new{}).GetProperty("rows").EnumerateArray().Single(r=>N(r,"id")==a),"members")==1,
+            "目录与覆盖报告使用同一份可见名册");
+        Assert(N(Call("list",new{groupId=a,tab="events",query=phone}),"total")==0 &&
+            N(Call("list",new{groupId=a,tab="syncLog",query=phone}),"total")==0 &&
+            N(Call("list",new{groupId=a,tab="events",status="excluded"}),"total")==1,"仅在排除历史中保留排除事件");
         Assert(N(Call("restore",blocked))==1 && N(Call("list",new{tab="log"}),"total")==2,"解除排除和操作历史");
         Assert(N(Call("list",new{groupId=a,tab="members",role="admin"}),"total")==1,"保留角色及筛选");
         Assert(N(Call("list",new{groupId=a,tab="tracks"}),"total")==1,"指定追踪列表");
         sql.Exec("INSERT INTO crm_excluded(phone,reason) VALUES($p0,'排除')",second);
         Assert(N(Call("event",new {groupId=b,source="excluded",kind="join",phone=second}),"excluded")==1,"全局排除");
+        Assert(N(Call("list",new{groupId=a,tab="members",query=second}),"total")==0 &&
+            N(Call("list",new{tab="exclusions",query=second}).GetProperty("rows")[0],"global")==1,"全局排除实时同步到群监控");
+        Call("exclude",new {phones=new[]{"+"+second}});
+        Assert(N(Call("list",new{tab="exclusions",query=second}),"total")==2 &&
+            N(Call("restore",new {phones=new[]{second}}))==1 &&
+            N(Call("list",new{groupId=a,tab="members",query=second}),"total")==0,"解除监控排除兼容加号且不解除全局排除");
         sql.Exec("UPDATE ws_customer SET phone='0980003333' WHERE id=$p0",customer);
         Assert(N(Call("event",Event("changed","join","2026-02-02 12:01")),"pending")==1,"疑似号码换人不得自动建档");
         var many=Enumerable.Range(0,52).Select(i=>new {phone="09610000"+i.ToString("00")}).ToArray();

@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'preact/hooks'
+import { SearchInput } from './search-input.jsx'
+import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
 import { ChartBars, FileUp, ChevronRight, Sliders, ArrowUpRight, Undo, TrendUp, Users, Notebook, Calendar } from './icons.js'
 import { Page,Tabs,Modal,Pager,Empty,downloadWorkbook,exportWorkbook } from './modules.jsx'
 import { call } from './api.js'
@@ -57,7 +58,7 @@ function SeriesSummary({data,drill}) {
   </div>
 }
 
-function GroupTable({data,q,dive,show,go,scroll}) {
+function GroupTable({data,q,dive,show,go,scroll,pending}) {
   const open=(group,metric,people=false,coin='')=>dive({
     ...q,detail:true,people,metric:metric==='待核对成员'?'':metric,currency:coin||q.currency,offset:0,scroll:0,
     groupId:group.id>0?group.id:q.groupId,unassigned:group.id===0,byGroup:true,
@@ -82,7 +83,7 @@ function GroupTable({data,q,dive,show,go,scroll}) {
       {data.pendingCount!=null&&<td>{number(g.pending,'待核对成员',false)}</td>}
     </tr>
   }
-  return <div class="module-table report-groups" ref={scroll}>
+  return <div class="module-table report-groups" ref={scroll} inert={pending} aria-busy={pending}>
     <table><thead><tr><th>群组 / 标识</th><th>群渠道</th><th>梯队</th>
       {groupMetrics.map(key=><th key={key}>{key}人数</th>)}<th>入金笔数</th><th>已核实金额</th>
       {data.pendingCount!=null&&<th>待核对</th>}
@@ -114,11 +115,15 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
   const [error,fail]=useState('')
   const [panel,show]=useState()
   const scroll=useRef()
-  const loaded=useRef()
-  const data=loaded.current===q?result:null
+  const [groupText,editGroup]=useState('')
+  useLayoutEffect(()=>editGroup(q.groupQuery||''),[q])
   const {tab,detail,identities,people,offset=0,row}=q
   const grouped=tab===groupReport
   const matrix=grouped&&!detail
+  const {groupQuery,scroll:position,offset:pageOffset,...range}=q
+  const scope=matrix?JSON.stringify([revision,range]):null
+  const pending=!!(scope&&result?.scope===scope&&result.q!==q)
+  const data=pending||result?.q===q?result.data:null
   const reset=key=>({...first,tab:key,threshold:options.threshold||1})
   const query=()=>matrix?{...q,matrix:true}:q
   useEffect(()=>{
@@ -127,13 +132,13 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
       remember([])
     }
   },[target])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!active)return
     let live=true
-    const changed=loaded.current!==q
+    const changed=result?.q!==q
     wait(changed);fail('')
     call('analytics.read',query()).then(d=>{
-      if(live){loaded.current=q;load(d);wait(false)
+      if(live){load({q,scope,data:d});wait(false)
         if(changed&&q.scroll!=null) requestAnimationFrame(()=>{if(scroll.current)scroll.current.scrollTop=q.scroll})
       }
     }).catch(e=>{if(live){fail(e.message);load(null);wait(false)}})
@@ -194,7 +199,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
   return <Page navigation={<Tabs value={tab} items={reports} onChange={v=>{remember([]);set(reset(v))}}/>}
     class="reports" icon={ChartBars} title="数据分析" actions={<>
     {trail.length>0&&<button class="btn" onClick={back}><Undo/>返回{trail.at(-1).tab}</button>}
-    <button class="btn" disabled={busy||!data} onClick={save}><FileUp/>导出全部结果</button></>}>
+    <button class="btn" disabled={busy||pending||!data} onClick={save}><FileUp/>导出全部结果</button></>}>
     <div class="toolbar">
       {!detail&&<>
         {weekly&&<select aria-label="统计周数" value={q.weeks} onChange={e=>change({weeks:+e.currentTarget.value})}>
@@ -207,10 +212,10 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
         </>}
         {tab==='运营日报'&&<label>逾期提醒阈值　<select value={q.threshold||1} onChange={e=>{const threshold=+e.currentTarget.value;configure({threshold});change({threshold})}}>
           {[1,2,3,5,7,14,30].map(n=><option value={n}>{n} 天</option>)}</select></label>}
-        {matrix&&<form key={q.groupQuery} class="group-search" onSubmit={e=>{
-          e.preventDefault();change({groupQuery:new FormData(e.currentTarget).get('groupQuery').trim()})
+        {matrix&&<form class="group-search" onSubmit={e=>{
+          e.preventDefault();change({groupQuery:groupText.trim()})
         }}>
-          <input name="groupQuery" type="search" placeholder="群名、群标识或 #编号" aria-label="查找群组" maxLength={180} defaultValue={q.groupQuery||''}/>
+          <SearchInput name="groupQuery" type="search" placeholder="群名、群标识或 #编号" aria-label="查找群组" maxLength={180} value={groupText} onInput={e=>editGroup(e.currentTarget.value)}/>
           <button class="btn">查群</button>
         </form>}
         <button class="btn" onClick={()=>show('filter')}><Sliders/>更多筛选</button>
@@ -230,9 +235,9 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
       {identities?'仅显示当前监控号下有来源标识、尚未关联号码的进群记录。每群按标识取最早一条，不计入客户数或入金。':details[tab]}
     </p>
     {error&&<p role="alert" class="attention">{error}</p>}
-    {busy?<Empty>正在统计…</Empty>:data?.series?<Weekly series={data.series}
+    {busy&&!pending?<Empty>正在统计…</Empty>:data?.series?<Weekly series={data.series}
       choose={w=>dive({...q,tab:'业务转化',from:w.from,to:w.to})}/>:data?.rows&&<>
-      {!detail&&<section class="report-summary">
+      {!detail&&<section class="report-summary" inert={pending}>
         <div class="report-metrics">
           <button onClick={()=>drill(null,true)}><Users/><span>去重客户</span><strong>{data.summary.people}</strong></button>
           <button onClick={()=>drill(null)}><Notebook/><span>记录总数</span><strong>{data.summary.records}</strong></button>
@@ -243,7 +248,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
           <span>待核对标识不计入客户或业绩。</span></div>:
           !!data.rows.length&&<SeriesSummary data={data} drill={drill}/>}
       </section>}
-      {data.metrics&&<div class="report-people">
+      {data.metrics&&<div class="report-people" inert={pending}>
         <span>按业务去重</span>
         {metrics.map(metric=><button disabled={!data.metrics[metric]} class="link"
           onClick={()=>dive({...q,detail:true,people:true,metric,offset:0,scroll:0})}>
@@ -251,7 +256,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
         {data.pendingCount!=null&&<button class="link" disabled={!data.pendingCount}
           onClick={()=>dive({...q,detail:true,identities:true,offset:0,scroll:0})}>待核对成员 <b>{data.pendingCount}</b> 条</button>}
       </div>}
-      {data.rows.length?matrix?<GroupTable {...{q,data,dive,show,go,scroll}}/>:<div class={'module-table'+(grouped&&detail&&!identities?' report-order':'')} ref={scroll}>
+      {data.rows.length?matrix?<GroupTable {...{q,data,dive,show,go,scroll,pending}}/>:<div class={'module-table'+(grouped&&detail&&!identities?' report-order':'')} ref={scroll}>
         <table><thead><tr>{cols.map(({label})=><th>{label}</th>)}<th>操作</th></tr></thead>
         <tbody>{data.rows.map(r=><tr>{cols.map(({i})=><td>{cell(r,i)}</td>)}
           <td>{identities?<button class="link" onClick={()=>go('groups',{groupId:+r[1],tab:'identity',eventId:+r[6]})}>前往核对</button>:
@@ -260,7 +265,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
             <button class="link" onClick={()=>drill(r)}>看明细</button>}</td>
         </tr>)}</tbody></table>
       </div>:<Empty>此范围内暂无记录</Empty>}
-      <Pager offset={offset} total={data.total} limit={60} onChange={offset=>change({offset})}/>
+      <Pager pending={pending} offset={offset} total={data.total} limit={60} onChange={offset=>change({offset})}/>
     </>}
     {panel==='filter'?<Filter value={q} close={()=>show(null)} apply={v=>{change(v);show(null)}}/>:
       panel&&<Modal title={'群组梯队 · '+panel.name} close={()=>show(null)}>

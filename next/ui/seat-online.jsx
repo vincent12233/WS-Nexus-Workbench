@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'preact/hooks'
+import { backupDevice } from './connection-picker.jsx'
+import { SearchInput } from './search-input.jsx'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Modal, Pager } from './modules.jsx'
 import { Files, FileUp, Message, Radio, RotateCcw, Search, Send, Users } from './icons.js'
@@ -20,32 +22,39 @@ function Destination({row,room}) {
   </dl>
 }
 
+function SeatChoices({offset,current,children}) {
+  const list=useRef()
+  useLayoutEffect(()=>{list.current.scrollTop=0},[offset])
+  return <div class="seat-choices" ref={list} inert={!current} aria-busy={!current}
+    style={{height:'38vh',scrollbarGutter:'stable'}}>{children}</div>
+}
+
 function LocalRooms({row,choose}) {
   const [query,search]=useState('')
   const [offset,turn]=useState(0)
   const [page,show]=useState(null)
   const [error,warn]=useState('')
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     let live=true
     warn('')
     const timer=setTimeout(()=>call('assistant.rooms',{role:row.role,account:row.account,filter:'unlinked',query,offset})
-      .then(r=>{if(live)show({...r,query,offset})}).catch(e=>{if(live)warn(e.message)}),query?140:0)
+      .then(r=>{if(live)show({...r,query,offset})}).catch(e=>{if(live){show(null);warn(e.message)}}),query?140:0)
     return ()=>{live=false;clearTimeout(timer)}
   },[query,offset])
   const current=page?.query===query&&page.offset===offset
   return <>
-    <label class="find"><Search/><input type="search" maxLength={120} aria-label="查找未关联的本地群" placeholder="查找未关联的本地群名或 #编号"
+    <label class="find"><Search/><SearchInput type="search" maxLength={120} aria-label="查找未关联的本地群" placeholder="查找未关联的本地群名或 #编号"
       value={query} onInput={e=>{turn(0);search(e.currentTarget.value)}}/></label>
-    {error?<p role="alert">{error}</p>:!current?<p role="status">正在查找本地会话…</p>:<>
-      <div class="seat-choices">
+    {error?<p role="alert">{error}</p>:!page?<p role="status">正在查找本地会话…</p>:<>
+      <SeatChoices current={current} offset={page.offset}>
         {!page.rooms.length&&<p class="empty">没有符合条件的本地群聊</p>}
-        {page.rooms.map(room=><button key={room.id} onClick={()=>choose(room)}>
+        {page.rooms.map(room=><button key={room.id} onClick={()=>current&&choose(room)}>
           <span><strong>{room.name}</strong><small>#{room.id} · {room.preview||'暂无消息'}</small></span>选择
         </button>)}
-      </div>
-      {(offset>0||page.more)&&<div class="form-actions">
+      </SeatChoices>
+      {(page.offset>0||page.more)&&<div class="form-actions" inert={!current}>
         <button class="link" disabled={!offset} onClick={()=>turn(offset-200)}>上一页</button>
-        {offset+1} – {offset+page.rooms.length}
+        {page.offset+1} – {page.offset+page.rooms.length}
         <button class="link" disabled={!page.more} onClick={()=>turn(offset+200)}>下一页</button>
       </div>}
     </>}
@@ -64,7 +73,7 @@ function BindRoom({row,room,back,open}) {
     lock(true);warn('')
     try {
       const {id}=await call('seat.watch',{...connection(row),jid:room.jid,title:room.title,
-        id:target?.id||0,expectedName:target?.name||'',media,confirm:true})
+        id:target?.id||0,expectedName:target?.name||'',media:!backupDevice(row)&&media,confirm:true})
       changed();open(id)
     }catch(e){warn(e.message);lock(false)}
   }
@@ -82,12 +91,13 @@ function BindRoom({row,room,back,open}) {
           </div>:<LocalRooms {...{row,choose}}/>}
       </>}
       {(!existing||target)&&<>
+        {backupDevice(row)?<small>仅接收所选未归档群的新文字消息，断线期间可能漏收。</small>:<>
         <div role="group" aria-label="接收内容" class="seat-scope">
           <button aria-pressed={!media} disabled={busy} onClick={()=>{if(media){setMedia(false);check(false)}}}><Message/>仅文字</button>
           <button aria-pressed={media} disabled={busy} onClick={()=>{if(!media){setMedia(true);check(false)}}}><Files/>文字和附件</button>
         </div>
         <small>{media?'保存可核实成员发来的图片、音视频和文档，单件最多 8 MiB。':'不下载群附件。'}
-          {row.transport==='device'?'断线期间可能漏收，手动补收仅含文字。':media?'包括本机服务仍可提供的历史附件。':'停止接收后保留历史和草稿。'}</small>
+          {row.transport==='device'?'断线期间可能漏收，手动补收仅含文字。':media?'包括本机服务仍可提供的历史附件。':'停止接收后保留历史和草稿。'}</small></>}
         <label><input type="checkbox" checked={checked} disabled={busy} onChange={e=>check(e.currentTarget.checked)}/>
           {existing?'我已核对群编号和本地会话，确认是同一群':'我已核对账号和群编号，同意接收此群消息'}</label>
       </>}
@@ -100,7 +110,13 @@ function BindRoom({row,room,back,open}) {
   </Modal>
 }
 
-export function SeatDirectory({row,initial,open,close}) {
+export function SeatDirectory(props) {
+  // Keep typed searches within this grant. A new grant also resets a pending binding.
+  const {role,account,generation,ticket,approval}=props.row
+  return <Directory key={JSON.stringify([role,account,generation,ticket,approval])} {...props}/>
+}
+
+function Directory({row,initial,open,close}) {
   const [query,search]=useState(initial)
   const [offset,turn]=useState(0)
   const [page,show]=useState(null)
@@ -110,7 +126,7 @@ export function SeatDirectory({row,initial,open,close}) {
   const [busy,lock]=useState(false)
   const [error,warn]=useState('')
   const pending=seatPending(row)
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(pending){
       show(null);select(null)
       if(row.phase==='reconnecting'||row.archiveWaiting)return
@@ -126,7 +142,7 @@ export function SeatDirectory({row,initial,open,close}) {
         if(r.ready&&offset>=r.total&&offset)return turn(0)
         show({...r,query,offset})
         if(!r.ready)timer=setTimeout(read,1000)
-      }catch(e){if(live)warn(e.message)}
+      }catch(e){if(live){show(null);warn(e.message)}}
     }
     timer=setTimeout(read,query?140:0)
     return ()=>{live=false;clearTimeout(timer)}
@@ -147,20 +163,22 @@ export function SeatDirectory({row,initial,open,close}) {
         <button class="link" disabled={busy||!!pending||page?.ready===false&&!error} onClick={refresh}><RotateCcw/>刷新群目录</button>
       </div>
       {row.notice&&<p class="seat-warning">{row.notice}</p>}
-      <label class="find"><Search/><input type="search" maxLength={120} aria-label="搜索在线群名或群编号" placeholder="搜索在线群名或群编号"
+      <label class="find"><Search/><SearchInput type="search" maxLength={120} aria-label="搜索在线群名或群编号" placeholder="搜索在线群名或群编号"
         value={query} onInput={e=>{turn(0);search(e.currentTarget.value)}}/></label>
       {refreshError&&<p role="alert">{refreshError}</p>}
       {error?<div class="toolbar"><p role="alert">{error}</p><button class="link" onClick={()=>retry(reload+1)}>重新读取</button></div>:
-        pending||!current||!page.ready?<p role="status">{pending||'正在读取群目录'}…</p>:<>
+        pending||!page?.ready?<p role="status">{pending||'正在读取群目录'}…</p>:<>
           <small>共 {page.total} 个群。请核对群编号，逐个选择要接收的群。</small>
-          <div class="seat-choices" key={query+'/'+offset}>
-            {!page.total&&<p class="empty">{query?'没有匹配的在线群聊':'当前账号暂无群聊'}</p>}
-            {page.rows.map(r=><button key={r.jid} onClick={()=>r.watching?open(r.id):select(r)}>
+          <SeatChoices current={current} offset={page.offset}>
+            {!page.total&&<p class="empty">{page.query?'没有匹配的在线群聊':'当前账号暂无群聊'}</p>}
+            {page.rows.map(r=><button key={r.jid} onClick={()=>current&&(r.watching?open(r.id):select(r))}>
               <Users/><span><strong>{r.title}</strong><small><bdi>{r.jid}</bdi>{r.id?' · #'+r.id:''}{r.media?' · 含附件':''}</small></span>
               {r.watching?'打开会话':r.id?'继续接收':'接收此群'}
             </button>)}
-          </div>
-          <Pager total={page.total} offset={offset} onChange={turn}/>
+          </SeatChoices>
+          {(page.total>50||page.offset>0)&&<div inert={!current}>
+            <Pager total={page.total} offset={page.offset} onChange={turn}/>
+          </div>}
         </>}
     </div>
   </Modal>

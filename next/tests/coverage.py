@@ -26,6 +26,27 @@ def check(context, home):
         click("更多模块")
         find("[data-launch="+key+"]").click()
 
+    def delay_search(action, query, old, term):
+        # Hold an actual reply after SQLCipher finishes. The prior page must stay
+        # mounted, with its actions unavailable until this or a later query wins.
+        old.evaluate("""(el, [action,term])=>{
+            window.previousRow=el
+            window.resumeSearch=null
+            const send=window.dispatch
+            window.dispatch=async req=>{
+                const reply=await send(req)
+                if(req.action==='assistant.'+action && (req.args.query||req.args.text)===term){
+                    window.dispatch=send
+                    await new Promise(res=>window.resumeSearch=res)
+                }
+                return reply
+            }
+        }""", [action, term])
+        query.fill(term)
+        page.wait_for_function("()=>!!window.resumeSearch")
+        expect(query).to_be_focused()
+        assert page.evaluate("()=>previousRow.isConnected && !!previousRow.closest('[inert]')"), action
+
     try:
         find("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
@@ -48,10 +69,27 @@ def check(context, home):
         find(".page-switch select").select_option("enrich")
         click("检查私聊问答", enrich)
         expect(enrich.locator("tbody")).to_contain_text("归档客户")
+        facts = enrich.get_by_placeholder("客户姓名或号码", exact=True)
+        delay_search("facts", facts, enrich.locator("tbody tr").first, "没有这个人")
+        facts.fill("归档客户")
+        expect(enrich.locator(".module-table")).to_have_attribute("aria-busy", "false")
+        page.evaluate("()=>resumeSearch()")
+        expect(enrich.get_by_role("button", name="核对", exact=True)).to_be_visible()
+        expect(facts).to_be_focused()
         click("归档核对", enrich)
         coverage.get_by_label("归档助理").select_option("A")
         expect(coverage).to_contain_text("跳过 1")
         expect(coverage.locator(".as-counts strong")).to_have_text(["51", "103", "50", "0"])
+        expect(coverage.locator("tbody tr")).to_have_count(50)
+        clients = coverage.get_by_placeholder("客户姓名或原号码")
+        table = coverage.locator(".module-table")
+        table.evaluate("el=>{el.scrollTop=210}")
+        delay_search("coverage", clients, coverage.locator("tbody tr").first, "归档")
+        assert table.evaluate("el=>el.scrollTop") == 210
+        assert coverage.locator(".module-pager").evaluate("el=>!!el.closest('[inert]')")
+        clients.fill("")
+        expect(table).to_have_attribute("aria-busy", "false")
+        page.evaluate("()=>resumeSearch()")
         expect(coverage.locator("tbody tr")).to_have_count(50)
         click("下一页", coverage)
         expect(coverage.locator("tbody tr")).to_have_count(1)
@@ -66,15 +104,21 @@ def check(context, home):
             page.screenshot(path=shots / "archive-coverage.png")
         click("原文", row)
         expect(dialog).to_contain_text("How old are you?")
+        search = dialog.get_by_label("查找原文或消息编号")
+        dialog.evaluate("el=>Promise.all(el.getAnimations().map(a=>a.finished))")
+        position = search.bounding_box()
         click("下一页", dialog)
         expect(dialog.locator(".as-evidence")).to_have_count(3)
         expect(dialog).to_contain_text("测试原文0")
         expect(dialog.get_by_label("仅已归档来源")).to_have_count(0)
         expect(dialog).to_contain_text("符合 53 条")
-        search = dialog.get_by_label("查找原文或消息编号")
-        search.fill("测试原文50")
+        delay_search("pending", search, dialog.locator(".as-evidence").first, "测试原文50")
+        expect(dialog.locator(".module-pager")).to_contain_text("51 – 53 / 53")
+        page.evaluate("()=>resumeSearch()")
         expect(dialog).to_contain_text("符合 1 条")
         expect(dialog).to_contain_text("测试原文50")
+        assert search.bounding_box() == position, (position, search.bounding_box())
+        expect(search).to_be_focused()
         direction = dialog.get_by_label("消息方向")
         direction.select_option("out")
         expect(dialog).to_contain_text("没有匹配的记录")

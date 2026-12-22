@@ -34,7 +34,9 @@ for await (const line of createInterface({input:process.stdin})) {
     const q=JSON.parse(line)
     if(q.key){
         if(Buffer.from(q.key,'base64').length!==32 || q.privateAccounts.length || q.discover || q.mediaEnabled)process.exit(1)
+        if(process.env.NODE_USE_SYSTEM_CA!=='1' || process.env.NODE_USE_ENV_PROXY!=='1')process.exit(1)
         emit('connecting')
+        if(existsSync(mode) && readFileSync(mode,'utf8')==='offline'){emit('offline');continue}
         if(existsSync('device.sealed'))online()
         else {
             emit('qr',{image:'__PNG__'})
@@ -148,6 +150,9 @@ def check(call, mode):
     assert not call('device.poll', ticket=ticket).get('image')
     mode.write_text('pair')
     phase(ticket, 'ready')
+    # The final poll can win a race with a click on the displayed QR.
+    checked = call('device.check', ticket=ticket)
+    assert checked['phase'] == 'ready' and not checked.get('image')
     assert not call('assistant.pending', account='A', all=True)['rows']
     assert not call('send.available', account='A', peer=CONTACT)['available']
     call('device.start', ticket=ticket, **scope, confirm=True, background=True, send=True)
@@ -191,6 +196,11 @@ def check(call, mode):
 
     call('device.stop', ticket=ticket)
     assert call('device.info', **access)['remembered']
+    # Network loss is distinct from a phone unlink. A retry must be able to
+    # restore the same verified identity without showing a new QR.
+    mode.write_text('offline')
+    rejected(lambda: phase(start(SELF), 'ready'), '电脑网络和代理')
+    assert call('device.info', **access)['remembered']
     mode.write_text('wait')
     ticket = call('device.probe', **access, scope='all', me=SELF, consent=True)['ticket']
     phase(ticket, 'ready')
@@ -227,7 +237,7 @@ def check(call, mode):
     assert not call('device.info', **access)['remembered']
 
 
-def fake_launcher(base, bridge, source=FAKE):
+def fake_launcher(base, bridge, source=FAKE, native=None):
     # Pin the test double in a new launcher using the same MSBuild target as production.
     # Keep the normal Core assembly and all SQLCipher dependencies from the release build.
     root = Path(__file__).resolve().parents[1]
@@ -235,6 +245,10 @@ def fake_launcher(base, bridge, source=FAKE):
     fixture.mkdir()
     (fixture / 'login.mjs').write_text(source.replace('__PNG__', solid_png()))
     (fixture / 'LICENSES.txt').write_text('Fixture')
+    if native:
+        (fixture / 'Nexus.Linked').write_text(native)
+        (fixture / 'Nexus.Linked').chmod(0o700)
+        (fixture / 'NATIVE-LICENSES.txt').write_text('Fixture')
     copyfile(root / 'Bridge/Program.cs', base / 'Program.cs')
     copyfile(root / 'Device/Device.targets', base / 'Device.targets')
     copyfile(root / 'Directory.Build.props', base / 'Directory.Build.props')
@@ -246,6 +260,7 @@ def fake_launcher(base, bridge, source=FAKE):
         </Project>
     """)
     run(['dotnet', 'build', '-c', 'Release', '-p:DeviceRuntime=' + str(fixture),
+         *(['-p:DeviceNative=' + str(fixture)] if native else []),
          '-p:RestoreSources=' + str(base), '-p:NuGetAudit=false', '-p:UseSharedCompilation=false'],
         check=True, cwd=base)
     build = base / 'bin/Release/net10.0'
@@ -257,12 +272,12 @@ def fake_launcher(base, bridge, source=FAKE):
 
 
 @contextmanager
-def temporary_device(source=FAKE):
+def temporary_device(source=FAKE, native=None):
     with TemporaryDirectory() as folder:
         base = Path(folder)
         bridge = base / 'app' / capture.bridge.name
         copytree(capture.bridge.parent, bridge.parent, ignore=ignore_patterns('Device'))
-        runtime = fake_launcher(base, bridge, source)
+        runtime = fake_launcher(base, bridge, source, native)
         with patch.object(capture, 'bridge', bridge), patch.object(desktop, 'bridge', bridge):
             yield runtime
 

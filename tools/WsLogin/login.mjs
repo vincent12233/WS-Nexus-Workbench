@@ -1,4 +1,5 @@
 import {once} from 'node:events';
+import {Agent as HttpsAgent} from 'node:https';
 import {createInterface} from 'node:readline';
 import {makeSocket} from '@whiskeysockets/baileys/lib/Socket/socket.js';
 import makeWASocket,{DEFAULT_CONNECTION_CONFIG,DisconnectReason,Browsers,proto} from '@whiskeysockets/baileys';
@@ -28,7 +29,7 @@ const emit=(state,fields={})=>{
     if(!ready && (state==='private-media' || state==='group-media' || state==='private-batch' || state==='private-directory' || state==='desktop-reaction' || state==='desktop-change'))
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
-let desktopGroups=false,desktopPrivate=false,monitorActions=false,desktopConnection,privateHistoryWindow=0;
+let desktopGroups=false,desktopPrivate=false,monitorActions=false,desktopConnection,privateHistoryWindow=0,requestHistory=false;
 let monitorSocket=makeSocket;
 let groupChat=false,allGroups=false,pinnedGroup='',mediaEnabled=false,privateMode=false,accountHistory=false,discover=false,scopes=[],control,targetTitle,watchSelection=new Map(),socket,timer,auth,stopped=false,revision=0,retries=0;
 function stop(){
@@ -151,6 +152,15 @@ function connect(restore){
     // Keep only disputed alias IDs across verified same-account reconnects.
     // SDK mapping events may simply repeat a conflicting cached number.
     const disputed=new Set(restore?.disputed);
+    // A later clean retry can clear a dispute, but must not revive an older
+    // row already queued behind the desktop's history flow control.
+    let conflictVersion=0;
+    const conflictsAt=new Map();
+    function historyGuard(){
+        const version=conflictVersion;
+        const trusted=jid=>!isLid(jid) || (!disputed.has(aliasId(jid)) && !(conflictsAt.get(aliasId(jid))>version));
+        return item=>trusted(item.key?.remoteJid) && trusted(item.key?.remoteJidAlt);
+    }
     let historyWork=Promise.resolve();
     const ht=proto.HistorySync.HistorySyncType;
     const canSync=()=>privateMode && !known && accountHistory && discover;
@@ -420,9 +430,18 @@ function connect(restore){
         return !watchSelection.has(jid);
     }
     const create=(privateMode || groupChat || monitorActions)?makeWASocket:monitorSocket;
-    const current=create({...DEFAULT_CONNECTION_CONFIG,auth:auth.state,
+    // ws passes its own agent to https.request. Respect the host's explicit
+    // HTTPS proxy and bypass list on this socket without changing global agents.
+    const {https_proxy,HTTPS_PROXY,no_proxy,NO_PROXY}=process.env;
+    const agent=https_proxy||HTTPS_PROXY
+        ?new HttpsAgent({proxyEnv:{https_proxy,HTTPS_PROXY,no_proxy,NO_PROXY}})
+        :DEFAULT_CONNECTION_CONFIG.agent;
+    const current=create({...DEFAULT_CONNECTION_CONFIG,auth:auth.state,agent,
         browser:Browsers.windows('Desktop'),logger:pino({level:'silent'}),
-        fireInitQueries:false,markOnlineOnConnect:false,syncFullHistory:canSync(),
+        // Baileys serializes requireFullSync at QR registration, before the
+        // phone's identity is known. Only the explicit first-pairing grant
+        // negotiates it. Neither SDK filter below is opened by this flag.
+        fireInitQueries:false,markOnlineOnConnect:false,syncFullHistory:requestHistory || canSync(),
         // Desktop private sends already record the returned message. A synthetic append
         // would apply edits before the server ACK and lose the control ID in messages.update.
         emitOwnEvents:desktopPrivate?false:DEFAULT_CONNECTION_CONFIG.emitOwnEvents,
@@ -431,9 +450,11 @@ function connect(restore){
         shouldIgnoreJid:ignoreJid,connectTimeoutMs:25000});
     // Baileys requests its offline batch on preview and discards out-of-scope
     // frames before decoding. Login completes independently of the preview.
-    // Hold only this request (no message bodies) until the initial scope is confirmed.
+    // Hold the preview request until the initial scope is confirmed. An
+    // opted-in registration can also receive encrypted self-sync envelopes
+    // directly, before this preview. Never decrypt those before start.
     const pending=[];
-    let offlineTimer,awaitingGrant=desktopPrivate && !restore;
+    let offlineTimer,awaitingGrant=desktopPrivate && !restore,overflow=false;
     // A monitor has no authorized groups until the host checks the directory.
     // Delay the batch request, never a member notification or message body.
     let finishMonitorPreview;
@@ -457,6 +478,7 @@ function connect(restore){
         }
     }
     function resumeOffline(){
+        if(overflow)return;
         if(awaitingGrant){
             if(!active() || !(known || canSync() || chats.size))return;
             awaitingGrant=false;
@@ -467,17 +489,40 @@ function connect(restore){
     }
     if(restore || awaitingGrant){
         const preview='CB:ib,,offline_preview';
-        const events=restore?.rooms?[preview,'CB:message','CB:receipt']:[preview];
-        for(const event of events)for(const listener of current.ws.listeners(event)){
+        const events=restore?.rooms?[preview,'CB:message','CB:receipt']:
+            awaitingGrant && requestHistory?[preview,'CB:message']:[preview];
+        let bytes=0;
+        for(const event of events)for(const listener of current.ws.rawListeners(event)){
+            let heldPreview=false;
             current.ws.off(event,listener);
             current.ws.on(event,node=>{
-                if(awaitingGrant){
-                    if(!pending.length)pending.push(()=>listener.call(current.ws,node));
+                if(overflow || !transportLive())return;
+                if(!awaitingGrant && !restore)return listener.call(current.ws,node);
+                const attrs=node.attrs;
+                const registration=awaitingGrant && event==='CB:message';
+                if(event===preview){
+                    if(heldPreview)return;
+                    heldPreview=true;
+                }else if(registration){
+                    if(attrs?.category!=='peer' || attrs.recipient || attrs.participant || !selfAddress(attrs.from) ||
+                        !node.content?.some?.(part=>part.tag==='enc' && ArrayBuffer.isView(part.content)))
+                        return listener.call(current.ws,node);
+                }else if(!restore?.rooms?.has(attrs?.from))return listener.call(current.ws,node);
+                // SDK listeners acknowledge an ignored frame immediately.
+                // Do not feed them a partial, unapproved batch on overflow.
+                // Disconnect without acknowledging it so the phone can retry.
+                if(Array.isArray(node.content))for(const part of node.content)
+                    if(ArrayBuffer.isView(part.content))bytes+=part.content.byteLength;
+                if(pending.length>=1024 || bytes>16*1024*1024){
+                    overflow=true;
+                    pending.length=0;
+                    void current.end(new Error('offline batch exceeded pending grant limit'));
                     return;
                 }
-                if(!restore || pending.length>=128 || event!==preview && !restore.rooms.has(node.attrs.from))
-                    return listener.call(current.ws,node);
-                pending.push(()=>listener.call(current.ws,node));
+                pending.push(()=>{
+                    if(!active() || registration && (!canSync() || !selfAddress(attrs.from)))return;
+                    listener.call(current.ws,node);
+                });
             });
         }
     }
@@ -595,7 +640,9 @@ function connect(restore){
         // Messages and receipts may precede the SDK's mapping. Only the approved
         // all-conversations scope may hold a message body while waiting.
         const waiting=new Set(),maxWaiting=64;
+        let bootstrap,beforeBootstrap;
         clearPrivate=(historyOnly=false)=>{
+            bootstrap=undefined;
             if(!historyOnly){
                 checking?.resolve(false);
                 conversationList?.reset();
@@ -670,7 +717,10 @@ function connect(restore){
         }
         function reportConflict(archived,numbers){
             if(!canSync() || !active() || archiveGrant!==archived)return;
-            for(const [id,phone] of numbers)if(phone===null)disputed.add(id);
+            for(const [id,phone] of numbers)if(phone===null){
+                disputed.add(id);
+                conflictsAt.set(id,++conflictVersion);
+            }
             for(const job of waiting)if(disputed.has(job.lid))job.conflict=true;
             const flags={gap:true,missingNumbers:true,numberConflict:true};
             if(requestPending){
@@ -688,20 +738,41 @@ function connect(restore){
                 if(phone)job.retry(phone+'@s.whatsapp.net');
             }
         }
-        function defer(item,type,archived,onMedia,deliver,owner){
+        // The phone may push several initial pages before the delayed
+        // catch-up. One usable row cannot certify the rest of the transfer.
+        function settleBootstrap(owner){
+            if(!owner || owner!==bootstrap || requestId || recoverHistory || historyStop || !active() || !canSync())return;
+            if(owner.missingNumbers){
+                if(completed && bootstrapTimer){
+                    // Only undo this socket's provisional success. The last
+                    // request cooldown and earlier receipts stay in force.
+                    completed=false;
+                    lastHistoryReceived=beforeBootstrap;
+                }
+                if(owner.content)emit('private-sync',{result:'receiving',gap:true,missingNumbers:true,numberConflict:owner.numberConflict});
+            }else if(owner.content && !completed)finishSync('received');
+        }
+        function defer(item,type,archived,onMedia,deliver,owner,accept){
             if(!canSync())return;
+            const version=scopeVersion;
             // An unresolved final page must not acknowledge an empty or complete
             // transfer. Count even overflow, without retaining extra message bodies.
             owner?.missingNumber();
             const queued=waitForNumber(item.key.remoteJid,pn=>{
                 if(!canSync())return;
                 if(type==='history')historyWork=historyWork.then(async()=>{
-                    const valid=()=>canSync() && active() && archiveGrant===archived;
+                    const valid=()=>canSync() && active() && archiveGrant===archived && scopeVersion===version && accept(item);
                     if(!valid())return;
                     let missing=false;
                     await directHistory({messages:[item]},pn?()=>pn:lookup,deliver,valid,allowed,archive.permits,archived,
-                        {onMedia,withReactions,remember,onRead,onMissing:()=>{missing=true;}});
-                    if(!owner || missing || !valid() || transfer!==owner || completed || historyStop==='declined' || historyStop==='unsupported')return;
+                        {onMedia,withReactions,remember,onRead,accept,onMissing:()=>{missing=true;}});
+                    if(!owner || missing || !valid())return;
+                    if(owner===bootstrap){
+                        owner.resolvedNumber();
+                        settleBootstrap(owner);
+                        return;
+                    }
+                    if(transfer!==owner || completed || historyStop==='declined' || historyStop==='unsupported')return;
                     owner.resolvedNumber();
                     if(owner.result)finishSync(owner.result);
                 }).catch(()=>{if(active())emit('private-sync',{result:'error'});});
@@ -858,7 +929,7 @@ function connect(restore){
             return Promise.all([drain,blocked.promise]);
         }
         // Conversation headers do not count as received message history.
-        function trackHistory(attempt,offer,matched,conflict){
+        function trackHistory(attempt,offer,matched,initial){
             let received=false;
             function report(){
                 if(received || attempt!==requestId || !canSync() || !active())return;
@@ -870,7 +941,7 @@ function connect(restore){
                     // A delayed number mapping can resolve after the final page.
                     if(completed && transfer.result==='received')
                         finishSync('received');
-                }else if(!conflict && !requestId && !completed && !recoverHistory && !historyStop)finishSync('received');
+                }else initial?.noteContent();
             }
             return {
                 deliver(data){
@@ -895,16 +966,16 @@ function connect(restore){
             // On reconnect Baileys can flush an already authorized offline
             // batch before the desktop has revalidated this socket.
             if(desktopPrivate && restore && !await checkPrivate())return;
-            const archived=archiveGrant,attempt=requestId;
+            const archived=archiveGrant,attempt=requestId,version=scopeVersion,accept=historyGuard();
             const source=directory || currentRequest(batch);
             const offer=source?historyMedia:undefined;
             if(desktopPrivate && source && !canSync())return;
             if(source)void conversationList?.observe(batch,!inboxReady());
             if(!inboxReady())await (archiveWork??firstArchiveAttempt);
-            if(!transportLive() || !inboxReady())return;
+            if(!transportLive() || !inboxReady() || scopeVersion!==version || archived!==archiveGrant)return;
             for(const c of chats.values())c.historyBatch(batch);
             if(!canSync() || desktopPrivate && !source)return;
-            const active=()=>canSync() && live() && archived===archiveGrant;
+            const active=()=>canSync() && live() && archived===archiveGrant && scopeVersion===version;
             if(!active() || (!directory && attempt!==requestId))return;
             const conflict=!!evidence?.conflicts.size;
             if(evidence){
@@ -922,20 +993,30 @@ function connect(restore){
                 // A prior queued page may have deferred additional rows since
                 // this event arrived. Each job consumes its grant only once.
                 if(evidence && attempt===requestId)applyEvidence(evidence,true);
+                let initial;
+                if(desktopPrivate && directory && !attempt && !requestId && !historyStop && !recoverHistory){
+                    if(!bootstrap){
+                        beforeBootstrap=lastHistoryReceived;
+                        bootstrap=historyTransfer(disputed);
+                    }
+                    initial=bootstrap;
+                }
                 const {deliver,onMedia}=desktopPrivate && (directory || matched)
-                    ?trackHistory(attempt,offer,matched,conflict):{deliver:deliverBatch,onMedia:offer};
-                const owner=desktopPrivate && matched && attempt===requestId && !completed?transfer:undefined;
+                    ?trackHistory(attempt,offer,matched,initial):{deliver:deliverBatch,onMedia:offer};
+                const owner=desktopPrivate && matched && attempt===requestId && !completed?transfer:initial;
                 await directHistory(batch,lookup,deliver,active,allowed,archive.permits,archived,
-                    {onMedia,withReactions,remember,onRead,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver,owner)});
+                    {onMedia,withReactions,remember,onRead,accept,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver,owner,accept)});
                 // Flush originals first so old controls do not exhaust the live out-of-order queue.
                 if(desktopPrivate && (directory || matched))for(const item of batch.messages??[]){
                     if(!active())return;
+                    if(!accept(item))continue;
                     const message=item.message;
                     if(message?.reactionMessage || message?.editedMessage || message?.protocolMessage)
                         await replayChange(item,'history',archived??null);
                 }
                 // Starting a retry cannot cancel unsolicited history or let it complete the new request.
                 if(!active() || attempt!==requestId)return;
+                if(initial)settleBootstrap(initial);
                 if(!desktopPrivate){
                     if((batch.chats?.length || batch.messages?.length) && (directory || matched))lastHistoryReceived=Date.now();
                     finishSync('received');
@@ -976,6 +1057,9 @@ function connect(restore){
                 return;
             }
             if(desktopPrivate && (cmd.action==='sync-settings' || cmd.action==='add' && (awaitingGrant || cmd.connectionId) || cmd.includeArchived===true || cmd.historyMedia===true) && cmd.connectionId!==connectionId)return;
+            if(requestHistory && awaitingGrant && (cmd.action==='sync-settings' || cmd.action==='add') &&
+                (cmd.action!=='sync-settings' || cmd.directory!==true || cmd.discover!==true ||
+                 cmd.includeArchived!==true || cmd.known!==undefined || !active()))return fail('session-error');
             if(desktopPrivate && cmd.action==='desktop-history-drained'){
                 if(cmd.connectionId===connectionId && outstanding>0){
                     outstanding--;
@@ -1076,7 +1160,9 @@ function connect(restore){
                 if(desktopPrivate)for(const [phone,chat] of chats)if(includes(phone))void chat.open();
                 resumeOffline();
                 void conversationList?.resume();
-                initialSync=desktopPrivate && canSync() && cmd.initialSync===true;
+                // A new pairing may already have history in its offline batch.
+                // Use the normal delayed catch-up only if nothing arrives.
+                initialSync=desktopPrivate && canSync() && cmd.initialSync===true && !requestHistory;
                 if(canSync())await requestDirectory(cmd.automatic===true);
                 else{
                     contacts?.reset();clearTimeout(responseTimer);clearTimeout(bootstrapTimer);clearTimeout(recoveryTimer);
@@ -1534,6 +1620,8 @@ input.once('line',async line=>{
         if(target!=null && (typeof target!=='string' || !target.trim() || target.length>180))throw new Error('invalid scope');
         targetTitle=target;
         auth=openAuth(process.cwd(),Buffer.from(key,'base64'));
+        requestHistory=settings.requestHistory===true;
+        if(requestHistory && (!desktopPrivate || auth.state.creds.me?.id))throw Error('invalid registration grant');
         if(desktopPrivate){
             const retry=auth.historyRetry();
             // After a process restart, wait for a new all-private grant before

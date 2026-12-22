@@ -106,7 +106,7 @@ try
     Reject(()=>Apply(rollback:true));
     Require(File.ReadAllText(Active())=="c");
     string[] helper=["Device/login.mjs","Device/LICENSES.txt"];
-    foreach (string file in new[]{"Device/node.exe","Device/NODE-LICENSE.txt","device/other.exe"})
+    foreach (string file in new[]{"Device/node.exe","Device/NODE-LICENSE.txt","Device/Nexus.Linked.exe","Device/NATIVE-LICENSES.txt","Device/NATIVE-SOURCE.zip","device/other.exe"})
     {
         Publish("d",[..helper,file]);
         Reject(()=>Apply(7,DesktopSession.SchemaVersion));
@@ -116,9 +116,14 @@ try
     Publish("d",[..helper,"Device/node.exe","Device/NODE-LICENSE.txt"]);
     File.AppendAllText(Path.Combine(source,"Device","node.exe"),"changed");
     Reject(()=>Apply(7,DesktopSession.SchemaVersion));
-    Publish("d",[..helper,"Device/node.exe","Device/NODE-LICENSE.txt"]);
+    string[] native=[..helper,"Device/node.exe","Device/NODE-LICENSE.txt","Device/Nexus.Linked.exe","Device/NATIVE-LICENSES.txt","Device/NATIVE-SOURCE.zip"];
+    Publish("d",native);
+    File.AppendAllText(Path.Combine(source,"Device","Nexus.Linked.exe"),"changed");
+    Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    Publish("d",native);
     Apply(7,DesktopSession.SchemaVersion);
     var runtime=Path.Combine(Path.GetDirectoryName(Active())!,"Device");
+    Require(File.ReadAllText(Path.Combine(runtime,"Nexus.Linked.exe"))=="d" && File.Exists(Path.Combine(runtime,"NATIVE-SOURCE.zip")));
     Require(File.ReadAllText(Path.Combine(runtime,"node.exe"))=="d" && File.Exists(Path.Combine(runtime,"NODE-LICENSE.txt")));
     Apply(rollback:true);
     Require(File.ReadAllText(Active())=="c");

@@ -21,12 +21,14 @@ try {
     $dist = Join-Path $root 'dist'
     $device = Join-Path $build 'device'
     $node = Join-Path $build 'node'
+    $linked = Join-Path $build 'linked'
     if (Test-Path -LiteralPath $publish) { throw 'Move build/windows aside first to avoid mixing releases.' }
     [void][IO.Directory]::CreateDirectory($build)
 
     npm.cmd --prefix next/ui ci --no-audit --no-fund
     npm.cmd --prefix next/ui run build
     node next/Device/prepare.mjs $device
+    python -X utf8 next/Device/prepare-native.py $linked --os windows
     if (-not $NodeArchive) {
         $NodeArchive = Join-Path $build 'node-v24.24.0-win-x64.zip'
         Invoke-WebRequest 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip' -OutFile $NodeArchive -MaximumRetryCount 2
@@ -45,9 +47,9 @@ using System.Reflection;
 "@ | Set-Content "$build\UninstallVersion.cs" -Encoding utf8
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32icon:Assets\WSNexus.ico "/out:$uninstaller" scripts\WindowsUninstall.cs "$build\UninstallVersion.cs"
     dotnet publish next/Windows/Nexus.Windows.csproj -c Release -r win-x64 --self-contained true `
-        -p:WindowsAppSDKSelfContained=true -p:DebugType=None "-p:Uninstaller=$uninstaller" "-p:DeviceRuntime=$device" "-p:DeviceNode=$node" -o $publish
+        -p:WindowsAppSDKSelfContained=true -p:DebugType=None "-p:Uninstaller=$uninstaller" "-p:DeviceRuntime=$device" "-p:DeviceNode=$node" "-p:DeviceNative=$linked" -o $publish
 
-    foreach ($item in 'Nexus.Uninstall.exe','Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt') {
+    foreach ($item in 'Nexus.Uninstall.exe','Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt','Device/Nexus.Linked.exe','Device/NATIVE-LICENSES.txt','Device/NATIVE-SOURCE.zip') {
         if (-not (Test-Path -LiteralPath (Join-Path $publish $item) -PathType Leaf)) { throw "Missing $item" }
     }
     [void][IO.Directory]::CreateDirectory("$publish/Notices")

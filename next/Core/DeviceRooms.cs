@@ -143,6 +143,7 @@ internal sealed partial class DeviceImport
             }
             string jid=args.Text("jid",64);
             bool media=args.Flag("media");
+            if(media && Native)throw new InvalidOperationException("接收群附件请使用设备直连。");
             if(!args.Flag("confirm") || id<0 || !Ready(state) || phase is not ("waiting" or "syncing" or "online") ||
                !state.Catalog.TryGetValue(jid,out var group) || group.title!=args.Text("title",120))throw Changed();
             using(var tx=db.BeginTransaction())

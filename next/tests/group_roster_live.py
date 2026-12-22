@@ -24,6 +24,53 @@ def seed(call):
     return first, second, crowd
 
 
+def conflict_visibility(call):
+    first, second, _ = seed(call)
+    person, = call("groups.list", groupId=first)["rows"]
+    call("customers.save", id=person["customer"], version=person["version"], hot=True)
+    post = dict(groupId=first, customerId=person["customer"], authorized=True, body="仅供已核实成员")
+    call("groups.speech", source="before", **post)
+    track = call("groups.track", groupId=first, own=True, message="指定本人消息")["trackId"]
+    receipt = dict(groupId=first, customerId=person["customer"], trackId=track, state="delivered")
+
+    def rows(tab, **args):
+        return call("groups.list", tab=tab, groupId=first, **args)["rows"]
+
+    def visible(allowed, excluded=False):
+        full = call("groups.directory", groupId=first)
+        sidebar = call("groups.directory", groupId=first, selectedStatsOnly=True)
+        assert full["selected"] == sidebar["selected"]
+        exported = next(row for row in full["rows"] if row["id"] == first)
+        assert exported["hot"] == sidebar["selected"]["hot"] == int(allowed)
+        assert exported["members"] == sidebar["selected"]["members"] == int(not excluded)
+        for tab in ("events", "syncLog"):
+            if excluded:
+                assert not rows(tab)
+                continue
+            event, = rows(tab)
+            assert event["name"] == "群内昵称"
+            assert bool(event["customer"]) == bool(event["customerName"]) == allowed, event
+            assert bool(rows(tab, query="档案姓名")) == allowed
+        assert bool(rows("speech")) == bool(rows("targets", trackId=track)) == allowed
+        assert rows("tracks")[0]["targets"] == int(allowed)
+
+    visible(True)
+    call("groups.event", groupId=second, source="矛盾", kind="join", identity="opaque", phone="+12025550144")
+    visible(False)
+    call("groups.speech", source="after", **post, expect_error="已核实")
+    call("groups.receipt", **receipt, expect_error="检查追踪")
+    call("groups.trackPreview", groupId=first, own=True, message="另一条", expect_error="已核实")
+    pending, = call("groups.list", groupId=second, tab="identity")["rows"]
+    call("groups.ignore", groupId=second, ids=[pending["id"]])
+    visible(True)
+    assert call("groups.receipt", **receipt)["count"] == 1
+    call("groups.exclude", phones=[PHONE])
+    visible(False, excluded=True)
+    assert not rows("members")
+    call("groups.restore", phones=[PHONE[1:]])
+    visible(True)
+
+
 def check(context, home, call):
     first, second, crowd = seed(call)
     page, proc, errors = connect(context, home)
@@ -107,17 +154,28 @@ def check(context, home, call):
         page.evaluate("window.finishDirectory()")
         expect(links).to_have_count(1)
         expect(members).to_have_count(10)
+        selected = table.get_by_label("选择成员41", exact=True)
+        selected.check()
+        table.get_by_label("选择成员32", exact=True).check()
         members.last.click()
         expect(side).to_contain_text("成员32")
         call("groups.event", groupId=crowd, source="加一人", kind="join", phone="+12025550201", name="新成员")
         expect(members.first).to_contain_text("新成员")
+        expect(selected).to_be_checked()
+        expect(group.get_by_role("button", name="指定所选成员阅读")).to_have_count(0)
+        click("清空选择")
+        expect(selected).not_to_be_checked()
         expect(side).to_have_count(0)
         members.first.click()
         expect(side).to_contain_text("新成员")
         page.set_viewport_size(dict(width=1600, height=700))
         side.evaluate("el => el.scrollTop = 120")
+        selected.check()
         call("groups.event", groupId=crowd, source="再加一人", kind="join", phone="+12025550205", name="另一个人")
         expect(members.first).to_contain_text("另一个人")
+        expect(selected).to_be_checked()
+        expect(group.get_by_role("button", name="指定所选成员阅读")).to_be_visible()
+        selected.uncheck()
         expect(side).to_contain_text("新成员")
         assert side.evaluate("el => el.scrollTop") >= 100
 
@@ -136,6 +194,8 @@ def check(context, home, call):
 
 if __name__ == "__main__":
     expect.set_options(timeout=10000)
+    with TemporaryDirectory() as home, workspace(home, create=True) as call:
+        conflict_visibility(call)
     with TemporaryDirectory() as home, workspace(home, create=True) as call, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=which("chromium"))
         check(browser.new_context(offline=True, viewport={"width": 1600, "height": 1000}), home, call)

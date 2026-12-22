@@ -554,3 +554,18 @@ test('third accounts only restore their sealed device receiver, never an assista
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(calls.length,2)
 })
+
+test('a desktop without the web pane can resume sealed assistant and third-party plans only',async()=>{
+  const calls=[]
+  const rows=[a,{...b,role:'third'},{code:'C',role:'support'},{code:'D',transport:'waha'},{code:'E',enabled:false}].map(row=>({
+    role:'assistant',enabled:true,scope:'all',binding:'bound',generation:1,transport:'device',phoneTail:'1234',...row
+  }))
+  const sessions=createWebSessions(async(action,args)=>{
+    if(action==='maintenance.accounts')return {rows}
+    calls.push([action,args.account])
+    return {started:false}
+  },()=>{})
+  await sessions.restore(false)
+  assert.deepEqual(calls,[['device.resume','A'],['device.resume','B']])
+  assert.equal(sessions.count,0)
+})

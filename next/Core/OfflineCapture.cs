@@ -196,7 +196,7 @@ public static partial class Automation
 
         public object Sync(JsonElement args)
         {
-            var accounts=sql.Rows("""
+            var accounts=sql.Rows($"""
                 WITH ranges AS (
                     SELECT account,generation,stream,max(through_seq)-sum(last_seq-first_seq+1) AS missing
                     FROM auto_receipt GROUP BY account,generation,stream
@@ -218,7 +218,7 @@ public static partial class Automation
                     coalesce(h.archive,0),coalesce(b.latest,''),coalesce(b.success,''),coalesce(b.failed,0),
                     CASE WHEN w.code='' THEN (
                         SELECT count(*) FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
-                        WHERE g.generation=coalesce(a.generation,0) AND e.status='pending'
+                        WHERE g.generation=coalesce(a.generation,0) AND e.status='pending' AND {Groups.EventVisible}
                     ) ELSE coalesce(p.pending,0) END,
                     coalesce(s.streams,0),coalesce(s.missing,0),coalesce(b.failure,0),coalesce(bad.reason,''),
                     coalesce(a.nickname,'')

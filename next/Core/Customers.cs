@@ -251,8 +251,8 @@ public static class Customers
             SELECT 1 FROM crm_change h JOIN crm_batch b ON b.id=h.batch
             WHERE h.customer=c.id AND h.version=c.version AND h.previous='封存' AND b.undone=0)
         """;
-    const string InGroup = """
-        EXISTS(SELECT 1 FROM ws_member m JOIN ws_group g ON m.group_id=g.id WHERE m.customer=c.id AND m.active=1
+    static readonly string InGroup = $"""
+        EXISTS(SELECT 1 FROM ws_member m JOIN ws_group g ON m.group_id=g.id WHERE m.customer=c.id AND m.active=1 AND {Groups.MemberVisible}
             AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0))
         """;
     const string Due = "EXISTS(SELECT 1 FROM ws_task WHERE customer=c.id AND status='待跟进')";
@@ -319,7 +319,7 @@ public static class Customers
                 OR c.id IN (SELECT customer FROM ws_thread WHERE account IN
                     (SELECT code FROM ws_account WHERE lower(code)=lower({parameter})))
                 OR c.id IN (SELECT m.customer FROM ws_group g CROSS JOIN ws_member m ON m.group_id=g.id
-                    WHERE m.active=1 AND instr(lower(g.external_id||' '||g.name||' '||g.alias),lower({parameter}))>0))
+                    WHERE m.active=1 AND {Groups.MemberVisible} AND instr(lower(g.external_id||' '||g.name||' '||g.alias),lower({parameter}))>0))
             """;
     }
 
@@ -476,7 +476,7 @@ public static class Customers
                     (SELECT count(DISTINCT t.customer) FROM ws_task t CROSS JOIN ws_customer c ON t.customer=c.id
                         WHERE t.status='待跟进' AND c.archived=0) AS due,
                     (SELECT count(DISTINCT m.customer) FROM ws_member m JOIN ws_group g ON m.group_id=g.id
-                        CROSS JOIN ws_customer c ON m.customer=c.id WHERE m.active=1 AND c.archived=0
+                        CROSS JOIN ws_customer c ON m.customer=c.id WHERE m.active=1 AND c.archived=0 AND {Groups.MemberVisible}
                         AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)) AS member,
                     (SELECT count(*) FROM ws_customer c INDEXED BY ws_active_day WHERE c.archived=0 AND {Fresh}) AS fresh
                 """,Read).Single();
@@ -532,7 +532,7 @@ public static class Customers
             var row = Get(id);
             if (Id(row,"merged_into")>0) throw new InvalidOperationException("此档案已合并，请打开保留档案。");
             // All joins use stable customer/thread keys. A phone string alone never claims history.
-            var history = sql.Rows("""
+            var history = sql.Rows($"""
                 SELECT * FROM (
                 SELECT stamp,verb,detail,id,
                     CASE WHEN verb IN ('新建跟进','回访后改期','完成任务','忽略任务','重开任务','调整跟进日期') THEN '跟进 任务'
@@ -555,7 +555,7 @@ public static class Customers
                 UNION ALL SELECT e.stamp,CASE e.kind WHEN 'baseline' THEN '初始名册' WHEN 'join' THEN '进群'
                     WHEN 'rejoin' THEN '再次进群' WHEN 'leave' THEN '退群' WHEN 'remove' THEN '移出群' ELSE e.kind END,
                     g.name,e.id,'群组' FROM ws_group_event e JOIN ws_group g ON e.group_id=g.id
-                    WHERE e.customer=$p0 AND e.status='applied'
+                    WHERE e.customer=$p0 AND e.status='applied' AND {Groups.EventVisible}
                 UNION ALL SELECT created_day,'首次建档',group_name,id,'档案' FROM ws_customer WHERE id=$p0
                 ) WHERE $p2='' OR source=$p2 OR instr(source,$p2||' ')=1
                     OR ($p2='对话证据' AND instr(source,'资料核对 ')=1)
@@ -563,9 +563,9 @@ public static class Customers
                 """,Read,id,Math.Max(0,a.Int("offset")),a.Text("source"),a.Flag("summary")?4:101,a.Flag("summary"));
             if(a.Flag("summary"))
             {
-                var groupCount=sql.Id("""
+                var groupCount=sql.Id($"""
                     SELECT count(*) FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                    WHERE m.customer=$p0 AND m.active=1
+                    WHERE m.customer=$p0 AND m.active=1 AND {Groups.MemberVisible}
                       AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)
                     """,id);
                 return new {history,groupCount};
@@ -593,15 +593,15 @@ public static class Customers
                 SELECT id,kind,title,day,status,confirmed_minor,currency FROM ws_entry
                 WHERE customer=$p0 AND removed=0 ORDER BY day DESC,id DESC
                 """,Read,id);
-            var groups = sql.Rows("""
+            var groups = sql.Rows($"""
                 SELECT g.id,g.name,m.active,m.role,m.stamp,
                     g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0) AS current
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                WHERE m.customer=$p0 ORDER BY m.stamp DESC
+                WHERE m.customer=$p0 AND {Groups.MemberVisible} ORDER BY m.stamp DESC
                 """,Read,id);
-            var receipts = sql.Rows("""
+            var receipts = sql.Rows($"""
                 SELECT g.name,t.id,t.message,r.state,r.read_at FROM ws_group_receipt r JOIN ws_group_track t ON t.id=r.track
-                JOIN ws_group g ON g.id=t.group_id WHERE r.customer=$p0 ORDER BY r.read_at DESC
+                JOIN ws_group g ON g.id=t.group_id WHERE r.customer=$p0 AND NOT {Maintenance.FilingExcluded("r.phone","g.generation")} ORDER BY r.read_at DESC
                 """,Read,id);
             var lists = sql.Rows("SELECT l.* FROM crm_list l JOIN crm_member m ON m.list=l.id WHERE customer=$p0",Read,id);
             var photo = sql.Scalar("SELECT avatar_data FROM crm_profile WHERE customer=$p0",id);
@@ -614,7 +614,7 @@ public static class Customers
         {
             if (phone=="") return;
             if (!ValidPhone(phone)) throw new ArgumentException("号码需为 6 至 15 位数字，可带 + 和区号。");
-            if (Maintenance.IsExcluded(sql,phone))
+            if (Maintenance.IsFilingExcluded(sql,phone))
                 throw new ArgumentException("号码已排除，请先核对排除范围。");
             int existing = Existing(phone);
             if (existing>0 && existing!=id) throw new ArgumentException($"号码已有客户 #{existing}，请打开已有档案。");
@@ -1014,8 +1014,7 @@ public static class Customers
                 else existing[phone]=row;
             }
             excluded.UnionWith(sql.Rows($"""
-                SELECT n.value FROM json_each($p0) n WHERE n.value<>'' AND EXISTS(
-                    SELECT 1 FROM crm_excluded WHERE phone IN {Maintenance.ExclusionKeys("n.value")})
+                SELECT n.value FROM json_each($p0) n WHERE n.value<>'' AND {Maintenance.FilingExcluded("n.value")}
                 """,r=>r.GetString(0),phones));
             if(!ownersOnly)waiting.UnionWith(sql.Rows($"""
                 SELECT DISTINCT phone FROM as_pending WHERE message IS NULL AND phone{keys}

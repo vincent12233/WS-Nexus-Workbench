@@ -1,6 +1,10 @@
 # 桌面版设备直连
 
-普通助理、客服、VIP、专用监控号可分别选择设备直连或本机 WAHA。设备直连沿用旧 WS 的本机关联设备组件，使用第三方库 Baileys，平台升级可能要求更新组件。请只关联本人有权使用的账号，遵守平台条款和联系人授权范围。网页试用版与示例工作区不提供此功能。
+Windows 完整包中，助理、三方、客服、VIP 和专用监控号均可选择设备直连或内置备用 Whatsmeow。[扫码说明与功能差异](../../docs/next/whatsapp-connections-0.2.38.md)涵盖两种方式。设备直连沿用旧 WS 的本机关联设备组件，使用第三方库 Baileys，平台升级可能要求更新组件。请只关联本人有权使用的账号，遵守平台条款和联系人授权范围。网页试用版与示例工作区不提供此功能。
+
+## 电脑网络
+
+两种内置连接在桌面端使用电脑网络。扫码登录、持续接收、历史补收、名册和头像查询都需要访问 WhatsApp。启动时读取当前进程的 HTTPS 代理和例外，Windows 没有指定 HTTPS 环境代理时也会读取系统手动代理。设置只传给对应的设备子进程。主引擎的 WebSocket 和 Node 的下载请求都启用代理支持，并保留证书验证。详见[配置与限制](../../docs/next/whatsapp-connections-0.2.38.md#使用电脑网络)。
 
 ## 登录与解除
 
@@ -22,7 +26,7 @@
 - 助理与三方在「账号管理」的「设备登录」中，可以在允许逐条发送后另选「本次连接自动回传私聊已读」。已授权直连仅回传本次接收、读到底时完整可见且仍未读的可核实来信。锁定或断线后关闭，群聊和 WAHA 不自动回传。[查看同步限制](../../docs/next/whatsapp-sync-0.2.37.md)
 - 三方私聊只记录本机内容。助理、客服和 VIP 需先登录并授权。只有明确启用在线发送的会话才能把草稿发给对方。「记录回复」和「复制或导出」都不会外发。
 
-## 网页版聊天与后台采集
+## 旧版网页窗口与后台采集（可选）
 
 在 Windows 正常工作区可以同时使用 WhatsApp Web 和后台接收。聊天由 WhatsApp 网页处理，采集由已授权的设备直连或本机 WAHA 处理。网页打开不会启动采集。两个通道分别登录，首次可能需要分别扫码，占用独立的关联设备名额。
 
@@ -76,7 +80,7 @@ Windows 普通助理直连可在接收确认页或「采集状态」选择「下
 - 首次登录普通助理时，确认账号和接收范围后才放行离线批次请求。同账号自动重连时，等待本机恢复本次授权。设备直连的私聊连接若在 45 秒内未恢复授权，将停止，需重新连接。群聊仅暂存上次已选群的有限事件，最多等待 45 秒。断开并锁定、换号、撤权或退出后，不会自行恢复旧授权。平台未回传的历史仍需在手机核对。
 - 设备返回的文档说明、投票题目、互动消息正文、位置附言和相册内的单条消息均按原会话处理。引用回复只采用本条正文。名片号码、定位坐标和投票选项不会拼进对话原文。从会话里手动点「从手机补收」仍只请求文字。自动历史附件优先让实时消息通过，队列已满、下载失败或附件不合要求时，可在账号管理里查看接收异常次数。
 - 看到「正在后台核对归档」时，已授权包含归档会话的助理可继续接收范围内、号码明确的普通私聊，并按授权逐条回复。已标记为归档的会话、联系人资料、头像及通讯录仍需等待核对。系统会在后台重试。无法确认号码归属或越过历史时间边界的消息仍会被拦截。群聊和仅允许未归档会话的连接继续按原规则核对。
-- 「全部可用私聊」在核对身份和范围后会自动请求手机历史。断线重连时，先恢复本次授权和离线接收，再核对会话目录并安排历史补收。短时间反复断线时，重连间隔逐步延长，约一分钟封顶。等待历史期间可继续接收新消息，发送仍按原授权逐条确认。
+- 「全部可用私聊」首次关联时经明确授权会在扫码阶段请求手机历史。先核对本人和接收范围，再处理离线批次。已配对的账号按需请求历史。手机决定可用范围，无法保证包含全部旧聊天。断线重连时，先恢复本次授权和离线接收，再核对会话目录并安排历史补收。短时间反复断线时，重连间隔逐步延长，约一分钟封顶。等待历史期间可继续接收新消息，发送仍按原授权逐条确认。
 - 全部私聊模式下，设备先检查同批消息中的别名和完整号码。号码未明时，当前连接最多暂存 64 个待核对项目，每项等待 5 秒。后到的映射、历史会话头或获准接收的消息可帮助核对。若同一别名在同批数据中对应不同号码，相关消息不会关联到任一客户，其他已核实的会话继续接收。设备页会提示号码冲突。自动补收只在原授权范围内进行，仍有缺失时请在手机核对后重试。断开连接或撤销范围后会清空等待项。不会用昵称、号码尾数或群成员身份推断客户。
 - 同步中出现等待超时或队列溢出，即使手机报告 100% 也会标记缺口。已完成自动同步后出现新缺口时，在加密凭据中记录补收时间与次数。冷却期内重启仍须重新获得接收授权。同一进程内同一账号断线重连会保留争议别名，不保留等待消息正文。重复映射通知与手动翻页不能解除争议，须由新请求中一致的明确号码重新核实。
 - 历史进度达到 100% 仍有消息号码未明时，工作台显示「正在等待号码核对」。核实后继续处理，未能核实时沿用下方的超时和补收规则。自动同步成功后，如果新消息等待号码超时或队列已满，也会合并安排一次补收。请在手机核对仍有缺失的会话。
@@ -116,7 +120,7 @@ Windows 普通助理直连可在接收确认页或「采集状态」选择「下
 
 ## 构建
 
-在仓库根目录准备 Node.js 22 以上及桌面开发环境，运行以下命令。
+在仓库根目录准备 Node.js 22 以上及桌面开发环境。Windows x64 完整包还需要 Python 3.9 以上和 Go 1.27.5，或支持自动下载工具链的 Go 1.21 以上。终端用户不需要安装这些工具。
 
 ~~~sh
 npm --prefix next/ui ci
@@ -129,8 +133,9 @@ node next/Device/prepare.mjs
 在 Windows 的 dotnet publish 命令中增加 `-p:DeviceRuntime=绝对路径`，指向上述目录。要同时包含内置运行时，先下载[官方 Node.js 24.24.0 Windows x64 ZIP](https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip)，再运行以下命令。示例使用 Python 3.9 或更新版本。
 
 ~~~powershell
+python next/Device/prepare-native.py next/Device/obj/linked --os windows
 python next/Device/prepare-node.py .\node-v24.24.0-win-x64.zip next/Device/obj/node
-dotnet publish next/Windows/Nexus.Windows.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:DeviceRuntime="$PWD\next\Device\obj\runtime" -p:DeviceNode="$PWD\next\Device\obj\node" -o .\win-full
+dotnet publish next/Windows/Nexus.Windows.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:DeviceRuntime="$PWD\next\Device\obj\runtime" -p:DeviceNode="$PWD\next\Device\obj\node" -p:DeviceNative="$PWD\next\Device\obj\linked" -o .\win-full
 ~~~
 
 脚本离线比对[官方压缩包摘要](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt)，仅提取 node.exe 和许可证。构建再校验这两份文件。内置运行时仅适用于 win-x64。macOS 在仓库根目录运行以下命令。
@@ -141,11 +146,21 @@ DeviceRuntime="$PWD/next/Device/obj/runtime" bash next/Mac/build.sh
 
 设备组件包含 `Device/login.mjs` 和 `Device/LICENSES.txt`，内置运行时另含 `Device/node.exe` 和 `Device/NODE-LICENSE.txt`。入口程序集记录脚本和内置运行时的 SHA-256 摘要，启动前须匹配。内置文件缺失时不会改用系统运行时。更换组件需重新构建安装包。未指定 DeviceRuntime 的构建不启用直连。
 
+### 内置备用组件
+
+Windows 完整构建入口 `scripts/windows-package.ps1` 运行 `prepare-native.py`。构建器检查 Go 模块，生成 `Device/Nexus.Linked.exe`、`Device/NATIVE-LICENSES.txt` 和 `Device/NATIVE-SOURCE.zip`。应用在启动前核实二进制摘要。备用进程只通过标准输入和输出与桌面端通信，不打开本地服务端口。主连接可使用主机提供的 HTTPS 代理和系统证书信任库。两种连接都保留 TLS 校验。
+
+备用组件使用 [whatsmeow](https://github.com/tulir/whatsmeow) 和独立的加密 SQLite 设备存储。它和主连接共享同一账号的互斥锁，但使用不同的密钥、配对文件和独立连接编号。已确认的自动恢复授权记录原引擎，组件缺失或选择发生变化时不跨引擎恢复。删除账号时两套配对都会清除。
+
+要离线核对备用程序，可解压随附的源代码归档，在 Go 1.27.5 下按 `BUILD.txt` 使用 `-mod=vendor` 重建并检查摘要。原项目的 MIT 许可保留。备用组件的依赖包含 GPL v3 的 go.mau.fi/libsignal，请保留该独立程序对应的源码和组件许可材料。
+
 ## 离线检查
 
 在仓库根目录运行以下测试，使用模拟设备和临时加密工作区。
 
 ~~~sh
+(cd tools/WsNative && go vet ./... && go test ./...)
+python3 next/tests/embedded_engine_ui.py
 python3 next/tests/device_directory.py
 python3 next/tests/device_priority.py
 python3 next/tests/pending_batches.py

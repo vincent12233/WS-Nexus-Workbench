@@ -65,7 +65,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == SESSION:
                 assert not query
                 me = {"id": mock.phone[1:] + ":2@c.us"} if mock.status == "WORKING" else None
-                data = {"name": "default", "status": mock.status, "me": me}
+                data = {"name": "default", "status": mock.status, "me": me, **getattr(mock, "details", {})}
+            elif path.startswith("/api/default/lids/") and hasattr(mock, "resolve"):
+                assert not query
+                data = mock.resolve(path.removeprefix("/api/default/lids/"))
             elif path == QR:
                 assert mock.status == "SCAN_QR_CODE" and query == {"format": ["base64"]}
                 data = {"mimetype": "image/png", "data": solid_png()}

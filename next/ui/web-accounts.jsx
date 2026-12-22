@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import {useEffect,useRef,useState} from 'preact/hooks'
 import {call} from './api.js'
 import {ArrowDown,ArrowUp,Ellipsis,Pin,Plus,Search,Settings} from './icons.js'
@@ -34,7 +35,7 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
     <header><strong>账号 · {rows.length}</strong><button class="icon" onClick={manage} aria-label="账号管理" title="账号管理"><Settings/></button></header>
     <button class="btn primary" onClick={()=>{search('');add()}}><Plus/>添加账号</button>
     {replies.button}
-    {(rows.length>6||filter)&&<label class="wa-find"><Search/><input aria-label="搜索助理账号" type="search" placeholder="名称或尾号" value={filter} onInput={e=>search(e.currentTarget.value)}
+    {(rows.length>6||filter)&&<label class="wa-find"><Search/><SearchInput aria-label="搜索助理账号" type="search" placeholder="名称或尾号" value={filter} onInput={e=>search(e.currentTarget.value)}
       onKeyDown={e=>{
         if(e.isComposing)return
         if(e.key==='Escape'||e.key==='Enter'&&visible.length===1){

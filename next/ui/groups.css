@@ -307,3 +307,29 @@
   .grp-filters .btn,.grp-filters select { gap:3px; padding-inline:5px }
   .grp-filters select { max-width:100% }
 }
+
+.grp .grp-frame { display:contents }
+/* Fixed geometry during searches. No stale text, active targets or animation. */
+.grp-placeholder-title,.grp-placeholder-side { color:var(--quiet); font-size:13px }
+.grp-placeholder-title::before,.grp-placeholder-side>div[aria-hidden]::before {
+  content:""; display:block; width:46px; aspect-ratio:1; border-radius:50%; background:var(--rail)
+}
+.grp-placeholder-side { min-width:0; height:100%; padding:0 21px; background:var(--paper); border:1px solid var(--rule); border-radius:14px; overflow:hidden }
+.grp-placeholder-side>div[aria-hidden]::before { width:72px; margin:10px auto 20px }
+.grp-placeholder-side>div[aria-hidden]::after { content:""; display:block; height:128px; margin:0 14%; background:repeating-linear-gradient(var(--rail) 0 10px,transparent 10px 32px); border-radius:4px }
+.grp-placeholder-side p { text-align:center; padding-block:22px }
+.grp-placeholder-links { height:100%; margin-inline:18px; background:repeating-linear-gradient(transparent 0 22px,var(--rail) 22px 32px,transparent 32px 40px,var(--rail) 40px 48px,transparent 48px 73px) }
+.grp-main .grp-placeholder-list { background:repeating-linear-gradient(transparent 0 50px,var(--rule) 50px 51px) 0 39px }
+.grp-placeholder-list>div { display:flex; align-items:center; justify-content:space-around; gap:12px; white-space:nowrap; height:39px; background:var(--rail); color:var(--quiet); font-size:12.8px; overflow:hidden }
+@container grp (max-width:1160px) {
+  .grp-placeholder-side { display:none }
+}
+@container grp (max-width:830px) {
+  .grp-list-title small { min-width:3ch; font-variant-numeric:tabular-nums }
+  .grp-menu .grp-links { min-height:64px }
+  .grp-placeholder-links { height:64px; width:100% }
+}
+@container grp-main (max-width:595px) {
+  .grp-title { min-height:110px }
+  .grp-main>.grp-pager[aria-hidden] { min-height:50px }
+}

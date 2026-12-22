@@ -20,9 +20,14 @@
 .data-refresh svg {width:16px;height:16px}
 @media(max-width:1040px){.data-refresh span {display:none}}
 .desk-launch h3,.desk-preferences h3 {font-size:13px;font-weight:550;color:var(--quiet);margin:18px 0 10px}
-.desk-launch .find {height:44px;gap:12px}
+/* A fixed frame prevents the native dialog from recentering on each keystroke. */
+dialog:has(> .modal > .desk-launch) {height:min(86dvh,740px);overflow:hidden}
+.modal:has(> .desk-launch) {height:100%;display:flex;flex-direction:column}
+.desk-launch {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-padding-top:56px}
+.desk-launch .find {height:44px;gap:12px;position:sticky;top:0;z-index:1;margin-top:0;background:var(--paper)}
+.desk-launch .find button:disabled {visibility:hidden}
 .desk-launch .find input {font-size:15px}
-.desk-launch .desk-hits {max-height:clamp(120px,36dvh,264px);overflow:auto;overscroll-behavior:contain}
+.desk-launch .desk-hits {min-height:1.6em;scrollbar-gutter:stable;max-height:clamp(120px,36dvh,264px);overflow:auto;overscroll-behavior:contain}
 .desk-hit {display:flex;align-items:center;gap:6px;padding-right:6px;border-radius:var(--radius)}
 .desk-hit:is(:hover,:focus-within) {background:var(--rail)}
 .desk-hit .row {flex:1;min-width:0;gap:10px;padding:8px;font-weight:550}

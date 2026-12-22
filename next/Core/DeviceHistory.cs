@@ -12,6 +12,7 @@ internal sealed partial class DeviceImport
         if(!jobs.TryGetValue(args.Text("ticket",40),out var job) || !job.Background || !job.Direct ||
             job.Account!=args.Text("account",30) || job.Role!=args.Text("role",20))
             throw new InvalidOperationException("请先为当前账号开启设备直连，并确认接收范围。");
+        if(job.Native)throw new InvalidOperationException("按单个会话补收历史请使用设备直连。");
         var result=job.History(db,action,args);
         if(job.Committed){revision++;job.Committed=false;}
         return result;

@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
 import {call} from './api.js'
 import {ArrowRight,Copy,History,Languages,Message,Messages,Monitor,Radio,Robot,User,X} from './icons.js'
@@ -234,7 +235,7 @@ function QuickReplies({row,identity,sender,initialPhone,close,notify}){
       <label class="field">常用语<textarea rows={3} maxLength={500} value={text} onInput={e=>edit(e.currentTarget.value)}/></label>
       <button class="btn primary" disabled={busy||!text.trim()}>添加常用语</button>
     </form>
-    {(list.length>5||filter)&&<input type="search" class="control" aria-label="搜索常用语" placeholder="搜索常用语"
+    {(list.length>5||filter)&&<SearchInput type="search" class="control" aria-label="搜索常用语" placeholder="搜索常用语"
       value={filter} onInput={e=>search(e.currentTarget.value)}/>}
     {!!filter&&!matches.length&&<small>没有匹配的常用语</small>}
     {matches.map(item=><section key={item.id}>

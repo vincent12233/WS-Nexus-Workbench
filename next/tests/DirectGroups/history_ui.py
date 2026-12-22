@@ -38,7 +38,8 @@ def exercise(context, home, runtime):
     def login(number):
         dialog.get_by_label("本人登录号码").fill(number)
         if number == MOBILE:
-            dialog.get_by_label("测试联系人号码").fill(CONTACT)
+            dialog.get_by_label("接收范围").select_option("single")
+            dialog.get_by_label("指定联系人号码").fill(CONTACT)
         dialog.get_by_label("我允许检查").check()
         click("核对身份")
         dialog.get_by_label("我确认这是").check()

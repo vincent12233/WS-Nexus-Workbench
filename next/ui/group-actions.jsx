@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Search, Review } from './icons.js'
@@ -120,7 +121,7 @@ export function GroupActions({generation,sync,close,setup,refresh}){
           onInput={e=>write(e.currentTarget.value)} placeholder="输入要发送给各群的文字"/></label>:
           <p class="grp-summary grp-body">{text.trim()}</p>)}
         {choosing&&<div class="grp-line">
-          <label class="find"><Search/><input type="search" aria-label="筛选可操作群" placeholder="群名、编号或渠道" value={query}
+          <label class="find"><Search/><SearchInput type="search" aria-label="筛选可操作群" placeholder="群名、编号或渠道" value={query}
             onInput={e=>{search(e.currentTarget.value);page(0)}}/></label>
           <button class="btn" aria-pressed={pickedOnly} disabled={!selected.length}
             onClick={()=>{remember(pickedOnly?null:query);search(priorQuery??'');page(0)}}><Review/>仅看已选</button>

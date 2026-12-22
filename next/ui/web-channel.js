@@ -22,7 +22,7 @@ function placement(node) {
   return {x,y,width,height,viewportWidth:innerWidth,viewportHeight:innerHeight}
 }
 
-export function useWebSessions(enabled,options) {
+export function useWebSessions(enabled,options,desktop=enabled) {
   const [sessions]=useState(()=>{
     const listeners=new Set()
     const registry=createWebSessions(call,()=>{for(const update of listeners)update()},options)
@@ -33,14 +33,14 @@ export function useWebSessions(enabled,options) {
     return registry
   })
   useLayoutEffect(()=>{
-    if(!enabled)return
+    if(!desktop)return
     const changed=({detail})=>{if(detail)sessions.status(detail)}
     window.addEventListener('nexus-wa-status',changed)
     window.addEventListener('nexus-lock',sessions.lock)
     window.addEventListener('offline',sessions.offline)
     window.addEventListener('online',sessions.online)
     if(!navigator.onLine)sessions.offline()
-    sessions.restore().catch(()=>{})
+    sessions.restore(!!enabled).catch(()=>{})
     return ()=>{
       window.removeEventListener('nexus-wa-status',changed)
       window.removeEventListener('nexus-lock',sessions.lock)
@@ -48,7 +48,7 @@ export function useWebSessions(enabled,options) {
       window.removeEventListener('online',sessions.online)
       sessions.lock()
     }
-  },[enabled])
+  },[enabled,desktop])
   return sessions
 }
 

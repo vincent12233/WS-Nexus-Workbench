@@ -1776,9 +1776,9 @@ public static partial class Assistant
                 var groups=new Dictionary<int,string>();
                 try
                 {
-                    groups=sql.Rows("""
+                    groups=sql.Rows($"""
                         SELECT m.customer,group_concat(g.name,'、') FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                        WHERE m.active=1 AND m.customer IN (SELECT value FROM json_each($p0)) GROUP BY m.customer
+                        WHERE m.active=1 AND {Groups.MemberVisible} AND m.customer IN (SELECT value FROM json_each($p0)) GROUP BY m.customer
                         """,r=>(id:r.GetInt32(0),names:r.GetString(1)),JsonSerializer.Serialize(roster.Select(x=>x.id)))
                         .ToDictionary(x=>x.id,x=>x.names);
                 }
@@ -1828,9 +1828,9 @@ public static partial class Assistant
             }
             try
             {
-                var groupNames=sql.Rows(cte+"""
+                var groupNames=sql.Rows(cte+$"""
                     SELECT g.name,count(DISTINCT m.customer) FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                    WHERE m.active=1 AND m.customer IN(SELECT id FROM people)
+                    WHERE m.active=1 AND {Groups.MemberVisible} AND m.customer IN(SELECT id FROM people)
                     GROUP BY g.id ORDER BY 2 DESC LIMIT 10
                     """,r=>$"{r.GetString(0)} {r.GetInt32(1)} 人");
                 lines.Add(groupNames.Count>0?"当前群关系（前 10 个群）\n"+string.Join("\n",groupNames):"暂无在群关系");

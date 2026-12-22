@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { SearchInput } from './search-input.jsx'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
 import { User, Search, Settings, FileUp, PanelLeft, RotateCcw, Bell, Review, Plus, Sliders, Ellipsis, Radio, ChevronRight } from './icons.js'
 import { Tabs, Modal, Pager, Empty, collectPages, exportCsv, exportWorkbook } from './modules.jsx'
@@ -25,6 +26,7 @@ const states={unknown:'未知',delivered:'已送达',unread:'明确未读',read:
 const labels={members:'成员名册',events:'进退动态',identity:'身份核对',tracks:'指定阅读',targets:'回执明细',speech:'群发言',syncLog:'同步记录',exclusions:'排除号码',log:'排除记录'}
 const titles={save:'群组设置',roster:'录入名册',event:'人工登记',resolve:'核实成员身份',track:'指定消息',speech:'登记发言',receipt:'登记回执',exclude:'批量排除',detail:'事件详情'}
 const en={
+  范围:'Scope',全局:'Global',当前监控号:'Current monitor',管理全局排除:'Manage global exclusion',全局排除设置:'Global exclusions',
   同步记录:'Sync log',已启用:'Enabled',监控中:'Monitored',异常:'Issues',全部:'All',成员详情:'Member details',成员角色:'Role',成员操作:'Member actions',
   关闭成员详情:'Close member details',在群成员:'Current members','今日进群 / 退群':'Joined / left today',姓名覆盖率:'Name coverage',头像覆盖率:'Photo coverage',
   同步名册:'Sync roster',补查资料:'Fill gaps',补查:'Retry',重新查询姓名和头像:'Check name and photo again',群组操作:'Group actions',
@@ -78,6 +80,9 @@ const en={
 const options=(map,t=x=>x)=>Object.entries(map).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)
 const code=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('')
 const empty={rows:[],total:0}
+// Names and portraits can arrive while selecting. They do not change the
+// destination of an action, unlike a new owner, number or membership status.
+const checkKey=r=>JSON.stringify([r.id,r.customer,r.phone,r.identity,r.active,r.linked,r.status,r.notice])
 const summary=r=>r.invalid!=null ? '可处理 '+r.count+' · 重复 '+r.duplicates+' · 无效 '+r.invalid :
   r.created!=null ? '已匹配 '+r.count+' · 新建档案 '+r.created+' · 待核对 '+r.pending+' · 排除 '+r.excluded+' · 重复或过期 '+(r.duplicates+r.stale)
   : r.synced?'已同步 '+r.synced+' 份客户资料':r.count===0?'没有新的变动':'已保存'
@@ -294,7 +299,7 @@ function Roster({type,group,generation,monitor,record,close,saved,setup,demo}) {
       {catalog?<DirectorySummary report={report} stamp={report.stamp} counts={counts}/>:
         <p class="grp-report" role="status">群组变更 {report.changed} · {summary(report)} · 跳过 {report.skipped}</p>}
       <div class="grp-line grp-review">
-        <label class="find"><Search/><input type="search" placeholder={catalog?'群名或编号':'群名、编号、姓名或号码'}
+        <label class="find"><Search/><SearchInput type="search" placeholder={catalog?'群名或编号':'群名、编号、姓名或号码'}
           value={query} onInput={e=>{search(e.currentTarget.value);setOffset(0)}}/></label>
         <select aria-label="处理结果或跳过原因" value={outcome} onChange={e=>{choose(e.currentTarget.value);setOffset(0)}}>
           <option value="">全部结果 {report.results.length}</option>
@@ -394,7 +399,7 @@ function Editor({type,record:r={},group,generation,targets,close,saved,t}) {
       {type==='exclude' && <>
         <label class="field">每行一个号码<textarea name="text" required rows="7" defaultValue={r.phones||''} placeholder="粘贴已核实的号码"/></label>
         <div class="field">{input('note','排除原因')}</div>
-        <p>后续遇到这些号码时仅保留观察记录，跳过建档和群状态更新。</p>
+        <p>加入当前监控号的排除名单后，号码将从群名册隐藏，不再新建客户档案或更新群状态。已有客户资料保留。</p>
         {preview && <p class="grp-summary" role="status">预览 · {summary(preview)}</p>}
       </>}
       {type==='event' && <div class="form-grid">
@@ -450,7 +455,7 @@ const titlesForExport={
   tracks:{groupKey:'群标识',title:'群名称',stamp:'时间',label:'追踪名称',message:'消息编号',targets:'目标人数',confirmed:'确认已读',active:'追踪状态'},
   targets:{groupKey:'群标识',title:'群名称',message:'消息编号',label:'追踪名称',sent:'消息时间',customer:'客户编号',name:'成员',phone:'目标号码',state:'回执',stamp:'回执时间'},
   speech:{name:'成员',phone:'号码',source:'来源',stamp:'时间',body:'发言'},
-  exclusions:{phone:'号码',note:'备注',stamp:'排除时间'},log:{phone:'号码',note:'备注',stamp:'处理时间',action:'操作'}
+  exclusions:{phone:'号码',global:'范围',note:'备注',stamp:'排除时间'},log:{phone:'号码',note:'备注',stamp:'处理时间',action:'操作'}
 }
 // The historical customer id remains useful for auditing even if a conflicting
 // group event suspends the link. Use only roster evidence for that member.
@@ -466,7 +471,7 @@ async function collect(tab,args){
 async function exportAll(tab,args){
   const records=await collect(tab,args)
   const cols=titlesForExport[tab==='identity'||tab==='syncLog'?'events':tab]
-  const display={kind:kinds,role:roles,state:states,status:statuses,hasAvatar:['否','是'],notice:['无','待确认','已确认'],active:tab==='tracks'?['已停','追踪中']:['已退','在群']}
+  const display={global:['当前监控号','全局'],kind:kinds,role:roles,state:states,status:statuses,hasAvatar:['否','是'],notice:['无','待确认','已确认'],active:tab==='tracks'?['已停','追踪中']:['已退','在群']}
   exportCsv(labels[tab]||'群摘要',Object.values(cols),records.map(row=>Object.keys(cols).map(k=>display[k]?.[row[k]]??row[k])))
 }
 
@@ -550,7 +555,8 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const [criteria,setCriteria]=useState({sort:'recent',offset:0})
   // A new query can take more than the debounce interval. Do not leave the
   // previous group's actions available while another directory page loads.
-  const directoryKey=JSON.stringify([criteria.query,criteria.scope,criteria.pendingOnly,criteria.sort,criteria.offset])
+  // A → B → A is a new search even if the query text matches an old page.
+  const directoryKey=useMemo(()=>({}),[criteria.query,criteria.scope,criteria.pendingOnly,criteria.sort,criteria.offset])
   const catalog=directory.key===directoryKey?directory:empty
   const [view,setView]=useState({tab:'members'})
   const [loaded,setData]=useState(null)
@@ -582,13 +588,26 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const group=criteria.groupId&&criteria.groupId!==catalog.selected?.id?null:catalog.selected
   const groupId=group?.id
   // 切换群或页签时，旧行不能短暂获得新列表的操作。
-  const data=loaded?.view===view&&loaded.groupId===groupId&&loaded.generation===generation?loaded.result:empty
-  const checked=data===empty?[]:selection
+  const sameGroup=loaded&&loaded.groupId===groupId&&loaded.generation===generation&&loaded.directoryKey===directoryKey
+  const data=sameGroup&&loaded.view===view?loaded.result:empty
+  // Only a text edit may retain the previous frame. These rows can be
+  // painted, never selected, exported or used to start an operation.
+  const searchFrame=useRef()
+  const retaining=active&&sameGroup&&!!groupId&&loaded.revision===revision&&loaded.result.rows.length>0&&
+    searchFrame.current?.next===view&&searchFrame.current.source===loaded.view
+  const display=retaining?loaded.result:data
+  const checked=selection.length?data.rows.filter(r=>selection.includes(checkKey(r))).map(r=>r.id):[]
+  const shifted=selection.length!==checked.length
   const tab=view.tab,events=tab==='events'||tab==='identity',exclusions=tab==='exclusions'||tab==='log'
   const enabled=!!(group?.externalId && group.watched && catalog.monitor?.enabled!==false)
   const edit=(type,record)=>setEditor({type,record,group,generation,monitor:catalog.monitor,targets:tab==='members'?data.rows.filter(r=>checked.includes(r.id)).map(r=>r.customer):[]})
   const change=patch=>setView({offset:0,...patch})
-  const filter=patch=>change({...view,status:view.noticeOnly?data.status:view.status,focusId:0,noticeOnly:false,offset:0,...patch})
+  const filter=patch=>{
+    const next={...view,status:view.noticeOnly?data.status:view.status,focusId:0,noticeOnly:false,offset:0,...patch}
+    if(tab==='members'&&Object.hasOwn(patch,'query')&&display!==empty)
+      searchFrame.current={next,source:loaded.view,focus:retaining?searchFrame.current.focus:focus}
+    setView(next)
+  }
   const navigate=(key,extras={})=>{previous.current=view;change({tab:key,...extras})}
   const back=()=>{change(previous.current||{tab:tab==='targets'?'tracks':'members'});previous.current=null}
   const select=(id,customerId,destination)=>{
@@ -601,9 +620,10 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     change({tab:'members',customerId})
   }
   const search=patch=>{setCriteria(c=>({...c,...patch,offset:0,groupId:0}));if(view.customerId||view.trackId)change({tab:'members'})}
-  const reviewFeed=catalog.monitor?.enabled&&feedIssue(catalog.monitor)
+  const monitor=directory.monitor
+  const reviewFeed=monitor?.enabled&&feedIssue(monitor)
   const canSync=monitor=>!trial&&!demo&&generation>0&&monitor?.enabled&&!feedIssue(monitor)
-  const sync=canSync(catalog.monitor)&&connections?.rows.find(r=>r.account===''&&r.generation===generation)
+  const sync=canSync(monitor)&&connections?.rows.find(r=>r.account===''&&r.generation===generation)
   const syncLabel=sync?.phase==='reconnecting'?(english?'Reconnecting':'正在重连'):
     sync?.reconnectingCheck?(english?'Checking after reconnect':'重连后复核中'):
     sync?(english?'Background sync · '+sync.interval+' min':'后台同步 · 每 '+sync.interval+' 分钟'):
@@ -618,6 +638,13 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       notify('专用监控号授权或接收设置已变化，请重新核对来源。')
     }
   },[active,editor,catalog.monitor])
+
+  // Returning from settings must never expose a cached roster or its
+  // selected actions before the current exclusion rules have been checked.
+  useLayoutEffect(()=>{
+    if(active)return
+    setData(null);setCatalog(empty);setChecked([]);setFocus(null);setAction(null);setTools(false)
+  },[active])
 
   function persist(){
     const plan=pendingView.current
@@ -651,16 +678,16 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   },[criteria,view,compact,width,english,generation])
   useEffect(()=>{
     if(generation==null || !target?.groupId && !target?.tab && !target?.eventId)return
-    setCriteria({groupId:target.groupId||0,offset:0})
+    if(target.tab!=='exclusions'&&target.tab!=='log')setCriteria({groupId:target.groupId||0,offset:0})
     change({tab:labels[target.tab]?target.tab:target.eventId?'events':'members',focusId:target.eventId,customerId:target.customerId,trackId:target.trackId})
   },[target,generation])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!active||generation==null)return
     let current=true
-    const timer=setTimeout(()=>api('directory',{...criteria,limit:8}).then(result=>{
+    const timer=setTimeout(()=>api('directory',{...criteria,limit:8,selectedStatsOnly:true}).then(result=>{
       if(!current)return
       if(result.generation!==generation){setGeneration(null);setCatalog(empty);setEditor(null);return}
-      setCatalog({...result,key:directoryKey});setError('')
+      setCatalog({...result,key:directoryKey,requested:criteria.groupId});setError('')
       // Keep the selected group's controls stable when another group receives an event.
       if(result.selected&&!criteria.groupId)setCriteria(c=>c===criteria?{...c,groupId:result.selected.id}:c)
       if(target?.sync&&target!==syncTarget.current){
@@ -671,19 +698,22 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     }).catch(e=>{if(current)setError(e.message)}),criteria.query?150:0)
     return ()=>{current=false;clearTimeout(timer)}
   },[active,criteria,revision,generation,target])
-  useEffect(()=>{
+  useEffect(()=>{setChecked([])},[active,view,groupId,generation])
+  useLayoutEffect(()=>{
     if(!active || generation==null || !groupId&&!exclusions)return
-    setChecked([])
     // Keep the same table and scroll position during live updates. Navigation
     // already hides mismatched rows via the view/group/generation guard.
     let current=true
     const timer=setTimeout(()=>api('list',{...view,groupId,generation,limit:tab==='members'?view.limit||10:50}).then(result=>{
       if(!current)return
+      // A removal can eliminate the very last page. Keep the UI cursor
+      // aligned with the page chosen by the server on future refreshes.
+      if(view.offset&&result.offset===0&&!view.focusId){change({...view,offset:0});return}
       if(tab==='members')result={...result,rows:result.rows.map(rosterMember)}
-      setData({result,view,groupId,generation,revision});setError('')
+      setData({result,view,groupId,generation,revision,directoryKey});setError('')
     }).catch(e=>{if(current){setData(null);setError(e.message)}}),view.query?150:0)
     return ()=>{current=false;clearTimeout(timer)}
-  },[active,view,groupId,revision,generation])
+  },[active,view,groupId,revision,generation,directoryKey])
 
   useEffect(()=>{
     if(active && view.focusId && focusRow.current)focusRow.current.scrollIntoView({block:'nearest'})
@@ -691,6 +721,10 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
 
   function saved(result) {
     setEditor(null)
+    if(editor.type==='exclude'){
+      setData(null);setChecked([]);setFocus(null);setAction(null)
+      setView(old=>({...old}))
+    }
     if(editor.type==='save') select(result.id)
     if(editor.type==='track'){previous.current={tab:'tracks'};change({tab:'targets',trackId:result.trackId})}
     if(editor.type==='speech') change({tab:'speech'})
@@ -723,11 +757,15 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   }
   const button=(name,fn,disabled=false)=><button class="link" onClick={fn} disabled={busy||disabled}>{t(name)}</button>
   const customer=row=>row.customer && !row.archived?<button class="link" onClick={()=>go('customers',{customerId:row.customer})}>{row.customerName||row.name||row.resolved||row.phone}</button>:row.name||'—'
-  const pick=(id,label)=><input type="checkbox" aria-label={'选择'+label} checked={checked.includes(id)}
-    onChange={()=>setChecked(ids=>ids.includes(id)?ids.filter(n=>n!==id):[...ids,id])}/>
+  const pick=(row,label)=><input type="checkbox" aria-label={'选择'+label} checked={checked.includes(row.id)}
+    disabled={shifted} onChange={()=>{
+      const key=checkKey(row)
+      setChecked(keys=>keys.includes(key)?keys.filter(k=>k!==key):[...keys,key])
+    }}/>
   const checkable=tab==='members'||events
   const shown=events||tab==='syncLog'?'events':tab
-  const selected=active&&tab==='members'&&focus!==false?(focus==null?data.rows[0]:data.rows.find(row=>row.id===focus)):null
+  const shownFocus=retaining?searchFrame.current.focus:focus
+  const selected=active&&tab==='members'&&shownFocus!==false?(shownFocus==null?display.rows[0]:display.rows.find(row=>row.id===shownFocus)):null
   const actionRow=tab==='members'&&data.rows.find(row=>row.id===actionId)
   const portrait=row=><MemberAvatar key={[generation,groupId,row.id,row.customer,row.version,row.hasAvatar,row.linked].join('/')}
     row={row} generation={generation} groupId={groupId} name={row.named?row.name:''} missing={t('未获取头像')}/>
@@ -757,7 +795,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const heads={
     members:['成员 / 号码','角色','身份关联','姓名与头像','进群日期','操作'],events:['时间 / 事件','成员 / 来源号码','处理状态','操作'],
     tracks:['追踪名称 / 消息编号','登记时间','目标人数','确认已读','操作'],targets:['成员','号码','回执','回执时间','操作'],
-    speech:['成员 / 号码','时间 / 来源','发言内容'],exclusions:['排除号码','原因','排除时间','操作'],log:['号码','动作','备注','处理时间']
+    speech:['成员 / 号码','时间 / 来源','发言内容'],exclusions:['排除号码','范围','原因','排除时间','操作'],log:['号码','动作','备注','处理时间']
   }[shown]
   function cells(r){
     const who=<td>{customer(r)}<small>{r.phone||r.identity||r.resolved||t('号码待核实')}</small></td>
@@ -778,15 +816,21 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     if(tab==='targets')return <><td>{customer(r)}</td><td>{r.phone}</td><td>{t(states[r.state])}</td>
       <td>{r.stamp||'—'}</td><td>{r.state==='read'?t('已确认'):button('登记回执',()=>edit('receipt',{...r,trackId:view.trackId}),!enabled||!r.active)}</td></>
     if(tab==='speech')return <>{who}<td>{r.stamp}<small>{r.source}</small></td><td class="grp-body">{r.body}</td></>
-    if(tab==='exclusions')return <><td>{r.phone}</td><td>{r.note||'—'}</td><td>{r.stamp}</td><td>
-      {button('解除',()=>run('restore',{phones:[r.phone]}))}</td></>
+    if(tab==='exclusions')return <><td>{r.phone}</td><td>{t(r.global?'全局':'当前监控号')}</td><td>{r.note||'—'}</td><td>{r.stamp}</td><td>
+      {r.global?button('管理全局排除',()=>go('accounts',{tab:'excluded',phone:r.phone})):
+        button('解除',()=>run('restore',{phones:[r.phone]}))}</td></>
     return <><td>{r.phone}</td><td>{r.action}</td><td>{r.note||'—'}</td><td>{r.stamp}</td></>
   }
+  useEffect(()=>{
+    // Keep mixed selections protected until reviewed. If every selected
+    // member was removed, no stale operation can be offered or block the rest.
+    if(tab==='members'&&data!==empty&&selection.length&&!checked.length)setChecked([])
+  },[data,selection])
   const actionable=(fn)=>data.rows.filter(r=>(!checked.length||checked.includes(r.id))&&fn(r)).map(r=>r.id)
   const alerts=actionable(r=>r.notice===1),pending=actionable(r=>r.status==='pending')
   const controls=tab==='members'?<>
     <div class="grp-filters">
-      <label class="find"><Search/><input aria-label={t('搜索成员姓名或号码')} type="search" placeholder={t('搜索成员姓名或号码')} value={view.query||''} onInput={e=>filter({query:e.currentTarget.value})}/></label>
+      <label class="find"><Search/><SearchInput aria-label={t('搜索成员姓名或号码')} type="search" placeholder={t('搜索成员姓名或号码')} value={view.query||''} onInput={e=>filter({query:e.currentTarget.value})}/></label>
       <select aria-label={t('角色筛选')} value={view.role||''} onChange={e=>filter({role:e.currentTarget.value})}>{choices({'':'全部角色',...roles})}</select>
       <select aria-label={t('资料状态')} value={view.profile||''} onChange={e=>filter({profile:e.currentTarget.value})}>
         {choices({'':'资料状态',complete:'已补齐',name:'姓名待补充',photo:'头像待补充',review:'待核实'})}</select>
@@ -801,7 +845,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       {button(view.sort==='name'?'按时间排序':'按姓名排序',()=>filter({sort:view.sort==='name'?'':'name'}))}
     </div>}
   </>:<div class="toolbar">
-    <label class="find"><Search/><input type="search" placeholder={t('查找当前列表')} value={view.query||''} onInput={e=>filter({query:e.currentTarget.value})}/></label>
+    <label class="find"><Search/><SearchInput type="search" placeholder={t('查找当前列表')} value={view.query||''} onInput={e=>filter({query:e.currentTarget.value})}/></label>
     {events&&<select aria-label={t('事件类别')} value={view.kind||''} onChange={e=>filter({kind:e.currentTarget.value})}>
       {choices({'':'全部事件',...kinds})}</select>}
     {(tab==='events'||tab==='targets')&&<select aria-label={t('处理状态')} value={(view.noticeOnly?data.status:view.status)||''} onChange={e=>filter({status:e.currentTarget.value})}>
@@ -812,6 +856,11 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     </>}
     {button('导出筛选结果',()=>run('export'),!data.total)}
   </div>
+  const waitingDirectory=!error&&(catalog===empty||!group&&!!criteria.groupId&&catalog.requested!==criteria.groupId)
+  const waitingRows=!error&&display===empty&&(waitingDirectory||!!group||exclusions)
+  // Reserve the pane with neutral placeholders, never stale buttons or contact
+  // details. A zero-match query keeps the search controls in the same place.
+  const reservePanel=tab==='members'&&focus!==false&&(waitingRows||!!criteria.query||!!view.query)
   const collection=<>
     {controls}
     {tab==='members'&&view.status==='earlier'&&data!==empty&&<div class="grp-line">
@@ -833,28 +882,36 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       <span>无回执 {data.receipt.unknown}</span>
       <small>统计全部可核实目标，缺少回执不代表未读。</small>
     </div>}
-    {checked.length>0&&enabled&&checkable&&<div class="grp-line">
+    {shifted&&checkable&&data!==empty&&<div class="grp-line" role="status">
+      <span>{english?'Selected records changed or left this page. Select them again.':'勾选的记录已变化或移出本页，请重新选择。'}</span>
+      {button(english?'Clear selection':'清空选择',()=>setChecked([]))}
+    </div>}
+    {!shifted&&checked.length>0&&enabled&&checkable&&<div class="grp-line">
       {events&&pending.length>0&&button('批量核实身份',()=>edit('verify',data.rows.filter(r=>pending.includes(r.id))))}
       {button('排除所选号码',()=>edit('exclude',{phones:data.rows.filter(r=>checked.includes(r.id)).map(r=>r.phone).filter(Boolean).join('\n')}))}
     </div>}
-    {events&&enabled&&<div class="grp-line">
+    {!shifted&&events&&enabled&&<div class="grp-line">
       {pending.length>0&&button(english?'Retry '+pending.length:'重试'+(checked.length?'所选':'本页')+' '+pending.length+' 条',()=>run('retry',{ids:pending}))}
       {alerts.length>0&&button(english?'Acknowledge '+alerts.length:'确认'+(checked.length?'所选':'本页')+' '+alerts.length+' 条提醒',()=>run('ack',{ids:alerts}))}
       {data.total>50 && group.pending>0&&button('重试筛选内全部待核对项',()=>run('retryAll'))}
       {data.total>50 && tab==='events' && group.notices>0&&button('确认筛选内全部提醒',()=>run('ackAll'))}
     </div>}
-    {data.rows.length>0?<div class={'module-table'+(tab==='members'?' grp-roster':'')} key={tab+'-'+groupId+'-'+data.offset}><table><thead><tr>
-      {checkable&&<th><input type="checkbox" aria-label={t('全选本页')} checked={checked.length===data.rows.length}
-        onChange={e=>setChecked(e.currentTarget.checked?data.rows.map(r=>r.id):[])}/></th>}
+    {waitingRows?<div class="module-table grp-placeholder-list" role="status" aria-label={english?'Searching':'正在查询'}>
+      <div aria-hidden="true">{heads.map(h=><span key={h}>{t(h)}</span>)}</div>
+    </div>:display.rows.length>0?<div class={'module-table'+(tab==='members'?' grp-roster':'')} inert={!!retaining} aria-busy={!!retaining}
+      key={tab+'-'+groupId+'-'+display.offset}><table><thead><tr>
+      {checkable&&<th><input type="checkbox" aria-label={t('全选本页')} checked={checked.length===display.rows.length}
+        disabled={shifted} onChange={e=>setChecked(e.currentTarget.checked?data.rows.map(checkKey):[])}/></th>}
       {heads.map(h=><th key={h}>{t(h)}</th>)}</tr></thead>
-      <tbody>{data.rows.map(r=><tr key={r.id} aria-selected={tab==='members'?r===selected:r.id===view.focusId} ref={r.id===view.focusId?focusRow:null}
+      <tbody>{display.rows.map(r=><tr key={r.id} aria-selected={tab==='members'?r===selected:r.id===view.focusId} ref={r.id===view.focusId?focusRow:null}
         onClick={tab==='members'?e=>{if(!e.target.closest('button,input'))setFocus(r.id)}:undefined}>
-        {checkable&&<td>{pick(r.id,r.name||r.identity||r.id)}</td>}{cells(r)}
-      </tr>)}</tbody></table></div>:<Empty>{english?'No matching records':'暂无符合条件的'+labels[tab]}</Empty>}
-    {tab==='members'?<GroupPager total={data.total} offset={data.offset||0} limit={view.limit||10} t={t}
-      onChange={offset=>filter({offset})} resize={limit=>filter({limit})}/>:<Pager total={data.total} offset={data.offset||0} onChange={offset=>filter({offset})}/>}
+        {checkable&&<td>{pick(r,r.name||r.identity||r.id)}</td>}{cells(r)}
+      </tr>)}</tbody></table></div>:<div class="module-table grp-empty-results"><Empty>{!group&&!exclusions?'':english?'No matching records':'暂无符合条件的'+labels[tab]}</Empty></div>}
+    {waitingRows&&tab==='members'?<div class="grp-pager" aria-hidden="true"/>:tab==='members'?<div class="grp-frame" inert={!!retaining}>
+      <GroupPager total={display.total} offset={display.offset||0} limit={view.limit||10} t={t}
+        onChange={offset=>filter({offset})} resize={limit=>filter({limit})}/></div>:<Pager total={data.total} offset={data.offset||0} onChange={offset=>filter({offset})}/>}
   </>
-  const live=canSync(catalog.monitor)
+  const live=canSync(monitor)
   const phase=sync?.phase==='reconnecting'?'重连中':sync?'在线':demo||!live?'本机':'未连接'
   const status=g=>!g.externalId?'待核实':!g.watched?'已暂停':catalog.monitor?.enabled===false?'未获得授权':
     reviewFeed?'有待核对':sync?.phase==='reconnecting'?'重连中':sync?.members||sync?.events?'监控中':'已启用'
@@ -868,7 +925,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
         <button onClick={()=>edit('save',group)}><Settings/>{t('群组设置')}</button>
         {enabled&&<button onClick={()=>edit('event')}>{t('人工登记')}</button>}
         {enabled&&(sync?.members||live)&&<button onClick={()=>edit('roster')}><FileUp/>{t('录入名册')}</button>}
-        {enabled&&tab==='members'&&!checked.length&&<button onClick={()=>edit('track')}>{t(checked.length?'指定所选成员阅读':'指定全体成员阅读')}</button>}
+        {enabled&&tab==='members'&&!selection.length&&<button onClick={()=>edit('track')}>{t('指定全体成员阅读')}</button>}
         <button onClick={()=>change({tab:'events',status:'notice'})}><Bell/>{t('待确认')} {group.notices}</button>
       </>}
       {live&&compact&&<button onClick={()=>edit('sync')}>{t('同步群组')}</button>}
@@ -892,19 +949,24 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     {error&&<p role="alert" class="attention">{error}</p>}
     {exclusions?<div class="grp-main">
       <div class="grp-line"><button class="btn" onClick={()=>change({tab:'members'})}>{t('返回群组')}</button>
+        <button class="btn" onClick={()=>go('accounts',{tab:'excluded'})}>{t('全局排除设置')}</button>
         <button class="btn primary" onClick={()=>edit('exclude')}>{t('批量排除')}</button></div>
+      <p>{english?'Both lists hide members and block new customer records. A number on both lists stays excluded until cleared from each. History covers this monitor only.':
+        '任一范围的排除都会隐藏群成员并阻止新建客户档案。同一号码如有两条规则，需要分别解除。变更记录仅包含当前监控号。'}</p>
       <Tabs items={[['exclusions',t('当前排除')],['log',t('变更记录')]]} value={tab} onChange={tab=>change({tab})}/>{collection}</div>:
-    <div class={'grp-columns'+(compact?' compact':'')+(selected?' with-side':'')+(focus?' show-side':'')} style={{'--grp-width':width+'px'}}>
+    <div class={'grp-columns'+(compact?' compact':'')+(selected||reservePanel?' with-side':'')+(focus?' show-side':'')} style={{'--grp-width':width+'px'}}>
       {!compact&&<aside class="grp-menu">
-        <div class="grp-list-title"><h2>{t('群目录')}</h2><small>{catalog.total}</small>
+        <div class="grp-list-title"><h2>{t('群目录')}</h2><small>{waitingDirectory?'—':catalog.total}</small>
           <button class="icon" aria-label={english?'Import groups':'导入群表'} title={english?'Import groups':'导入群表'}
             disabled={generation==null||catalog===empty||catalog.monitor?.enabled===false} onClick={()=>edit('import')}><Plus/></button></div>
-        <label class="find"><Search/><input aria-label={t('群名、标识或渠道')} placeholder={t('搜索群名称或编号')} type="search" value={criteria.query||''}
+        <label class="find"><Search/><SearchInput aria-label={t('群名、标识或渠道')} placeholder={t('搜索群名称或编号')} type="search" value={criteria.query||''}
           onInput={e=>search({query:e.currentTarget.value})}/></label>
         <div class="grp-scopes">{[['','全部'],['watching',sync?.members||sync?.events?'监控中':'已启用'],['issues','异常']].map(([scope,label])=>
           <button aria-pressed={scope===(criteria.scope||'')} onClick={()=>search({scope,pendingOnly:false})}>
             {t(label)}{scope==='issues'&&!!catalog.issues&&<b>{catalog.issues}</b>}</button>)}</div>
-        <div class="grp-links" key={catalog.offset}>{catalog.rows.map(g=><button key={g.id} aria-current={g.id===groupId?'true':null} onClick={()=>select(g.id)}
+        <div class="grp-links" key={catalog.offset}>
+          {waitingDirectory&&<div class="grp-placeholder-links" aria-hidden="true"/>}
+          {catalog.rows.map(g=><button key={g.id} aria-current={g.id===groupId?'true':null} onClick={()=>select(g.id)}
           title={[g.alias,g.name,g.externalId,g.channel,t(status(g)),g.recent].filter(Boolean).join(' · ')}>
           <GroupPicture group={g}/>
           <span><strong>{g.alias||g.name}</strong>
@@ -914,17 +976,17 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
           {!!(g.pending+g.notices)?<b>{g.pending+g.notices}</b>:g.id===groupId&&<ChevronRight/>}
         </button>)}</div>
         <GroupPager total={catalog.total} offset={catalog.offset||0} limit={8} t={t} onChange={offset=>setCriteria({...criteria,offset,groupId:0})}/>
-        <button class="grp-monitor" aria-label={t(live?'同步群组':'监控号设置')} onClick={()=>live?edit('sync'):setupMonitor()} title={live?syncLabel:demo?'演示名册 · 未连接真实平台':t('监控号设置')}>
-          <Radio/><strong>{catalog.monitor?.name||t('监控号')}</strong><span class={'grp-state'+(phase==='在线'?' live':'')}>{t(phase)}</span>
+        <button class="grp-monitor" disabled={catalog===empty} aria-label={t(live?'同步群组':'监控号设置')} onClick={()=>live?edit('sync'):setupMonitor()} title={live?syncLabel:demo?'演示名册 · 未连接真实平台':t('监控号设置')}>
+          <Radio/><strong>{monitor?.name||t('监控号')}</strong><span class={'grp-state'+(phase==='在线'?' live':'')}>{t(phase)}</span>
         </button>
       </aside>}
-      <section class="grp-main" data-hold-refresh={checked.length||tools||actionRow?true:undefined}>
+      <section class="grp-main" data-hold-refresh={tools||actionRow?true:undefined}>
         {!!catalog.failed&&<button class="btn attention" onClick={()=>go('automation',{tab:'batches',account:'',generation,state:'失败'})}>{t('接收失败')} {catalog.failed}</button>}
         {reviewFeed&&<button class="btn attention" onClick={setupMonitor}>查看接收范围</button>}
-        {catalog===empty&&!error?<p role="status">{t('正在读取群目录…')}</p>:!group?<><div class="grp-title"><button class="btn primary" onClick={()=>edit('save')}><Plus/>{t('登记群组')}</button>{manage}</div>
+        {!group&&!waitingDirectory&&!criteria.query?<><div class="grp-title"><button class="btn primary" onClick={()=>edit('save')}><Plus/>{t('登记群组')}</button>{manage}</div>
           <Empty>{criteria.groupId?'原群组不在当前接收范围，请重新选择。':criteria.query||criteria.pendingOnly||criteria.scope?'没有匹配的群组':'先登记群组，再录入已获授权的成员名册。'}</Empty></>:
         <>
-          <div class="grp-title">
+          {group?<div class="grp-title">
             <GroupPicture group={group}/>
             <div class="grp-heading" title={description}>
               <div><h2>{group.alias||group.name}</h2><span class="status">{t(status(group))}</span></div>
@@ -936,11 +998,13 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
               <button class="btn" aria-label={t(live?'同步名册':'录入名册')} onClick={()=>edit(live?'sync':'roster')}><RotateCcw/>{t(live?'同步名册':'录入名册')}</button>)}
             {enabled&&<button class="btn primary" disabled={busy} onClick={()=>retry()}><Scan/>{t('补查资料')}</button>}
             {manage}
-          </div>
-          <GroupCoverage {...{group,t}}/>
-          <Tabs items={['members','events','identity','tracks','speech','syncLog'].map(k=>[k,t(labels[k]),k==='identity'?group.pending||null:null])}
+          </div>:<div class="grp-title grp-placeholder-title">
+            {waitingDirectory?<span role="status">{t('正在读取群目录…')}</span>:<><span>{english?'No matching groups':'没有匹配的群组'}</span>{manage}</>}
+          </div>}
+          {group?<GroupCoverage {...{group,t}}/>:<div class="grp-facts grp-placeholder-facts" aria-hidden="true"/>}
+          <Tabs items={['members','events','identity','tracks','speech','syncLog'].map(k=>[k,t(labels[k]),k==='identity'?group?.pending||null:null])}
             value={tab==='targets'?'tracks':tab} onChange={tab=>change({tab})}/>
-          {enabled&&(tab==='tracks'||tab==='members'&&checked.length>0)&&<div class="grp-line">
+          {enabled&&(tab==='tracks'||tab==='members'&&checked.length>0&&!shifted)&&<div class="grp-line">
             {button(tab==='members'?'指定所选成员阅读':'登记指定消息',()=>edit('track'))}
             <small>{t('无回执时保留未知')}</small></div>}
           {tab==='speech'&&<p>从成员名册登记获授权的发言，仅展示已匹配且未排除的客户。</p>}
@@ -948,9 +1012,13 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
           {collection}
         </>}
       </section>
-      {selected&&<MemberPanel key={[generation,groupId,selected.id,selected.customer,selected.version,selected.stamp,selected.linked].join('/')}
+      {!selected&&reservePanel&&<aside class="grp-placeholder-side">
+        <div class="grp-side-title"><h2>{t('成员详情')}</h2></div>
+        {waitingRows?<div aria-hidden="true"/>:<p>{english?'No member selected':'暂无可展示的成员'}</p>}
+      </aside>}
+      {selected&&<div class="grp-frame" inert={!!retaining}><MemberPanel key={[generation,groupId,selected.id,selected.customer,selected.version,selected.stamp,selected.linked].join('/')}
         row={selected} revision={loaded.revision} {...{groupId,generation,portrait,roles,t,go,notify,select,startChat,openChat,busy}}
-        close={()=>setFocus(false)} retry={()=>retry(selected)} actions={()=>setAction(selected.id)}/>}
+        close={()=>setFocus(false)} retry={()=>retry(selected)} actions={()=>setAction(selected.id)}/></div>}
       {actionRow&&<Modal title={t('成员操作')} close={()=>setAction(null)}>
         <div class="grp-form" onClick={e=>{if(e.target.closest('button'))setAction(null)}}>
           <strong>{actionRow.name||actionRow.nickname||t('待核实')}</strong>

@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef } from 'preact/hooks'
+import { SearchInput } from './search-input.jsx'
+import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
 import { Review, Lock, Search, ArrowUpRight, ChevronRight, UserPlus, Pin, Float, X, Check, Settings, Keyboard, Sun, Moon, Layout, Bell, CalendarCheck, Radio, Files, Users, Contacts, History, Shield, Vault, ArrowsOut, ArrowDown, ArrowUp, Clipboard, Message } from './icons.js'
 import { Avatar } from './overview.jsx'
 import { VersionInfo } from './update.jsx'
@@ -11,7 +12,7 @@ import { Page, Tabs, Empty, Pager, CustomerPicker } from './modules.jsx'
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'compact',pins:[],tone:'studio',
   cards:['trend','connections','inbox','events','agenda','summary'],hidden:[],idle:0,
-  notifications:false,tray:false,windowsCloseToTray:true,dock:null,presets:[]
+  notifications:false,tray:false,windowsCloseToTray:true,legacyWeb:false,dock:null,presets:[]
 }
 const sections=[
   ['日常工作','home','chat','groups','customers','tasks','business'],
@@ -36,10 +37,10 @@ const features=[
   ['全局排除','accounts','excluded'],['备份与恢复','maintenance','backups'],['数据清理','maintenance','retention'],
   ['日志','maintenance','logs'],['健康检查','maintenance','health'],['身份待关联','enrich','pending'],['导入私聊 · WhatsApp TXT','enrich','import'],
   ['审核历史','enrich','done'],['归档核对','enrich','coverage'],['归档记录','enrich','all'],
-  ['日志与诊断','accounts','logs'],['设备直连 · 手机扫码、客服和 VIP 群聊','accounts','accounts'],['WAHA 接收私聊','accounts','accounts']
+  ['日志与诊断','accounts','logs'],['设备直连 · 手机扫码、客服和 VIP 群聊','accounts','accounts'],['内置备用 · Whatsmeow 扫码','accounts','accounts']
 ]
 
-const resultsSelector='.desk-hits .row,.desk-features button,[data-launch]'
+const resultsSelector='.desk-hits:not([inert]) .row,.desk-features button,[data-launch]'
 const searchable=value=>value.toLowerCase().replace(/\s+/g,'')
 
 export function Launcher({panel,go,openChat,pages,routes,configure,options,notify,tabs,setTabs,page}) {
@@ -53,7 +54,7 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
   const groups=q||!section?sections:section==='tabs'?[['已打开',...tabs]]:
     section==='pins'?[['已固定',...options.pins.filter(k=>Object.hasOwn(pages,k))]]:sections.filter(([name])=>name===section)
   const allResults=()=>go('customers',{q:query.trim(),tab:'主档'})
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!q){receive(null);return}
     let live=true
     const timer=setTimeout(()=>call('desk.people',{query:q}).then(rows=>{
@@ -63,6 +64,9 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
   },[q])
   const pin=k=>configure({pins:options.pins.includes(k)?options.pins.filter(x=>x!==k):[...options.pins,k]})
   const result=matches?.query===q?matches:null
+  // Keep the last customer rows in place while typing. They must be
+  // unreachable both by pointer and by the launcher's keyboard navigation.
+  const hits=result||matches
   const recent=result?.rows?.length===1&&result.rows[0].threadId
   function openFirst() {
     const first=search.current.closest('.desk-launch').querySelector(resultsSelector)
@@ -119,22 +123,22 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
     else input.focus()
   }
   return <div class="desk-launch" onKeyDown={navigate}>
-    <div class="find"><Search/><input ref={search} placeholder="搜索模块、功能、客户或号码" value={query} maxLength={120}
-      aria-label="搜索模块或客户" autoFocus onBlur={()=>pending.current=null}
+    <div class="find"><Search/><SearchInput inputRef={search} placeholder="搜索模块、功能、客户或号码" value={query} maxLength={120}
+      aria-label="搜索模块或客户" autoFocus onCompositionStart={()=>pending.current=null} onBlur={()=>pending.current=null}
       onInput={e=>{pending.current=null;setQuery(e.currentTarget.value)}}/>
-      {query&&<button onClick={()=>{setQuery('');search.current.focus()}} aria-label="清空搜索"><X/></button>}
+      <button disabled={!query} onClick={()=>{pending.current=null;setQuery('');search.current.focus()}} aria-label="清空搜索"><X/></button>
     </div>
     {q&&<>
       <header><h3>客户档案</h3><button class="link" onClick={allResults}>全部结果<ChevronRight/></button></header>
-      <div class="desk-hits" aria-live="polite">{result?.rows?.length?result.rows.map(c=>
+      <div class="desk-hits" aria-live="polite" inert={!result} aria-busy={!result}>{hits?.rows?.length?hits.rows.map(c=>
         <div key={c.id} class="desk-hit">
-          <button class="row" title={[c.name,c.phone,c.group].filter(Boolean).join(' · ')} onClick={()=>go('customers',{customerId:c.id})}>
+          <button class="row" title={[c.name,c.phone,c.group].filter(Boolean).join(' · ')} onClick={()=>result&&go('customers',{customerId:c.id})}>
             <Avatar contact={c}/><span>{c.name}<small>{[c.phone,c.group].filter(Boolean).join('　')}</small></span><ChevronRight/>
           </button>
           {c.threadId&&<button class="btn" aria-label={'打开最近会话 · '+c.name+' '+c.phone}
             title="打开最近会话" aria-keyshortcuts={recent?'Control+Enter Meta+Enter':null}
-            onClick={()=>openChat(c.threadId)}><Message/>会话{recent&&<kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} ↵</kbd>}</button>}
-        </div>):<small>{!result?'正在查找客户…':result.error||'没有匹配的客户'}</small>}</div>
+            onClick={()=>result&&openChat(c.threadId)}><Message/>会话{recent&&<kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} ↵</kbd>}</button>}
+        </div>):<small>{!hits?'':hits.error||'没有匹配的客户'}</small>}</div>
       {shortcuts.length>0&&<div class="desk-features">{shortcuts.map(([label,key,tab])=>{
         const [Icon,name]=routes[key]
         return <button class="btn" key={label} title={name+' · '+label} aria-label={label}
@@ -296,7 +300,7 @@ export function LayoutSuggestions({options,pages,onReview}) {
   </section>
 }
 
-export function Preferences({options,configure,go,close,lock,demo,change,appearance,notify,refresh,pages,layoutTask}) {
+export function Preferences({options,configure,go,close,lock,demo,change,appearance,notify,refresh,pages,layoutTask,webAvailable}) {
   const task=workLayouts.find(item=>item.key===layoutTask)
   const [draft,setDraft]=useState(()=>task?proposedLayout(options,task):options)
   const [preset,setPreset]=useState('')
@@ -320,7 +324,7 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
     if(!draft.name.trim()||!draft.admin.trim()){setError('请填写工作区名称和管理员称呼。');return}
     const settings=changed?{...draft,presets:[{name:backup,snapshot:layoutSnapshot(options)},...draft.presets]}:draft
     if(await configure(settings)){
-      close();notify('工作区设置已保存')
+      close();notify(webAvailable&&draft.legacyWeb!==options.legacyWeb?'工作区设置已保存。锁定并重新解锁后，旧版网页窗口设置生效。':'工作区设置已保存')
       refresh().catch(e=>notify(e.message))
     }
   }
@@ -353,6 +357,10 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
             : check('tray','关闭窗口时保留在菜单栏')}</div>
         </>}
       </div>
+      {webAvailable&&<div class="field">
+        {check('legacyWeb','旧版网页窗口')}
+        <small>兼容旧版 WhatsApp 网页工作台。开启后，解锁时会自动打开已保存的网页账号。此设置不影响设备直连接收。保存后锁定并重新解锁即可生效。</small>
+      </div>}
       <div class="desk-shortcuts">
         <button class="btn" onClick={()=>go('accounts')}><Radio/>账号管理</button>
         <button class="btn" onClick={()=>go('maintenance',{tab:'backups'})}><Vault/>备份与恢复</button>
@@ -416,24 +424,26 @@ export function ReviewQueue({go,openChat,revision,active,target,factCount}) {
   const [tab,setTab]=useState('待核对')
   const [query,setQuery]=useState('')
   const [offset,setOffset]=useState(0)
-  const [data,setData]=useState()
+  const [result,setData]=useState()
+  const data=active&&result?.tab===tab?result:null
+  const pending=!!data&&(data.query!==query||data.offset!==offset||data.revision!==revision)
   const [error,setError]=useState('')
   useEffect(()=>{if(target.tab){setTab(target.tab);setOffset(0)}},[target])
-  useEffect(()=>{
-    if(!active)return
+  useLayoutEffect(()=>{
+    if(!active){setData(null);return}
     let live=true
     const timer=setTimeout(()=>call('desk.reviews',{query,offset,history:tab==='核对历史'}).then(r=>{
-      if(live){setData(r);setError('')}
-    }).catch(e=>{if(live)setError(e.message)}),query?140:0)
+      if(live){setData({...r,query,offset,revision,tab});setError('')}
+    }).catch(e=>{if(live){setData(null);setError(e.message)}}),query?140:0)
     return ()=>{live=false;clearTimeout(timer)}
   },[active,revision,query,offset,tab])
   return <Page title="资料核对" icon={Review} subtitle="从会话标记的资料" actions={
     <button class="btn" onClick={()=>go('enrich',{tab:'facts'})}><Files/>智能补档建议　{factCount}</button>}>
     <Tabs items={['待核对','核对历史']} value={tab} onChange={v=>{setTab(v);setOffset(0)}}/>
-    <div class="toolbar"><label class="find"><Search/><input aria-label="搜索客户、原文或建议" placeholder="搜索客户、原文或建议" value={query}
+    <div class="toolbar"><label class="find"><Search/><SearchInput aria-label="搜索客户、原文或建议" placeholder="搜索客户、原文或建议" value={query}
       onInput={e=>{setQuery(e.currentTarget.value);setOffset(0)}}/></label><small>{data?.total||0} 条记录</small></div>
     {error&&<p role="alert">{error}</p>}
-    {data?.rows.map(row=><article class="desk-review">
+    {data?.rows.map(row=><article class="desk-review" inert={pending} aria-busy={pending}>
       <header><button class="link" onClick={()=>go('customers',{customerId:row.customerId})}>{row.name}<ArrowUpRight/></button>
         <span>助理 {row.account}</span><time>{row.stamp}</time>
         <span class="status">{row.result==='keep'?'已保留原值':row.result?'已更新':'待核对'}</span></header>
@@ -444,7 +454,7 @@ export function ReviewQueue({go,openChat,revision,active,target,factCount}) {
         <button class="btn primary" onClick={()=>openChat(row.threadId)}>{row.result?'查看会话':'查看原文并核对'}</button></div>
     </article>)}
     {data&&!data.total&&<Empty/>}
-    {data&&<Pager limit={40} total={data.total} offset={offset} onChange={setOffset}/>}
+    {data&&<Pager pending={pending} limit={40} total={data.total} offset={offset} onChange={setOffset}/>}
   </Page>
 }
 

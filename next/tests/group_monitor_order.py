@@ -17,7 +17,7 @@ PERSON, OTHER = "+12025550141", "+12025550142"
 
 
 class Monitor:
-    def __init__(self, call, runtime, *, members=False, profiles=False):
+    def __init__(self, call, runtime, *, members=False, profiles=False, before_roster=None):
         self.call = call
         bind(call, "", "monitor")
         self.device = Fixture(runtime).profile(SELF)
@@ -34,6 +34,8 @@ class Monitor:
         if members:
             self.device.emit("roster", jid=SECOND, token=self.device.watch()[SECOND], at=self.base,
                              complete=True, people=[])
+            if before_roster:
+                before_roster()
             self.roster(0, initial=True)
         self.progress(phase="waiting")
 
@@ -104,6 +106,27 @@ def delayed_roster(call, runtime):
     m.roster(30)
     assert m.rows()[0]["active"], m.rows()
     assert call("workspace.snapshot")["customerCount"] == 1
+
+
+def excluded_roster(call, runtime):
+    # Add a monitor exclusion after dispatch and before receiving the first response.
+    m = Monitor(call, runtime, members=True,
+                before_roster=lambda: call("groups.exclude", generation=1, phones=[PERSON[1:]]))
+    assert not m.rows() and not m.rows("syncLog") and not m.target()["members"]
+    call("maintenance.exclude", phone=PERSON)
+    call("groups.restore", generation=1, phones=[PERSON])
+    assert m.roster(10)["unchanged"] and not call("workspace.snapshot")["customerCount"]
+    call("maintenance.exclude", phone=PERSON, remove=True)
+    # Removing the last exclusion cannot replay an old observation.
+    assert m.roster(0)["unchanged"] and not call("workspace.snapshot")["customerCount"]
+    assert m.roster(20)["created"] == 1
+    original, = m.rows()
+    assert len(m.rows("syncLog")) == m.target()["members"] == 1
+    call("groups.exclude", generation=1, phones=[PERSON])
+    assert m.roster(30)["unchanged"] and not m.rows()
+    call("groups.restore", generation=1, phones=[PERSON])
+    assert m.rows() == [original]  # Ignored repeats cannot advance the member timestamp.
+    assert m.roster(40)["unchanged"] and call("workspace.snapshot")["customerCount"] == 1
 
 
 def departure_first(call, runtime):
@@ -208,7 +231,7 @@ def revoke_in_flight(call, server):
 
 if __name__ == "__main__":
     with temporary_device(FAKE) as runtime:
-        for test in (replay, delayed_event, delayed_roster, departure_first, changed_profile, revoked_profile):
+        for test in (replay, delayed_event, delayed_roster, excluded_roster, departure_first, changed_profile, revoked_profile):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 test(call, runtime)
                 assert not call("groupSync.list")["errors"]

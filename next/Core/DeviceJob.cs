@@ -29,7 +29,10 @@ internal sealed partial class DeviceImport
         string phone="",phase="checking",status="";
         int offset,position,completed,linked,pending,duplicate,skipped,invalid,excluded;
         long codeShown,nextCheck,resumeAt;
+        string? lastDeviceCode;
         WahaClient.Chat? contact;
+        WahaClient.State? inspected;
+        int unresolvedLids;
         Dictionary<string,(int Thread,int Customer)>? known;
         bool followCustomers;
         long checkCustomers;
@@ -39,7 +42,7 @@ internal sealed partial class DeviceImport
         bool receiveMedia,send,sendFiles,recovering,suggestFill;
         // Per running job, with no stored receipt history or contact identifiers.
         long readSynced,readSubmitted;
-        readonly bool includeArchived;
+        readonly bool includeArchived,requestHistory;
         readonly string? webPhone;
         static InvalidOperationException WrongWebLogin()=>new("网页版与采集号码不一致，未开始接收。请核对本人号码。");
         int archivedReceived,liveReceived,historyReceived;
@@ -53,6 +56,7 @@ internal sealed partial class DeviceImport
         public bool Committed {get;set;}
         public bool Background {get;private set;}
         public bool Direct=>direct!=null;
+        public bool Native=>direct?.Engine==DirectClient.Native;
         public bool SuggestFill=>suggestFill;
         public bool FillWhenLinked {get;private set;}
         int wahaApproval;
@@ -65,6 +69,7 @@ internal sealed partial class DeviceImport
         public Transfer? Sending {get;set;}
         public object Progress(string? image=null)=>new {
             ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
+            engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,
             watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),notice=rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
@@ -152,6 +157,12 @@ internal sealed partial class DeviceImport
             }
             includeArchived=args.Flag("includeArchived");
             if(includeArchived && (!useDevice || !access.Archive || access.IsSeat))throw Changed();
+            var engine=useDevice?DirectClient.Choose(db,Account,access.Generation,args):DirectClient.Primary;
+            requestHistory=args.Flag("requestHistory");
+            // A registration request must never turn a narrow listener or
+            // an unattended resume into an account-wide history request.
+            if(requestHistory && (!includeArchived || !args.Flag("consent") || args.Text("scope")!="all" ||
+                DirectClient.HasSession(db,Account,access.Generation,engine)))throw Changed();
             manage=args.Flag("manage") || useDevice;
             accountLease=Claim(db.DataSource,"account/"+access.Account);
             try
@@ -166,7 +177,7 @@ internal sealed partial class DeviceImport
                     if(!access.IsSeat && args.Text("scope")=="known")known=Known(new ModuleDb(db));
                     source="device";
                     receiveMedia=args.Flag("media")&&access.Media;
-                    direct=new DirectClient(db,Account,access.Generation,phone,receiveMedia,contact?.Phone??"",role:Role);
+                    direct=new DirectClient(db,Account,access.Generation,phone,receiveMedia,contact?.Phone??"",role:Role,requestHistory:requestHistory,engine:engine);
                 }
                 else
                 {
@@ -203,8 +214,12 @@ internal sealed partial class DeviceImport
 
         public void Start(SqliteConnection db,JsonElement args)
         {
-            if(args.Text("role",20,"assistant")!=Role || args.Flag("includeArchived")!=includeArchived)throw Changed();
+            if(args.Text("role",20,"assistant")!=Role || args.Flag("includeArchived")!=includeArchived ||
+                args.Flag("requestHistory")!=requestHistory || requestHistory && args.Text("scope")!="all")throw Changed();
             if(!args.Flag("confirm") || phase!="ready") throw new InvalidOperationException("请核对当前登录身份及读取范围。");
+            if(Native && (args.Flag("media")||args.Flag("portraits")||args.Flag("profileNames")||args.Flag("sendFiles")))
+                throw new InvalidOperationException("内置备用连接目前仅支持文字收发，请关闭附件和联系人采集选项。");
+            if(inspected?.StoreDisabled==true)throw new InvalidOperationException(WahaClient.StoreWarning);
             // A foreground web comparison cannot replace device authentication.
             // Check both again before granting access or saving a resume plan.
             if(webPhone!=null || args.TryGetProperty("webPhone",out _))
@@ -295,8 +310,15 @@ internal sealed partial class DeviceImport
 
         public void Check(SqliteConnection db)
         {
+            // A QR poll may have verified the phone just before the user clicked.
+            if(direct!=null && phase=="ready")
+            {
+                CheckAccess(db);
+                return;
+            }
             if(phase!="code" && !(manage&&phase=="offline")) throw new InvalidOperationException("请重新核对会话。");
             CheckAccess(db);
+            lastDeviceCode=null;
             phase="checking";
             if(client!=null)request=client.Inspect(cancel.Token);
         }
@@ -310,7 +332,7 @@ internal sealed partial class DeviceImport
             if(op is "stop" or "restart" or "logout" && (access.Phone==""||phone!=access.Phone))
                 throw new InvalidOperationException("仅允许管理曾核对过的本人账号。请到本机 WAHA 管理其他会话。");
             phase="checking";
-            request=client.Control(op,new(status,phone),true,cancel.Token);
+            request=client.Control(op,inspected??throw Changed(),true,cancel.Token);
         }
 
         public void Wake(SqliteConnection db)
@@ -325,7 +347,7 @@ internal sealed partial class DeviceImport
         {
             recovering=false;
             changedChats=events?.TakeChanges(out recovering);
-            linked=pending=duplicate=skipped=invalid=excluded=0;
+            linked=pending=duplicate=skipped=invalid=excluded=unresolvedLids=0;
             phase="syncing";
             QueueRound();
             FetchNext(sql);
@@ -431,6 +453,7 @@ internal sealed partial class DeviceImport
                     return code.GetAwaiter().GetResult();
                 case Task<WahaClient.State> identity:
                     var state=identity.GetAwaiter().GetResult();
+                    inspected=state;
                     status=state.Status;
                     phone=state.Me;
                     phase=status=="WORKING" && phone!=""?"ready":"offline";
@@ -444,6 +467,7 @@ internal sealed partial class DeviceImport
                         Complete();
                         return null;
                     }
+                    unresolvedLids+=list.UnresolvedLids;
                     if(directories.Rewind(list)) {offset=0;break;}
                     offset=Advance(directories.Seen,offset,list);
                     foreach(var chat in list.Rows)
@@ -455,6 +479,7 @@ internal sealed partial class DeviceImport
                 case Task<WahaClient.Page<WahaClient.Message>> messages:
                     var page=messages.GetAwaiter().GetResult();
                     var chatRow=chats.Peek();
+                    unresolvedLids+=page.UnresolvedLids;
                     if(page.RawCount>0)
                     {
                         if(pages.Rewind(page)) {position=0;break;}
@@ -466,7 +491,7 @@ internal sealed partial class DeviceImport
                     {
                         // A nonempty page that reached the previous boundary already
                         // moved the marker in the same transaction as its messages.
-                        if(!reached && head!="")
+                        if(page.UnresolvedLids==0 && !reached && head!="")
                         {
                             using var tx=db.BeginTransaction();
                             var end=new ModuleDb(db,tx);
@@ -595,6 +620,7 @@ internal sealed partial class DeviceImport
             var device=direct!;
             ExpireHistory();
             status=device.CheckedStatus(phone);
+            if(status!="SCAN_QR_CODE")lastDeviceCode=null;
             if(status is "FAILED" or "REVOKED")
                 throw new InvalidOperationException(device.Error.Length==0?"设备已退出，请重新配对。":device.Error);
             if(status!="WORKING")
@@ -609,13 +635,17 @@ internal sealed partial class DeviceImport
                 }
                 else if(status=="SCAN_QR_CODE")
                 {
-                    if(phase=="loadingCode" && device.Image.Length>0)
+                    // The SDK rotates codes independently of the user's one
+                    // display grant. Only a new image crosses the bridge.
+                    var image=device.Image;
+                    if(phase=="loadingCode" && image.Length>0)
                     {
                         phase="code";
                         codeShown=Environment.TickCount64;
-                        return device.Image;
                     }
-                    if(phase!="code")phase="offline";
+                    if(phase=="code" && image.Length>0 && image!=lastDeviceCode)
+                        return lastDeviceCode=image;
+                    if(phase is not ("code" or "loadingCode"))phase="offline";
                 }
                 return null;
             }
@@ -896,6 +926,7 @@ internal sealed partial class DeviceImport
 
         public CancellationToken ContactToken(bool photo)
         {
+            if(Native)throw new InvalidOperationException("查询联系人资料请使用设备直连。");
             if(direct?.ContactsPaused==true)throw new InvalidOperationException("请等待设备核对归档状态后再查询联系人。");
             if(photo&&!receiveMedia)throw new InvalidOperationException("请先在本次连接中开启媒体权限。");
             return cancel.Token;
@@ -947,6 +978,7 @@ internal sealed partial class DeviceImport
 
         public void Dispose()
         {
+            lastDeviceCode=null;
             StopBook();
             CancelPortrait();
             cancelSend.Cancel();

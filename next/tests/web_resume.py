@@ -97,6 +97,27 @@ def check(home, runtime):
         assert not call("device.resume", **grant(call))["started"]
 
 
+def renewed_pairing(home, runtime):
+    # A phone can unlink outside the app. A new pairing for the same
+    # number still needs its own authorization to resume automatically.
+    with workspace(home, create=True) as call:
+        start(call, runtime, "A", SELF, True)
+    marker, = Path(home).rglob("receive.sealed")
+    pairing = marker.with_name("device.sealed")
+    pairing.rename(marker.with_name("device.sealed.revoked-1"))
+    with workspace(home) as call:
+        assert not call("device.resume", **grant(call))["started"]
+        dev = HistoryDevice(runtime).profile(SELF)
+        ticket = call("device.probe", **grant(call), scope="single", peer=CONTACT,
+                      includeArchived=True, me=SELF, consent=True)["ticket"]
+        assert poll(call, ticket)["phase"] == "ready" and pairing.exists()
+        call("device.stop", ticket=ticket)
+        assert not dev.commands("sync-settings")
+    with workspace(home) as call:
+        assert not call("device.resume", **grant(call))["started"]
+        assert not marker.exists()
+
+
 def scoped_restart(home, runtime):
     with workspace(home, create=True) as call:
         start(call, runtime, "A", SELF, True)
@@ -135,6 +156,8 @@ if __name__=="__main__":
     with temporary_device(FAKE) as runtime, TemporaryDirectory() as home:
         with TemporaryDirectory() as isolated:
             reject_changed_login(isolated,runtime)
+        with TemporaryDirectory() as fresh:
+            renewed_pairing(fresh, runtime)
         check(home,runtime)
         with TemporaryDirectory() as second:
             scoped_restart(second, runtime)

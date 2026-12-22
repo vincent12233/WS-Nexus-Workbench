@@ -10,10 +10,10 @@ internal sealed partial class DeviceImport
     // against the exact workspace, account, device identity and authorization revision.
     // Never serialize a session token, WAHA secret or permission to send.
     sealed record ReceivePlan(string Scope,string Peer,bool Media,bool Portraits,bool IncludeArchived,
-        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false)
+        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary)
     {
         internal JsonElement Args(string phone,string role)=>JsonSerializer.SerializeToElement(new {
-            role,scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
+            role,engine=Engine,scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
             suggestFill=SuggestFill,fillWhenLinked=FillWhenLinked,me=phone,confirm=true,background=true
         });
     }
@@ -71,8 +71,7 @@ internal sealed partial class DeviceImport
         var code=args.Text("account",30);
         var a=Read(new ModuleDb(db),code);
         if(a.IsSeat || a.Role!=args.Text("role",20,"assistant") || a.Generation!=args.Int("generation",-1) || a.Transport!="device" ||
-           !a.Archive || a.Paused || a.Phone=="" || jobs.Values.Any(j=>j.Account==code) ||
-           !DirectClient.HasSession(db,code,a.Generation))return new {started=false};
+           !a.Archive || a.Paused || a.Phone=="" || jobs.Values.Any(j=>j.Account==code))return new {started=false};
         var file=new FileInfo(PlanFile(db,a));
         if(!file.Exists || file.LinkTarget!=null || file.Length is <29 or >2048)return new {started=false};
         var bytes=File.ReadAllBytes(file.FullName);
@@ -81,6 +80,8 @@ internal sealed partial class DeviceImport
         try { cipher.Decrypt(bytes.AsSpan(0,12),bytes.AsSpan(28),bytes.AsSpan(12,16),plain); }
         catch(CryptographicException) { return new {started=false}; }
         var plan=JsonSerializer.Deserialize<ReceivePlan>(plain)??throw Changed();
+        if(plan.Engine!=DirectClient.Preferred(db,code,a.Generation) ||
+           !DirectClient.HasSession(db,code,a.Generation,plan.Engine))return new {started=false};
         if(plan.Scope is not ("all" or "customers" or "single"))throw Changed();
         var job=new Job(db,a,plan.Args(a.Phone,a.Role),true);
         job.BeginResume(plan);
@@ -123,7 +124,7 @@ internal sealed partial class DeviceImport
             {
                 var scope=followCustomers?"customers":contact==null?"all":"single";
                 SavePlan(db,access,new(scope,contact?.Phone??"",receiveMedia,portraits,
-                    includeArchived,suggestFill,FillWhenLinked,profileNames));
+                    includeArchived,suggestFill,FillWhenLinked,profileNames,direct!.Engine));
                 AutoResume=true;
             }
             else

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { SearchInput } from './search-input.jsx'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Check, CircleAlert, Copy, FileUp, Lock, RotateCcw, Search, Undo, Clipboard, TableIcon, Vault, Phone, ChevronRight, X } from './icons.js'
 import { Badge, Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from './ui.jsx'
 import { parseNumbers, readContacts, readJson, formatRows, labels, decodeList } from './numbers.js'
@@ -367,7 +368,7 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
   const [operation,setOperation]=useState('')
   const [inline,setInline]=useState(null)
   const rows=book.rows
-  const fetching=book.scope!==scope
+  const fetching=book.scope!==scope||book.offset!==offset||book.limit!==limit
   const count=all?book.total:selection.size
   const checked=all || rows.length>0&&rows.every(row=>selection.has(row.id))
   useEffect(()=>{select(new Set());selectAll(false);setInline(null)},[scope,book.revision])
@@ -392,7 +393,7 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
   const bulk=value=>{report('');setOperation(value)}
   return <section class="ledger" data-hold-refresh={inline||count?true:undefined}>
     <header>
-      <label class="find"><Search/><input type="search" disabled={busy} value={scope.search} placeholder="查找号码、设备或角色" onInput={e=>change({...scope,search:e.currentTarget.value})}/></label>
+      <label class="find"><Search/><SearchInput type="search" disabled={busy} value={scope.search} placeholder="查找号码、设备或角色" onInput={e=>change({...scope,search:e.currentTarget.value})}/></label>
       <span role="status">{notice}</span>
       {!!book.lastBatch && <button class="btn" disabled={busy} onClick={()=>review(book.lastBatch)}><Undo/>撤销{book.lastKind}</button>}
       <select class="btn" aria-label="导出当前筛选的号码" disabled={busy||fetching||!book.total} onChange={e=>{download(e.currentTarget.value);e.currentTarget.value=''}}>
@@ -420,7 +421,7 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
       <button class="link attention" disabled={busy} onClick={()=>bulk('删除')}>批量删除</button>
       <button class="link" disabled={busy} onClick={()=>{select(new Set());selectAll(false)}}>取消选择</button>
     </div>}
-    <div class="records"><Table aria-label="全部号码"><TableHeader><TableRow>
+    <div class="records" inert={fetching} aria-busy={fetching}><Table aria-label="全部号码"><TableHeader><TableRow>
       <TableHead><input type="checkbox" aria-label="选择本页" disabled={busy||fetching||!rows.length} checked={checked} onChange={e=>{selectAll(false);toggle(rows.map(r=>r.id),e.currentTarget.checked)}}/></TableHead>
       {Object.values(labels).map(label=><TableHead key={label}>{label}</TableHead>)}<TableHead>操作</TableHead>
     </TableRow></TableHeader><TableBody>
@@ -446,7 +447,7 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
         </TableRow>
       })}
     </TableBody></Table>{!rows.length&&<p class="empty">暂无记录</p>}</div>
-    <Pager total={book.total} limit={limit} offset={offset} onChange={page}/>
+    <Pager pending={fetching} total={book.total} limit={limit} offset={offset} onChange={page}/>
     {operation&&<Bulk operation={operation} count={count} busy={busy} error={error} close={()=>!busy&&bulk('')}
       save={async data=>{if(await run('bulk',{...scope,...data,count,all,ids:[...selection],revision:book.revision}))setOperation('')}}/>}
   </section>
@@ -481,13 +482,13 @@ export function Registry({demo,empty,peerRevision,active}) {
     call('registry.filters').then(values=>{if(live)setFilters(values)}).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
   },[refresh,applied])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     let current=true
     const timer=setTimeout(()=>{
       call('registry.list',{...scope,offset,limit}).then(result=>{
         if (!current) return
         if (!result.rows.length && offset) setOffset(0)
-        else setBook({...result,scope})
+        else setBook({...result,scope,offset,limit})
       }).catch(e=>{if(current) setError(e.message)})
     },scope.search?120:0)
     return ()=>{current=false; clearTimeout(timer)}

@@ -47,7 +47,7 @@ input[type=checkbox],input[type=radio] { width: 16px; height: 16px; margin: 0 4p
 .status.attention { background: var(--tint); color: var(--alert) }
 .modal-wide { width: min(92vw,820px) }
 .customer-picker { position: relative; min-width: 0 }
-.picker-results { border: 1px solid var(--border); border-radius: 8px; background: var(--paper); max-height: min(228px,48dvh); overflow: auto; margin-top: 4px; padding: 4px }
+.picker-results { height:min(228px,48dvh); scrollbar-gutter:stable; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); overflow: auto; margin-top: 4px; padding: 4px }
 .picker-results .row { font-size: 13px; overflow-wrap: anywhere }
 .picker-results p { color: var(--quiet); padding: 8px; margin: 0 }
 @container (max-width: 880px) {

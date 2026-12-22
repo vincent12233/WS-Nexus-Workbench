@@ -1,11 +1,13 @@
+import { SearchInput } from './search-input.jsx'
+import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
-import {Messages,Users,Contacts,Settings,Search,ChevronRight,Pin} from './icons.js'
+import {Messages,Users,Contacts,Settings,Radio,Search,ChevronRight,Pin} from './icons.js'
 import Crown from '~icons/lucide/crown'
 import Columns from '~icons/lucide/columns-4'
 import {call} from './api.js'
 import './groups-art.css'
 import {boxNames} from './data.js'
-import {receptionState} from './reception-state.mjs'
+import {receptionState,syncingHistory} from './reception-state.mjs'
 import {Avatar} from './overview.jsx'
 import {portraitKey,RowPortrait,waitingInitials} from './chat-portrait.jsx'
 
@@ -17,7 +19,7 @@ function Count({n}){
   return n>0?<span class="live-count" title={n+' 条未读'} aria-label={'未读 '+n}>{n}</span>:null
 }
 
-export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch}){
+export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect}){
   const total=Object.values(chatUnread).reduce((a,b)=>a+b,0)
   return <>
     <header class="live-tools">
@@ -27,6 +29,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
       </div>
       <span class="live-total">未读 <b>{total}</b> 条</span>
       {!overview&&role==='third'&&<button class="link" onClick={switchThird}>{localThird?'在线私聊':'本机记录'}<ChevronRight/></button>}
+      {connect&&<button class="link" title="关联设备" aria-label="关联设备" onClick={connect}><Radio/><span>关联设备</span></button>}
       {webSwitch}
       <button class="link" title="管理账号" onClick={()=>go('accounts',{role,tab:'accounts'})}><Settings/><span>管理账号</span></button>
     </header>
@@ -48,7 +51,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
 }
 
 // Wait for the filtered page before acting on keys pressed during the debounce.
-export function useInboxKeys(ready,container='.people',item='.person'){
+export function useInboxKeys(ready,scope,container='.people',item='.person'){
   const input=useRef(),pending=useRef()
   function navigate(key,from){
     const rows=[...input.current.closest(container).querySelectorAll(item)]
@@ -66,14 +69,15 @@ export function useInboxKeys(ready,container='.people',item='.person'){
     if(!['ArrowDown','ArrowUp'].includes(e.key)&&!(field?e.key==='Enter':['Home','End'].includes(e.key)))return
     e.preventDefault()
     if(ready)navigate(e.key,e.target)
-    else pending.current=e.key
+    else pending.current={key:e.key,scope}
   }
   useLayoutEffect(()=>{
-    if(ready&&pending.current&&document.activeElement===input.current)navigate(pending.current,input.current)
+    const action=pending.current
     pending.current=null
-  },[ready])
+    if(ready&&action&&action.scope===scope&&document.activeElement===input.current)navigate(action.key,input.current)
+  },[ready,scope])
   const clear=()=>{pending.current=null}
-  return {move,field:{ref:input,onBlur:clear,onInputCapture:clear,title:'↑ ↓ 选择会话，回车打开，Esc 清空'}}
+  return {move,field:{inputRef:input,onBlur:clear,onCompositionStart:clear,onInputCapture:clear,title:'↑ ↓ 选择会话，回车打开，Esc 清空'}}
 }
 
 export function LiveBoard(props){
@@ -85,7 +89,77 @@ export function LiveBoard(props){
 const rowKey=row=>[row.account,row.local?'local':row.unlinked?'waiting':'thread',row.unlinked?row.phone:row.threadId||row.id].join('/')
 const defaults={account:'',query:'',unreadOnly:false,pages:[[0,0]]}
 
-function Column({role,name,accounts,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory}){
+// A background delivery often changes just one of hundreds of previews.
+// The bridge returns fresh DTOs, including a short answer array on contacts.
+function sameRow(left,right){
+  if(!left)return false
+  const keys=Object.keys(right)
+  return keys.length===Object.keys(left).length&&keys.every(key=>{
+    const a=left[key],b=right[key]
+    return a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>v===b[i])
+  })
+}
+
+// Rows run from oldest to newest in the thread and newest to oldest in
+// the inbox. Both are vertically ordered, even with mixed attachment heights.
+function firstVisible(rows,top){
+  let low=0,high=rows.length
+  while(low<high){
+    const mid=(low+high)>>1
+    if(rows[mid].getBoundingClientRect().bottom<=top)low=mid+1
+    else high=mid
+  }
+  return rows[low]
+}
+
+class Conversation extends Component {
+  shouldComponentUpdate(next){
+    return next.c!==this.props.c||next.day!==this.props.day||next.account!==this.props.account
+  }
+  render({c,role,account,Preview,InboxTime,select}){
+    const personal=role==='assistant'||role==='third',group=!personal,Icon=icons[role]
+    const count=personal&&!c.local?c.unreadMessages||Number(!!c.unread):c.unread
+    const title=c.title||c.name
+    return <button class="live-row" data-unread={count>0} data-key={rowKey(c)} onClick={()=>select.current(role,c,account)}>
+      {personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
+        group?<span class={'live-group-art grp-art-'+(1+(c.id-1)%6)} aria-hidden="true"/>:
+        <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
+      <span class="live-row-text">
+        <span class="live-title">{c.pinned&&<Pin/>}<strong title={title}>{title}</strong>
+          <b title={labels[role]+' '+c.account}>{c.account}</b><InboxTime stamp={c.last}/></span>
+        <span class="live-meta">
+          {(c.unlinked||c.local)&&<span>{c.local?'本地':'待关联'}</span>}
+          <Preview row={c} draft={c.draft||c.hasDraft} peer={group?c.sender||'群成员':'对方'}/>
+          <Count n={count}/>
+        </span>
+      </span>
+    </button>
+  }
+}
+
+// History, outgoing messages from a linked phone and a first directory
+// batch can all arrive without changing the unread badge.
+export function intakeStamp(connections,role,account){
+  return JSON.stringify((connections?.rows||[]).filter(r=>r.role===role&&(!account||r.account===account))
+    .map(r=>[r.account,r.ticket,r.directoryCount,r.liveReceived,r.historyReceived,r.added]))
+}
+
+function ReceptionHint({role,account,connections}){
+  const matches=r=>r.role===role&&(!account||r.account===account)
+  const rows=(connections?.rows||[]).filter(matches)
+  const errors=(connections?.errors||[]).filter(matches)
+  if(!rows.length&&!errors.length)return null
+  const health=receptionState({rows,errors},role)
+  const scoped=rows.length>0&&rows.every(r=>r.knownOnly||r.followCustomers||r.peer)
+  const pending=rows.some(syncingHistory)
+  const empty=rows.some(r=>r.historySync==='empty')
+  return <small class="live-hint" role="status">{health.alert?health.description+'，请在「账号管理」查看详情。':
+    scoped?'当前连接仅接收指定范围的私聊。':
+    pending?'正在等待手机回传历史消息。':
+    empty?'手机未返回可用私聊消息。':'尚未收到可展示的私聊消息。'}</small>
+}
+
+function Column({role,name,accounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory}){
   const personal=role==='assistant'||role==='third',group=role==='vip'||role==='support'
   const [params,setParams]=useState(()=>memory.current[role]?.params||defaults)
   const {query,account,unreadOnly,pages}=params
@@ -100,6 +174,11 @@ function Column({role,name,accounts,contacts,total,waitingCount,directoryOnlyCou
   const restore=useRef(memory.current[role]?.scroll||0)
   const refresh=useRef()
   const snapshot=useRef()
+  const ready=result?.params===params
+  const visible=result&&result.params.account===account&&result.params.unreadOnly===unreadOnly?result:null
+  const select=useRef()
+  select.current=ready?onSelect:()=>{}
+  const day=new Date().toDateString()
   snapshot.current={contacts,total,waitingCount,directoryOnlyCount}
   function patch(change){
     setFresh(false)
@@ -109,8 +188,8 @@ function Column({role,name,accounts,contacts,total,waitingCount,directoryOnlyCou
   }
   // Serialize revisions for this exact filter. A slow page may finish, but an
   // obsolete search/account can never replace the current account's rows.
-  useEffect(()=>{
-    let live=true,busy=false,again=false
+  useLayoutEffect(()=>{
+    let live=true,busy=false,again=false,previous=[]
     async function run(){
       if(busy){again=true;return}
       busy=true
@@ -120,46 +199,60 @@ function Column({role,name,accounts,contacts,total,waitingCount,directoryOnlyCou
           const data=personal?await loadPrivate({account,role,recentFirst:true,includeLocal:role==='third',unreadOnly,query:/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim(),category:''},snapshot.current,cursor):
             await call('assistant.rooms',{role,account,allAccounts:!account,query:query.trim(),filter:unreadOnly?'unread':'',offset:cursor[0]})
           if(!live)return
-          const rows=personal?data.rows:data.rooms
+          const old=new Map(previous.map(row=>[rowKey(row),row]))
+          const rows=(personal?data.rows:data.rooms).map(row=>{
+            const prior=old.get(rowKey(row))
+            return sameRow(prior,row)?prior:row
+          })
+          const moved=rows.length!==previous.length||rows.some((row,i)=>row!==previous[i])
+          previous=rows
           if(!rows.length&&pages.length>1){patch({});return}
           // Anchor to the first visible conversation when background deliveries
           // reorder this column. At the top show new messages immediately.
           const pane=list.current
           const first=rows[0]
           const nextHead=first&&JSON.stringify([rowKey(first),first.last,first.sourceId||first.lastPendingId||first.lastId,first.preview])
-          const scrolled=pane?.scrollTop>8
+          const scrolled=head.current!=null&&pane?.scrollTop>8
           if(scrolled&&head.current&&nextHead&&head.current!==nextHead)setFresh(true)
           head.current=nextHead
-          if(scrolled){
+          if(scrolled&&moved){
             const top=pane.getBoundingClientRect().top
-            const row=Array.from(pane.children).find(node=>node.dataset.key&&node.getBoundingClientRect().bottom>top)
+            const row=firstVisible(pane.children,top)
             if(row)anchor.current={key:row.dataset.key,y:row.getBoundingClientRect().top-top,scroll:pane.scrollTop}
           }
           setError('')
           setResult({params,rows,accounts:data.accounts,next:personal?data.next:[cursor[0]+rows.length,0],more:data.more})
-        }catch(e){if(live)setError(e.message)}
+        }catch(e){if(live){setError(e.message);setResult(null)}}
       }while(live&&again)
       busy=false
     }
     setError('')
-    const timer=setTimeout(run,query?140:0)
-    refresh.current=()=>{clearTimeout(timer);run()}
+    let timer
+    function schedule(delay){
+      if(timer!=null)return
+      timer=setTimeout(()=>{timer=null;run()},delay)
+    }
+    schedule(query?140:0)
+    refresh.current=()=>schedule(50)
     return ()=>{live=false;clearTimeout(timer)}
   },[params,retry])
-  const update=revision+'/'+(chatUnread?.[role]||0)
-  const last=useRef(update)
+  const update=revision+'/'+(chatUnread?.[role]||0)+'/'+intakeStamp(connections,role,account)
+  const last=useRef({update,params})
   useEffect(()=>{
-    if(last.current!==update){last.current=update;refresh.current()}
-  },[update])
+    const prior=last.current
+    last.current={update,params}
+    // Merge the device update, badge and workspace revision from one poll.
+    // Never let subsequent batches postpone an already scheduled refresh.
+    if(prior.params===params&&prior.update!==update)refresh.current()
+  },[params,update])
   useLayoutEffect(()=>{
     const pane=list.current, saved=anchor.current
     anchor.current=null
-    if(!pane||!saved||pane.scrollTop!==saved.scroll)return
-    const row=Array.from(pane.children).find(node=>node.dataset.key===saved.key)
+    if(!pane||!result||!saved||pane.scrollTop!==saved.scroll)return
+    const row=pane.children[result.rows.findIndex(c=>rowKey(c)===saved.key)]
     if(row)pane.scrollTop+=row.getBoundingClientRect().top-pane.getBoundingClientRect().top-saved.y
   },[result])
-  const ready=result?.params===params
-  const {field,move}=useInboxKeys(ready&&!error,'.live-column','.live-row')
+  const {field,move}=useInboxKeys(ready&&!error,params,'.live-column','.live-row')
   useLayoutEffect(()=>{
     if(ready&&list.current){
       list.current.scrollTop=restore.current
@@ -169,7 +262,7 @@ function Column({role,name,accounts,contacts,total,waitingCount,directoryOnlyCou
   const options=role==='assistant'?accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>({code:a.name.slice(3)})):result?.accounts||[]
   const Icon=icons[role]
   return <section class="live-column" onKeyDown={move} data-role={role} aria-label={name}>
-    <label class="live-search"><Search/><input {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
+    <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
       placeholder={group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>
     <div class="live-filter">
       {[false,true].map(value=><button key={String(value)} aria-pressed={value===unreadOnly} onClick={()=>patch({unreadOnly:value})}>{value?'未读':'全部'}</button>)}
@@ -183,40 +276,26 @@ function Column({role,name,accounts,contacts,total,waitingCount,directoryOnlyCou
         {options.map(a=><option key={a.code} value={a.code}>{a.nickname||labels[role]} {a.code}</option>)}
       </select>
     </div>
-    <div class="live-rows" ref={list} onScroll={e=>{
+    <div class="live-rows" ref={list} aria-busy={!ready&&!error} inert={!ready&&!error} onScroll={e=>{
       const scroll=e.currentTarget.scrollTop
       if(scroll<=8)setFresh(false)
       if(ready)memory.current[role]={params,scroll}
     }}>
       {error&&<div class="live-empty" role="alert">{error}<button class="link" onClick={()=>setRetry(i=>i+1)}>重新加载</button></div>}
-      {!ready&&!error&&<p class="empty">正在加载…</p>}
-      {ready&&!error&&!result.rows.length&&<div class="live-empty">
+      {!visible&&!error&&<p class="empty">正在加载…</p>}
+      {visible&&!error&&!visible.rows.length&&<div class="live-empty">
         <span class="live-icon"><Icon/></span>
-        {query?'没有匹配的会话':unreadOnly?'暂无未读消息':'暂无会话'}
+        {visible.params.query?'没有匹配的会话':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
+        {personal&&!visible.params.query&&!unreadOnly&&<ReceptionHint {...{role,account,connections}}/>}
+        {account||visible.params.query||unreadOnly?<button class="link" onClick={()=>patch(defaults)}>清除筛选并显示全部</button>:
+          <button class="link" onClick={()=>patch({})}>刷新会话</button>}
         <button class="link" onClick={()=>onSelect(role,null,account)}>打开{name}<ChevronRight/></button>
       </div>}
-      {ready&&result.rows.map(c=>{
-        const count=personal&&!c.local?c.unreadMessages||Number(!!c.unread):c.unread
-        const title=c.title||c.name
-        return <button class="live-row" data-unread={count>0} data-key={rowKey(c)} key={rowKey(c)} onClick={()=>onSelect(role,c,account)}>
-          {personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
-            group?<span class={'live-group-art grp-art-'+(1+(c.id-1)%6)} aria-hidden="true"/>:
-            <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
-          <span class="live-row-text">
-            <span class="live-title">{c.pinned&&<Pin/>}<strong title={title}>{title}</strong>
-              <b title={labels[role]+' '+c.account}>{c.account}</b><InboxTime stamp={c.last}/></span>
-            <span class="live-meta">
-              {(c.unlinked||c.local)&&<span>{c.local?'本地':'待关联'}</span>}
-              <Preview row={c} draft={c.draft||c.hasDraft} peer={group?c.sender||'群成员':'对方'}/>
-              <Count n={count}/>
-            </span>
-          </span>
-        </button>
-      })}
+      {visible?.rows.map(c=><Conversation key={rowKey(c)} {...{c,role,account,Preview,InboxTime,select,day}}/>)}
     </div>
-    {ready&&(pages.length>1||result.more)&&<footer>
+    {visible&&(visible.params.pages.length>1||visible.more)&&<footer inert={!ready}>
       <button disabled={pages.length===1} onClick={()=>patch({pages:pages.slice(0,-1)})}>上一页</button>
-      <span>第 {pages.length} 页</span>
+      <span>第 {visible.params.pages.length} 页</span>
       <button disabled={!result.more} onClick={()=>patch({pages:[...pages,result.next]})}>下一页</button>
     </footer>}
   </section>
@@ -243,14 +322,13 @@ export function useReadingPosition(positions,key,ref,ready,bottom,through=0){
       store.delete(key)
       if(pane.scrollHeight-pane.clientHeight-pane.scrollTop<=4)return
       const top=pane.getBoundingClientRect().top
-      for(const row of pane.querySelectorAll('[data-live-id]')){
+      const row=firstVisible(pane.querySelectorAll('[data-live-id]'),top)
+      if(row){
         const rect=row.getBoundingClientRect()
-        if(rect.bottom<=top)continue
         // The bridge accepts numeric anchors. Pending chats use a page boundary
         // instead of an anchor, so retain the corresponding snapshot id too.
         store.set(key,{id:Number(row.dataset.liveId),offset:rect.top-top,through})
         if(store.size>128)store.delete(store.keys().next().value)
-        break
       }
     }
     pane.addEventListener('scroll',remember)

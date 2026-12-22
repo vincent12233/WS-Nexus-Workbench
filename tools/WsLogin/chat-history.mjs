@@ -195,7 +195,7 @@ export function conversationDirectory({lookup,active,ready,allowed,permits,archi
     };
 }
 
-export async function directHistory(batch,lookup,deliver,active,allowed=()=>true,permits=()=>true,archived,{onMedia,onMissing,withReactions,remember,onRead,skipChats=false}={}) {
+export async function directHistory(batch,lookup,deliver,active,allowed=()=>true,permits=()=>true,archived,{onMedia,onMissing,withReactions,remember,onRead,accept,skipChats=false}={}) {
     if(!active())return;
     const {resolve,mappings}=historyResolver(batch,lookup),directory=new Map();
     if(!skipChats)for(const chat of batch.chats??[]){
@@ -209,8 +209,10 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
     // Keep even a batch of heavily escaped Unicode messages below the native IPC limit.
     let texts=[],items=[],length=0;
     async function flush(){
+        if(!active())return;
         const accepted=[];
         const rows=texts.filter((r,i)=>{
+            if(accept && !accept(items[i]))return false;
             if(!(r.archived?archived(r.phone):permits(r.phone.slice(1)+'@s.whatsapp.net',null,r.at)))return false;
             remember?.(r.phone,items[i].key,r.at);
             if(onRead)accepted.push(items[i]);
@@ -228,8 +230,11 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
     for(const msg of batch.syncType==null?messages:historyOrder(messages)){
         if(++processed%128===0)await yieldToSocket();
         if(!active())return;
+        if(accept && !accept(msg))continue;
         const jid=msg.key?.remoteJid;
         const phone=await resolve(jid,msg.key?.remoteJidAlt);
+        if(!active())return;
+        if(accept && !accept(msg))continue;
         if(!phone){
             if(lid.test(jid) && !msg.key.remoteJidAlt && mappings.get(base(jid))===undefined)onMissing?.(msg);
             continue;
@@ -240,13 +245,15 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
         if(!regular && !archived?.('+'+phone,msg.key))continue;
         const peer=phone+'@s.whatsapp.net';
         const original=msg.reactions?.length && withReactions?await withReactions(msg,peer):msg;
+        if(!active())return;
+        if(accept && !accept(msg))continue;
         const row=privateText(original,peer,base(alias));
         if(!row){onMedia?.(original,'+'+phone,!regular);continue;}
         if(!regular)row.archived=true;
         const size=JSON.stringify(row).length;
         if(texts.length && (length+size>240000 || texts.length>=96))await flush();
         texts.push(row);length+=size;
-        if(remember || onRead)items.push(msg);
+        if(remember || onRead || accept)items.push(msg);
     }
     if(texts.length && active())await flush();
 }

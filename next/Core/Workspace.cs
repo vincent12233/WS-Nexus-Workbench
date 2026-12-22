@@ -424,9 +424,9 @@ public static partial class Workspace
             if (args.Text("account",30) is { Length: > 0 } account) Add("t.account=?",account);
             var category=args.Text("category");
             if(category is "进群" or "未进群")
-                Add((category=="未进群"?"NOT ":"")+"""
-                    EXISTS(SELECT 1 FROM ws_member w JOIN ws_group g ON g.id=w.group_id
-                        WHERE w.customer=c.id AND w.phone=c.phone AND w.active=1
+                Add((category=="未进群"?"NOT ":"")+$"""
+                    EXISTS(SELECT 1 FROM ws_member m JOIN ws_group g ON g.id=m.group_id
+                        WHERE m.customer=c.id AND m.phone=c.phone AND m.active=1 AND {Groups.MemberVisible}
                         AND g.watched=1 AND g.account='' AND g.generation=?)
                     """,Maintenance.Generation(data,""));
             if(category is "报名" or "开户" or "入金" or "跟票")
@@ -609,9 +609,9 @@ public static partial class Workspace
                 customerId=id,
                 profile=Rows("SELECT phase,rating,owner FROM crm_profile WHERE customer=$p0",
                     r=>new {phase=r.GetString(0),rating=r.GetString(1),owner=r.GetString(2)},id).SingleOrDefault(),
-                group=Rows("""
+                group=Rows($"""
                     SELECT g.id,g.name,m.active,m.stamp FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                    WHERE m.customer=$p0 AND g.generation=$p1 AND g.watched=1
+                    WHERE m.customer=$p0 AND g.generation=$p1 AND g.watched=1 AND {Groups.MemberVisible}
                       AND m.phone=(SELECT phone FROM ws_customer WHERE id=$p0)
                     ORDER BY m.stamp DESC,m.id DESC LIMIT 1
                     """,r=>new {id=r.GetInt32(0),name=r.GetString(1),active=r.GetBoolean(2),stamp=r.GetString(3)},
@@ -896,7 +896,7 @@ public static partial class Workspace
                 new Dictionary<string,string> {["name"]=r.GetString(0),["phone"]=r.GetString(1),
                     ["job"]=r.GetString(2),["city"]=r.GetString(3),["years"]=r.GetString(4)},id).SingleOrDefault() ?? throw Changed();
             bool changedPhone = phone!="" && before["phone"]!=phone;
-            if (changedPhone && Maintenance.IsExcluded(data,phone)) throw new InvalidOperationException("此号码已被全局排除。");
+            if (changedPhone && Maintenance.IsFilingExcluded(data,phone)) throw new InvalidOperationException("此号码已在排除范围内。");
             if (RunSql("""
                 UPDATE ws_customer SET name=$p0,phone=$p1,job=$p2,city=$p3,years=$p4,group_name=$p5,version=version+1
                 WHERE id=$p6 AND version=$p7 AND archived=0

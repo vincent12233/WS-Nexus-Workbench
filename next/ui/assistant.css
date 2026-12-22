@@ -51,7 +51,10 @@
 .as-coverage small { display:block }
 .as-coverage td { padding-block:12px }
 .as-actions { display:flex; max-width:220px; flex-wrap:wrap; gap:6px 12px }
-.as-originals { gap:10px }
+dialog:has(>.modal>.as-originals) { height:min(86dvh,760px) }
+.modal:has(>.as-originals) { display:flex; flex-direction:column; height:100% }
+.as-originals { gap:10px; flex:1; min-height:0; grid-template-rows:auto auto minmax(120px,1fr) auto }
+.as-original-list { display:grid; align-content:start; grid-template-columns:minmax(0,1fr); gap:10px; overflow:auto; scrollbar-gutter:stable }
 .as-originals .as-evidence { overflow:visible; max-height:none }
 @container (max-width:620px) {
   .as-counts { grid-template-columns:repeat(2,1fr); row-gap:10px }
@@ -95,7 +98,7 @@
 .sweep-status strong,.sweep-status b { color:var(--accent) }
 .as-originals .toolbar { flex-wrap:wrap; font-size:13px }
 .as-originals .find { flex:1 1 200px; min-width:0; margin:0 }
-.as-originals .toolbar small { margin:0 }
+.as-originals .toolbar small { margin:0; min-inline-size:7em; font-variant-numeric:tabular-nums }
 .auto-fill { line-height:1.55; gap:14px }
 .auto-model { display:grid; grid-template-columns:minmax(0,1fr) 112px; align-items:end; gap:12px }
 .auto-consent { display:flex; gap:6px; cursor:pointer }

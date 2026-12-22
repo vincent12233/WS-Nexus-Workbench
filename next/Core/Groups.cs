@@ -152,8 +152,22 @@ public static partial class Groups
         catch(Exception ex) when(ex is FormatException or InvalidOperationException) { return ""; }
     }
 
-    // Exclusion lists accept both spellings. Keep customer and identity joins exact,
-    // and transform only the candidate value so the exclusion indexes stay usable.
+    // Apply the current lists before paging, including when an old member can no
+    // longer be linked to a CRM profile. Keep the underlying observations intact.
+    static string ExcludedNumber(string column)=>Maintenance.FilingExcluded(column,"g.generation");
+    // SQLite evaluates these uncorrelated probes once per statement. Skip
+    // the per-member and identity lookups only when both tables are empty.
+    const string NoExclusions="NOT EXISTS(SELECT 1 FROM crm_excluded) AND NOT EXISTS(SELECT 1 FROM ws_group_exclusion)";
+    internal static readonly string MemberVisible=$"(({NoExclusions}) OR NOT {ExcludedNumber("m.phone")})";
+    internal static readonly string EventNumbersAllowed=$"""
+        (({NoExclusions}) OR (NOT {ExcludedNumber("e.phone")}
+        AND (e.resolved IN ('',e.phone) OR NOT {ExcludedNumber("e.resolved")})
+        AND (e.identity='' OR NOT EXISTS(
+            SELECT 1 FROM ws_group_identity known WHERE known.generation=g.generation AND known.identity=e.identity
+            AND known.phone NOT IN (e.phone,e.resolved) AND {ExcludedNumber("known.phone")}))))
+        """;
+    internal static readonly string EventVisible="e.status<>'excluded' AND "+EventNumbersAllowed;
+
     static JsonElement.ArrayEnumerator Items(JsonElement args,string key,int limit=10_000)
     {
         if (!args.TryGetProperty(key,out var items) || items.ValueKind!=JsonValueKind.Array ||
@@ -354,10 +368,8 @@ public static partial class Groups
             return new {count};
         }
 
-        bool Excluded(string phone) => phone!="" && sql.Id("""
-            SELECT EXISTS(SELECT 1 FROM crm_excluded WHERE phone IN ($p1,'+'||$p1))
-                OR EXISTS(SELECT 1 FROM ws_group_exclusion WHERE generation=$p0 AND phone IN ($p1,'+'||$p1))
-            """,generation,Registry.PhoneKey(phone).TrimStart('+'))!=0;
+        static readonly string ExclusionQuery="SELECT "+Maintenance.FilingExcluded("$p1","$p0");
+        bool Excluded(string phone) => phone!="" && sql.Id(ExclusionQuery,generation,Registry.PhoneKey(phone))!=0;
 
         // A conflicting snapshot cannot safely establish the first identity it contains.
         static (HashSet<string> ids,HashSet<string> phones) Conflicts(IEnumerable<JsonElement> rows)
@@ -779,7 +791,7 @@ public static partial class Groups
                 var phone=Phone(item.GetString()?.Trim()??"");
                 if (Registry.PhoneError(phone)!="") { invalid++; continue; }
                 int changed=remove
-                    ? sql.Exec("DELETE FROM ws_group_exclusion WHERE generation=$p0 AND phone=$p1",generation,phone)
+                    ? sql.Exec("DELETE FROM ws_group_exclusion WHERE generation=$p0 AND phone IN ($p1,'+'||$p1)",generation,phone.TrimStart('+'))
                     : sql.Exec("""
                         INSERT INTO ws_group_exclusion SELECT $p0,$p1,$p2,$p3
                         WHERE NOT EXISTS(SELECT 1 FROM ws_group_exclusion WHERE generation=$p0 AND phone IN ($p4,'+'||$p4))
@@ -795,20 +807,7 @@ public static partial class Groups
         }
 
         // Targets are a snapshot. An absent receipt carries no evidence of an unread message.
-        static readonly string Allowed = $"""
-            c.archived=0 AND c.phone=m.phone AND NOT EXISTS(SELECT 1 FROM crm_excluded x WHERE x.phone IN {Maintenance.ExclusionKeys("c.phone")})
-            AND NOT EXISTS(SELECT 1 FROM ws_group_exclusion x WHERE x.generation=g.generation AND x.phone IN {Maintenance.ExclusionKeys("c.phone")})
-            """;
-
-        // Keep the original recipient, even after a departure. Pending identity conflicts suspend attribution.
-        static readonly string Readable = Allowed + """
-             AND (g.id,m.phone) NOT IN (
-                SELECT group_id,phone FROM ws_group_event WHERE status='pending' AND phone<>''
-                UNION ALL
-                SELECT e.group_id,i.phone FROM ws_group_event e JOIN ws_group d ON d.id=e.group_id
-                JOIN ws_group_identity i ON i.generation=d.generation AND i.identity=e.identity
-                WHERE e.status='pending' AND e.identity<>'')
-            """;
+        static readonly string Allowed = "c.archived=0 AND c.phone=m.phone AND "+MemberVisible;
 
         public object Reading(string action, JsonElement args)
         {
@@ -824,7 +823,7 @@ public static partial class Groups
                 var selected = args.TryGetProperty("targets",out _) ? Items(args,"targets").Select(id=>id.GetInt32()).Distinct().ToArray() : null;
                 var recipients=sql.Rows($"""
                     SELECT m.customer,c.phone,c.name FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                    JOIN ws_customer c ON c.id=m.customer WHERE g.id=$p0 AND m.active=1 AND {Readable}
+                    JOIN ws_customer c ON c.id=m.customer WHERE g.id=$p0 AND m.active=1 AND {ProfileReadable}
                     AND ($p1 IS NULL OR m.customer IN (SELECT value FROM json_each($p1))) ORDER BY m.customer
                     """,r=>new {customer=r.GetInt32(0),phone=r.GetString(1),name=r.GetString(2)},group.Id,
                     selected==null?null:JsonSerializer.Serialize(selected));
@@ -857,7 +856,7 @@ public static partial class Groups
             var target=sql.Rows($"""
                 SELECT t.stamp,m.state,m.read_at FROM ws_group_receipt m JOIN ws_group_track t ON t.id=m.track
                 JOIN ws_group g ON g.id=t.group_id JOIN ws_customer c ON c.id=m.customer
-                WHERE g.id=$p0 AND t.id=$p1 AND m.customer=$p2 AND t.active=1 AND {Readable}
+                WHERE g.id=$p0 AND t.id=$p1 AND m.customer=$p2 AND t.active=1 AND {ProfileReadable}
                 """,r=>new{ sent=r.GetString(0),state=r.GetString(1),time=r.GetString(2) },group.Id,track,customer).SingleOrDefault();
             if (target==null) throw new InvalidOperationException("请检查追踪状态、目标成员和号码排除范围。");
             if (string.CompareOrdinal(stamp,target.sent)<0) throw new ArgumentException("回执时间不能早于消息时间。");
@@ -879,7 +878,7 @@ public static partial class Groups
             var body=Required(args,"body","发言内容",16000);
             var phone=sql.Scalar($"""
                 SELECT c.phone FROM ws_member m JOIN ws_group g ON m.group_id=g.id JOIN ws_customer c ON m.customer=c.id
-                WHERE g.id=$p0 AND m.active=1 AND c.id=$p1 AND {Allowed}
+                WHERE g.id=$p0 AND m.active=1 AND c.id=$p1 AND {ProfileReadable}
                 AND NOT EXISTS(SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending'
                        AND e.identity<>'' AND e.identity=m.identity)
                 """,group.Id,id) as string;
@@ -898,7 +897,13 @@ public static partial class Groups
             return result;
         }
 
-        const string DatedRoster="kind='baseline' AND evidence NOT LIKE '"+UndatedRoster+"%'";
+        const string DatedRoster="e.kind='baseline' AND e.evidence NOT LIKE '"+UndatedRoster+"%'";
+        static readonly string MemberCount=$"""
+            (SELECT count(*) FROM ws_member m WHERE m.group_id=g.id AND m.active=1 AND {MemberVisible})
+            """;
+        static readonly string PendingCount=$"""
+            (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending' AND {EventVisible})
+            """;
 
         // Local evidence only: roster rows are observations, not a denominator for platform coverage.
         public object Coverage()
@@ -906,18 +911,19 @@ public static partial class Groups
             var rows=sql.Rows($"""
                 SELECT g.id,g.name,g.alias,g.external_id AS externalId,g.channel,g.watched,g.observed,
                     g.observed_name AS observedName,count(*) OVER(PARTITION BY g.name) AS sameName,
-                    (SELECT count(*) FROM ws_member m WHERE m.group_id=g.id AND m.active=1) AS members,
-                    (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending') AS pending,
+                    {MemberCount} AS members,{PendingCount} AS pending,
                     (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.status='excluded') AS excluded,
                     d.stamp AS lastDated,
-                    (SELECT count(*) FROM ws_member m WHERE m.group_id=g.id AND m.active=1 AND m.stamp<d.stamp) AS earlier,
-                    (SELECT max(stamp) FROM ws_group_event e WHERE e.group_id=g.id AND kind<>'baseline'
-                        AND status='applied') AS lastEvent,
+                    (SELECT count(*) FROM ws_member m WHERE m.group_id=g.id AND m.active=1 AND m.stamp<d.stamp AND {MemberVisible}) AS earlier,
+                    (SELECT max(e.stamp) FROM ws_group_event e WHERE e.group_id=g.id AND e.kind<>'baseline'
+                        AND e.status='applied' AND {EventVisible}) AS lastEvent,
                     b.stamp AS lastRoster,b.source AS rosterSource,b.evidence AS evidence
                 FROM ws_group g LEFT JOIN ws_group_event b ON b.id=(
-                    SELECT id FROM ws_group_event WHERE group_id=g.id AND kind='baseline' ORDER BY stamp DESC,id DESC LIMIT 1)
+                    SELECT e.id FROM ws_group_event e WHERE e.group_id=g.id AND e.kind='baseline' AND {EventVisible}
+                    ORDER BY e.stamp DESC,e.id DESC LIMIT 1)
                 LEFT JOIN ws_group_event d ON d.id=(
-                    SELECT id FROM ws_group_event WHERE group_id=g.id AND {DatedRoster} ORDER BY stamp DESC,id DESC LIMIT 1)
+                    SELECT e.id FROM ws_group_event e WHERE e.group_id=g.id AND {DatedRoster} AND {EventVisible}
+                    ORDER BY e.stamp DESC,e.id DESC LIMIT 1)
                 WHERE g.account='' AND g.generation=$p0 ORDER BY g.name,g.id
                 """,Row,generation);
             return new {rows,generation};
@@ -925,15 +931,23 @@ public static partial class Groups
 
         public object Directory(JsonElement a)
         {
-            const string fields = """
+            // The sidebar needs counts for the selected group only. Keep full
+            // statistics for exports without running two roster scans per group
+            // every time a live event refreshes the sidebar.
+            const string converted="""
+                EXISTS(SELECT 1 FROM ws_entry b WHERE b.customer=m.customer AND b.kind='入金' AND b.status='已核实' AND b.removed=0)
+                """;
+            var fields = $"""
                 g.id,g.name,g.external_id AS externalId,g.alias,g.channel,g.watched,g.notify,g.policy,g.updated,g.observed,g.version,
-                (SELECT count(*) FROM ws_member m WHERE m.group_id=g.id AND m.active=1) AS members,
-                (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending') AS pending,
-                (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.notice=1) AS notices,
-                coalesce((SELECT max(stamp) FROM ws_group_event e WHERE e.group_id=g.id),g.updated) AS recent,
-                (SELECT count(*) FROM ws_member m JOIN crm_profile p ON m.customer=p.customer WHERE m.group_id=g.id AND m.active=1 AND p.hot=1) AS hot,
-                (SELECT count(*) FROM ws_member m WHERE m.group_id=g.id AND m.active=1 AND EXISTS(
-                    SELECT 1 FROM ws_entry b WHERE b.customer=m.customer AND b.kind='入金' AND b.status='已核实' AND b.removed=0)) AS converted
+                {MemberCount} AS members,{PendingCount} AS pending,
+                (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.notice=1 AND {EventVisible}) AS notices,
+                coalesce((SELECT max(e.stamp) FROM ws_group_event e WHERE e.group_id=g.id AND {EventVisible}),g.updated) AS recent
+                """;
+            var extra=a.Flag("selectedStatsOnly")?"":$"""
+                ,(SELECT count(*) FROM ws_member m JOIN ws_customer c ON c.id=m.customer JOIN crm_profile p ON p.customer=m.customer
+                  WHERE m.group_id=g.id AND m.active=1 AND p.hot=1 AND {ProfileReadable}) AS hot,
+                 (SELECT count(*) FROM ws_member m JOIN ws_customer c ON c.id=m.customer
+                  WHERE m.group_id=g.id AND m.active=1 AND {converted} AND {ProfileReadable}) AS converted
                 """;
             const string scope = " FROM ws_group g WHERE g.account='' AND g.generation=$p0";
             var scopeFilter=a.Text("scope") switch
@@ -942,10 +956,10 @@ public static partial class Groups
                 "issues"=>" AND "+DirectoryIssue,
                 _=>""
             };
-            var filter = scope + scopeFilter + """
+            var filter = scope + scopeFilter + $"""
                  AND ($p1='' OR instr(lower(g.name||' '||g.alias||' '||g.external_id||' '||g.channel),lower($p1)))
                  AND ($p2=0 OR g.external_id='' OR EXISTS(
-                    SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND (e.notice=1 OR e.status='pending')))
+                    SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND (e.notice=1 OR e.status='pending') AND {EventVisible}))
                 """;
             string order=a.Text("sort") switch
             {
@@ -956,24 +970,29 @@ public static partial class Groups
             int offset=Math.Max(0,a.Int("offset")),limit=Math.Clamp(a.Int("limit",50),1,500);
             long total=sql.Id("SELECT count(*)"+filter,generation,query,pendingOnly);
             if(offset>=total)offset=0;
-            var rows=sql.Rows($"SELECT {fields}{filter} ORDER BY {order},g.id DESC LIMIT $p3 OFFSET $p4",Row,
+            var rows=sql.Rows($"SELECT {fields}{extra}{filter} ORDER BY {order},g.id DESC LIMIT $p3 OFFSET $p4",Row,
                 generation,query,pendingOnly,limit,offset);
-            var selected=a.Int("groupId")==0 ? rows.FirstOrDefault() :
-                sql.Rows($"SELECT {fields}{scope} AND g.id=$p1",Row,generation,a.Int("groupId")).SingleOrDefault();
+            var id=a.Int("groupId");
+            var selected=id==0 ? rows.FirstOrDefault() :
+                rows.FirstOrDefault(r=>Convert.ToInt64(r["id"])==id) is {} found ? new Dictionary<string,object?>(found) :
+                sql.Rows($"SELECT {fields}{scope} AND g.id=$p1",Row,generation,id).SingleOrDefault();
             if (selected!=null)
             {
                 selected["history"]=sql.Rows("SELECT name,stamp FROM ws_group_name WHERE group_id=$p0 ORDER BY rowid DESC",
                     Row,selected["id"]);
-                var totals=sql.Rows("""
-                    SELECT count(*) FILTER(WHERE kind IN ('join','rejoin')) AS joined,
-                           count(*) FILTER(WHERE kind IN ('leave','remove')) AS departed
-                    FROM ws_group_event WHERE group_id=$p0 AND status='applied' AND stamp>=date('now','localtime')
-                        AND stamp<date('now','localtime','+1 day')
+                var totals=sql.Rows($"""
+                    SELECT count(*) FILTER(WHERE e.kind IN ('join','rejoin')) AS joined,
+                           count(*) FILTER(WHERE e.kind IN ('leave','remove')) AS departed
+                    FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
+                    WHERE e.group_id=$p0 AND e.status='applied' AND e.stamp>=date('now','localtime')
+                        AND e.stamp<date('now','localtime','+1 day') AND {EventVisible}
                     """,Row,selected["id"]).Single();
                 foreach (var field in totals) selected[field.Key]=field.Value;
                 var coverage=sql.Rows($"""
                     SELECT count(*) FILTER(WHERE {HasName}) AS named,
-                           count(*) FILTER(WHERE {HasPhoto}) AS pictured
+                           count(*) FILTER(WHERE {HasPhoto}) AS pictured,
+                           count(*) FILTER(WHERE p.hot=1) AS hot,
+                           count(*) FILTER(WHERE {converted}) AS converted
                     FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
                     LEFT JOIN crm_profile p ON p.customer=c.id
                     WHERE m.group_id=$p0 AND m.active=1 AND {ProfileReadable}
@@ -994,6 +1013,7 @@ public static partial class Groups
             if (focusId>0 && a.Flag("noticeOnly"))
                 status=sql.Id("SELECT notice FROM ws_group_event WHERE group_id=$p0 AND id=$p1",group,focusId)==2?"ack":"notice";
             string columns,from,search,order="stamp DESC,id DESC",stamp="",compareAt="";
+            string? countFrom=null;
             var values = new List<object?> {generation};
             var filters = new List<string>();
             void Filter(string clause,object value)
@@ -1009,6 +1029,7 @@ public static partial class Groups
             switch(tab)
             {
                 case "members":
+                    filters.Add(MemberVisible);
                     columns=$"""
                         m.id AS id,m.customer,c.name,coalesce(nullif(m.name,''),c.name) AS observedName,
                         g.external_id AS groupKey,g.name AS title,m.phone,m.identity,m.active,m.role,m.kind,m.stamp AS stamp,
@@ -1036,29 +1057,37 @@ public static partial class Groups
                     if (status=="earlier")
                     {
                         compareAt=sql.Scalar($"""
-                            SELECT max(stamp) FROM ws_group_event WHERE group_id=(
-                                SELECT id FROM ws_group WHERE id=$p0 AND account='' AND generation=$p1) AND {DatedRoster}
+                            SELECT max(e.stamp) FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
+                            WHERE g.id=$p0 AND g.account='' AND g.generation=$p1 AND {DatedRoster} AND {EventVisible}
                             """,group,generation) as string ?? "";
                         Filter("m.active=1 AND m.stamp<?",compareAt);
                     }
                     if (a.Flag("vip")) filters.Add($"({ProfileReadable}) AND p.vip=1");
                     else if (a.Flag("nonVip")) filters.Add($"({ProfileReadable}) AND coalesce(p.vip,0)=0");
                     if (a.Text("role")!="") Filter("m.role=?",a.Text("role"));
-                    if (a.Text("sort")=="name") order=$"CASE WHEN ({ProfileReadable}) THEN c.name ELSE m.name END,m.id";
+                    order=a.Text("sort")=="name"?$"CASE WHEN ({ProfileReadable}) THEN c.name ELSE m.name END,m.id":"m.stamp DESC,m.id DESC";
                     if (a.Int("customerId")>0) Filter("m.customer=?",a.Int("customerId"));
+                    if(query=="" && a.Text("profile")=="" && !a.Flag("vip") && !a.Flag("nonVip") && a.Text("sort")!="name")
+                        countFrom="ws_member m JOIN ws_group g ON g.id=m.group_id";
                     break;
                 case "events": case "identity": case "syncLog":
                     columns="""
-                        e.id AS id,g.external_id AS groupKey,g.name AS title,e.customer,e.stamp AS stamp,e.source,e.name,
+                        e.id AS id,g.external_id AS groupKey,g.name AS title,c.id AS customer,e.stamp AS stamp,e.source,e.name,
                         e.identity,e.phone,e.resolved,e.kind,e.status,e.reason,
                         e.notice,e.cross_groups AS other,e.evidence,coalesce(b.phone,'') AS known,coalesce(c.name,'') AS customerName
                         """;
-                    from="""
-                        ws_group_event e JOIN ws_group g ON g.id=e.group_id LEFT JOIN ws_customer c ON c.id=e.customer
+                    // Preserve observed evidence, but don't expose a CRM name or
+                    // navigation target after a reassignment or exclusion.
+                    from=$"""
+                        ws_group_event e JOIN ws_group g ON g.id=e.group_id
+                        LEFT JOIN ws_member m ON m.id=e.member AND m.group_id=g.id AND m.customer=e.customer AND m.phone=e.resolved
+                        LEFT JOIN ws_customer c ON c.id=m.customer AND {ProfileReadable}
                         LEFT JOIN ws_group_identity b ON b.generation=g.generation AND b.identity=e.identity
                         """;
                     search="e.name||' '||e.phone||' '||e.resolved||' '||e.identity||' '||e.source||' '||coalesce(c.name,'')";
                     stamp="e.stamp";
+                    // Only an explicit audit of rejected observations includes excluded rows.
+                    if (status!="excluded") filters.Add(EventVisible);
                     if (tab=="identity") filters.Add("e.status='pending'");
                     if (tab=="syncLog") filters.Add("e.kind='baseline'");
                     if (status=="notice") filters.Add("e.notice=1");
@@ -1066,15 +1095,16 @@ public static partial class Groups
                     else if (status!="") Filter("e.status=?",status);
                     if (a.Text("kind")!="") Filter("e.kind=?",a.Text("kind"));
                     if (a.Int("eventId")>0) Filter("e.id=?",a.Int("eventId"));
-                    if (a.Int("customerId")>0) Filter("e.customer=?",a.Int("customerId"));
+                    if (a.Int("customerId")>0) Filter("c.id=?",a.Int("customerId"));
+                    else if(query=="")countFrom="ws_group_event e JOIN ws_group g ON g.id=e.group_id";
                     break;
                 case "tracks":
                     columns=$"""
                         t.id AS id,g.external_id AS groupKey,g.name AS title,t.stamp AS stamp,t.label,t.message,t.active,
                         (SELECT count(*) FROM ws_group_receipt m JOIN ws_customer c ON m.customer=c.id
-                         WHERE m.track=t.id AND {Readable}) AS targets,
+                         WHERE m.track=t.id AND {ProfileReadable}) AS targets,
                         (SELECT nullif(count(*),0) FROM ws_group_receipt m JOIN ws_customer c ON m.customer=c.id
-                         WHERE m.track=t.id AND m.state='read' AND {Readable}) AS confirmed
+                         WHERE m.track=t.id AND m.state='read' AND {ProfileReadable}) AS confirmed
                         """;
                     from="ws_group_track t JOIN ws_group g ON t.group_id=g.id";
                     search="t.label||' '||t.message"; stamp="t.stamp";
@@ -1088,7 +1118,7 @@ public static partial class Groups
                         ws_group_receipt m JOIN ws_group_track t ON m.track=t.id JOIN ws_group g ON t.group_id=g.id
                         JOIN ws_customer c ON c.id=m.customer
                         """;
-                    filters.Add(Readable);
+                    filters.Add(ProfileReadable);
                     stamp="m.read_at";
                     if (a.Text("from")!="" || a.Text("to")!="") filters.Add("m.read_at<>''");
                     Filter("m.track=?",a.Int("trackId"));
@@ -1098,14 +1128,25 @@ public static partial class Groups
                 case "speech":
                     columns="m.id AS id,m.customer,c.name,m.phone,m.body,m.stamp AS stamp,m.source";
                     from="ws_group_speech m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer";
-                    filters.Add(Allowed);
+                    filters.Add(ProfileReadable);
                     filters.Add("g.watched=1");
                     search="c.name||' '||m.phone||' '||m.body||' '||m.source";
                     stamp="m.stamp";
                     break;
-                case "exclusions": case "log":
-                    columns=tab=="log"?"id,phone,note,stamp,action":"rowid AS id,phone,note,stamp";
-                    from=tab=="log"?"ws_group_exclusion_log":"ws_group_exclusion";
+                case "exclusions":
+                    columns="id,phone,note,stamp,global";
+                    // Keep both reasons and independent restore actions when the same
+                    // number is protected by both lists. The row IDs must not collide.
+                    from="""
+                        (SELECT rowid AS id,phone,note,stamp,0 AS global,generation FROM ws_group_exclusion
+                         UNION ALL SELECT -rowid,phone,reason,stamp,1,$p0 FROM crm_excluded)
+                        """;
+                    filters.Add("generation=$p0");
+                    search="phone||' '||note";
+                    break;
+                case "log":
+                    columns="id,phone,note,stamp,action";
+                    from="ws_group_exclusion_log";
                     filters.Add("generation=$p0");
                     search="phone||' '||note";
                     break;
@@ -1114,17 +1155,30 @@ public static partial class Groups
             if (query!="") Filter("instr(lower("+search+"),lower(?))>0",query);
             if (stamp!="" && a.Text("from")!="") Filter(stamp+">=?",a.Text("from",10));
             if (stamp!="" && a.Text("to")!="") Filter(stamp+"<=?",a.Text("to",10)+" 23:59:59");
-            var where=" FROM "+from+" WHERE "+string.Join(" AND ",filters);
-            var total=sql.Id("SELECT count(*)"+where,values.ToArray());
+            // No projected fields are exposed by a count. Skip the customer
+            // lookups only when no filter depends on that relationship.
+            var predicate=" WHERE "+string.Join(" AND ",filters);
+            var countWhere=" FROM "+(countFrom??from)+predicate;
+            var total=sql.Id("SELECT count(*)"+countWhere,values.ToArray());
             if (focusId>0)
             {
-                long preceding=sql.Id($"SELECT count(*){where} AND (e.stamp,e.id)>(SELECT stamp,id FROM ws_group_event WHERE group_id=g.id AND id=$p{values.Count})",
+                long preceding=sql.Id($"SELECT count(*){countWhere} AND (e.stamp,e.id)>(SELECT stamp,id FROM ws_group_event WHERE group_id=g.id AND id=$p{values.Count})",
                     [..values,focusId]);
                 offset=(int)(preceding/limit*limit);
             }
             if (offset>=total) offset=0;
-            var rows=sql.Rows($"SELECT {columns}{where} ORDER BY {order} LIMIT $p{values.Count} OFFSET $p{values.Count+1}",
-                Row,[..values,limit,offset]);
+            var pageFrom=tab=="members"?countFrom??from:from;
+            var page=$" FROM {pageFrom}{predicate} ORDER BY {order} LIMIT $p{values.Count} OFFSET $p{values.Count+1}";
+            // An unfiltered roster mixes active and former members. SQLite can
+            // visit it in reverse display order and compute expensive profile,
+            // portrait and join-history columns for every row before sorting.
+            // Resolve the page of IDs first, then expand only those members.
+            var statement=tab=="members"?$"""
+                WITH page AS MATERIALIZED (SELECT m.id AS member_id{page})
+                SELECT {columns} FROM page CROSS JOIN {from}
+                WHERE m.id=page.member_id ORDER BY {order}
+                """:$"SELECT {columns}{page}";
+            var rows=sql.Rows(statement,Row,[..values,limit,offset]);
             if (tab=="members")
             {
                 // Keep the historical membership keys for review. Never attribute CRM
@@ -1142,7 +1196,7 @@ public static partial class Groups
             {
                 var receipt=sql.Rows($"""
                     WITH eligible AS (
-                        SELECT m.track,m.customer,m.state FROM {from} WHERE m.track=$p2 AND {Readable}
+                        SELECT m.track,m.customer,m.state FROM {from} WHERE m.track=$p2 AND {ProfileReadable}
                     )
                     SELECT t.message,t.label,t.stamp AS sent,t.active,count(m.customer) AS total,
                         count(*) FILTER(WHERE m.state='unknown') AS unknown,

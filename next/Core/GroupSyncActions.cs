@@ -97,6 +97,8 @@ internal sealed partial class GroupSync
             }
             sql.Log("专用号"+Label(op.Kind),item.Key+" · "+message);
             tx.Commit();
+            // A policy update advances the same version used by the event watch.
+            if(events && state=="ok" && op.Kind!="send")ChangeScope();
             if(halt || state=="unknown")actionGrant="";
             return new {pending=false,state,message,halt};
         }

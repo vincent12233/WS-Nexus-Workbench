@@ -165,11 +165,12 @@ internal sealed partial class DeviceImport(object serial)
             string method=a.IsSeat?args.Text("transport",16,"waha"):a.Transport;
             if(method is not ("waha" or "device"))throw Changed();
             bool direct=method=="device";
+            string engine=direct?DirectClient.Choose(db,a.Account,a.Generation,args):DirectClient.Primary;
             if(action=="device.info") return new {
                 a.Account,a.Generation,a.Revision,a.Feed,a.Archive,a.Paused,a.Phone,a.Port,a.Media,transport=method,
                 source=a.IsSeat&&!direct&&a.Port==0?"default":a.Source,
-                installed=!direct||DirectClient.Installed,
-                remembered=direct&&DirectClient.HasSession(db,a.Account,a.Generation)
+                engine=direct?engine:null,installed=!direct||DirectClient.Available(engine),
+                remembered=direct&&DirectClient.HasSession(db,a.Account,a.Generation,engine)
             };
             if(a.IsSeat && action!="device.forget" &&
                 (action!="device.probe" || !args.Flag("manage") || !args.Flag("consent") ||
@@ -193,7 +194,7 @@ internal sealed partial class DeviceImport(object serial)
             {
                 if(!direct || !args.Flag("confirm"))throw Changed();
                 using var lease=Claim(db.DataSource,"account/"+a.Account);
-                DirectClient.Forget(db,a.Account,a.Generation);
+                DirectClient.Forget(db,a.Account,a.Generation,engine);
                 return new {cleared=true};
             }
             if(!a.IsSeat && (!args.Flag("consent") || !a.Archive || a.Paused))

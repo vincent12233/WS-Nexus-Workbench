@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { SearchInput } from './search-input.jsx'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
 import { Page, Tabs, Modal, Pager, Empty, downloadFile } from './modules.jsx'
 import { Robot, Search, RotateCcw, FileUp } from './icons.js'
@@ -15,12 +16,12 @@ const initial = {rules:[],feeds:[],seats:[],segments:[],background:false,failed:
 const blank = {rows:[],total:0}
 const due = days => days===0?'当天':days+' 天后'
 
-function Grid({headers,rows,children,empty}) {
-  if (!rows.length) return <Empty>{empty}</Empty>
-  return <div class="module-table"><table>
+function Grid({headers,rows,children,empty,persistent=false,pending=false}) {
+  if (!rows.length&&!persistent) return <Empty>{empty}</Empty>
+  return <div class="module-table" inert={pending} aria-busy={pending}><table>
     <thead><tr>{headers.map(value=><th key={value}>{value}</th>)}</tr></thead>
     <tbody>{rows.map((row,i)=><tr key={row.origin||row.taskId||row.id||row.customerId||i}>{children(row)}</tr>)}</tbody>
-  </table></div>
+  </table>{!rows.length&&<Empty>{empty}</Empty>}</div>
 }
 
 async function readJson(file) {
@@ -294,16 +295,20 @@ function RetryQueue({plan,close,changed,active}) {
 export function Automation({active=true,revision,refresh,notify,go,target,demo,openChat}) {
   const [tab,setTab]=useState('rules')
   const [info,setInfo]=useState(initial)
-  const [result,setResult]=useState(blank)
+  const [answer,setResult]=useState(blank)
   const [params,query]=useState({})
   const [dialog,show]=useState(null)
   const [receipt,acknowledge]=useState(null)
   const [busy,lock]=useState(false)
   const [error,setError]=useState('')
   const [nonce,reload]=useState(0)
+  // A keyword edit may reuse the same view until its new results arrive.
+  const searchable=['batches','history','suggestions'].includes(tab)
+  const searchPending=searchable&&answer.criteria!==params
+  const result=searchPending&&(!active||answer.loadedRevision!==revision||answer.loadedNonce!==nonce)?blank:answer
   const open=(key,filter={})=>{setTab(key);query(filter);show(null);setResult(blank);setError('')}
   function filter(change) {
-    if(tab==='batches')setResult(blank)
+    if(searchable&&!('search' in change))setResult(blank)
     query({...params,...change,offset:0})
   }
   const close=()=>{if(!busy){show(null);setError('')}}
@@ -314,14 +319,18 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
     request('status').then(data=>{if(live)setInfo(data)}).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
   },[active,revision,nonce])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if (!active||tab==='ai'||tab==='rules'||tab==='feeds'||tab==='suggestions'&&!info.suggest) return
     let live=true
     const timer=setTimeout(()=>request(tab,tab==='sync'?{...params,detail:true}:params).then(data=>{
       if(!live)return
       if(params.offset&&!data.rows.length) filter({})
-      else setResult(data)
-    }).catch(e=>{if(live)setError(e.message)}),params.search?150:0)
+      else setResult(searchable?{...data,criteria:params,loadedRevision:revision,loadedNonce:nonce}:data)
+    }).catch(e=>{
+      if(!live)return
+      if(searchable)setResult({...blank,criteria:params,searchError:e.message})
+      else setError(e.message)
+    }),params.search?150:0)
     return ()=>{live=false;clearTimeout(timer)}
   },[active,tab,params,revision,nonce,info.suggest])
 
@@ -362,6 +371,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
   useEffect(()=>{select(new Map())},[tab,params.account,params.state,params.generation,params.current,params.search,
     params.channel,params.gapStream,params.gapFirst,params.gapLast])
   function choose(rows,include) {
+    if(searchPending)return
     const next=new Map(selected)
     for(const row of rows) {
       if(!include)next.delete(row.id)
@@ -373,7 +383,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
     select(next)
   }
   async function prepare(items) {
-    if(busy)return
+    if(busy||searchPending)return
     lock(true);setError('')
     try {review(await request('retryPlan',{...params,all:!items,items}))}
     catch(e) {setError(e.message)}
@@ -387,12 +397,13 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
   const source=params.account==null?info.feeds[0]:info.feeds.find(f=>f.account===params.account)
   const accounts=info.feeds.map(f=><option key={f.account} value={f.account}>{name(f.account)}</option>)
   const knownAccount=params.account==null||source||params.account==='*'||info.seats.some(x=>x.account===params.account)
-  const search=placeholder=><label class="find"><Search/><input type="search" placeholder={placeholder} value={params.search||''} onInput={e=>filter({search:e.currentTarget.value})}/></label>
-  const paging=<Pager offset={params.offset||0} total={result.total||0} onChange={offset=>query({...params,offset})}/>
+  const search=placeholder=><label class="find"><Search/><SearchInput type="search" placeholder={placeholder} value={params.search||''} onInput={e=>filter({search:e.currentTarget.value})}/></label>
+  const paging=<Pager pending={searchPending} offset={(result.criteria||params).offset||0} total={result.total||0} onChange={offset=>query({...params,offset})}/>
   const item=dialog?.method
   const gapAccount=item==='gaps'&&result.accounts?.find(a=>a.account===dialog.account&&a.generation===dialog.generation)
   const gapSource=gapAccount&&result.rows.find(r=>r.stream===dialog.stream)
   const field=(key,label,attrs={})=><label class="field">{label}<input required {...attrs} value={dialog[key]??''} onInput={e=>show({...dialog,[key]:e.currentTarget.value})}/></label>
+  const loadError=result.searchError&&<span role="alert">{result.searchError}</span>
   const errorLine=error&&<p role="alert" class="attention">{error}</p>
   return <Page navigation={<Tabs items={[[ 'rules','规则管理'],...(!demo&&!trial?[[ 'ai','AI 自动化']]:[]),['feeds','本地接收'],['batches','处理批次',info.failed||null],['sync','接收诊断'],['history','执行历史'],['suggestions','助理建议'],['templates','跟进模板']]}
       value={tab==='filing'?'sync':tab} onChange={key=>open(key,key==='batches'?{current:true}:{})}/>}
@@ -465,6 +476,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
         <button class="link" onClick={()=>open('sync',{account:params.account})}>返回接收诊断</button>
         <button class="link" onClick={()=>open('batches',{account:params.account,generation:params.generation})}>显示该绑定全部批次</button>
       </div>}
+      <div class="batch-results" inert={searchPending}>
       {result.totals&&<div class="queue-info batch-counts" role="status">
         <strong>共 {result.total} 批</strong>
         <span>处理 {result.totals.applied} 条</span><span>接收时待核对 {result.totals.pending} 条</span>
@@ -479,7 +491,8 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
         {!!selected.size&&<button class="link" onClick={()=>select(new Map())}>清空选择</button>}
         <small>筛选内 {result.failures} 项失败 · 仅已授权目录可批量重试</small>
       </div>}
-      <Grid headers={['选择','文件与账号','状态与原因','接收时间','处理 / 待核对 / 跳过','覆盖区间','操作']} rows={result.rows} empty="没有符合条件的接收批次">{r=>{
+      <Grid persistent headers={['选择','文件与账号','状态与原因','接收时间','处理 / 待核对 / 跳过','覆盖区间','操作']} rows={result.rows}
+        empty={searchPending?'正在查询接收批次…':loadError||'没有符合条件的接收批次'}>{r=>{
         const seat=r.channel==='vip'||r.channel==='support'
         const source=r.channel==='waha'?(r.file.startsWith('设备直连')?'设备直连':'WAHA'):channels[r.channel]
         const feed=!seat&&info.feeds.find(x=>x.account===r.account)
@@ -507,6 +520,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
               r.channel==='waha'?<button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>:
                 <button class="link" onClick={()=>open('feeds',{account:r.account})}>接收范围</button>:<small>历史绑定</small>}</td>
       </>}}</Grid>{paging}
+      </div>
       {plan&&<RetryQueue plan={plan} active={active} changed={changed} close={()=>review(null)}/>}
     </>}
     {tab==='history'&&<>
@@ -519,7 +533,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
           {['待跟进','已完成','已忽略'].map(v=><option key={v}>{v}</option>)}</select>
         {search('客户、号码或触发来源')}
       </div>
-      <Grid rows={result.rows} headers={['执行时间','规则与来源','客户','跟进任务','到期日','关联原单']} empty="还没有匹配的执行记录">{r=><>
+      <Grid pending={searchPending} rows={result.rows} headers={['执行时间','规则与来源','客户','跟进任务','到期日','关联原单']} empty={loadError||'还没有匹配的执行记录'}>{r=><>
         <td>{r.stamp}</td><td><button class="link" onClick={()=>open('rules',{rule:r.rule})}>{r.title}</button><small>{r.segment} · {r.source}</small></td>
         <td><button class="link" onClick={()=>go('customers',{customerId:r.customerId})}>{r.name||r.phone}</button></td>
         <td><button class="link" onClick={()=>go('tasks',{customerId:r.customerId,taskId:r.taskId})}>#{r.taskId} · {r.status}</button></td><td>{r.due}</td>
@@ -531,7 +545,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
       <div class="toolbar"><label><input type="checkbox" checked={!!info.suggest} disabled={busy} onChange={e=>run('config',{suggest:e.currentTarget.checked})}/> 启用助理分配建议</label>
         {info.suggest&&search('客户、来源页面或助理')}</div>
       <p>同一渠道和页面至少有 5 份有效档案，且同一助理占比达到 70% 才推荐。确认后才会更新未锁定的档案。</p>
-      {info.suggest&&<><Grid headers={['客户','来源页面','建议助理','已有归属','操作']} rows={result.rows} empty="暂无需要确认的归属">{r=><>
+      {info.suggest&&<><Grid pending={searchPending} headers={['客户','来源页面','建议助理','已有归属','操作']} rows={result.rows} empty={loadError||'暂无需要确认的归属'}>{r=><>
         <td><button class="link" onClick={()=>go('customers',{customerId:r.customerId})}>{r.name}</button></td>
         <td>{r.page}<small>{r.channel}</small></td><td>{r.assistant}</td><td>{r.hits} / {r.samples} 位客户</td><td><button class="btn" disabled={busy} onClick={()=>run('assign',r)}>确认归属</button></td>
       </>}</Grid>{paging}</>}

@@ -308,6 +308,11 @@ public sealed class DesktopSession : IDisposable
                 return saved;
             case "workspace.read" or "assistant.waitingRead" when usage!=null && args.TryGetProperty("readTicket",out _):
                 return device.ReadVisible(db,args,action=="assistant.waitingRead");
+            case "desk.version" when usage!=null && args.Flag("watchConnections"):
+                // The session and workspace must already be unlocked. Read both
+                // receivers under the dispatch lock, without a second timer tick.
+                return Desk.Run(db,action,args,sweeps.Revision+model.Revision,model.ActiveAccount,
+                    new {peers=device.Run(db,"device.list",args),groups=groups.Run(db,"groupSync.list",args)});
             case "chat.unread": return Workspace.Run(db,action,args);
             case "workbook.export": return Workbook.Export(args);
             case "registry.spreadsheet": return Spreadsheets.Read(args);

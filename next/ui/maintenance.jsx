@@ -1,4 +1,6 @@
-import { useEffect, useState, useRef } from 'preact/hooks'
+import { ConnectionPicker } from './connection-picker.jsx'
+import { SearchInput } from './search-input.jsx'
+import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
 import { Page, Tabs, Modal, Empty, Pager, exportCsv, csvText, downloadFile } from './modules.jsx'
 import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus } from './icons.js'
 import { call, trial } from './api.js'
@@ -10,7 +12,6 @@ const api = (name,args)=>call('maintenance.'+name,args)
 const summary = {customers:'客户',accounts:'账号',threads:'助理会话',messages:'助理消息',rooms:'其他会话',roomMessages:'其他消息',pending:'未关联消息',reviews:'补档记录',events:'群事件',entries:'业务记录',tasks:'跟进',registry:'手机号登记',draftFiles:'附件草稿',duplicates:'重复行核对',draftCopies:'冲突草稿'}
 const roles = {monitor:'监控号',assistant:'普通助理',support:'客服',vip:'VIP 群聊',third:'三方'}
 const seatRole=role=>role==='support'||role==='vip'
-const preferred=role=>seatRole(role)||role==='monitor'?'waha':'device'
 const ranges = {monitor:'所有可用群组',assistant:'全部私聊，归档按本次授权',support:'仅客服群聊',vip:'仅 VIP 群聊',third:'三方私聊，归档按本次授权'}
 const kinds = {manual:'手动快照',auto:'自动快照',before:'恢复前保护副本',reset:'清空前副本'}
 const categoryNames = {message:'消息',operation:'操作',group:'群组',system:'系统',connection:'连接',enriched:'补档',batch:'接收批次',request:'助手请求',rule:'规则执行',task:'跟进任务',ledger:'业务变更'}
@@ -30,18 +31,26 @@ function download(data,name) {
   setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
 
-function useQuery({active,revision},name,args={}) {
+function useQuery({active,revision},name,args={},retainGrid=false) {
   const [result,setResult]=useState()
   const key=JSON.stringify(args)
-  useEffect(()=>{
-    if (!active) return
+  const {search,verb,offset,...filters}=args
+  const scope=JSON.stringify(filters)
+  useLayoutEffect(()=>{
+    if(!active){setResult(null);return}
     let live=true
-    setResult(null)
-    api(name,args).then(data=>{if (live) setResult(data)})
-      .catch(e=>{if (live) setResult({error:e.message})})
-    return ()=>{live=false}
+    const done=data=>{if(live)setResult({data,name,key,scope,revision})}
+    const read=()=>api(name,args).then(done).catch(e=>done({error:e.message}))
+    const timer=search||verb?setTimeout(read,120):null
+    if(!timer)read()
+    return ()=>{live=false;clearTimeout(timer)}
   },[active,revision,name,key])
-  return result
+  if(!active||result?.name!==name||result.scope!==scope)return null
+  if(result.key===key&&result.revision===revision)return result.data
+  // Account filters are local. Keep their grid mounted but inert during a poll.
+  // Other data can be retained only for a text refinement in the same revision.
+  if(result.data.error||(!retainGrid&&(search===undefined||result.revision!==revision)))return null
+  return {...result.data,pending:true}
 }
 function useTask() {
   const [busy,setBusy]=useState(false)
@@ -60,7 +69,7 @@ function useFilter(defaults={}) {
   return [args,apply]
 }
 function Find({args,apply,placeholder}) {
-  return <label class="find"><Search/><input type="search" value={args.search} placeholder={placeholder}
+  return <label class="find"><Search/><SearchInput type="search" value={args.search} placeholder={placeholder}
     aria-label={placeholder} onInput={e=>apply({search:e.target.value})}/></label>
 }
 function Loading({data}) {
@@ -69,11 +78,11 @@ function Loading({data}) {
 function Grid({data,headers,row,args,apply,empty}) {
   if (!data || data.error) return <Loading data={data}/>
   return <>
-    {data.rows.length ? <div class="module-table"><table>
+    {data.rows.length ? <div class="module-table" inert={!!data.pending} aria-busy={!!data.pending}><table>
       <thead><tr>{headers.map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{data.rows.map(row)}</tbody>
     </table></div> : <Empty>{empty}</Empty>}
-    {args && (args.offset>0 || data.total>50) && <Pager offset={args.offset} total={data.total}
+    {args && (args.offset>0 || data.total>50) && <Pager pending={!!data.pending} offset={args.offset} total={data.total}
       limit={50} onChange={offset=>apply({offset})}/>}
   </>
 }
@@ -462,13 +471,13 @@ function Logs(props) {
         <option value="">全部结果</option>
         {(logs?.results || [args.result].filter(Boolean)).map(result=><option key={result}>{result}</option>)}
       </select>
-      <button class="btn" disabled={!logs?.rows?.length} onClick={()=>exportCsv('操作记录',headers,logs.rows.map(values))}>导出本页</button>
-      {progress==null?<button class="btn" disabled={!logs?.total} onClick={exportAll}>导出筛选结果</button>:
+      <button class="btn" disabled={!logs?.rows?.length||logs.pending} onClick={()=>exportCsv('操作记录',headers,logs.rows.map(values))}>导出本页</button>
+      {progress==null?<button class="btn" disabled={!logs?.total||logs.pending} onClick={exportAll}>导出筛选结果</button>:
         <button class="btn" aria-busy="true" onClick={cancel}>取消导出 · {progress}/{logs?.total}</button>}
     </div>
     {failure&&error(failure)}
     <div class="toolbar mt-log-options">
-      <input aria-label="日志动作" type="search" value={args.verb} placeholder="操作名称" onInput={e=>apply({verb:e.target.value})}/>
+      <SearchInput aria-label="日志动作" type="search" value={args.verb} placeholder="操作名称" onInput={e=>apply({verb:e.target.value})}/>
       <select aria-label="关联类型" value={objectType} onChange={e=>apply({objectType:e.target.value})}>
         {Object.entries(related).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select>
@@ -570,12 +579,12 @@ export function Accounts(props) {
 
 function AccountRows(props) {
   const {filters,filter,log,selected,refresh,notify,setDevice}=props
-  const accounts=useQuery(props,'accounts')
+  const accounts=useQuery(props,'accounts',{},true)
   const [pendingPairings,setPendingPairings]=useState([])
   const opened=useRef(null)
   useEffect(()=>{
     const target=props.target
-    if(!props.active||props.demo||trial||!target?.connect||opened.current===target||!accounts?.rows)return
+    if(!props.active||props.demo||trial||!target?.connect||opened.current===target||!accounts?.rows||accounts.pending)return
     opened.current=target
     const row=accounts.rows.find(r=>r.code===target.code&&r.role===target.role&&r.role!=='monitor')
     if(!row?.binding||!row.enabled||row.scope!=='all')notify('请先绑定并启用账号，授权接收范围。')
@@ -607,17 +616,22 @@ function AccountRows(props) {
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
       <button class="btn primary" disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
     </div>
-    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理和三方账号分别接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收，助理和三方账号可在私聊内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
-    {!props.demo&&!trial&&<ActiveConnections {...props}/>}
+    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理和三方账号分别接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。设备直连和内置备用均可在这里扫码，首次使用各自单独配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收，助理和三方账号可在私聊内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
+    {!props.demo&&!trial&&<ActiveConnections {...props} expandScope={item=>{
+      if(accounts.pending)return notify('正在同步账号，稍后请重试。')
+      const row=accounts.rows.find(r=>r.code===item.account&&r.role===item.role&&r.generation===item.generation)
+      if(!row?.enabled||row.scope!=='all'||!row.binding)return notify('账号已变化，请重新核对接收范围。')
+      setDevice({...row,expandAll:true})
+    }}/>}
     {pendingPairings.length>0&&<div class="mt-error" role="alert">
       账号 {pendingPairings.join('、')} 在当前工作区已失效，但本机仍留有配对资料。请在手机 WhatsApp 的「已关联设备」中退出这台电脑。
       <button class="link" onClick={()=>setPendingPairings([])}>知道了</button>
     </div>}
     {problem}
-    <Grid data={{rows:filtered}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"
+    <Grid data={{rows:filtered,pending:accounts.pending}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"
       row={row=><tr key={row.code} aria-selected={row.code===selected}>
         <td>{row.nickname && <strong>{row.nickname} · </strong>}{who(row.code)}<small>{row.binding || (row.revision?'历史记录':'本机记录')} · 第 {row.generation} 代</small></td>
-        <td>{roles[row.role]}<small>{(seatRole(row.role)||row.role==='monitor'?'偏好 ':'')+(row.transport==='device'?'设备直连':'WAHA')} · {row.threads} 会话</small>
+        <td>{roles[row.role]}<small>{(seatRole(row.role)||row.role==='monitor'?'偏好 ':'')+(row.transport==='device'?'内置扫码':'本机 WAHA')} · {row.threads} 会话</small>
           {row.phoneTail&&<small title={'上次核对 · '+row.identifiedAt}>已核对尾号 {row.phoneTail}</small>}</td>
         <td><span class={'status'+(status(row)==='已启用'?'':' attention')}>{status(row)}</span><small>{row.stamp}</small></td>
         <td>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled && <small>当前已停止</small>}</td>
@@ -660,7 +674,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
   const deleting=operation==='delete'
   const keepHistory=binding && row?.role==='assistant'
   const [form,set]=useState({role:row?.role || defaultRole || 'assistant',code:row?.code || '',scope:binding?'none':row.scope,
-    transport:preferred(row?.role||defaultRole),binding:'',nickname:row?.nickname || ''})
+    transport:'device',binding:'',nickname:row?.nickname || ''})
   const change=delta=>set(old=>({...old,...delta}))
   const [confirm,check]=useState(false)
   const {run,busy,problem}=useTask()
@@ -685,16 +699,14 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
     <form class="mt-stack" onSubmit={save}>
       {binding && <>
         <label class="field">用途<select disabled={!!row} value={form.role}
-          onChange={e=>change({role:e.target.value,code:'',transport:preferred(e.target.value)})}>
+          onChange={e=>change({role:e.target.value,code:'',transport:'device'})}>
           {Object.entries(roles).map(([k,label])=><option value={k} key={k}>{label}</option>)}
         </select></label>
         {form.role!=='monitor' && <label class="field">独立账号编号<input value={form.code} maxLength={30} required
           disabled={!!row} onInput={e=>change({code:e.target.value})}/></label>}
         <label class="field">绑定名称<input value={form.binding} maxLength={60} required placeholder="填写设备或账号名称"
           onInput={e=>change({binding:e.target.value})}/></label>
-        <label class="field">接入偏好<select value={form.transport} onChange={e=>change({transport:e.target.value})}>
-          <option value="device">设备直连</option><option value="waha">WAHA</option>
-        </select></label>
+        <ConnectionPicker binding config={form} choose={transport=>change({transport})}/>
         <p class="mt-hint">仅保存本机配置。监控号只有一个，重新绑定会隔离上一代群资料。其他用途需各用独立编号。</p>
       </>}
       {(binding || operation==='rename') && <label class="field">显示名（可留空）<input maxLength={40}
@@ -726,7 +738,10 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
 }
 
 function Excluded(props) {
-  const [args,apply]=useFilter()
+  const [args,apply]=useFilter({search:props.target?.phone||''})
+  useEffect(()=>{
+    if(props.target?.tab==='excluded')apply({search:props.target.phone||''})
+  },[props.target])
   const data=useQuery(props,'excluded',args)
   const [modal,show]=useState(null)
   const {busy,run,problem,reset}=useTask()
@@ -743,16 +758,17 @@ function Excluded(props) {
   return <>
     <div class="toolbar">
       <Find args={args} apply={apply} placeholder="查询被排除的号码"/>
+      <button class="btn" onClick={()=>props.go('groups',{tab:'exclusions'})}>查看群组排除</button>
       <button class="btn primary" onClick={()=>{reset();show({phone:'',reason:''})}}>排除号码</button>
     </div>
-    <p class="mt-hint">全局排除会阻止后续私聊接收和群成员处理。现有资料和独立的手机号登记保持不变。监控号的专用排除规则仍单独生效。</p>
+    <p class="mt-hint">全局排除会阻止后续私聊接收。全局或当前监控号已排除的号码会从群名册隐藏，并停止新建客户档案。已有资料和手机号登记保留。</p>
     <Grid data={data} args={args} apply={apply} headers={['号码','原因','登记时间','操作']} row={row=><tr key={row.phone}>
       <td>{row.phone}</td><td>{row.reason || '—'}</td><td>{row.stamp}</td>
       <td><button class="link" onClick={()=>{reset();show({...row,remove:true})}}>解除</button></td>
     </tr>}/>
     {modal && <Modal title={modal.remove?'解除全局排除':'排除号码'} close={()=>{if (!busy) show(null)}}>
       <form class="mt-stack" onSubmit={submit}>
-        {modal.remove ? <p>确认允许后续处理 {modal.phone} 的私聊和群成员事件？</p> : <>
+        {modal.remove ? <p>确认解除 {modal.phone} 的全局排除？如当前监控号也排除了此号码，仍会隐藏该群成员并阻止新建客户档案。</p> : <>
           <label class="field">完整号码<input required maxLength={36} value={modal.phone} onInput={e=>show({...modal,phone:e.target.value})}/></label>
           <label class="field">排除原因<input maxLength={120} value={modal.reason} onInput={e=>show({...modal,reason:e.target.value})}/></label>
         </>}

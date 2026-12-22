@@ -30,3 +30,17 @@ test('verification and gaps do not masquerade as healthy connections',()=>{
   assert.equal(state({recovering:true}).alert,false)
   assert.equal(state({recovering:true}).label,'补收中')
 })
+test('private history delay and failure stay visible without marking live reception offline',()=>{
+  const state={rows:[{role:'assistant',historySync:'scheduled',canRetryArchive:true},{role:'third',historySync:'unsupported'}]}
+  assert.equal(receptionState(state,'assistant').alert,false)
+  assert.equal(receptionState(state,'assistant').label,'历史待补收')
+  assert.equal(receptionState(state,'third').label,'历史需核对')
+  assert.equal(receptionState(state).description,'1 个历史需核对')
+  state.rows[0].historySync='empty'
+  assert.equal(receptionState(state).label,'2 个历史需核对')
+  state.rows[0].historyGap=true
+  assert.equal(receptionState(state,'assistant').description,'历史缺口')
+  state.rows[0]={role:'assistant',historySync:'requested'}
+  assert.equal(receptionState(state,'assistant').label,'同步历史中')
+  assert.equal(receptionState(state,'vip').description,'')
+})

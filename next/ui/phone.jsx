@@ -1,3 +1,4 @@
+import { SearchInput } from './search-input.jsx'
 import { BrandMark } from './brand.jsx'
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
@@ -21,7 +22,7 @@ function Preview({rows}) {
   return <section class="review">
     <div class="sides">{['','来信','回复'].map(s=><button key={s} aria-pressed={filter===s} onClick={()=>{select(s);page(0)}}>
       {s==='来信'?'客户来信':s==='回复'?'助理回复':'全部文字'}</button>)}</div>
-    <div class="search"><Search/><input type="search" aria-label="查找记录" placeholder="查找原文或日期"
+    <div class="search"><Search/><SearchInput type="search" aria-label="查找记录" placeholder="查找原文或日期"
       value={q} onInput={e=>{search(e.currentTarget.value);page(0)}}/></div>
     {list.slice(at,at+25).map((r,i)=><div class={'message '+(r.direction==='回复'?'out':'')} key={i}>
       <small>{r.direction==='来信'?'客户':'助理'} · {r.stamp}</small><p dir="auto">{r.body}</p></div>)}
@@ -181,11 +182,11 @@ function PhoneDesk(){
         {!chat&&!rows&&!text&&<>
           <button class="restore" disabled={busy} onClick={()=>picker.current.click()}><Lock/>打开 .wsphone 加密文件<ArrowRight/></button>
           {chatMode&&<section class="steps"><h2>安卓手机怎么导出？</h2>
-            <ol><li>在 WhatsApp 测试小号中打开一段双方都有发言的私聊。</li><li>点右上角「⋮」→ 更多 → 导出聊天记录，选择「不附带媒体」。</li><li>保存到手机。若为 ZIP，请解压后选择 TXT 文件。</li></ol>
+            <ol><li>在 WhatsApp 中打开已获授权且双方都有发言的私聊。</li><li>点右上角「⋮」→ 更多 → 导出聊天记录，选择「不附带媒体」。</li><li>保存到手机。若为 ZIP，请解压后选择 TXT 文件。</li></ol>
           </section>}
         </>}
       </>}
-      <footer><Shield/><span>只在这台设备上处理，不上传文件。请用测试资料。清空或刷新会移除本页内容，已下载的文件仍在。</span></footer>
+      <footer><Shield/><span>只在这台设备上处理，不上传文件。请妥善保管导出的聊天记录。清空或刷新会移除本页内容，已下载的文件仍在。</span></footer>
     </main>
   </>
 }

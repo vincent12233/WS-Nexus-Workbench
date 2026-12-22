@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
 echo WS Nexus · 回退到上一个版本
 echo 请先备份资料，退出所有窗口和托盘中的 WS Nexus。
-echo 确认后程序会检查文件并启动临时测试窗口。请等待结果。
+echo 确认后程序会检查文件并启动安装自检窗口。请等待结果。
 if not exist "%~dp0Nexus.Windows.exe" goto missing
 if not exist "%~dp0Nexus.files.sha256" goto missing
 set "ERRORLEVEL="
