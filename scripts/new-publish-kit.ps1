@@ -34,9 +34,7 @@ try {
         EXPIRES=$expires.UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture)
         THUMBPRINT=$pin.Thumbprint; CERTSHA=$pin.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
     }
-    $cmd = Get-Content -LiteralPath "$PSScriptRoot/publish-kit.cmd.in" -Raw
-    foreach ($key in $fields.Keys) { $cmd = $cmd.Replace("@$key@", [string]$fields[$key]) }
-    if ($cmd -cmatch '@[A-Z]+@|[^\x00-\x7f]' -or $cmd -notmatch ' -PublishOnly ') { throw '启动模板无效。' }
+    $cmd = Get-PublishLauncher $fields
     $stage = [IO.Directory]::CreateTempSubdirectory('ws-kit-')
     try {
         $cache = $stage.CreateSubdirectory('tools')
@@ -48,7 +46,7 @@ try {
             if ((Get-FileHash -LiteralPath $copy).Hash -ne $pins[$name]) { throw "工具摘要不匹配 $name" }
         }
         $stem = "Publish-WS-Nexus-$version"
-        [IO.File]::WriteAllText((Join-Path $stage.FullName "$stem.cmd"), $cmd.ReplaceLineEndings("`r`n"), [Text.Encoding]::ASCII)
+        [IO.File]::WriteAllText((Join-Path $stage.FullName "$stem.cmd"), $cmd, [Text.Encoding]::ASCII)
         $zip = Join-Path $out "$stem-$($commit.Substring(0,7)).zip"
         [IO.Compression.ZipFile]::CreateFromDirectory($stage.FullName, $zip)
         Get-FileHash -LiteralPath $zip

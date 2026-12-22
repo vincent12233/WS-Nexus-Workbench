@@ -33,6 +33,39 @@
     Reject { Verify }
     $job.id = $item.workflow_run.id = 51000000001L
     Verify
+    # Parse the actual launcher without executing any of its commands.
+    $fields = @{
+        VERSION = '0.2.37'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
+        EXPIRES = '2030-01-01 00:00:00'; THUMBPRINT = $pin.Thumbprint
+        CERTSHA = $pin.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
+    }
+    $cmd = Get-PublishLauncher $fields
+    $lines = $cmd.Split("`r`n")
+    if ($cmd -cmatch '(?<!\r)\n|\r(?!\n)|[^\x00-\x7f]|@[A-Z]+@' -or $cmd -match 'Stop-Process|taskkill|if errorlevel' -or
+        $lines -cnotcontains 'set "ERRORLEVEL="' -or $lines -cnotcontains ('set "EXPECTED=' + $sha + '"') -or
+        $lines -cnotcontains 'if not "%ACTUAL%"=="%EXPECTED%" goto changed' -or
+        $cmd -notmatch 'Get-Process -Name Nexus.Windows' -or $cmd -notmatch 'Elapsed.TotalSeconds -ge 300' -or
+        $cmd -notmatch 'Start-Sleep -Seconds 2' -or !$cmd.Contains($fields.CERTSHA) -or !$cmd.Contains($fields.THUMBPRINT)) {
+        throw 'Invalid launcher encoding, identity, tray wait or error handling'
+    }
+    $publish = 0
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        if (!$lines[$i].StartsWith('"%PWSH%" ')) { continue }
+        if ($lines[$i+1] -cnotmatch '^if not "%ERRORLEVEL%"=="0" goto (stopped|nopwsh|failed)$') {
+            throw 'Launcher must reject every nonzero PowerShell exit code'
+        }
+        if ($lines[$i] -cmatch ' -Command "(.*)"$') {
+            $parseErrors = $null
+            [void][Management.Automation.Language.Parser]::ParseInput($Matches[1], [ref]$null, [ref]$parseErrors)
+            if ($parseErrors) { throw "Invalid preflight command $parseErrors" }
+        } elseif ($lines[$i].EndsWith(' -PublishOnly -Commit "%EXPECTED%" -ArtifactId %ARCHIVE% -BuildRunId %RUN% -ArtifactDigest "%DIGEST%" -ToolDirectory "%~dp0tools"') -and
+                  $lines[$i+1].EndsWith('goto failed')) {
+            $publish++
+        } else { throw 'Unexpected launcher entry point' }
+    }
+    if ($publish -ne 1) { throw 'Expected exactly one publish-only entry point' }
+    $fields.Remove('COMMIT')
+    Reject { Get-PublishLauncher $fields }
     $temp = [IO.Directory]::CreateTempSubdirectory('ws-tool-')
     try {
         function Invoke-WebRequest { throw 'Unexpected network request' }
@@ -48,5 +81,5 @@
         [IO.File]::WriteAllText((Join-Path $source 'nsis.zip'), 'modified')
         Reject { Get-ReleaseNSIS '' $temp.FullName $source }
     } finally { $temp.Delete($true) }
-    Write-Host 'Offline build identity, expiry and tool integrity checks passed.'
+    Write-Host 'Offline build identity, expiry, launcher and tool integrity checks passed.'
 }

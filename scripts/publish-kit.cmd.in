@@ -1,12 +1,13 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 title WS Nexus v@VERSION@ - Windows x64
-cd /d "%SystemRoot%\System32" || goto failed
+cd /d "%SystemRoot%\System32" || goto stopped
 set "EXPECTED=@COMMIT@"
 set "ARCHIVE=@ARTIFACT@"
 set "RUN=@RUN@"
 set "DIGEST=@DIGEST@"
 set "REPO=https://github.com/vincent12233/WS-Nexus-Desktop"
+set "ERRORLEVEL="
 set "GIT_DIR="
 set "GIT_WORK_TREE="
 set "GIT_INDEX_FILE="
@@ -21,27 +22,29 @@ echo Publish only. The installed app will not be upgraded.
 echo Expected main: %EXPECTED%
 echo Artifact: %ARCHIVE%   Expires: @EXPIRES@ UTC
 echo [1/4] Checking tools and signing certificate...
-if not defined LOCALAPPDATA goto failed
+if not defined LOCALAPPDATA goto stopped
 for %%F in (sdk.nupkg python.nupkg 7zr.exe 7z2606-x64.exe nsis.zip) do if not exist "%~dp0tools\%%F" goto unpack
 git.exe --version || goto nogit
 "%PWSH%" -NoLogo -NoProfile -Command "if ($PSVersionTable.PSVersion -lt [version]'7.4' -or -not $IsWindows -or [Environment]::OSVersion.Version.Build -lt 22621 -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {exit 1}"
-if errorlevel 1 goto nopwsh
-"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; if (Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue) {throw 'Exit WS Nexus from the system tray first.'}; $c=Get-Item -LiteralPath 'Cert:\CurrentUser\My\@THUMBPRINT@' -ErrorAction SilentlyContinue; if (!$c -or !$c.HasPrivateKey -or $c.NotBefore -gt (Get-Date) -or $c.NotAfter -le (Get-Date) -or $c.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne '@CERTSHA@') {throw 'Use the original signing account with the valid project certificate and its private key.'}"
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto nopwsh
+"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; $apps=@(Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue); if ($apps.Count) {Write-Host 'WS Nexus is running. PID:' ($apps.Id -join ', '); Write-Host 'Save your work and wait for sends to finish. Right-click WS Nexus in the system tray and exit completely.'; Write-Host 'Waiting up to 5 minutes. Signing and public release will continue automatically after exit. Ctrl+C cancels.'; $elapsed=[Diagnostics.Stopwatch]::StartNew(); while ($apps.Count) {if ($elapsed.Elapsed.TotalSeconds -ge 300) {throw 'WS Nexus is still running. Exit from the tray and retry.'}; Start-Sleep -Seconds 2; $apps=@(Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue)}; Write-Host 'WS Nexus exited. Continuing checks.'}"
+if not "%ERRORLEVEL%"=="0" goto stopped
+"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; $c=Get-Item -LiteralPath 'Cert:\CurrentUser\My\@THUMBPRINT@' -ErrorAction SilentlyContinue; if (!$c -or !$c.HasPrivateKey -or $c.NotBefore -gt (Get-Date) -or $c.NotAfter -le (Get-Date) -or $c.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne '@CERTSHA@') {throw 'Use the original signing account with the valid project certificate and its private key.'}"
+if not "%ERRORLEVEL%"=="0" goto stopped
 echo [2/4] Downloading a clean main checkout from GitHub...
 set "STAGE=%LOCALAPPDATA%\WSNexus-Release\@VERSION@-%RANDOM%-%RANDOM%"
-mkdir "%STAGE%" || goto failed
+mkdir "%STAGE%" || goto stopped
 echo "%STAGE%"
-git.exe clone --no-checkout --single-branch --branch main --depth 1 --no-tags -- "%REPO%.git" "%STAGE%\src" || goto failed
-git.exe -C "%STAGE%\src" rev-parse --verify HEAD > "%STAGE%\commit.txt" || goto failed
+git.exe clone --no-checkout --single-branch --branch main --depth 1 --no-tags -- "%REPO%.git" "%STAGE%\src" || goto stopped
+git.exe -C "%STAGE%\src" rev-parse --verify HEAD > "%STAGE%\commit.txt" || goto stopped
 set "ACTUAL="
 set /p ACTUAL=<"%STAGE%\commit.txt"
 echo Actual main: %ACTUAL%
 if not "%ACTUAL%"=="%EXPECTED%" goto changed
-git.exe -C "%STAGE%\src" checkout main || goto failed
+git.exe -C "%STAGE%\src" checkout main || goto stopped
 echo [3/4] Verifying tools and artifact, signing, testing and publishing...
 "%PWSH%" -NoLogo -NoProfile -File "%STAGE%\src\scripts\publish-and-upgrade.ps1" -PublishOnly -Commit "%EXPECTED%" -ArtifactId %ARCHIVE% -BuildRunId %RUN% -ArtifactDigest "%DIGEST%" -ToolDirectory "%~dp0tools"
-if errorlevel 1 goto failed
+if not "%ERRORLEVEL%"=="0" goto failed
 echo [4/4] Published and verified v@VERSION@ and all three release assets.
 echo %REPO%/releases/tag/v@VERSION@
 pause
@@ -49,15 +52,19 @@ exit /b 0
 
 :changed
 echo Main has changed. Request a new build and signing kit. No signing attempted.
-goto failed
+goto stopped
 :unpack
 echo Extract the entire ZIP including the tools directory first.
-goto failed
+goto stopped
 :nogit
 echo Install Git for Windows with Git Credential Manager.
-goto failed
+goto stopped
 :nopwsh
 echo Windows 11 x64 build 22621 or newer and PowerShell 7.4+ x64 required.
+:stopped
+echo Stopped before signing. No release request was submitted by this run.
+pause
+exit /b 1
 :failed
 echo Stopped. If a publish request was submitted, check drafts and Actions before retrying.
 echo https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml

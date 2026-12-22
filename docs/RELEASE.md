@@ -8,7 +8,13 @@ GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修�
 
 使用 Windows 11 x64 发布机，准备 PowerShell 7.4+、Python 3.11+、Windows SDK SignTool、7-Zip 和 WebView2。当前用户的个人证书库必须有与 `Assets/ReleaseSigner.cer` 配对的有效证书和私钥。通过 Git Credential Manager 登录，或在当前进程提供具有仓库内容和 Actions 写入权限的 `GH_TOKEN`。密钥保留在发布机上，不要上传私钥或提交凭据。
 
-### 生成 v0.2.36 一键签名发布包
+### v0.2.37 发布范围与说明核对
+
+本次计划仅发布 Windows 11 x64（22621 或更高版本）手动安装包，沿用原项目自签名证书和 DigiCert 时间戳。请在发布说明中提醒用户安装 WebView2、保存加密备份与密码，并从托盘完全退出旧版。已有 v13 工作区无需迁移。使用完整解压包中的 `Rollback.cmd` 回退程序时，须有上一次安装记录且资料库结构相同。回退不会降级资料库。
+
+核对发布说明中的消息功能时，请区分本机未读、本人其他设备的已读信号和对方回执。助理与三方私聊的自动已读回传默认关闭，需按连接单独授权。三方旧记录仍仅保存在本机。群成员回执只代表相应成员。补收范围取决于设备提供的历史记录。真实设备上的表现须按[手机与工作台验收清单](next/whatsapp-sync-0.2.37.md)另行核对。
+
+### 生成 v0.2.36 或 v0.2.37 一键签名发布包
 
 在干净的 main 目录使用 PowerShell 7.4+ 和已登录的 GitHub CLI。等 Windows 内部构建成功后，将归档 ID、离线工具目录和已有输出目录传给生成脚本。此步骤只生成发布工具包，不创建草稿、标签或公开附件。
 
@@ -18,9 +24,11 @@ pwsh -NoProfile -File ./scripts/new-publish-kit.ps1 -ArtifactId <数字归档ID>
 
 工具目录需包含 Windows SDK Build Tools 的 `sdk.nupkg`、`python.nupkg`、`7zr.exe`、`7z2606-x64.exe` 和 `nsis.zip`。下载来源和摘要见 [签名工具](../scripts/windows-release-tools.ps1) 和 [安装器](../scripts/windows-installer.ps1)。生成时校验五个文件和 GitHub 构建来源。发布工具包仅用于原签名电脑，勿将其作为应用安装包分发。
 
-在原 Windows 用户下核对工具包摘要，完整解压 ZIP，退出 WS Nexus，双击 `Publish-WS-Nexus-0.2.36.cmd`。此操作会签名、执行隔离验收并**公开发布**，不会升级本机应用。仍需联网访问 GitHub 和时间戳服务。脚本重新克隆 main，使用随包工具，核对提交、工作流、归档及其 SHA-256。主分支变化、归档过期或工具校验失败时请勿绕过检查。发布请求发出后如中断，先核对 GitHub 草稿、工作流及 Latest。不要重复提交。
+在原 Windows 签名电脑上使用保存证书的用户登录，核对工具包摘要，将 ZIP 完整解压到新目录，保留随包的 `tools` 文件夹。从托盘退出 WS Nexus 后，双击本次构建生成的 `Publish-WS-Nexus-0.2.37.cmd`。若启动时 WS Nexus 仍在运行，v0.2.37 脚本会显示进程号，最多等候 5 分钟。请保存工作，等消息发完再从托盘完全退出。脚本会自动继续，不会强制结束进程。超时后本次操作停止。旧版 `Publish-WS-Nexus-0.2.36.cmd` 仅适用于对应的历史构建。
 
-### 仅发布 v0.2.33、v0.2.35 或 v0.2.36
+此操作会签名、执行隔离验收并**公开发布**，不会升级本机应用。仍需联网访问 GitHub 和时间戳服务。脚本重新克隆 main，使用随包工具，核对提交、工作流、归档及其 SHA-256。主分支变化或归档过期时，按最新提交重新构建并生成工具包。工具校验失败时请勿绕过检查。发布请求发出后如中断，先核对 GitHub 草稿、工作流及 Latest。不要重复提交。
+
+### 仅发布 v0.2.33、v0.2.35、v0.2.36 或 v0.2.37
 
 在原 Windows 11 x64 签名电脑上完全退出 WS Nexus，然后在本次构建对应的干净 main 目录中运行以下命令。它会准备工具、校验构建、执行安装与回退验收，并提交正式发布请求。核对 Latest、标签、提交和三个公开附件后结束，不升级签名电脑上的应用，不读取日常资料库。不要再重复执行其他发布命令。
 
@@ -28,11 +36,11 @@ pwsh -NoProfile -File ./scripts/new-publish-kit.ps1 -ArtifactId <数字归档ID>
 pwsh -NoProfile -File ./scripts/publish-and-upgrade.ps1 -PublishOnly -ArtifactId <数字归档ID> -Commit <40位提交号>
 ```
 
-### v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 使用原项目证书
+### v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36 和 v0.2.37 使用原项目证书
 
 1. 在内部构建选择 `main` 和 `Windows`，关闭 `signpath`。记录成功任务的 `Build-Windows-X64` 归档 ID。保持归档内的原始 ZIP 不变。内部归档不能直接作为正式发布附件。
 2. 在原 Windows 签名机上使用与构建提交一致、没有未提交改动的 main 工作目录。脚本使用本机项目证书为主程序、Windows 和 Core 程序集及卸载程序签名，更新 `Nexus.files.sha256`，重打 ZIP，再封装并签名 Setup.exe。每份签名都需 DigiCert RFC 3161 时间戳。证书、私钥或时间戳不可用时停止发布。
-3. 按下方「签名机验收与发布」执行。发布说明须注明使用项目自签名证书，Windows 可能提示未知发布者。请提醒用户先备份并完全退出。v0.2.29、v0.2.30 正式版使用 v12。v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 直接沿用 v13 资料库。首次解锁旧库时会先保存加密副本，再升级至 v13。v0.2.30 正式版及更早版本无法打开升级后的资料库。
+3. 一键发布、仅发布命令与下方「签名机验收与发布」三种入口只选一种。发布说明须注明使用项目自签名证书，Windows 可能提示未知发布者。请提醒用户先备份并完全退出。v0.2.29、v0.2.30 正式版使用 v12。v0.2.32、v0.2.33、v0.2.35、v0.2.36 和 v0.2.37 直接沿用 v13 资料库。首次解锁旧库时会先保存加密副本，再升级至 v13。v0.2.30 正式版及更早版本无法打开升级后的资料库。
 
 #### 发布 v0.2.32 后升级签名电脑
 
@@ -50,7 +58,7 @@ pwsh -NoProfile -File ./scripts/publish-and-upgrade.ps1 -ArtifactId <数字归�
 
 如果发布已成功但本机尚未升级，请从托盘完全退出，使用 `pwsh -NoProfile -File ./scripts/upgrade-0.2.32.ps1 -Commit <正式版40位提交号>`。可附加 `-PreviousCheckout <原签名目录>`，复用已通过公开摘要核对的附件。脚本只安装指向指定提交的最新正式版，不发起签名或发布。它核对旧版的项目签名、时间戳、文件清单与程序版本，在本机保存加密库副本后启动安装器。
 
-### 除 v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 外，v0.2.30 以后的版本使用 SignPath
+### 除 v0.2.32、v0.2.33、v0.2.35、v0.2.36 和 v0.2.37 外，v0.2.30 以后的版本使用 SignPath
 
 免费签名申请须经 SignPath Foundation 审核。未获批或无法验证签名时停止发布，不回退到项目自签名。保留已发布的历史附件。[Code signing policy](CODE_SIGNING.md) · [隐私政策](PRIVACY.md)
 
@@ -67,9 +75,9 @@ pwsh -NoProfile -File ./scripts/publish-and-upgrade.ps1 -ArtifactId <数字归�
 pwsh -NoProfile -File ./scripts/release-windows.ps1 -ArtifactId <数字归档ID> -Publish
 ```
 
-脚本自动查找所需工具，默认使用 `python`。v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 封装安装器时会查找本机的 NSIS 3.13，如未找到，会下载指定版本并校验压缩包的 SHA-256。必要时可用 `-SignTool`、`-MakeNsis`（仅 v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36）、`-SevenZip` 和 `-Python` 指定可执行文件的完整路径。
+脚本自动查找所需工具，默认使用 `python`。使用原项目证书的版本封装安装器时会查找本机的 NSIS 3.13，如未找到，会下载指定版本并校验压缩包的 SHA-256。必要时可用 `-SignTool`、`-MakeNsis`（仅限上文列出的原项目证书版本）、`-SevenZip` 和 `-Python` 指定可执行文件的完整路径。
 
-1. 核对构建来源、提交、版本、摘要、发布者和时间戳。v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 核对原项目证书，后续版本核对 SignPath Foundation 和 Windows 信任链。脚本比较安装器与 ZIP 的内容，用临时资料检查安装、启动、同版切换与回退。
+1. 核对构建来源、提交、版本、摘要、发布者和时间戳。上文列出的自签名版本须核对原项目证书，使用 SignPath 的版本须核对 SignPath Foundation 和 Windows 信任链。脚本比较安装器与 ZIP 的内容，用临时资料检查安装、启动、同版切换与回退。
 2. 指定 `-Publish` 后，脚本新建非公开草稿，上传安装器、完整 ZIP 和 SHA256SUMS.txt，回下载校验，并在本机为提交、草稿 ID 和三个附件摘要签名。它自动触发 [正式发布](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml)。如果上传失败，检查并处理遗留草稿，切勿从网页直接发布。
 3. 等待发布任务成功，再核对 [Latest](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)、下载链接和文件摘要。云端只验证签名和元数据，不执行草稿程序。仅当 main 未变、附件与签名一致且版本仍可用时，才设置 `draft=false`、`prerelease=false` 和 `make_latest=true`。普通推送仅检查发布规则，不会发布软件。
 

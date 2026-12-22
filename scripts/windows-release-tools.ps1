@@ -109,15 +109,23 @@ function Get-PublishTools([string]$TempDirectory,[string]$ToolDirectory) {
     return $tools
 }
 
+# Keep the generated CMD independent of the Windows console code page.
+function Get-PublishLauncher([hashtable]$fields) {
+    $cmd = Get-Content -LiteralPath "$PSScriptRoot/publish-kit.cmd.in" -Raw
+    foreach ($key in $fields.Keys) { $cmd = $cmd.Replace("@$key@", [string]$fields[$key]) }
+    if ($cmd -cmatch '@[A-Z]+@|[^\x00-\x7f]' -or $cmd -notmatch ' -PublishOnly ') { throw '启动模板无效。' }
+    return $cmd.ReplaceLineEndings("`r`n")
+}
+
 # Only the original 0.2.32 workflow may also upgrade the signing workstation.
 function Assert-PublishMode([string]$Version, [switch]$PublishOnly) {
-    if (!@('0.2.32','0.2.33','0.2.35','0.2.36').Contains($Version)) { throw '当前版本不支持此发布入口。' }
+    if (!@('0.2.32','0.2.33','0.2.35','0.2.36','0.2.37').Contains($Version)) { throw '当前版本不支持此发布入口。' }
     if ($Version -cne '0.2.32' -and !$PublishOnly) { throw '请指定 -PublishOnly，仅发布并校验，不覆盖安装。' }
 }
 
 # Only download the three canonical public URLs. The release token never goes to the CDN.
 function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Destination, [string[]]$Cache = @(),
-    [ValidateSet('0.2.32','0.2.33','0.2.35','0.2.36')][string]$Version = '0.2.32') {
+    [ValidateSet('0.2.32','0.2.33','0.2.35','0.2.36','0.2.37')][string]$Version = '0.2.32') {
     $stem = "WS-Nexus-$Version-Windows-x64"
     $tag = "v$Version"
     if ($Release.tag_name -cne $tag -or $Release.draft -or $Release.prerelease -or $Release.assets.Count -ne 3) {
