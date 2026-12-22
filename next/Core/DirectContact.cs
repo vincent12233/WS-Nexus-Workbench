@@ -51,7 +51,7 @@ internal sealed partial class DirectClient
     {
         var connectionId=Connection;
         int approval=ApprovalVersion;
-        bool Allowed()=>role=="assistant" && active && connectionId!="" && Connection==connectionId && ApprovalVersion==approval &&
+        bool Allowed()=>PrivateSocket && active && connectionId!="" && Connection==connectionId && ApprovalVersion==approval &&
             !ContactsPaused && (!capture || ContactsReady) && Includes(phone) && (!photo || media);
         token.ThrowIfCancellationRequested();
         if(!Allowed())

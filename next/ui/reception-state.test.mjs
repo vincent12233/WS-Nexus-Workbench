@@ -1,0 +1,32 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {receptionState} from './reception-state.mjs'
+
+test('reception state scopes failures and does not disclose account or error content',()=>{
+  const connections={rows:[{role:'third',phase:'online'},{role:'third',phase:'reconnecting'},
+    {role:'vip',phase:'online',mediaIssues:2}],errors:[{role:'assistant',account:'A',error:'sensitive'}]}
+  assert.equal(receptionState(connections,'third').label,'1 个重连中')
+  assert.equal(receptionState(connections,'assistant').label,'已停止')
+  assert.equal(receptionState(connections,'vip').label,'附件待查')
+  assert.equal(receptionState(connections,'support').alert,false)
+  assert.equal(receptionState(connections).description,'1 个已停止，1 个重连中，1 个附件待查')
+  assert.equal(receptionState().label,'')
+})
+test('monitor event stream and roster health are independent of the connection count',()=>{
+  const monitor={account:'',events:true,eventStatus:'retrying',phase:'waiting',partialRosters:2}
+  const state={rows:[monitor]}
+  assert.equal(receptionState(state).description,'事件中断，名册不全')
+  assert.equal(receptionState(state,'assistant').label,'')
+  monitor.eventStatus='live'
+  assert.equal(receptionState(state).label,'名册不全')
+  monitor.partialRosters=0
+  assert.equal(receptionState(state).alert,false)
+})
+test('verification and gaps do not masquerade as healthy connections',()=>{
+  const state=row=>receptionState({rows:[row]})
+  assert.equal(state({archiveWaiting:true}).label,'核对归档')
+  assert.equal(state({historyMissingNumbers:true}).label,'历史缺口')
+  assert.equal(state({readIssue:true}).label,'回执待查')
+  assert.equal(state({recovering:true}).alert,false)
+  assert.equal(state({recovering:true}).label,'补收中')
+})

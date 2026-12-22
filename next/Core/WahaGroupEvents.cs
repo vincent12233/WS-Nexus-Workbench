@@ -7,7 +7,7 @@ namespace Nexus;
 
 internal sealed partial class WahaClient
 {
-    internal sealed record GroupChange(string Id,string Group,string Kind,string Stamp,GroupMember Member);
+    internal sealed record GroupChange(string Id,string Group,string Kind,string Stamp,GroupMember Member,int Scope=0);
 
     internal Task VerifyMonitor(string me,CancellationToken token)=>Read(async ct=>{
         await RequireSameSession(me,ct).ConfigureAwait(false);
@@ -207,12 +207,18 @@ internal sealed partial class WahaClient
     {
         readonly Channel<GroupChange> queue=Channel.CreateBounded<GroupChange>(256);
         public ChannelReader<GroupChange> Reader=>queue.Reader;
+        int scope;
+        internal int Scope=>Volatile.Read(ref scope);
+        internal void ScopeChanged()=>Interlocked.Increment(ref scope);
 
         public ParticipantStream(WahaClient client,string me,CancellationToken token):base("group.v2.participants")
             =>_=Listen(client,me,token);
 
         protected override async Task Receive(JsonElement root,string me,CancellationToken token)
         {
+            // One event can span several queue drains. Its whole participant
+            // list belongs to the grant in force when this frame arrived.
+            int observedScope=Scope;
             var payload=Field(root,"payload");
             var kind=Text(payload,"type");
             if(kind is not ("join" or "leave"))return;
@@ -229,7 +235,7 @@ internal sealed partial class WahaClient
             {
                 var member=ParseGroupMember(item,me,kind=="leave");
                 if(member==null || member.identity==ownLid){Skipped++;continue;}
-                await queue.Writer.WriteAsync(new(id,group,kind,stamp,member),token).ConfigureAwait(false);
+                await queue.Writer.WriteAsync(new(id,group,kind,stamp,member,observedScope),token).ConfigureAwait(false);
             }
         }
     }

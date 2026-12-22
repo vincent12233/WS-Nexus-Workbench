@@ -80,7 +80,7 @@ public static partial class Workspace
 
     internal const string WaitingPortraitSource = """
         wa_waiting_portrait v JOIN maintenance_account b ON b.code=v.account AND b.generation=v.generation
-        AND b.role='assistant' AND b.enabled=1 AND b.scope='all' AND b.binding<>'' AND b.transport<>'deleted'
+        AND b.role IN ('assistant','third') AND b.enabled=1 AND b.scope='all' AND b.binding<>'' AND b.transport<>'deleted'
         JOIN as_auth h ON h.account=v.account AND h.media=1 AND h.archive=1
         AND NOT EXISTS(SELECT 1 FROM crm_excluded WHERE phone IN (v.peer,substr(v.peer,2)))
         AND NOT EXISTS(SELECT 1 FROM ws_customer WHERE phone IN (v.peer,substr(v.peer,2)))

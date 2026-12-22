@@ -30,7 +30,11 @@ def exercise(context, tmp):
         find('[data-launch='+key+']').click()
         section = find('[data-screen='+key+']')
         expect(section).to_be_visible()
-        expect(section.locator('.page-heading h1')).to_be_visible()
+        if key in ('customers','groups'):
+            expect(find('.page-switch span')).to_have_text('客户主档' if key=='customers' else '群组监控')
+            expect(section.locator('.crm-directory' if key=='customers' else '.grp.module')).to_be_visible()
+        else:
+            expect(section.locator('.page-heading h1')).to_be_visible()
         page.wait_for_timeout(340)
         no_error()
         return section

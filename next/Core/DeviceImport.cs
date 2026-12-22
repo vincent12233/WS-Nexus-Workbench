@@ -22,15 +22,15 @@ internal sealed partial class DeviceImport(object serial)
     }
 
     static Access Read(ModuleDb sql,string account) => sql.Rows("""
-        SELECT m.generation,m.revision,coalesce(f.version,0),m.role='assistant' AND coalesce(a.archive,0),
+        SELECT m.generation,m.revision,coalesce(f.version,0),m.role IN ('assistant','third') AND coalesce(a.archive,0),
             coalesce(f.paused,0),coalesce(w.phone,''),coalesce(w.session,'default'),coalesce(w.port,0),
             m.transport,
-            m.role='assistant' AND coalesce(a.media,0),m.role
+            m.role IN ('assistant','third') AND coalesce(a.media,0),m.role
         FROM maintenance_account m
         LEFT JOIN auto_feed f ON m.role='assistant' AND f.account=m.code AND f.generation=m.generation
         LEFT JOIN as_auth a ON a.account=m.code
         LEFT JOIN wa_identity w ON w.account=m.code AND w.generation=m.generation
-        WHERE m.code=$p0 AND m.role IN ('assistant','support','vip') AND m.enabled=1 AND m.scope='all'
+        WHERE m.code=$p0 AND m.role IN ('assistant','third','support','vip') AND m.enabled=1 AND m.scope='all'
             AND m.transport IN ('waha','device') AND m.binding<>''
         """,r=>new Access(account,r.GetInt64(0),r.GetInt64(1),r.GetInt64(2),r.GetBoolean(3),
             r.GetBoolean(4),r.GetString(5),r.GetString(6),r.GetInt32(7),r.GetString(8),r.GetBoolean(9),r.GetString(10)),account).SingleOrDefault()
@@ -185,7 +185,7 @@ internal sealed partial class DeviceImport(object serial)
                 if(Read(sql,a.Account)!=a)throw Changed();
                 sql.Exec("UPDATE maintenance_account SET transport=$p1,revision=revision+1,stamp=$p2 WHERE code=$p0",a.Account,transport,Now);
                 sql.Exec($"DELETE FROM wa_sync WHERE account=$p0 AND NOT ({Workspace.IsDirectory})",a.Account);
-                sql.Log("切换助理接入方式","助理 "+a.Account+" · "+(direct?"本机 WAHA":"设备直连"));
+                sql.Log(a.Role=="third"?"切换三方接入方式":"切换助理接入方式",(a.Role=="third"?"三方 ":"助理 ")+a.Account+" · "+(direct?"本机 WAHA":"设备直连"));
                 tx.Commit();
                 return new {transport};
             }

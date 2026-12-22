@@ -30,6 +30,8 @@ import './shell.css'
 import './modules.css'
 import './desk.css'
 import './workspace.css'
+import './reception.css'
+import {receptionState} from './reception-state.mjs'
 
 const pages = {
   home:[OverviewIcon,'运行总览',Overview,'今日待办 近期跟进 今日工作台 工作摘要'],
@@ -58,12 +60,16 @@ const panels = {
 }
 const routes={...pages,...panels}
 const sections=[['工作区','home','chat','groups'],['客户运营','customers','review','history'],['工具','phone','more']]
+const receptionSections=[
+  ['工作区','home','chat','customers','groups','tasks'],
+  ['管理','business','analytics','accounts','more']
+]
 const expandedSections=[
   ['日常工作','home','chat','tasks','groups'],
   ['客户运营','customers','review','business','analytics'],
   ['接收与管理','accounts','automation','phone','history','more']
 ]
-const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多'}
+const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多',analytics:'分析',tasks:'跟进',accounts:'账号',business:'业务'}
 
 class ModuleBoundary extends Component {
   // Deliver deactivation once, then keep hidden forms mounted without redrawing them on every navigation.
@@ -112,7 +118,7 @@ async function snapshot(selected) {
 
 function canSynchronize(){
   return !document.hidden && !requestsInFlight() &&
-    !document.activeElement?.matches('input:not([data-screen=chat] input[type=search],.chat-suggest input), textarea:not([data-chat-draft]), select:not([data-screen=chat] select), [contenteditable=true]') &&
+    !document.activeElement?.matches('input:not([data-screen=chat] input[type=search],[data-screen=customers] input[type=search],[data-screen=groups] input[type=search],[data-screen=business] input[type=search],.chat-suggest input), textarea:not([data-chat-draft]), select:not([data-screen=chat] select,.crm-mainbar select,.crm-pages select), [contenteditable=true]') &&
     !document.querySelector('dialog[open], .screen:not([hidden]) :is([aria-busy=true],[data-hold-refresh],.chat-write)')
 }
 
@@ -173,8 +179,10 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     const index=++sequence.current
     const current=await snapshot(selected.current)
     if(sequence.current!==index || (typeof accept==='function'&&!accept())) return false
-    if(!current.contacts.some(c=>c.threadId===selected.current)){
-      selected.current=current.contacts[0]?.threadId || null
+    if(selected.current!==0&&!current.contacts.some(c=>c.threadId===selected.current)){
+      // An archive or merge in a second window must not move the composer to
+      // the first person in a freshly sorted inbox. Zero means reselect explicitly.
+      selected.current=selected.current?0:current.contacts[0]?.threadId||null
       setPerson(selected.current)
     }
     setData(current);bump(i=>i+1)
@@ -216,8 +224,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     if(reload||!data.contacts.some(c=>c.threadId===id)) refresh().catch(e=>notify(e.message))
     go('chat',{threadId:id})
   }
-  async function startChat(customerId,account='A'){
-    const {threadId}=await call('workspace.start',{customerId,account:account||'A'})
+  async function startChat(customerId,account='A',version){
+    const {threadId}=await call('workspace.start',{customerId,version,account:account||'A'})
     openChat(threadId,true)
   }
   const edit=contact=>{setEditing(contact);go('edit')}
@@ -274,7 +282,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     return ()=>window.removeEventListener('keydown',keydown)
   },[])
   useEffect(()=>{
-    const watch=setInterval(()=>pollNow.current(),page==='chat'?500:2000)
+    const watch=setInterval(()=>pollNow.current(),['chat','customers','groups','business'].includes(page)?500:2000)
     return ()=>clearInterval(watch)
   },[page])
   useEffect(()=>{
@@ -424,8 +432,12 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     const timer=setTimeout(()=>actions.current.refresh().catch(fail),Math.min(+midnight,due)-now+200)
     return ()=>clearTimeout(timer)
   },[options.deferDue,data.trend.at(-1).day,alerts.dueDay])
-  const expanded=drawer||wide&&options.layout==='left'
-  const navigation=expanded?expandedSections:sections
+  const reception=['chat','customers','groups'].includes(page)
+  const health=receptionState(connections)
+  const [railOpen,setRailOpen]=useState(false)
+  const defaultRail=reception&&!railOpen&&options.layout==='left'
+  const expanded=drawer||wide&&options.layout==='left'&&!defaultRail
+  const navigation=expanded?expandedSections:reception&&options.layout!=='top'?receptionSections:sections
   const pinned=options.pins.filter(k=>Object.hasOwn(pages,k)&&!navigation.some(group=>group.includes(k)))
   const item=key=>{
     const [Icon,label]=routes[key]
@@ -434,13 +446,15 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':null}
       title={status?label+' · '+status:label} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
       <Icon/><span class="full-label">{label}</span><span class="compact-label">{short[key]||label.slice(0,2)}</span>
-      {count>0&&<Badge variant="secondary">{count>99?'99+':count}</Badge>}</button>
+      {count>0&&<Badge variant="secondary">{key==='chat'?count:count>99?'99+':count}</Badge>}</button>
   }
   const close=()=>setPanel('')
   function toggleDock(){
     configure({dock:options.dock?null:{float:false,width:328}})
   }
-  const [PageIcon,pageTitle]=pages[page]
+  const [PageIcon]=pages[page]
+  const tabTitle=key=>key==='customers'&&(!targets.customers?.tab||targets.customers.tab==='主档')?'客户主档':pages[key][1]
+  const pageTitle=tabTitle(page)
   const context={...data,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,lock,close,
     options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing}
   const label=trial?'临时试用':demo?'演示数据':'本机加密'
@@ -449,8 +463,15 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const Panel=panels[panel]?.[2]
   const avatar=options.avatar||(demo?localPhoto:'')
   const toggleTheme=()=>change({dark:!dark})
-  const toggleNav=()=>window.innerWidth<=920?setDrawer(!drawer):configure({layout:options.layout==='compact'?'left':'compact'})
-  return <div class={'shell layout-'+options.layout+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
+  function toggleNav(){
+    if(window.innerWidth<=920)return setDrawer(!drawer)
+    if(reception&&options.layout!=='top'){
+      setRailOpen(!expanded)
+      if(options.layout==='left')return
+    }
+    configure({layout:expanded?'compact':'left'})
+  }
+  return <div data-reception={reception||undefined} class={'shell layout-'+(defaultRail?'compact':options.layout)+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
     (drawer?' drawer-on':'')+(expanded?' nav-toggle':'')}>
     {drawer&&<button class="scrim" tabIndex={-1} aria-label="收起菜单" onClick={()=>setDrawer(false)}/>}
     <aside class="sidebar">
@@ -475,7 +496,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           <label class="page-switch" title={pageTitle}>
             <PageIcon/><span>{pageTitle}</span><ChevronDown/>
             <select ref={pageSwitch} value={page} aria-label="切换已打开的页面" onChange={e=>go(e.currentTarget.value)}>
-              {tabs.map(key=><option key={key} value={key}>{pages[key][1]}</option>)}
+              {tabs.map(key=><option key={key} value={key}>{tabTitle(key)}</option>)}
             </select>
           </label>
           {!primary.includes(page)&&<button class="icon close-page" title={'关闭'+pageTitle}
@@ -485,8 +506,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         {modelAccount&&<button class="device-indicator" title="AI 任务运行中 · 查看或暂停" aria-label="查看运行中的 AI 任务"
           onClick={()=>go('automation',{tab:'ai',account:modelAccount})}><Robot/>AI</button>}
         {(connections.rows.length>0||connections.errors.length>0)&&
-          <button class={'device-indicator'+(connections.errors.length?' attention':'')} title="查看在线连接" aria-label="查看在线连接"
-            onClick={()=>go('accounts')}><Radio/>{connections.errors.length?'需核对':connections.rows.length}</button>}
+          <button class={'device-indicator'+(health.alert?' attention':'')} aria-label="查看在线连接"
+            aria-description={health.description||undefined} title={health.description?health.description+' · 查看在线连接':'查看在线连接'}
+            onClick={()=>go('accounts')}><Radio/>{health.label||connections.rows.length}{reception&&!health.label&&<span> 个账号已连接</span>}</button>}
         {changed&&<button class="data-refresh" title="有新数据，编辑结束后自动更新" aria-label="有新数据，编辑结束后自动更新"
           onClick={()=>canSynchronize()?pollNow.current():notify('请先完成编辑或取消勾选，系统将自动更新。')}>
           <RotateCcw/><span>有新数据</span>

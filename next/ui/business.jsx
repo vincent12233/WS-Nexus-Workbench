@@ -801,6 +801,8 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
       show({mode:'plan',proposal:target.proposal,selection:target.proposal?.selection||target.selection||[]})
     }else if(!work&&target.tab==='报名'&&Array.isArray(target.registration)) {
       show({mode:'registration',selection:target.registration})
+    }else if(work&&target.newTask&&initial.customer) {
+      task(initial.customer,0)
     }else if(work&&target.importText) {
       const [header='',...body]=target.importText.split(/\r?\n/)
       const index=header.split('\t').findIndex(k=>/跟进内容|跟进结果|回访内容|备注/.test(k))
@@ -952,7 +954,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
       <td><div class="bz-links">
         {row.task>0&&<button class="link" onClick={()=>change({id:row.task},'全部任务')}>任务 #{row.task}</button>}
         {row.can_chat>0&&<button class="link" onClick={()=>row.role==='third'?
-          go('chat',{role:'third',account:row.account,customerId:row.customer}):
+          (row.online_thread?openChat(row.online_thread):go('chat',{role:'third',account:row.account,customerId:row.customer})):
           startChat(row.customer,row.account).catch(e=>notify(e.message))}>对应会话</button>}
         <button class="link" onClick={()=>task(row.customer,0)}>建任务</button>
       </div></td>
@@ -986,7 +988,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     }}/>:<>
       <div class="toolbar bz-filter">
         <div class="find"><Search/>{input('q',ledger?'客户、产品或备注':'搜索姓名、号码或内容','search')}</div>
-        <CustomerPicker value={filters.customer||0} onChange={customer=>patch({customer,entry:0,id:0})} placeholder="指定客户"/>
+        <CustomerPicker active={active} revision={revision} value={filters.customer||0} onChange={customer=>patch({customer,entry:0,id:0})} placeholder="指定客户"/>
         {ledger&&!kinds.includes(tab)||proofs?<Choice label="全部类型" items={kinds} value={filters.kind} onChange={kind=>patch({kind,status:''})}/>:null}
         {(ledger||proofs)&&<Choice label="全部状态" items={options} value={filters.status} onChange={status=>patch({status})}/>}
         <div class="bz-links">{input('from','起始日期','date')}至{input('to','结束日期','date')}</div>

@@ -11,7 +11,7 @@ def click(scope, name):
 def open_chat_ui(page, name, phone, account="A", city=""):
     page.locator("nav [data-page=customers]").click()
     number = re.compile(r"[\s()-]*".join(re.findall(r"\d", phone)))
-    row = page.locator("[data-screen=customers] tbody tr").filter(has_text=name).filter(has_text=number)
+    row = page.locator("[data-screen=customers] tbody tr").filter(has_text=name, has=page.get_by_title(number))
     row.locator(".crm-name").click()
     dialog = page.locator("dialog[open]").last
     expect(dialog.locator(".crm-person")).to_contain_text(name)

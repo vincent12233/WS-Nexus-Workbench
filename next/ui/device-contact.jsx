@@ -25,7 +25,7 @@ export function DeviceContact({contact}) {
     async function step(){
       try{
         const data=job.ticket?await call('device.contactPoll',{ticket:job.ticket}):
-          await call('device.contact',{account,peer,customerId,threadId,version,photo,confirm:true})
+          await call('device.contact',{account,role:contact.role,peer,customerId,threadId,version,photo,confirm:true})
         if(pending.current!==job){
           if(data.ticket)call('device.contactCancel',{ticket:data.ticket}).catch(()=>{})
           return
@@ -41,7 +41,7 @@ export function DeviceContact({contact}) {
   return <section class="as-form as-history" aria-label="核对设备联系人">
     <div>
       <h2><Contacts/>核对设备联系人</h2>
-      <small>仅核对助理 {account} 当前连接中的 <bdi>{peer}</bdi>。不会修改通讯录或客户档案。</small>
+      <small>仅核对{contact.role==='third'?'三方':'助理'} {account} 当前连接中的 <bdi>{peer}</bdi>。不会修改通讯录或客户档案。</small>
     </div>
     <label><input type="checkbox" disabled={busy} checked={photo}
       onChange={e=>{include(e.currentTarget.checked);show(null);warn('')}}/>同时核对头像（需媒体授权）</label>

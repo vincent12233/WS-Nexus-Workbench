@@ -29,7 +29,7 @@ public static partial class Workspace
         var me=sql.Scalar("""
             SELECT i.phone FROM maintenance_account m JOIN wa_identity i ON i.account=m.code AND i.generation=m.generation
             JOIN as_auth a ON a.account=m.code AND a.archive=1
-            WHERE m.code=$p0 AND m.generation=$p1 AND m.transport='device' AND m.role='assistant'
+            WHERE m.code=$p0 AND m.generation=$p1 AND m.transport='device' AND m.role IN ('assistant','third')
               AND m.enabled=1 AND m.scope='all' AND m.binding<>''
             """,account,generation) as string;
         if(string.IsNullOrEmpty(me))return false;
@@ -85,7 +85,7 @@ public static partial class Workspace
             SELECT w.account,w.newest,w.generation FROM maintenance_account m
             CROSS JOIN {DirectorySource} w ON w.account=m.code AND w.generation=m.generation AND w.key='directory:'||$p0
             JOIN as_auth a ON a.account=m.code AND a.archive=1
-            WHERE {DirectoryCursor} AND ($p1='' OR m.code=$p1) AND m.role='assistant'
+            WHERE {DirectoryCursor} AND ($p1='' OR m.code=$p1) AND m.role IN ('assistant','third')
               AND m.enabled=1 AND m.scope='all' AND m.binding<>''
               AND NOT EXISTS(SELECT 1 FROM as_pending INDEXED BY as_waiting
                 WHERE phone=$p0 AND account=w.account AND message IS NULL)

@@ -1,4 +1,6 @@
 export const eligible=r=>r.role==='assistant'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted
+// A third-party account can resume a sealed receiver but never a WebView.
+const thirdReceiver=r=>r.role==='third'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted&&r.transport==='device'&&r.phoneTail
 const key=r=>JSON.stringify([r.code,r.generation])
 
 // Honor pinned and manually ordered accounts during startup as well as display.
@@ -49,7 +51,7 @@ export function createWebSessions(send,render,options) {
   const receivers=new Map(),resuming=new Set()
   let restoring,authorized,firstOpen
   const opened=new Promise(resolve=>{firstOpen=resolve})
-  const current=row=>!locked&&(!authorized||authorized.has(key(row)))
+  const current=row=>!locked&&(!authorized||(thirdReceiver(row)?receivers:authorized).has(key(row)))
   const delays=[3000,10000,30000]
   let locked=false,disconnected=false
 
@@ -107,6 +109,7 @@ export function createWebSessions(send,render,options) {
     return opening
   }
   function open(row,reload=false) {
+    if(row.role&&row.role!=='assistant')return
     closed.delete(key(row))
     const previous=get(row)
     if(reload || !previous || previous.state==='failed')start(row)
@@ -185,7 +188,7 @@ export function createWebSessions(send,render,options) {
     if(!current(row)||disconnected||resuming.has(id))return
     resuming.add(id)
     try{
-      const {started}=await send('device.resume',{account:row.code,generation:row.generation})
+      const {started}=await send('device.resume',{account:row.code,generation:row.generation,...(row.role==='third'?{role:row.role}:{})})
       if(started&&current(row))window.dispatchEvent(new Event('nexus-devices'))
     }finally{
       resuming.delete(id)
@@ -199,14 +202,14 @@ export function createWebSessions(send,render,options) {
   // can open and accept input while the rest of the profiles are being restored.
   async function discover(){
     const {rows}=await send('maintenance.accounts')
-    const queue=cards(rows.filter(eligible),options)
+    const queue=cards(rows.filter(r=>eligible(r)||thirdReceiver(r)),options)
     let index=0
     async function worker(){
       while(!locked&&index<queue.length){
         const row=queue[index++]
         if(!current(row))continue
         const args={account:row.code,generation:row.generation}
-        const profile=send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
+        const profile=eligible(row)&&send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
           if(saved)ensure(row)
         })
         if(row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
@@ -278,9 +281,9 @@ export function createWebSessions(send,render,options) {
     pump()
   }
   function reconcile(rows) {
-    authorized=new Set(rows.map(key))
+    authorized=new Set(rows.filter(r=>!r.role||eligible(r)).map(key))
     receivers.clear()
-    for(const row of rows)if(eligible(row)&&row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
+    for(const row of rows)if(thirdReceiver(row)||eligible(row)&&row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
     for(const id of pendingReceivers)if(!receivers.has(id))pendingReceivers.delete(id)
     for(const entry of pages.values())if(!current(entry))drop(entry)
   }

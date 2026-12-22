@@ -65,7 +65,7 @@ export function privateText(item,peer,lid) {
         ...item.desktopReactions && {reactions:item.desktopReactions}};
 }
 
-export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,permits=()=>true,remember) {
+export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,permits=()=>true,remember,onRead) {
     if(!/^\+[1-9]\d{6,14}$/.test(phone))throw Error('invalid conversation');
     const peer=phone.slice(1)+'@s.whatsapp.net';
     let lid='',socket,oldest=seed??null,requested='',loading=false,historyTimer,online=false;
@@ -87,6 +87,7 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
             keys.set(row.key,{remoteJid:base(key.remoteJid)||peer,id:key.id,...(key.participant?{participant:key.participant}:{})});
         }
         emit('private-text',{...row,notify});
+        onRead?.(item,row);
         if(!oldest || oldest.at>row.at)oldest={key:row.key,at:row.at,outgoing:row.outgoing};
         return row;
     }

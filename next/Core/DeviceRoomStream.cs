@@ -34,8 +34,10 @@ internal sealed partial class DeviceImport
         void SetDeviceWatches(RoomState state)
         {
             state.ByGroup.Clear();
-            if(state.Connection=="" || state.Connection!=direct!.Connection)return;
+            // An unwatch during a disconnect must not erase the other rooms'
+            // still valid grants while their remaining packets are draining.
             foreach(var grant in state.Watching.Values)state.ByGroup.Add(grant.Group.group,grant);
+            if(state.Connection=="" || state.Connection!=direct!.Connection)return;
             direct.WatchGroups(state.Connection,state.ByGroup.Select(p=>(p.Key,p.Value.Token)),sendFiles:sendFiles,
                 receiveFiles:jid=>state.ByGroup[jid].Media);
         }
@@ -43,19 +45,41 @@ internal sealed partial class DeviceImport
         void PollDeviceRooms(SqliteConnection db,RoomState state)
         {
             var device=direct!;
-            if(device.Connection!=state.Connection || state.Ready && Environment.TickCount64>=state.RefreshAt)
-                RequestDeviceCatalog(state,device.Connection);
-            if(state.Request!="" && Environment.TickCount64>=state.Deadline)
+            // The reader can publish a new socket between two reads of Connection.
+            // Rotate only the socket for which we have run the drain check.
+            var connection=device.Connection;
+            if(connection!=state.Connection && !FinishRoomQueue(db,state))return;
+            if(connection=="")return;
+            if(connection!=state.Connection || state.Ready && Environment.TickCount64>=state.RefreshAt)
+                RequestDeviceCatalog(state,connection);
+            if(state.Request!="" && device.Connection==connection && Environment.TickCount64>=state.Deadline)
                 throw new InvalidOperationException("设备未及时返回群目录，请检查手机连接后重试。");
 
+            DrainRoomQueue(db,state);
+        }
+
+        // The old watch is no longer usable for sending or fetching files.
+        // Keep its tokens only until the bounded inbox has drained, at most
+        // one downloaded file per transaction, then request a new catalog.
+        bool FinishRoomQueue(SqliteConnection db,RoomState state)
+        {
+            if(state.Connection=="")return true;
+            DrainRoomQueue(db,state);
+            if(!direct!.PacketsReady)return true;
+            nextCheck=0;
+            return false;
+        }
+
+        void DrainRoomQueue(SqliteConnection db,RoomState state)
+        {
+            var device=direct!;
             if(!device.PacketsReady)return;
             var batch=new List<(Subscription Grant,WahaClient.RoomMessage Message,bool Live)>();
-            for(int i=0;i<Limit && device.TryPacket(out var packet);i++)
+            for(int i=0;i<Limit && device.TrySeatPacket(state.Connection,out var packet);i++)
             {
-                if(packet.Text("connectionId")!=state.Connection)continue;
                 if(packet.Text("state")=="directory")
                 {
-                    if(state.Request=="" || packet.Text("request")!=state.Request)continue;
+                    if(state.Connection!=device.Connection || state.Request=="" || packet.Text("request")!=state.Request)continue;
                     var headers=DirectClient.Headers(packet);
                     state.Catalog.Clear();
                     foreach(var group in headers)state.Catalog.Add(group.group,group);
@@ -72,6 +96,7 @@ internal sealed partial class DeviceImport
                 bool file=kind!="group-text";
                 if(file && !grant.Media)continue;
                 if(kind=="group-media-error"){device.NoteMediaIssue();continue;}
+                if(!DirectClient.OptionalFlag(packet,"notify",out var notify)){invalid++;continue;}
                 var row=DeviceRoomMessage(packet,grant.Group.group,file);
                 if(file)
                 {
@@ -80,32 +105,44 @@ internal sealed partial class DeviceImport
                         SeatOnline.CanReceiveFile(new ModuleDb(db),grant.Id,row.Id,row.Sender);
                     if(kind=="group-media-offer"){device.FetchGroupFile(packet,allow);continue;}
                     if(!allow || device.GroupFile(packet,row!.Filename) is not {} bytes)continue;
-                    batch.Add((grant,row with {Bytes=bytes},packet.Flag("notify")));
+                    batch.Add((grant,row with {Bytes=bytes},notify));
                     break; // Keep at most one decoded attachment in a transaction.
                 }
                 if(row==null){invalid++;continue;}
-                batch.Add((grant,row,packet.Flag("notify")));
+                batch.Add((grant,row,notify));
             }
-            if(batch.Count==0 || state.Connection!=device.Connection)return;
+            if(batch.Count==0 || !device.CanSaveSeat)return;
 
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
-            int inserted=0;
+            long before=sql.Id("SELECT total_changes()");
+            int inserted=0,conflicts=0;
+            var deferred=receipts.Count==0?null:new HashSet<DirectClient.Acknowledgement>();
             foreach(var chunk in batch.GroupBy(p=>(p.Grant,p.Live)))
             {
                 var grant=chunk.Key.Grant;
                 if(!Current(state,grant))continue;
                 var link=new SeatOnline.Link(grant.Id,grant.Group.group,grant.Group.title,"",0);
-                var count=SeatOnline.Save(sql,state.Seat,link,chunk.Select(p=>p.Message),chunk.Key.Live?grant.Since:0);
+                var rows=chunk.Select(p=>WithEarlyRoomReceipts(p.Message,state.Connection,link.Jid,grant.Token,deferred));
+                var count=SeatOnline.Save(sql,state.Seat,link,rows,chunk.Key.Live?grant.Since:0,onConflict:id=>{
+                    device.ReadConflict(link.Jid,id);
+                    conflicts++;
+                });
                 inserted+=count.added;
                 skipped+=count.skipped;
                 duplicate+=count.duplicate;
             }
-            if(state.Connection!=device.Connection)return;
+            if(!device.CanSaveSeat)return;
+            bool changed=sql.Id("SELECT total_changes()")!=before;
             tx.Commit();
+            if(earlyReads.Count>0)
+                foreach(var (grant,message,_) in batch)
+                    if(!message.FromMe)NoteArrival(grant.Group.group,message.Id,grant.Token);
+            if(deferred!=null)receipts.RemoveAll(deferred.Contains);
+            NoteRoomConflicts(state,conflicts);
+            Committed|=changed;
             if(inserted==0)return;
-            Committed=true;
             linked+=inserted;
             added=linked;
             lastComplete=Now;
@@ -115,12 +152,13 @@ internal sealed partial class DeviceImport
         WahaClient.RoomMessage? DeviceRoomMessage(JsonElement packet,string group,bool file=false)
         {
             if(DeviceText(packet,file) is not {} text)return null;
-            string author=packet.Text("author",128);
+            string author=DirectClient.WireText(packet,"author",128);
             string sender=text.FromMe && author=="我"?phone:WahaClient.RoomAuthor(author);
             if(sender=="" || (sender==phone)!=text.FromMe)return null;
-            var name=file?WahaClient.MediaName(packet.Text("name"),packet.Text("mime")):"";
+            var name=file?WahaClient.MediaName(DirectClient.WireText(packet,"name"),DirectClient.WireText(packet,"mime")):"";
             var body=file?SeatOnline.FileBody(name,text.Body):text.Body;
-            return body.Length>16000?null:new(WahaClient.RoomKey(group,text.FromMe,text.Id),body,text.FromMe,text.At,sender,Filename:name);
+            return body.Length>16000?null:new(WahaClient.RoomKey(group,text.FromMe,text.Id),body,text.FromMe,text.At,sender,
+                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name);
         }
 
         static WahaClient.Message? DeviceText(JsonElement packet)=>DeviceText(packet,false) is { } row
@@ -128,7 +166,7 @@ internal sealed partial class DeviceImport
 
         static WahaClient.Message? DeviceText(JsonElement packet,bool file)
         {
-            string id=packet.Text("id",2048);
+            string id=DirectClient.WireText(packet,"id",2048);
             if(id.Length==0 || id.Any(c=>c=='@' || char.IsWhiteSpace(c) || char.IsControl(c)) ||
                 !packet.TryGetProperty("outgoing",out var direction) || direction.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
                 !packet.TryGetProperty("at",out var time) || time.ValueKind!=JsonValueKind.Number || !time.TryGetInt64(out var at) ||

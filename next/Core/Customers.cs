@@ -191,7 +191,7 @@ public static class Customers
             if (!args.Flag("confirm") || args.Text("revision")=="") throw Changed();
             Maintenance.Run(db,"maintenance.backup",args);
         }
-        using var tx = db.BeginTransaction(deferred: action is "customers.list" or "customers.detail" or "customers.clearPreview"
+        using var tx = db.BeginTransaction(deferred: action is "customers.list" or "customers.portrait" or "customers.detail" or "customers.clearPreview"
             or "customers.draftInfo" or "customers.draftRead"
             or "customers.preview" or "customers.mergePreview" or "customers.vipPreview" or "customers.audit" or "customers.views" or "customers.options");
         var result=action is "customers.clear" or "customers.clearPreview"
@@ -209,6 +209,7 @@ public static class Customers
         {
             "customers.list" => service.List(args),
             "customers.detail" => service.Detail(args),
+            "customers.portrait" => service.Portrait(args),
             "customers.save" => service.Save(args),
             "customers.archive" => service.Archive(args),
             "customers.request" => service.Request(args),
@@ -255,12 +256,36 @@ public static class Customers
             AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0))
         """;
     const string Due = "EXISTS(SELECT 1 FROM ws_task WHERE customer=c.id AND status='待跟进')";
+    const string Today = "c.created_day=date('now','localtime')";
+    // Mirror the inbox's replyOnly filter. Reading a chat is not a reply.
+    // A revoked or failed outgoing message must not hide the last incoming one.
+    const string AwaitingReply = """
+        c.id IN (SELECT t.customer FROM ws_thread t
+          WHERE NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')
+            AND (SELECT m.outgoing FROM ws_message m INDEXED BY as_order
+                LEFT JOIN wa_delivery d ON d.message=m.id
+                WHERE m.thread=t.id AND (m.outgoing=0 OR coalesce(d.ack,1)>0)
+                  AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
+                  AND NOT EXISTS(SELECT 1 FROM as_pending p JOIN wa_change ch ON ch.pending=p.id
+                      WHERE p.message=m.id AND ch.kind='revoke')
+                ORDER BY m.stamp DESC,m.id DESC LIMIT 1)=0)
+        """;
+    const string LastContact = """
+        max(coalesce((SELECT max(x.stamp) FROM ws_thread t JOIN ws_recency x ON x.thread=t.id
+            WHERE t.customer=c.id AND x.message>0),''),
+            coalesce((SELECT max(v.stamp) FROM ws_visit v WHERE v.customer=c.id),''))
+        """;
+    const string NextTask = """
+        LEFT JOIN ws_task n ON n.id=(SELECT id FROM ws_task WHERE customer=c.id AND status='待跟进'
+            ORDER BY due='',due,id DESC LIMIT 1)
+        """;
     const string Fresh = "c.created_day BETWEEN date('now','localtime','weekday 0','-6 days') AND date('now','localtime')";
+    // Keep the nonempty code predicate on both sides so SQLite can use the partial crm_vip_code index.
     const string Quality = """
         CASE WHEN (length(ltrim(c.phone,'+')) NOT BETWEEN 6 AND 15 OR ltrim(c.phone,'+') GLOB '*[^0-9]*')
                 AND coalesce(p.checked_phone,'')<>'已核实' THEN CASE WHEN c.phone='' THEN '缺少号码' ELSE '号码异常' END
              WHEN p.vip=1 AND p.vip_code<>'' AND EXISTS(SELECT 1 FROM crm_profile v JOIN ws_customer d ON d.id=v.customer
-                WHERE d.archived=0 AND v.customer<>c.id AND v.vip=1 AND v.vip_code=p.vip_code) THEN '重复 VIP 编号 · '||p.vip_code
+                WHERE d.archived=0 AND v.customer<>c.id AND v.vip=1 AND v.vip_code<>'' AND v.vip_code=p.vip_code) THEN '重复 VIP 编号 · '||p.vip_code
              WHEN c.phone<>'' AND EXISTS(SELECT 1 FROM ws_customer d LEFT JOIN crm_profile q ON d.id=q.customer
                 WHERE c.phone=d.phone AND c.id<>d.id AND q.merged_into IS NULL) THEN '同号封存档案'
         END
@@ -290,7 +315,7 @@ public static class Customers
             ? Match(string.Join("||' '||",columns.Select(k=>$"coalesce({k},'')")))
             : string.Join(" OR ",columns.Select(Match));
         return $"""
-            ({text}
+            ({text} OR lower('C-'||c.id)=lower({parameter}) OR '#'||c.id={parameter}
                 OR c.id IN (SELECT customer FROM ws_thread WHERE account IN
                     (SELECT code FROM ws_account WHERE lower(code)=lower({parameter})))
                 OR c.id IN (SELECT m.customer FROM ws_group g CROSS JOIN ws_member m ON m.group_id=g.id
@@ -337,6 +362,15 @@ public static class Customers
             return versions.Keys.ToArray();
         }
 
+        public object Portrait(JsonElement a)
+        {
+            var photo=sql.Scalar("""
+                SELECT p.avatar_data FROM ws_customer c JOIN crm_profile p ON p.customer=c.id
+                WHERE c.id=$p0 AND c.version=$p1 AND c.archived=0 AND p.merged_into IS NULL
+                """,a.Int("id"),a.Int("version"));
+            return new {photo};
+        }
+
         public object List(JsonElement a)
         {
             string section = a.Text("section"), groupBy = a.Text("groupBy");
@@ -351,6 +385,9 @@ public static class Customers
             if (section is "热聊" or "VIP") filters.Add(section=="VIP" ? "p.vip=1" : "p.hot=1");
             if (Kinds.Contains(section)) filters.Add(HasEntry(section));
             if (section=="异常") filters.Add(Quality+" IS NOT NULL");
+            if (section=="今日新增") filters.Add(Today);
+            if (section=="待回复") filters.Add(AwaitingReply);
+            if (section=="待跟进") filters.Add(Due);
             var q = a.Text("q");
             if (q!="") Where(Search(q,"?"),q);
             if (a.Int("list")>0) Where("EXISTS(SELECT 1 FROM crm_member WHERE list=? AND customer=c.id)",a.Int("list"));
@@ -391,16 +428,38 @@ public static class Customers
             if(expected.HasValue && total!=expected.Value)
                 throw new InvalidOperationException("部分客户已不在当前分类，请刷新名单后重新勾选。");
             string sort = a.Text("sort");
+            bool directory=a.Flag("directory") || sort is "contacted" or "nextDue";
+            // Keep historical exports and other consumers lightweight. The customer table
+            // receives the next actual task, never an arbitrary title from a GROUP BY.
+            string overview=directory ? $"""
+                ,{LastContact} AS contacted,n.id AS nextTask,n.due AS nextDue,n.title AS nextTitle,
+                coalesce(p.avatar_data<>'',0) AS hasPhoto,
+                EXISTS(SELECT 1 FROM ws_thread t WHERE t.customer=c.id LIMIT 1 OFFSET 1) AS multipleThreads,
+                coalesce((SELECT m.generation FROM ws_thread t LEFT JOIN maintenance_account m ON m.code=t.account
+                    WHERE t.customer=c.id ORDER BY t.id LIMIT 1),0) AS threadGeneration,
+                EXISTS(SELECT 1 FROM ws_thread t JOIN maintenance_account m ON m.code=t.account
+                    WHERE t.customer=c.id AND m.transport='deleted') AS retiredThread,
+                EXISTS(SELECT 1 FROM ws_thread t WHERE t.customer=c.id AND t.unread=1
+                    AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')) AS hasUnread,
+                (SELECT CASE max(CASE WHEN e.kind='入金' AND e.status='已核实' THEN 3
+                        WHEN e.kind='开户' AND e.status='已开户' THEN 2
+                        WHEN e.kind='报名' AND e.status='已确认' THEN 1 END)
+                    WHEN 3 THEN '已入金' WHEN 2 THEN '已开户' WHEN 1 THEN '已报名' END
+                    FROM ws_entry e WHERE e.customer=c.id AND e.removed=0) AS milestone
+                """ : "";
             var order = sort switch
             {
                 "name" or "phone" or "city" or "created_day" => $"c.{sort}",
                 "assistant" or "phase" or "rating" => $"p.{sort}",
+                "contacted" => "contacted='',contacted",
+                "nextDue" => "coalesce(n.due,'')='',n.due",
                 _ => "c.id"
             };
+            var pageScope = directory ? From+NextTask+" WHERE "+string.Join(" AND ",filters) : scope;
             var rows = sql.Rows($"""
                 SELECT {Columns},{Due} AS due,{InGroup} AS member,{(section=="异常"?Quality:"NULL")} AS issue,
-                    (SELECT group_concat(DISTINCT kind) FROM ws_entry WHERE customer=c.id AND removed=0) AS business
-                {scope} ORDER BY {order} {(a.Flag("asc")?"ASC":"DESC")},c.id DESC
+                    (SELECT group_concat(DISTINCT kind) FROM ws_entry WHERE customer=c.id AND removed=0) AS business{overview}
+                {pageScope} ORDER BY {order} {(a.Flag("asc")?"ASC":"DESC")},c.id DESC
                 LIMIT $p{values.Count} OFFSET $p{values.Count+1}
                 """,Read,[..values,total==0?0:limit,offset]);
             if (a.Flag("export")) return new {total,rows};
@@ -422,6 +481,12 @@ public static class Customers
                     (SELECT count(*) FROM ws_customer c INDEXED BY ws_active_day WHERE c.archived=0 AND {Fresh}) AS fresh
                 """,Read).Single();
             counts["主档"]=all?total:sql.Id("SELECT count(*) FROM ws_customer WHERE archived=0");
+            if(directory)
+            {
+                counts["今日新增"]=sql.Id("SELECT count(*) FROM ws_customer c WHERE archived=0 AND "+Today);
+                counts["待回复"]=sql.Id("SELECT count(*) FROM ws_customer c WHERE archived=0 AND "+AwaitingReply);
+                counts["异常"]=sql.Id("SELECT count(*)"+From+" WHERE c.archived=0 AND "+Quality+" IS NOT NULL");
+            }
             foreach (var pair in sql.Rows("""
                 SELECT kind,count(DISTINCT customer) FROM ws_entry e JOIN ws_customer c ON e.customer=c.id
                 WHERE e.removed=0 AND c.archived=0 GROUP BY kind
@@ -435,20 +500,45 @@ public static class Customers
                 SELECT l.id,l.name,count(c.id) AS count FROM crm_list l LEFT JOIN crm_member m ON m.list=l.id
                 LEFT JOIN ws_customer c ON c.id=m.customer AND c.archived=0 GROUP BY l.id ORDER BY l.id
                 """,Read);
-            return new {total,rows,counts,groups,money,lists};
+            if(!directory) return new {total,rows,counts,groups,money,lists};
+            var assistants=sql.Rows("""
+                SELECT p.assistant FROM crm_profile p JOIN ws_customer c ON c.id=p.customer
+                    WHERE c.archived=0 AND p.assistant<>''
+                UNION SELECT a.code FROM ws_account a LEFT JOIN maintenance_account m ON m.code=a.code
+                    WHERE a.code<>'' AND coalesce(m.role,'assistant')='assistant'
+                      AND coalesce(m.enabled,1)=1 AND m.transport IS NOT 'deleted'
+                ORDER BY 1
+                """,r=>r.GetString(0));
+            return new {total,rows,counts,groups,money,lists,assistants};
         }
 
 
         public object Detail(JsonElement a)
         {
             int id = a.Int("id");
+            List<Dictionary<string,object?>> Threads() => sql.Rows("""
+                SELECT t.id,t.account,t.unread,coalesce(m.role,'assistant') AS role,coalesce(m.generation,0) AS generation,m.transport IS 'deleted' AS retired,
+                    (SELECT count(*) FROM ws_message WHERE thread=t.id) AS messages,
+                    (SELECT stamp FROM ws_message WHERE id=t.last_message) AS stamp
+                FROM ws_thread t LEFT JOIN maintenance_account m ON m.code=t.account WHERE t.customer=$p0
+                """,Read,id);
+            if(a.Flag("threadsOnly"))
+            {
+                // Check both the displayed profile version and its current thread
+                // membership in this same read transaction before navigation.
+                Current(a);
+                return new {threads=Threads()};
+            }
             var row = Get(id);
             if (Id(row,"merged_into")>0) throw new InvalidOperationException("此档案已合并，请打开保留档案。");
             // All joins use stable customer/thread keys. A phone string alone never claims history.
             var history = sql.Rows("""
                 SELECT * FROM (
-                SELECT stamp,verb,detail,id,'客户 #'||customer AS source FROM crm_history
-                    WHERE customer=$p0 OR customer IN(SELECT customer FROM crm_profile WHERE merged_into=$p0)
+                SELECT stamp,verb,detail,id,
+                    CASE WHEN verb IN ('新建跟进','回访后改期','完成任务','忽略任务','重开任务','调整跟进日期') THEN '跟进 任务'
+                        ELSE '客户 #'||customer END AS source FROM crm_history
+                    WHERE (customer=$p0 OR customer IN(SELECT customer FROM crm_profile WHERE merged_into=$p0))
+                      AND ($p4=0 OR verb<>'登记回访' AND verb NOT LIKE '账号跟进 · %')
                 UNION ALL SELECT stamp,verb,detail,a.id,'助理 '||t.account FROM ws_activity a JOIN ws_thread t
                     ON a.thread=t.id WHERE t.customer=$p0
                 UNION ALL SELECT m.stamp,CASE WHEN m.outgoing THEN '记录回复' ELSE '收到来信' END,
@@ -469,8 +559,17 @@ public static class Customers
                 UNION ALL SELECT created_day,'首次建档',group_name,id,'档案' FROM ws_customer WHERE id=$p0
                 ) WHERE $p2='' OR source=$p2 OR instr(source,$p2||' ')=1
                     OR ($p2='对话证据' AND instr(source,'资料核对 ')=1)
-                ORDER BY stamp DESC,id DESC,source LIMIT 101 OFFSET $p1
-                """,Read,id,Math.Max(0,a.Int("offset")),a.Text("source"));
+                ORDER BY stamp DESC,id DESC,source LIMIT $p3 OFFSET $p1
+                """,Read,id,Math.Max(0,a.Int("offset")),a.Text("source"),a.Flag("summary")?4:101,a.Flag("summary"));
+            if(a.Flag("summary"))
+            {
+                var groupCount=sql.Id("""
+                    SELECT count(*) FROM ws_member m JOIN ws_group g ON g.id=m.group_id
+                    WHERE m.customer=$p0 AND m.active=1
+                      AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)
+                    """,id);
+                return new {history,groupCount};
+            }
             var more = history.Count>100;
             if (more) history.RemoveAt(100);
             if(a.Flag("historyOnly")) return new {history,more};
@@ -482,10 +581,7 @@ public static class Customers
                     WHERE v.vip=1 AND v.vip_code=$p2 AND v.vip_code<>'' AND d.archived=0)
                 ORDER BY c.archived,c.id
                 """,Read,id,Value(row,"phone"),Id(row,"vip")==1?Value(row,"vip_code"):"");
-            var threads = sql.Rows("""
-                SELECT t.id,t.account,t.unread,(SELECT count(*) FROM ws_message WHERE thread=t.id) AS messages,
-                (SELECT stamp FROM ws_message WHERE id=t.last_message) AS stamp FROM ws_thread t WHERE customer=$p0
-                """,Read,id);
+            var threads = Threads();
             var unlinked=sql.Id("SELECT count(*) FROM as_pending WHERE message IS NULL AND phone=$p0 AND phone<>''",Value(row,"phone"));
             var accounts = sql.Rows("""
                 WITH all_codes(code) AS (VALUES('A'),('B'),('C') UNION SELECT code FROM ws_account WHERE code<>'')

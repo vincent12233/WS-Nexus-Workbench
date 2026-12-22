@@ -316,7 +316,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
       await webSessions.foreground().catch(()=>{})
       if(!live)return
       const current=result.rows.filter(eligible)
-      webSessions.reconcile(current)
+      webSessions.reconcile(result.rows)
       const ordered=cards(current,options)
       const next=ordered.find(r=>r.code===selection.current)||ordered.find(r=>webSessions.get(r)?.identity)||ordered[0]
       if(row&&!current.some(r=>r.code===row.code&&r.generation===row.generation)){

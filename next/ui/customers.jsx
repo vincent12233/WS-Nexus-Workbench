@@ -1,6 +1,17 @@
 import { createContext } from 'preact'
 import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
-import { Contacts, Search, FileUp, Files, Copy, UserPlus, Calendar, Messages, ArrowUpRight, Shield, Undo, X, Vault, TableIcon, RotateCcw, ChevronRight, Sliders, SortDirection, ArrowUp, ArrowDown } from './icons.js'
+import Person from '~icons/lucide/user-round'
+import Crown from '~icons/lucide/crown'
+import Bubble from '~icons/lucide/message-circle'
+import ColumnsIcon from '~icons/lucide/columns-3'
+import ChevronLeft from '~icons/lucide/chevron-left'
+import CalendarPlus from '~icons/lucide/calendar-plus'
+import CalendarClock from '~icons/lucide/calendar-clock'
+import ClockAlert from '~icons/lucide/clock-alert'
+import Verified from '~icons/lucide/badge-check'
+import EditIcon from '~icons/lucide/square-pen'
+import { portraitThumbnail } from './device-portraits.jsx'
+import { Plus, Users, CalendarCheck, Clipboard, Ellipsis, ChevronDown, ArrowsOut, Search, FileUp, Files, Copy, Calendar, Messages, ArrowUpRight, Shield, Undo, X, Vault, RotateCcw, ChevronRight, Sliders, SortDirection, ArrowUp, ArrowDown } from './icons.js'
 import { Avatar } from './overview.jsx'
 import { avatarUrl } from './data.js'
 import { fileData, Page, Tabs, Modal, Pager, Empty, collectPages, exportCsv, exportWorkbook, downloadWorkbook } from './modules.jsx'
@@ -15,9 +26,8 @@ const fields = {name:'姓名', phone:'手机号', city:'城市', job:'职业', a
   phase:'运营阶段', rating:'评级', tags:'自定义标签', hot:'热聊', vip:'VIP', vip_code:'VIP 编号', vip_group:'VIP 群组',
   created_day:'建档日期', note:'备注', color:'标记颜色', locked:'锁定资料'}
 const keys=Object.keys(fields)
-const extra = {business:'业务登记',due:'待跟进',member:'当前在群',fresh:'本周新增',weekly:'本周核实入金',silent:'近 7 天未跟进',archive_reason:'封存原因',issue:'需核对'}
+const extra = {contacted:'最近联系',nextDue:'下次跟进',nextTitle:'跟进内容',business:'业务登记',due:'待跟进',member:'当前在群',fresh:'本周新增',weekly:'本周核实入金',silent:'近 7 天未跟进',archive_reason:'封存原因',issue:'需核对'}
 const ledgers=['跟票','报名','开户','入金']
-const sections=['主档','热聊','VIP',...ledgers]
 const governanceTabs=['异常','封存','待复核','批次','记录']
 const bools=['hot','vip','locked','member','fresh','silent','due',...ledgers]
 const display = (r,k) => k==='phone' ? r.raw_phone || r.phone : bools.includes(k) ? (Number(r[k])?'是':'否') : r[k]
@@ -305,16 +315,26 @@ function RemovalRequest({data,action,close,refresh}) {
   </Modal>
 }
 
-function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,quality,initialTab,resume,returnToSource,fromLink}) {
+async function checkedThread(customer,selected){
+  const {threads}=await rpc('detail',{...identity(customer),threadsOnly:true})
+  if(!selected&&threads.length>1)return null
+  const thread=threads.find(t=>t.id===(selected?.id||customer.threadId))
+  if(!thread||thread.retired||thread.generation!==(selected?.generation??customer.threadGeneration)||
+    selected&&(selected.role!==thread.role||selected.account!==thread.account))
+    throw Error('关联会话或账号已变化，请刷新后重新核对。')
+  return thread.id
+}
+
+function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,quality,initialTab,initialModal,resume,returnToSource,fromLink}) {
   const [tab,setTab]=useState(initialTab)
   const [offset,setOffset]=useState(0)
   const [source,setSource]=useState('')
-  const [modal,setModal]=useState('')
+  const [modal,setModal]=useState(initialModal||'')
   const [copied,setCopied]=useState(false)
   const [manual,setManual]=useState('')
   useEffect(()=>{setCopied(false)},[revision])
-  const activeCopy=useRef(null)
-  useEffect(()=>()=>{activeCopy.current=null},[id,revision])
+  const activeRead=useRef(null)
+  useEffect(()=>()=>{activeRead.current=null},[id,revision,tab])
   const {run,busy,error}=useAction()
   const result=useData('detail',{id,offset,source},true,revision)
   const d=result.data
@@ -337,9 +357,9 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
         <div><h2>{c.name} {!!c.hot && <span class="status attention">热聊</span>} {!!c.vip && <span class="status">VIP</span>}</h2>
           <button class="link" disabled={!c.phone||busy} title="复制号码" onClick={()=>run(async()=>{
             setCopied(false)
-            activeCopy.current=c
+            activeRead.current=c
             const {rows}=await rpc('list',{selection:[identity(c)],section:c.archived?'封存':'主档',export:true})
-            if(activeCopy.current!==c)return
+            if(activeRead.current!==c)return
             try {await copyText(rows[0].raw_phone);setCopied(true)} catch {setManual(rows[0].raw_phone)}
           })}>{c.raw_phone||'未登记号码'} {!!c.phone&&<Copy/>}{copied?'已复制':''}</button></div>
         <div class="crm-spacer"/>
@@ -387,13 +407,18 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
       </>}
       {tab==='会话' && <>
         {!!d.unlinked && <p class="attention">同号还有 {d.unlinked} 条私聊记录待核对身份，尚未关联本档案。</p>}
-        {d.threads.map(t=><button key={t.id} class="row" disabled={!active} onClick={()=>{close();openChat(t.id)}}>
-          <Messages/>助理 {t.account}　{t.messages} 条记录<small>{t.stamp}</small><ChevronRight/></button>)}
+        {d.threads.map(t=><button key={t.id} class="row" disabled={!active||busy||!!t.retired} onClick={()=>run(async()=>{
+          activeRead.current=c
+          const threadId=await checkedThread(c,t)
+          if(activeRead.current!==c)return
+          close();openChat(threadId,true)
+        })}>
+          <Messages/>{t.role==='third'?'三方':'助理'} {t.account}{!!t.retired&&'（已移除）'}　{t.messages} 条记录<small>{t.stamp}</small><ChevronRight/></button>)}
         {!d.threads.length && <Empty>没有已关联的会话</Empty>}
         {active && <form class="toolbar" onSubmit={e=>{
           e.preventDefault()
           const {account}=getValues(e)
-          run(async()=>{await startChat(id,account);close()})
+          run(async()=>{await startChat(id,account,c.version);close()})
         }}>
           <select aria-label="所属会话" name="account">
             {d.accounts.map(v=><option value={v} selected={v===(c.assistant||'A')}>助理 {v}</option>)}
@@ -516,17 +541,17 @@ function Category({lists,list,setList,selected,close,refresh,notify}) {
 }
 
 const baseColumns={name:168,phone:156,city:102,phase:114,assistant:84,hot:74,vip:74,channel:110,business:140}
-function Columns({current,done,kind,close}) {
+function Columns({current,done,kind,close,defaults}) {
   const [cols,set]=useState(current)
   const {error,run}=useAction()
   return <Modal wide title="显示列和宽度" close={close}>
-    <div class="form-grid crm-filter">{[...keys,'business','due','member'].map(k=>
+    <div class="form-grid crm-filter">{[...keys,'business','due','member',...(defaults===boardColumns?activityFields:[])].map(k=>
       <div class="crm-col">
         <label><input type="checkbox" checked={!!cols[k]} disabled={k==='name'} onChange={e=>set({...cols,[k]:e.target.checked?120:0})}/>{title(k)}</label>
         {!!cols[k] && <input type="number" min={60} max={600} value={cols[k]} aria-label={title(k)+'宽度'} onChange={e=>set({...cols,[k]:Math.max(60,Math.min(600,Number(e.target.value)))})}/>}
       </div>)}</div>
     <ErrorMessage error={error}/>
-    <div class="form-actions"><button class="btn" onClick={()=>set(baseColumns)}>恢复默认</button>
+    <div class="form-actions"><button class="btn" onClick={()=>set(defaults)}>恢复默认</button>
       <button class="btn primary" onClick={()=>run(async()=>{
         await rpc('view',{kind:'columns',name:kind,value:JSON.stringify(cols)});done();close()
       })}>保存列设置</button></div>
@@ -1141,6 +1166,299 @@ function ClearArchive({close,refresh,notify}) {
   </Modal>
 }
 
+// The master list combines name and phone in its default layout. Keep the
+// original per-field settings, including explicit hidden columns, for exports.
+const boardColumns={name:254,phone:156,contacted:146,phase:128,assistant:112,nextDue:136,nextTitle:160,vip:74}
+const activityFields=['contacted','nextDue','nextTitle']
+const mainTabs=['主档','今日新增','待回复','待跟进','热聊','VIP','异常']
+const mainLabels={主档:'全部客户',异常:'资料异常'}
+const recentSort={sort:'contacted',asc:false}
+const dayKey=(delta=0)=>{
+  const d=new Date()
+  d.setDate(d.getDate()+delta)
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+}
+function when(value){
+  if(!value)return '—'
+  const day=value.slice(0,10)
+  const label=day===dayKey()?'今天':day===dayKey(-1)?'昨天':day===dayKey(1)?'明天':
+    day.slice(0,4)===dayKey().slice(0,4)?Number(day.slice(5,7))+' 月 '+Number(day.slice(8,10))+' 日':day
+  return value.length>=16?label+' '+value.slice(11,16):label
+}
+function numberOnly(row){
+  return !row.name||row.name===row.raw_phone||row.name.replace(/[ ()\-.]/g,'')===row.phone
+}
+function maskedPhone(value){
+  const digits=value?.replace(/[^0-9]/g,'')||''
+  if(digits.length<8)return value
+  const start=digits.length>10?digits.slice(0,-10)+' '+digits.slice(-10,-8):digits.slice(0,2)
+  return (value.startsWith('+')?'+':'')+start+'•• •• '+digits.slice(-4)
+}
+const personName=row=>numberOnly(row)?maskedPhone(row.raw_phone)||'姓名待补充':row.name
+function stage(row){
+  return row.phase||row.milestone||(row.hot?'热聊':numberOnly(row)?'待核实':'未登记')
+}
+function Stage({row}){
+  const value=stage(row)
+  const tint=value.includes('开户')?'purple':value.includes('报名')?'blue':/热聊|已入金/.test(value)?'green':/待核|异常/.test(value)?'amber':'gray'
+  const label=(row.phase?'运营阶段':row.milestone?'已确认业务':'客户状态')+' · '+value
+  return <span class="crm-chip" data-tint={tint}
+    title={row.milestone&&row.milestone!==value?label+'，已确认业务 · '+row.milestone:label}>{value}</span>
+}
+const vipBadge=<span class="crm-chip crm-gold"><Crown/>VIP</span>
+
+// Don't put full-size profile photos into every list response. Only mounted,
+// visible rows request the image for their exact customer and version.
+function ClientPhoto({row}){
+  const host=useRef()
+  const [photo,setPhoto]=useState('')
+  useEffect(()=>{
+    if(!row.hasPhoto)return
+    let live=true
+    const observer=new IntersectionObserver(async items=>{
+      if(!items.some(item=>item.isIntersecting))return
+      observer.disconnect()
+      try{
+        const data=await rpc('portrait',identity(row))
+        if(live&&data.photo){
+          const thumb=await portraitThumbnail(data.photo)
+          if(live)setPhoto(thumb)
+        }
+      }catch{ /* An invalidated or unreadable portrait falls back to initials. */ }
+    })
+    observer.observe(host.current)
+    return ()=>{live=false;observer.disconnect()}
+  },[row.id,row.version,row.hasPhoto])
+  const src=photo||avatarUrl(row.avatar)
+  const initials=numberOnly(row)?'':row.name.trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase()
+  return <span ref={host} class="crm-face" data-tone={initials?row.id%4:4}>
+    {src?<img src={src} alt=""/>:initials||<Person/>}
+    {!!row.hasUnread&&<span class="crm-dot" role="img" aria-label="有未读私聊" title="有未读私聊"/>}
+  </span>
+}
+
+function ProfileCover(){
+  return <svg class="crm-cover" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 360 102">
+    <path d="M-5 76Q80 -10 176 45T365 15V102H-5Z" fill="#9adbcf" opacity=".32"/>
+    <path d="M-5 35Q60 84 173 66T371 21V102H-5Z" fill="#cdecdf" opacity=".55"/>
+    <g fill="none" stroke="white" opacity=".65" stroke-width=".7">
+      {Array.from({length:22},(_,i)=><path key={i} d={'M-6 '+(6+3.6*i)+'C74 '+(105+1.9*i)+' 110 '+(49-2.4*i)+' 188 '+(63-1.65*i)+'S291 '+(139-3*i)+' 367 '+(92-6*i)}/>)}
+    </g>
+  </svg>
+}
+
+function ActivityItem({item,open}){
+  const source=item.verb==='群组同步'?'群组':item.source.split(' ')[0]
+  const [Icon,color]=({私聊:[Bubble,'green'],跟进:[CalendarCheck,'blue'],群组:[Users,'purple'],业务:[Clipboard,'amber']})[source]||[EditIcon,'gray']
+  const detail=item.verb==='新建跟进'?item.detail.split(' · ')[1]:
+    item.verb==='群组同步'?item.detail.split(' · ')[0]:item.detail
+  const label=item.verb+(source==='私聊'?' · '+item.source:['跟进','群组','业务'].includes(source)&&detail?' · '+detail:'')
+  return <button type="button" class="crm-tick" title={label+' · '+item.stamp} onClick={open}>
+    <span data-tint={color}><Icon/></span>
+    <span>{label}<small>{when(item.stamp)}</small></span>
+  </button>
+}
+function NextDate({row}){
+  const late=row.nextDue&&row.nextDue.slice(0,10)<dayKey()
+  return <span class="crm-when" data-late={late||undefined}>
+    {late&&<ClockAlert/>}{row.nextDue?when(row.nextDue):'未定日期'}{late&&<small>已逾期</small>}
+  </span>
+}
+function ClientPanel({row,active,revision,select,copy,blocked,close,chat,follow,more}){
+  const {data,error,loading,retry}=useData('detail',{id:row.id,summary:true},active,revision)
+  const show=tab=>select(row.id,tab)
+  const history=()=>show('时间线')
+  return <aside class="crm-side" aria-label="客户档案预览" inert={blocked}>
+    <ProfileCover/>
+    <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={close}><X/></button></div>
+    <button class="crm-big-face" aria-label="查看或更换客户头像" onClick={()=>select(row.id,'资料','photo')}>
+      <ClientPhoto key={row.version} row={row}/>
+    </button>
+    <div class="crm-side-name">
+      <strong>{personName(row)}</strong>
+      {row.checked_phone==='已核实'&&<Verified aria-label="号码已复核"/>}
+      {!!row.vip&&vipBadge}
+    </div>
+    <button class="crm-phone" title={row.raw_phone?'复制原始号码':'未登记号码'} aria-label="复制原始号码" disabled={!row.raw_phone||blocked} onClick={()=>copy(true,row)}>
+      {numberOnly(row)?'姓名待补充':maskedPhone(row.raw_phone)||'未登记号码'}{!!row.raw_phone&&<Copy/>}
+    </button>
+    <div class="crm-side-acts">
+      <button class="btn primary" onClick={()=>chat(row)} disabled={blocked}><Bubble/>发消息</button>
+      <button class="btn" onClick={()=>follow(row)} disabled={blocked}><CalendarPlus/>跟进</button>
+      <button class="btn" aria-label="更多客户操作" onClick={()=>more(row)}><Ellipsis/></button>
+    </div>
+    <button class="crm-next" onClick={()=>follow(row,true)} disabled={blocked}>
+      <span><CalendarClock/>下次跟进{row.nextTask&&<NextDate row={row}/>}</span>
+      <span><span title={row.nextTitle}>{row.nextTask?row.nextTitle:'安排跟进'}</span><ChevronRight/></span>
+    </button>
+    <div class="crm-basic">
+      <div class="crm-section-head">基本资料<button class="link" onClick={()=>select(row.id,'资料','edit')}><EditIcon/>编辑</button></div>
+      <dl>
+        <div><dt>客户编号</dt><dd>C-{row.id}</dd></div>
+        <div><dt>客户阶段</dt><dd>
+          {row.phase&&row.milestone&&row.phase!==row.milestone&&<small title="已确认业务">{row.milestone} · </small>}
+          <Stage row={row}/>
+        </dd></div>
+        <div><dt>负责助理</dt><dd><button onClick={()=>more(row)} title="分配助理">{row.assistant||'未分配'}</button></dd></div>
+        <div><dt>来源渠道</dt><dd title={row.channel}>{row.channel||'—'}</dd></div>
+        <div><dt>所在群组</dt><dd><button onClick={()=>show('群关系')}>{data?data.groupCount+' 个群组':'查看群关系'}<ChevronRight/></button></dd></div>
+      </dl>
+    </div>
+    <div class="crm-activity">
+      <div class="crm-section-head">最近动态<button class="link" onClick={history}>全部动态<ChevronRight/></button></div>
+      {error?<p role="alert">{error}<button class="link" onClick={retry}>重试</button></p>:
+        data?.history.map(h=><ActivityItem key={h.source+'/'+h.id} item={h} open={history}/>)}
+      {!error&&!loading&&!data?.history.length&&<p class="empty">暂无动态</p>}
+    </div>
+    <button class="btn crm-show-card" onClick={()=>show('资料')}><ArrowsOut/>查看完整档案</button>
+  </aside>
+}
+
+function ListPages({limit,offset,total,change}){
+  const page=Math.floor(offset/limit)+1,last=Math.max(1,Math.ceil(total/limit))
+  const pages=last<=6?Array.from({length:last},(_,i)=>i+1):
+    page<=2?[1,2,3,last]:page>=last-1?[1,last-2,last-1,last]:[1,page-1,page,page+1,last]
+  return <footer class="crm-pages">
+    <span>共 {total.toLocaleString('zh-CN')} 位客户</span>
+    <label><select aria-label="每页客户数" value={limit} onChange={e=>change(0,Number(e.currentTarget.value))}>
+      {[10,20,50,100].map(n=><option value={n}>{n} 条 / 页</option>)}
+    </select><ChevronDown/></label>
+    <button aria-label="上一页" disabled={page===1} onClick={()=>change(offset-limit,limit)}><ChevronLeft/></button>
+    {pages.map((n,i)=><>{i>0&&n-pages[i-1]>1&&<small>…</small>}<button aria-label={'第 '+n+' 页'} aria-current={n===page?'page':null} onClick={()=>change((n-1)*limit,limit)}>{n}</button></>)}
+    <button aria-label="下一页" disabled={page>=last} onClick={()=>change(offset+limit,limit)}><ChevronRight/></button>
+  </footer>
+}
+
+function CustomerActions({row,select,go,close,refresh,notify}){
+  const {run,busy,error}=useAction()
+  const show=tab=>{close();select(row.id,tab)}
+  return <Modal title={'客户操作 · '+row.name} close={()=>{if(!busy)close()}}>
+    <div class="crm-tools">
+      {['资料','时间线','会话','群关系','跟进',...ledgers].map(tab=><button class="btn" disabled={busy} onClick={()=>show(tab)}>{tab}</button>)}
+      <button class="btn" disabled={busy} onClick={()=>{close();select(row.id,'资料','edit')}}>编辑资料</button>
+      <button class="btn" disabled={busy} onClick={()=>{close();go('business',{customerId:row.id})}}>业务登记</button>
+    </div>
+    <form class="toolbar" onSubmit={e=>{
+      e.preventDefault()
+      const {assistant}=getValues(e)
+      run(async()=>{
+        await rpc('save',{...identity(row),assistant})
+        await refresh();close();notify('已更新客户助理')
+      })
+    }}>
+      <Input k="assistant" current={row.assistant}/>
+      <button class="btn primary" disabled={busy}>分配助理</button>
+    </form>
+    <ErrorMessage error={error}/>
+  </Modal>
+}
+
+function CustomerTools({data,counts,list,groupBy,tab,change,filters,setGrouping,openFiles,go,choose,close}){
+  function group(key){
+    setGrouping(key)
+    change({...filters,[groupBy]:'',list:0})
+    close()
+  }
+  return <Modal title="客户工具" close={close}>
+    <div class="crm-tools">
+      <button class="btn" onClick={openFiles}><Files/>文件</button>
+      <button class="btn" onClick={()=>choose('intake')}><FileUp/>快速录入</button>
+      <button class="btn" onClick={()=>{close();go('governance')}}>资料治理</button>
+      <button class="btn" onClick={()=>choose('category')}>管理名单</button>
+      <button class="btn" onClick={()=>choose('dictionary')}>字典设置</button>
+    </div>
+    <div class="form-grid">
+      <label class="field">分类方式<select value={groupBy} onChange={e=>group(e.target.value)}>
+        <option value="">分类视图</option>
+        {['phase','channel','city','assistant','group_name'].map(k=><option value={k}>按{title(k)}</option>)}
+        <option value="identity">身份标签</option>
+      </select></label>
+      <label class="field">自定义名单<select value={list} onChange={e=>{change({...filters,list:+e.target.value});close()}}>
+        <option value="0">全部名单</option>
+        {data?.lists.map(l=><option value={l.id}>{l.name} · {l.count}</option>)}
+      </select></label>
+    </div>
+    <h3>按业务查看</h3>
+    <div class="crm-tools">
+      {ledgers.map(t=><button class="btn" onClick={()=>{tab(t);close()}}>{t} · {counts[t]||0}</button>)}
+      {[['fresh','本周新增'],['member','当前在群']].map(([k,t])=>
+        <button class="btn" aria-pressed={filters[k]==='是'} onClick={()=>{tab('主档');change(filters[k]==='是'?{}:{[k]:'是'});close()}}>
+          {t} · {counts[k]||0}</button>)}
+      <button class="btn" onClick={()=>{tab('入金');change({weekly:'是'});close()}}>本周核实入金 {data?.money.map(m=>m.currency+' '+(m.amount/100).toLocaleString('zh-CN',{minimumFractionDigits:2})).join(' · ')||'—'}</button>
+    </div>
+  </Modal>
+}
+
+function ClientTable({rows,cols,visible,sort,sortBy,table,tableKey,current,peek,checked,check,blocked,partial,onPage,select,chat,follow,more,section}){
+  const standard=JSON.stringify(cols)===JSON.stringify(boardColumns)
+  const displayKeys=standard?['name','contacted','phase','assistant','nextDue']:visible
+  const issue=section==='异常'
+  const width=k=>standard?({name:'24%',contacted:'13.7%',phase:'11.5%',assistant:'11%'})[k]:(cols[k]||160)+'px'
+  const sortable=['name','phone','city','phase','rating','assistant','created_day','contacted','nextDue']
+  const headings={name:'客户信息',phase:'客户阶段',assistant:'负责助理'}
+  function cell(c,k){
+    if(k==='name')return <button class="crm-name" data-color={c.color} title={'完整档案 · C-'+c.id} onClick={()=>select(c.id)}>
+      <ClientPhoto key={c.version} row={c}/>
+      <span>
+        <span class="crm-id-line"><strong>{personName(c)}</strong>{standard&&!!c.vip&&vipBadge}</span>
+        {standard&&<small>{numberOnly(c)?'姓名待补充':maskedPhone(c.raw_phone)||'未登记号码'}</small>}
+      </span>
+    </button>
+    if(k==='contacted')return when(c.contacted)
+    if(k==='phase'&&standard)return <Stage row={c}/>
+    if(k==='nextDue')return c.nextTask?
+      <button class="crm-task" title={[c.nextDue,c.nextTitle].filter(Boolean).join(' · ')} onClick={()=>follow(c,true)}>
+        <NextDate row={c}/>{standard&&<small>{c.nextTitle}</small>}
+      </button>:
+      <button class="crm-addtask" aria-label={'为'+c.name+'安排跟进'} onClick={()=>follow(c)}><Plus/>安排跟进</button>
+    if(k==='hot'||k==='vip')return c[k]?<span class={'status'+(k==='hot'?' attention':'')}>{title(k)}</span>:'—'
+    return display(c,k)||'—'
+  }
+  return <div class="crm-board-list" ref={table} onKeyDown={tableKey}>
+    <table data-standard={standard} style={standard?{}:{minWidth:(176+displayKeys.reduce((sum,k)=>sum+(cols[k]||160),0))+'px'}}>
+      <colgroup>
+        <col style={{width:'58px'}}/>
+        {displayKeys.map(k=><col key={k} style={{width:width(k)}}/>)}
+        <col style={{width:'114px'}}/>
+      </colgroup>
+      <thead><tr>
+        <th><input aria-label="选择本页" title="选择本页" type="checkbox" disabled={blocked||!rows.length}
+          ref={node=>{if(node)node.indeterminate=partial}} checked={!!rows.length&&onPage===rows.length} onChange={e=>check(rows,e.target.checked)}/></th>
+        {displayKeys.map(k=><th key={k} aria-sort={sort.sort===k?(sort.asc?'ascending':'descending'):null}>
+          {sortable.includes(k)?<button aria-label={title(k)} title={'按'+title(k)+(sort.sort===k&&sort.asc?'降序':'升序')} onClick={()=>sortBy(k)}>
+            {standard&&headings[k]||title(k)}
+            {sort.sort===k?(sort.asc?<ArrowUp/>:<ArrowDown/>):(!standard||k==='nextDue')&&<SortDirection/>}
+          </button>:title(k)}
+        </th>)}
+        <th>操作</th>
+      </tr></thead>
+      <tbody>{rows.map(c=><tr key={c.id} aria-selected={!!checked[c.id]} class={current?.id===c.id?'crm-current':''}
+        tabIndex={0} onKeyDown={e=>{
+          if(e.target===e.currentTarget&&['Enter',' '].includes(e.key)){
+            e.preventDefault()
+            peek(c.id)
+          }
+        }}
+        onClick={e=>{if(!e.target.closest('button,input'))peek(c.id)}}>
+        <td><input type="checkbox" aria-label={'勾选 '+c.name} title={'客户 #'+c.id+' · '+(c.raw_phone||'未登记号码')} disabled={blocked}
+          checked={!!checked[c.id]} onChange={e=>check([c],e.target.checked)}/></td>
+        {displayKeys.map(k=><td key={k} data-field={k} style={{maxWidth:width(k)}} title={String(display(c,k)??'')}>
+          {cell(c,k)}{issue&&k==='name'&&<small class="attention">{c.issue}</small>}
+        </td>)}
+        <td><div class="crm-row-acts">
+          <button aria-label={'向'+c.name+'发消息'} title="发消息" onClick={()=>chat(c)}><Bubble/></button>
+          <button aria-label={'跟进 '+c.name} title="跟进" onClick={()=>follow(c)}><CalendarPlus/></button>
+          <button aria-label={c.name+'的更多操作'} title="更多操作" onClick={()=>more(c)}><Ellipsis/></button>
+        </div></td>
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
+function DirectorySurface({children}){
+  return <section class="crm crm-directory">{children}</section>
+}
+
 const defaultSort={sort:'id',asc:false}
 function Directory({quality=false,...props}) {
   const {go,active,revision,refresh,notify,target}=props
@@ -1152,8 +1470,26 @@ function Directory({quality=false,...props}) {
   const [card,setCard]=useState(null)
   const resume=useRef(null)
   const [checked,setChecked]=useState({})
-  const [peek,setPeek]=useState(0)
-  const [sort,setSort]=useState(defaultSort)
+  const board=useRef(null)
+  const [peek,setPeek]=useState(quality?0:null)
+  useEffect(()=>{
+    if(quality||!active||!board.current)return
+    // The side panel becomes an overlay on smaller windows. Hide it until a
+    // customer is explicitly selected so it never covers the first results.
+    let compact
+    const observer=new ResizeObserver(([entry])=>{
+      if(!entry.contentRect.width)return // Navigating away temporarily hides the entire screen.
+      const narrow=entry.contentRect.width<1090
+      if(narrow!==compact&&(narrow||compact!=null))setPeek(narrow?0:null)
+      compact=narrow
+    })
+    observer.observe(board.current.parentElement)
+    return ()=>observer.disconnect()
+  },[active,quality])
+  const [limit,setLimit]=useState(quality?50:10)
+  const [actionRow,setActionRow]=useState(null)
+  const initialSort=quality?defaultSort:recentSort
+  const [sort,setSort]=useState(initialSort)
   const filterButton=useRef(null)
   const [header,setHeader]=useState(true)
   const [manual,setManual]=useState(null)
@@ -1163,16 +1499,17 @@ function Directory({quality=false,...props}) {
   const table=useRef(null)
   const {run,busy,error,clearError}=useAction()
   const audit=['待复核','批次','记录'].includes(section)
-  const args={...filters,section,groupBy,...sort}
-  const result=useData('list',{...args,offset},active&&!audit,revision,filters.q?140:0)
+  const args={...filters,section,groupBy,...sort,directory:!quality}
+  const result=useData('list',{...args,offset,limit},active&&!audit,revision,filters.q?140:0)
   const {data}=result
   const layouts=useData('views',{kind:'columns'},active,0)
-  const options=useData('options',{},active&&!!(modal||card||peek||section==='待复核'),revision)
-  const layout=groupBy||filters.list?'分类':'客户'
-  const cols=JSON.parse(layouts.data?.find(x=>x.name===layout)?.value||'null')||baseColumns
+  const options=useData('options',{},active&&!!(modal||card||section==='待复核'),revision)
+  const layout=quality?'治理':groupBy||filters.list?'分类':'客户'
+  const defaults=quality?baseColumns:boardColumns
+  const cols=JSON.parse(layouts.data?.find(x=>x.name===layout)?.value||'null')||defaults
   const visible=Object.keys(cols).filter(k=>cols[k])
   if(section==='封存') visible.splice(2,0,'archive_reason')
-  if(section==='异常') visible.splice(2,0,'issue')
+  if(quality&&section==='异常') visible.splice(2,0,'issue')
   const counts=data?.counts||{}
   const selected=Object.values(checked)
   const rows=data?.rows||[]
@@ -1180,7 +1517,7 @@ function Directory({quality=false,...props}) {
   const blocked=busy||result.loading||layouts.loading||!!result.error
   const partial=onPage>0&&onPage<rows.length
   const total=range==='selected'?selected.length:range==='all'?counts.主档:data?.total
-  const scope=JSON.stringify([active,revision,offset,modal,card?.id,peek,args,visible,header,range,format,visibleOnly])
+  const scope=JSON.stringify([active,revision,offset,limit,modal,card?.id,peek,args,visible,header,range,format,visibleOnly])
   const live=useRef(null)
   live.current={checked,scope}
   useEffect(()=>()=>{live.current=null},[])
@@ -1191,22 +1528,28 @@ function Directory({quality=false,...props}) {
   const openFiles=()=>{
     clearError();setRange(selected.length?'selected':'current');setVisibleOnly(true);setModal('files')
   }
-  const current=rows.find(c=>c.id===peek)
+  // A refresh can move the current customer off this page. Never replace a
+  // known identity with the next person just because their rows changed order.
+  const current=peek==null?rows[0]:rows.find(c=>c.id===peek)
+  useEffect(()=>{
+    if(!quality&&peek==null&&current&&!result.loading)setPeek(current.id)
+    if(!result.loading&&offset&&data&&offset>=data.total)setOffset(Math.max(0,Math.floor((data.total-1)/limit)*limit))
+  },[data,peek,result.loading])
   const list=filters.list||0
   const filtered=Object.values(filters).filter(Boolean).length
   const criteria=[...filterKeys,'weekly'].filter(k=>filters[k])
-  const order=sort.sort===defaultSort.sort?'':title(sort.sort)+' · '+(sort.asc?'升序':'降序')
-  const reset=()=>{setOffset(0);setPeek(0);if(table.current) table.current.scrollTop=0}
+  const order=sort.sort===initialSort.sort&&sort.asc===initialSort.asc?'':title(sort.sort)+' · '+(sort.asc?'升序':'降序')
+  const reset=()=>{setOffset(0);setPeek(quality||peek===0?0:null);if(table.current) table.current.scrollTop=0}
   const change=(params)=>{setFilters(params);reset()}
   const removeCriterion=(button,key)=>{
     const next=button.nextElementSibling||button.previousElementSibling||filterButton.current
     next.focus()
     if(key) change({...filters,[key]:''})
-    else {setSort(defaultSort);reset()}
+    else {setSort(initialSort);reset()}
   }
   const tab=t=>{setSection(t);setChecked({});clearError();reset();if(quality) setFilters({});else if(filters.weekly) setFilters({...filters,weekly:''})}
   const close=()=>setModal('')
-  const select=(id,tab='资料')=>setCard({id,tab})
+  const select=(id,tab='资料',initialModal)=>setCard({id,tab,initialModal})
   useEffect(()=>{
     if(!target) return
     resume.current=null
@@ -1215,7 +1558,7 @@ function Directory({quality=false,...props}) {
     if (target.tab==='快速录入') setModal('intake')
     if (target.tab==='文件') openFiles()
     if (target.tab==='字典设置') setModal('dictionary')
-    if ((quality?governanceTabs:sections).includes(target.tab)) {tab(target.tab);change({})}
+    if ((quality?governanceTabs:[...mainTabs,...ledgers]).includes(target.tab)) {tab(target.tab);change({})}
     if(target.q!=null) change({q:target.q})
   },[target])
   useEffect(()=>{
@@ -1243,7 +1586,7 @@ function Directory({quality=false,...props}) {
     if(!expected) throw Error('请先选择客户。')
     const found=await collectPages(offset=>{
       verify()
-      return rpc('list',{...params,offset,limit:1000,export:true})
+      return rpc('list',{...params,offset,limit:1000,export:true,directory:!quality})
     },expected)
     verify()
     const seen=new Set(found.map(r=>r.id))
@@ -1286,61 +1629,72 @@ function Directory({quality=false,...props}) {
       e.preventDefault();copy(false)
     }
   }
-  const summary=quality?'核对异常、恢复封存和追溯批次':data?counts.主档+' 位客户':''
-  return <Options.Provider value={options.data||{}}><Page navigation={<>
-    <Tabs items={quality?governanceTabs:sections.map(t=>[t,t,counts[t]||0])} value={section} onChange={tab}/>
-    {!quality && data && <div class="crm-summary">
-      {[['fresh','本周新增'],['due','待跟进'],['member','当前在群']].map(([k,t])=>
-        <button key={k} aria-pressed={filters[k]==='是'} onClick={()=>{tab('主档');change(filters[k]==='是'?{}:{[k]:'是'})}}>
-          <span>{t}</span><strong>{counts[k]}</strong><ArrowUpRight/></button>)}
-      <button onClick={()=>{tab('入金');change({weekly:'是'})}}>
-        <span>本周核实入金</span><strong>{data.money.map(m=>m.currency+' '+(m.amount/100).toLocaleString('zh-CN',{minimumFractionDigits:2})).join(' · ')||'—'}</strong><ArrowUpRight/>
-      </button>
-    </div>}
-    </>}
-    title={quality?'数据治理':'客户中心'} icon={quality?Shield:Contacts} class="crm" subtitle={summary}
-    actions={quality?<button class="btn" onClick={()=>go('customers')}>客户名单</button>:<>
-      <button class="link" onClick={()=>go('governance')}>资料治理</button>
-      <button class="btn" disabled={busy} onClick={openFiles}><Files/>文件</button>
-      <button class="btn" onClick={()=>setModal('intake')}><FileUp/>快速录入</button>
-      <button class="btn primary" onClick={()=>setModal('new')}><UserPlus/>新建客户</button>
-    </>}>
+  const Surface=quality?Page:DirectorySurface
+  const sortBy=k=>{setSort({sort:k,asc:k!==sort.sort||!sort.asc});reset()}
+  const chat=c=>{
+    if(!c.threadId||c.multipleThreads||c.retiredThread)return select(c.id,'会话')
+    run(async()=>{
+      const threadId=await checkedThread(c)
+      verify()
+      if(threadId)props.openChat(threadId,true)
+      else select(c.id,'会话')
+    })
+  }
+  const follow=(c,existing=false)=>go('tasks',{customerId:c.id,...(existing&&c.nextTask?{taskId:c.nextTask}:{newTask:true})})
+  const more=c=>{setActionRow(c);setModal('actions')}
+  const search=<label class="find"><Search/><input type="search" aria-label="查找客户" placeholder={quality?'姓名、号码、城市或职业':'搜索姓名、号码或客户编号'}
+    value={filters.q||''} onInput={e=>change({...filters,q:e.currentTarget.value})}/></label>
+  const filterButtons=<>
+    <button class="btn crm-filters" ref={filterButton} onClick={()=>setModal('filters')} aria-label="筛选与视图"><Sliders/>{quality?'筛选与视图':'筛选'}{filtered?' · '+filtered:''}</button>
+    <button class={quality?'icon':'btn'} aria-label="显示列和宽度" title="列设置" onClick={()=>setModal('columns')}><ColumnsIcon/>{!quality&&'列设置'}</button>
+  </>
+  const extraFilters=!!filtered||order||groupBy||ledgers.includes(section)
+  return <Options.Provider value={options.data||{}}><Surface
+    navigation={<Tabs items={governanceTabs} value={section} onChange={tab}/>}
+    title="数据治理" icon={Shield} class="crm" subtitle="核对异常、恢复封存和追溯批次"
+    actions={<button class="btn" onClick={()=>go('customers')}>客户名单</button>}>
     {audit?<Audit {...props} key={section} tab={section}/>:<>
-      {quality && <p>{section==='封存'?'打开封存档案可以恢复客户，或核对与有效档案同号的客户后合并。':'检查缺失或异常号码、同号封存档案、重复 VIP 编号。打开档案核对来源后再修改。'}</p>}
-      <div class="toolbar">
-        <label class="find"><Search/><input type="search" aria-label="查找客户" placeholder="姓名、号码、城市或职业" value={filters.q||''} onInput={e=>change({...filters,q:e.target.value})}/></label>
-        {section==='封存' && <button class="btn" disabled={!!filtered||!data?.total||result.loading} title={filtered?'请先清除筛选条件':''}
-          onClick={()=>setModal('clear')}>清空回收站</button>}
-        {!quality && <>
-          <select aria-label="分类方式" value={groupBy} onChange={e=>{
-            const key=e.target.value
-            setGrouping(key);change({...filters,[groupBy]:'',list:0})
-          }}>
-            <option value="">分类视图</option>
-            {['phase','channel','city','assistant','group_name'].map(k=><option value={k}>按{title(k)}</option>)}
-            <option value="identity">身份标签</option>
-          </select>
-          <select aria-label="自定义名单" value={list} onChange={e=>change({...filters,list:+e.target.value})}>
-            <option value="0">全部名单</option>
-            {data?.lists.map(l=><option value={l.id}>{l.name} · {l.count}</option>)}
-          </select>
-          <button class="link" onClick={()=>setModal('category')}>管理名单</button>
-          <button class="link" onClick={()=>setModal('dictionary')}>字典设置</button>
+      <div ref={board} class={quality?'crm-governance':'crm-board'}>
+        {quality?<><p>{section==='封存'?'打开封存档案可以恢复客户，或核对与有效档案同号的客户后合并。':'检查缺失或异常号码、同号档案与重复 VIP 编号。打开档案核对来源后再修改。'}</p>
+          <div class="toolbar">
+            {search}
+            {section==='封存' && <button class="btn" disabled={!!filtered||!data?.total||result.loading} title={filtered?'请先清除筛选条件':''}
+              onClick={()=>setModal('clear')}>清空回收站</button>}
+            {filterButtons}
+            <small>{data?.total||0} 条</small>
+          </div></>:<>
+          <Tabs items={mainTabs.map(k=>[k,mainLabels[k]||k,['VIP','热聊'].includes(k)?null:
+            (counts[k==='待跟进'?'due':k]??0).toLocaleString('zh-CN')])} value={section} onChange={tab}/>
+          <div class="crm-mainbar">
+            {search}
+            <label class="crm-pick">
+              <select value={filters.assistant||''} aria-label="负责助理" onChange={e=>change({...filters,assistant:e.currentTarget.value})}>
+                <option value="">全部助理</option>
+                {Array.from(new Set([...(data?.assistants||[]),filters.assistant].filter(v=>v&&v!=='未登记'))).map(key=><option value={key}>{key}</option>)}
+                <option value="未登记">未分配</option>
+              </select><ChevronDown/>
+            </label>
+            {filterButtons}
+            <button class="btn crm-more" disabled={busy} onClick={()=>setModal('tools')}>更多<ChevronDown/></button>
+            <button class="btn primary" onClick={()=>setModal('new')}><Plus/>新建客户</button>
+          </div>
         </>}
-        <button class="btn crm-filters" ref={filterButton} onClick={()=>setModal('filters')}><Sliders/>筛选与视图{filtered?' · '+filtered:''}</button>
-        {!!filtered && <button class="link" onClick={()=>change({})}>清除条件</button>}
-        <button class="icon" aria-label="显示列和宽度" title="列设置" onClick={()=>setModal('columns')}><TableIcon/></button>
-        <small>{data?.total||0} 条</small>
-        {(order||!!criteria.length) && <div class="crm-criteria" role="group" aria-label="当前筛选和排序">
-          {order && <button class="crm-sort" aria-label={'恢复默认排序，当前按'+order} title={order+'，恢复默认排序'} onClick={e=>removeCriterion(e.currentTarget)}>
-            <RotateCcw/><span>{order}</span>
-          </button>}
-          {criteria.map(k=><button key={k} aria-label={'移除筛选 '+title(k)+' '+filters[k]} title={'移除筛选 '+title(k)+' · '+filters[k]}
-            onClick={e=>removeCriterion(e.currentTarget,k)}>
-            <span>{title(k)} · {filters[k]}</span><X/>
-          </button>)}
+        {extraFilters&&<div class="toolbar crm-applied">
+          {ledgers.includes(section)&&<button class="link" onClick={()=>tab('主档')}>{section} · {counts[section]||0}<X/></button>}
+          {groupBy&&<button class="link" onClick={()=>{setGrouping('');change({...filters,[groupBy]:''})}}>
+            分类 · {groupBy==='identity'?'身份标签':title(groupBy)}<X/></button>}
+          {!!list&&<button class="link" onClick={()=>change({...filters,list:0})}>名单 · {data?.lists.find(l=>l.id===list)?.name}<X/></button>}
+          {!!filtered && <button class="link" onClick={()=>change({})}>清除条件</button>}
+          {(order||!!criteria.length) && <div class="crm-criteria" role="group" aria-label="当前筛选和排序">
+            {order && <button class="crm-sort" aria-label={'恢复默认排序，当前按'+order} title={order+'，恢复默认排序'} onClick={e=>removeCriterion(e.currentTarget)}>
+              <RotateCcw/><span>{order}</span>
+            </button>}
+            {criteria.map(k=><button key={k} aria-label={'移除筛选 '+title(k)+' '+filters[k]} title={'移除筛选 '+title(k)+' · '+filters[k]}
+              onClick={e=>removeCriterion(e.currentTarget,k)}>
+              <span>{title(k)} · {filters[k]}</span><X/>
+            </button>)}
+          </div>}
         </div>}
-      </div>
       {groupBy && <div class="crm-groups">
         {groupBy==='identity'?['热聊','VIP'].map(t=><button class="btn" onClick={()=>tab(t)}>{t} · {counts[t]}</button>):
           data?.groups.map(g=><button class="btn" aria-pressed={filters[groupBy]===g.label} onClick={()=>change({...filters,[groupBy]:filters[groupBy]===g.label?'':g.label})}>
@@ -1362,7 +1716,16 @@ function Directory({quality=false,...props}) {
       </div>}
       <ErrorMessage {...result}/>
       {!modal && <ErrorMessage error={error||layouts.error}/>}
-      {!result.error && data && <div class={current?'module-split':''} aria-busy={result.loading} inert={result.loading}>
+      {!quality&&!result.error&&data&&<>
+        <div class="crm-scroll" inert={result.loading} aria-busy={result.loading}>
+          <ClientTable {...{rows,cols,visible,sort,sortBy,table,tableKey,current,checked,check,blocked,partial,onPage,select,chat,follow,more,section}} peek={setPeek}/>
+          {!rows.length&&<Empty>{!counts.主档?'还没有客户，可新建客户或在「更多」中快速录入。':filtered?'没有匹配项，请清除或调整筛选。':'这一分类暂时没有记录。'}</Empty>}
+        </div>
+        <ListPages offset={offset} limit={limit} total={data.total} change={(n,size)=>{
+          setLimit(size);setOffset(n);if(peek!==0)setPeek(null);table.current.scrollTop=0
+        }}/>
+      </>}
+      {quality && !result.error && data && <div class={current?'module-split':''} aria-busy={result.loading} inert={result.loading}>
         <div>
           <div class="module-table crm-list" ref={table} onKeyDown={tableKey}>
             <table><thead><tr><th><input aria-label="选择本页" title="选择本页" type="checkbox" disabled={blocked||!rows.length}
@@ -1387,13 +1750,11 @@ function Directory({quality=false,...props}) {
                 </td>)}
                 <td><div class="crm-inline">
                   <button class="link" onClick={()=>select(c.id)}>档案</button>
-                  {!quality && <><button class="link" onClick={()=>select(c.id,'会话')}>私聊</button>
-                    <button class="link" onClick={()=>go('tasks',{customerId:c.id})}>跟进</button></>}
                 </div></td>
               </tr>)}</tbody>
             </table>
           </div>
-          {!rows.length && <Empty>{!quality&&!counts.主档?'还没有客户，点击“新建客户”或“快速录入”。':filtered?'没有匹配项，请清除或调整筛选。':'这一分类暂时没有记录。'}</Empty>}
+          {!rows.length && <Empty>{filtered?'没有匹配项，请清除或调整筛选。':'这一分类暂时没有记录。'}</Empty>}
           <Pager total={data.total} offset={offset} onChange={n=>{setOffset(n);setPeek(0);table.current.scrollTop=0}}/>
         </div>
         {current && <aside class="module-side">
@@ -1405,28 +1766,19 @@ function Directory({quality=false,...props}) {
             {current.raw_phone && <button class="link" disabled={blocked} onClick={()=>copy(true,current)}><Copy/>复制号码</button>}</div>
           <dl class="crm-grid">{['job','city','channel','phase','assistant','owner','rating','business'].map(k=>
             <div><dt>{title(k)}</dt><dd>{display(current,k)||'—'}</dd></div>)}</dl>
-          {!quality && <form class="crm-assign" key={current.id+'-'+current.version} onSubmit={e=>{
-            e.preventDefault()
-            const input=e.currentTarget.elements.assistant
-            run(async()=>{
-              try {await rpc('save',{...identity(current),assistant:input.value})}
-              catch(e) {input.value=current.assistant;throw e}
-              await refresh();notify('已更新客户助理')
-            })
-          }}>
-            <Input k="assistant" current={current.assistant}/>
-            <div class="toolbar"><button class="link" disabled={busy}>分配助理</button>
-              <button type="button" class="link" onClick={()=>go('tasks',{customerId:current.id})}>登记或安排跟进</button></div>
-          </form>}
           <button class="btn primary" onClick={()=>select(current.id)}>完整档案<ArrowUpRight/></button>
         </aside>}
       </div>}
+      </div>
+      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}/>}
     </>}
+    {modal==='actions'&&<CustomerActions row={actionRow} {...{select,go,close,refresh,notify}}/>}
+    {modal==='tools'&&<CustomerTools {...{data,counts,list,groupBy,tab,change,filters,setGrouping,openFiles,go,close}} choose={setModal}/>}
     {modal==='new' && <Edit close={close} done={async id=>{close();select(id);await refresh()}}/>}
     {modal==='dictionary' && <Dictionary close={close} options={options}/>}
     {modal==='clear' && <ClearArchive close={changed=>{if(changed){setChecked({});reset()}close()}} refresh={refresh} notify={notify}/>}
     {modal==='filters' && <Filters filters={filters} change={change} close={close}/>}
-    {modal==='columns' && <Columns current={cols} kind={layout} done={layouts.retry} close={close}/>}
+    {modal==='columns' && <Columns defaults={defaults} current={cols} kind={layout} done={layouts.retry} close={close}/>}
     {manual&&<ManualCopy {...manual} close={()=>setManual(null)}/>}
     {modal==='category' && <Category lists={data?.lists||[]} selected={selected} list={list} setList={list=>change({...filters,list})} refresh={refresh} notify={notify} close={close}/>}
     {['intake','bulk'].includes(modal) && <Intake demo={props.demo} selected={modal==='bulk'?selected:[]} close={close} done={after} go={go}/>}
@@ -1456,8 +1808,8 @@ function Directory({quality=false,...props}) {
       <div class="form-actions"><button class="btn primary" disabled={blocked||!total} onClick={saveFile}>{busy?'正在生成…':'保存文件'}</button></div>
     </Modal>}
     {card && <CustomerCard key={card.id} {...props} id={card.id} close={()=>setCard(null)} select={select} quality={quality}
-      initialTab={card.tab} fromLink={!!props.sourcePage&&card.fromLink} resume={(id,tab)=>{resume.current={...card,id,tab}}}/>}
-  </Page></Options.Provider>
+      initialModal={card.initialModal} initialTab={card.tab} fromLink={!!props.sourcePage&&card.fromLink} resume={(id,tab)=>{resume.current={...card,id,tab}}}/>}
+  </Surface></Options.Provider>
 }
 
 export function Customers(props) { return <Directory {...props}/> }

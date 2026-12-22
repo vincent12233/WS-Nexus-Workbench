@@ -133,6 +133,7 @@ internal static class SeatOnline
     // Keep partial member evidence outside the existing platform status range.
     // A whole-message delivery/read status has priority over one recipient's receipt.
     internal const int MemberReceived=5,MemberRead=6;
+    internal static int DirectAck(int status)=>status switch { 2=>MemberReceived, 3 or 4=>MemberRead, _=>status };
     internal static int UpdateAck(ModuleDb sql,int room,string external,int ack)=>sql.Exec($"""
         UPDATE seat_seen SET ack=$p2 WHERE room=$p0 AND external=$p1
             AND EXISTS (SELECT 1 FROM as_room_message WHERE id=seat_seen.message AND outgoing=1)
@@ -148,7 +149,8 @@ internal static class SeatOnline
     internal const int Backfill=2;
 
     internal static (int added,int duplicate,int skipped) Save(ModuleDb sql,Seat seat,Link link,
-        IEnumerable<WahaClient.RoomMessage> messages,long liveAfter,string? edge=null,long fullAt=0,bool backfill=false)
+        IEnumerable<WahaClient.RoomMessage> messages,long liveAfter,string? edge=null,long fullAt=0,bool backfill=false,
+        Action<string>? onConflict=null,ISet<string>? incomingDuplicates=null)
     {
         if(Read(sql,seat,link.Id).Jid!=link.Jid)throw Changed();
         int added=0,duplicate=0,skipped=0;
@@ -173,14 +175,25 @@ internal static class SeatOnline
             }
             string sender=row.FromMe?seat.Account:row.Sender;
             var known=sql.Scalar("""
-                SELECT m.room=$p0 AND m.outgoing=$p2 AND m.sender=$p4 AND (m.body=$p3 OR EXISTS(
-                    SELECT 1 FROM seat_media f WHERE f.message=m.id AND m.body='[附件] '||f.filename||char(10)||$p3))
+                SELECT CASE WHEN m.room<>$p0 OR m.outgoing<>$p2 THEN -1
+                    WHEN m.sender=$p4 AND (m.body=$p3 OR EXISTS(
+                        SELECT 1 FROM seat_media f WHERE f.message=m.id AND m.body='[附件] '||f.filename||char(10)||$p3))
+                    THEN 1 ELSE 0 END
                 FROM seat_seen s JOIN as_room_message m ON m.id=s.message WHERE s.room=$p0 AND s.external=$p1
                 """,link.Id,row.Id,row.FromMe,row.Body,sender);
             if(known!=null)
             {
-                if(Convert.ToInt32(known)==0)throw Changed();
-                if(row.FromMe && row.Ack is >=-1 and <=4)UpdateAck(sql,link.Id,row.Id,row.Ack.Value);
+                // Only receive jobs may isolate a conflicting replay. A send must never adopt
+                // an unrelated echo, and a broken room/direction binding always fails closed.
+                int match=Convert.ToInt32(known);
+                if(match!=1)
+                {
+                    if(match<0 || onConflict==null)throw Changed();
+                    onConflict(row.Id);
+                    continue;
+                }
+                if(row.FromMe && row.Ack is >=-1 and <=MemberRead)UpdateAck(sql,link.Id,row.Id,row.Ack.Value);
+                if(!row.FromMe)incomingDuplicates?.Add(row.Id);
                 duplicate++;
                 continue;
             }

@@ -81,7 +81,7 @@ def check(context, home, server):
         expect(status).to_contain_text("新建客户 1 位")
         expect(status).to_contain_text("待核对 1 项")
         expect(status).to_contain_text("完整性未确认")
-        expect(panel.locator(".grp-facts")).to_contain_text("在群 2")
+        expect(panel.locator(".grp-facts")).to_contain_text("在群成员 2")
         assert [p for p in server.requests if "/groups" in p] == [f"/api/watch/groups/{FIRST}/participants/v2"]
         if shots:
             page.screenshot(path=shots / "group-roster.png")
@@ -118,7 +118,7 @@ def check(context, home, server):
         page.locator("nav [data-page=groups]").click()
         select(SECOND)
         expect(status).to_contain_text("已取消本次单群补核")
-        expect(panel.locator(".grp-facts")).to_contain_text("在群 1")
+        expect(panel.locator(".grp-facts")).to_contain_text("在群成员 1")
 
         stream.drop()
         server.peers.get(timeout=30)

@@ -525,3 +525,32 @@ test('a slow web restore cannot put every receiver behind the web queue',async t
   assert.deepEqual(calls,[['web.open','A'],['device.resume','A']])
   sessions.lock()
 })
+
+test('third accounts only restore their sealed device receiver, never an assistant web session',async()=>{
+  const third={role:'third',code:'T',generation:4,enabled:true,binding:'bound',scope:'all',transport:'device',phoneTail:'9999'}
+  const rows=[third,{...third,code:'unbound',binding:''},{...third,code:'paused',scope:'none'},
+    {...third,code:'disabled',enabled:false},{...third,code:'other',transport:'waha'},{...third,code:'lost',phoneTail:''}]
+  const calls=[]
+  const sessions=createWebSessions(async(action,args)=>{
+    if(action==='maintenance.accounts')return {rows}
+    calls.push({action,...args})
+    return {started:false}
+  },()=>{})
+  await sessions.restore()
+  const expected={action:'device.resume',account:'T',generation:4,role:'third'}
+  assert.deepEqual(calls,[expected])
+  assert.equal(sessions.count,0)
+  sessions.offline()
+  sessions.reconcile(rows)
+  sessions.open(third)
+  sessions.open({code:'T',generation:4})
+  assert.equal(sessions.count,0)
+  sessions.online()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls,[expected,expected])
+  sessions.offline()
+  sessions.reconcile(rows.slice(1))
+  sessions.online()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,2)
+})

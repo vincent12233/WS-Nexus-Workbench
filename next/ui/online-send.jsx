@@ -42,17 +42,17 @@ async function begin({proof,preview},verified,confirmRepeat=false) {
   return call(preview.change?'send.changeStart':'send.start',args)
 }
 
-async function follow(account,start) {
+async function follow({account,role},start) {
   let status=start
   while(status.phase==='sending'){
     await new Promise(resolve=>setTimeout(resolve,220))
-    status=await call('send.poll',{account,ticket:start.ticket})
+    status=await call('send.poll',{account,role,ticket:start.ticket})
   }
   return status
 }
 
 export async function sendOnce(item,verified) {
-  return follow(item.proof.account,await begin(item,verified))
+  return follow(item.proof,await begin(item,verified))
 }
 
 // Keep the receipt watcher in the inbox, independent of the selected conversation.
@@ -68,14 +68,14 @@ export function useReplyTransfers({refresh,notify},quotes) {
     const transfer={threadId,account,customerId,phone:item.proof.phone}
     if(!alive.current)return
     setPending(list=>[...list,transfer])
-    follow(account,start).catch(e=>({error:e.message})).then(result=>{
+    follow(item.proof,start).catch(e=>({error:e.message})).then(result=>{
       if(!alive.current)return
       const sent=result.phase==='sent'
       if(sent)quotes.delete(threadId)
       setPending(list=>list.filter(t=>t!==transfer))
       const outcome=sent?'已提交给平台，送达和已读以回执为准。':
         result.phase==='failed'?'未发出，草稿已保留。':'发送结果未确认，请先在手机核对，勿重复发送。'
-      notify('助理 '+account+' · '+name+'，'+outcome+(result.error||''))
+      notify((item.proof.role==='third'?'三方 ':'助理 ')+account+' · '+name+'，'+outcome+(result.error||''))
       refresh().catch(e=>notify(e.message))
     })
   }
@@ -86,7 +86,7 @@ export function EnableReplies({connection,busy,close,submit}) {
   const [checked,setChecked]=useState(false)
   return <Modal title="开启在线回复" close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
-      <p>助理 {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。授权适用于本次连接范围内的私聊，包括待关联号码，锁定或断开后失效。</p>
+      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。授权适用于本次连接范围内的私聊，包括待关联号码，锁定或断开后失效。</p>
       <p>授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。</p>
       <label><input type="checkbox" checked={checked} disabled={busy}
         onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>
@@ -103,18 +103,19 @@ export function OnlineSend({item,busy,close,manage,submit}) {
   const [verified,setVerified]=useState('')
   const [repeat,setRepeat]=useState(false)
   const {proof,preview,reason,outcome}=item
+  const label=proof.role==='third'?'三方账号':'助理'
   const previous=preview?.unconfirmedAt
   return <Modal title={previous?'核对上次发送':'在线发送一条回复'} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       {!preview?<><p role="status">{reason}</p>
-        <small>在「账号管理」为助理 {proof.account} 开启「在线连接」，核对账号和接收范围，勾选「允许逐条发送」。草稿会保留。</small>
+        <small>在「账号管理」为{label} {proof.account} 开启「在线连接」，核对账号和接收范围，勾选「允许逐条发送」。草稿会保留。</small>
         <div class="form-actions">
           <button class="btn" onClick={close}>返回会话</button>
-          <button class="btn primary" onClick={manage}>管理助理</button>
+          <button class="btn primary" onClick={manage}>管理{label}</button>
         </div>
       </>:<>
         <dl class="chat-routing">
-          <dt>发件人</dt><dd><span>助理 <bdi>{preview.account}</bdi></span> <bdi dir="ltr">{preview.sender}</bdi></dd>
+          <dt>发件人</dt><dd><span>{label} <bdi>{preview.account}</bdi></span> <bdi dir="ltr">{preview.sender}</bdi></dd>
           <dt>收件人</dt><dd><strong dir="auto">{preview.name}</strong> <bdi dir="ltr">{preview.phone}</bdi></dd>
         </dl>
         {preview.quote&&<div class="chat-quote" aria-label="引用原消息">
@@ -132,7 +133,7 @@ export function OnlineSend({item,busy,close,manage,submit}) {
               手机确认未发出，保留草稿并解除重发限制</label>
           </>}
           {preview.repeatAt&&<div class="reply-repeat">
-            <p role="alert">该助理在 {preview.repeatAt.slice(11)} 已向这个号码发过相同内容。</p>
+            <p role="alert">该{label}在 {preview.repeatAt.slice(11)} 已向这个号码发过相同内容。</p>
             <label><input type="checkbox" disabled={busy} checked={repeat}
               onChange={e=>setRepeat(e.currentTarget.checked)}/>我已核对聊天记录，仍需重复发送</label>
           </div>}

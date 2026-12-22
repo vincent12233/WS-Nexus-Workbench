@@ -11,22 +11,25 @@ internal sealed partial class DeviceImport
     readonly Dictionary<string,Receipt> receipts=new();
     (string Ticket,int Version,string Sender)? approvedConnection;
 
-    Job Online(SqliteConnection db,string account,string peer,bool outgoing)
+    Job Online(SqliteConnection db,string account,string role,string peer,bool outgoing)
     {
-        var job=jobs.Values.FirstOrDefault(j=>j.Account==account&&j.Background)
-            ?? throw new InvalidOperationException("请在账号管理为此助理开启在线连接。");
+        if(role is not ("assistant" or "third"))throw Changed();
+        var job=jobs.Values.FirstOrDefault(j=>j.Account==account&&j.Role==role&&j.Background)
+            ?? throw new InvalidOperationException(role=="third"?"请在账号管理为此三方账号开启在线连接。":"请在账号管理为此助理开启在线连接。");
         job.CheckPeer(db,peer,outgoing);
-        if(outgoing && job.Sending!=null)throw new InvalidOperationException("此助理有一条消息等待确认。");
+        if(outgoing && job.Sending!=null)throw new InvalidOperationException(role=="third"?"此三方账号有一条消息等待确认。":"此助理有一条消息等待确认。");
         return job;
     }
 
     object SendAction(SqliteConnection db,string action,JsonElement args)
     {
         var account=args.Text("account",30);
+        var role=args.Text("role",20,"assistant");
+        if(role is not ("assistant" or "third"))throw Changed();
         if(action=="send.poll")
         {
             var ticket=args.Text("ticket",40);
-            if(!receipts.TryGetValue(ticket,out var receipt)||receipt.Role!="assistant"||receipt.Account!=account)
+            if(!receipts.TryGetValue(ticket,out var receipt)||receipt.Role!=role||receipt.Account!=account)
                 throw new InvalidOperationException("本次发送信息已失效，请先核对手机和会话记录。");
             return receipt;
         }
@@ -34,19 +37,19 @@ internal sealed partial class DeviceImport
         {
             try
             {
-                var current=Online(db,account,args.Text("peer",24),true);
+                var current=Online(db,account,role,args.Text("peer",24),true);
                 return new {available=true,phone=current.Phone,reason=""};
             }
             catch(InvalidOperationException e) { return new {available=false,phone="",reason=e.Message}; }
         }
-        var job=Online(db,account,args.Text("phone",24),true);
+        var job=Online(db,account,role,args.Text("phone",24),true);
         if(action.StartsWith("send.change",StringComparison.Ordinal))return ChangeAction(db,job,action,args);
         changeApproval=default;
         var approval=(job.Ticket,job.ApprovalVersion,job.Phone);
         if(args.TryGetProperty("expectedSender",out _) && args.Text("expectedSender",24)!=job.Phone)
         {
             approvedConnection=null;
-            throw new InvalidOperationException("发件号码已变化，请重新核对当前助理。");
+            throw new InvalidOperationException("发件号码已变化，请重新核对当前账号。");
         }
         job.CheckPayload(args);
         if(action=="send.prepare")

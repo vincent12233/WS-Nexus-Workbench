@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Radio, History } from './icons.js'
 import { Modal } from './modules.jsx'
+import { Authorize } from './assistant.jsx'
 import './device-sync.css'
 
 const actions={create:'创建并启动',start:'启动会话',restart:'重启会话',stop:'停止会话',logout:'退出登录',forget:'清除本机配对'}
 const changed=()=>window.dispatchEvent(new Event('nexus-devices'))
 const seatRole=role=>role==='support'||role==='vip'
-const roleName=role=>role==='vip'?'VIP':role==='support'?'客服':'助理'
+const roleName=role=>role==='vip'?'VIP':role==='support'?'客服':role==='third'?'三方':'助理'
 const eventState={connecting:'事件连接中',live:'变动接收中',retrying:'事件重连中',unavailable:'事件不可用'}
 const valid=n=>/^\+\d{7,15}$/.test(n)
 const offline={
@@ -19,7 +20,39 @@ const offline={
   FAILED:'会话连接失败，请在本机 WAHA 中检查登录状态。'
 }
 
-export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant,webLogin}) {
+export function DeviceImport(props) {
+  if(props.row.role==='third')return <ThirdDevice key={props.row.code+'/'+props.row.generation} {...props}/>
+  return <DeviceSetup {...props}/>
+}
+
+// A grant can advance the maintenance revision. Resume setup only for the
+// original binding, after rereading its authority and resetting all consents.
+function ThirdDevice(props) {
+  const {refresh,notify,close,go,authorizationOnly}=props
+  const [row,select]=useState(props.row)
+  const [auth,edit]=useState(null)
+  const same=r=>r.role==='third'&&r.generation===row.generation&&(r.code??r.account)===row.code
+  async function editAuthorization(){
+    try {
+      const record=(await call('assistant.settings',{role:'third'})).find(same)
+      if(!record)throw Error('三方账号已变化，请重新选择。')
+      edit(record)
+    }catch(e){notify(e.message);if(authorizationOnly)close()}
+  }
+  useEffect(()=>{if(authorizationOnly)editAuthorization()},[])
+  async function authorized(){
+    const current=(await call('maintenance.accounts')).rows.find(same)
+    if(!current||!current.enabled||!current.binding||current.scope!=='all')throw Error('授权已变化，请重新选择账号。')
+    select(current)
+    changed()
+    await refresh()
+  }
+  if(auth)return <Authorize accounts={[auth]} initial={row.code} close={authorizationOnly?close:()=>edit(null)} refresh={authorized} go={go}/>
+  if(authorizationOnly)return <Modal title="三方私聊授权" close={close}><p role="status">正在核对授权…</p></Modal>
+  return <DeviceSetup key={row.revision} {...props} row={row} editAuthorization={editAuthorization}/>
+}
+
+function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant,webLogin}) {
   const account=row.code
   const seat=seatRole(row.role)
   const label=roleName(row.role)
@@ -40,11 +73,12 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const [liveEvents,setLiveEvents]=useState(false)
   const [send,setSend]=useState(false)
   const [sendFiles,setSendFiles]=useState(false)
+  const [autoRead,setAutoRead]=useState(false)
   const [media,setMedia]=useState(false)
   const [portraits,setPortraits]=useState(true)
   const [profileNames,setProfileNames]=useState(fromChat)
   const canCollect=!seat&&background&&media
-  const [suggestFill,setSuggestFill]=useState(!seat)
+  const [suggestFill,setSuggestFill]=useState(row.role==='assistant')
   const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
   const [operation,ask]=useState('')
   const direct=config?.transport==='device'
@@ -52,7 +86,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const canResume=!!window.nexusWhatsAppWeb&&direct&&!seat&&background&&range!=='known'
   const single=range==='single',follow=range==='customers',known=range==='known'||follow
   const invalidPeer=phone=>!seat&&single&&(!valid(peer)||peer===phone)
-  const scope=seat?{scope:'rooms',role:row.role}:{scope:range,peer:single?peer:'',media,includeArchived:direct}
+  const scope=seat?{scope:'rooms',role:row.role}:{role:row.role,scope:range,peer:single?peer:'',media,includeArchived:direct}
   const op=useRef(null)
   const phase=progress.phase
   const webConflict=webLogin&&me&&((config?.phone&&me!==config.phone)||(phase==='ready'&&me!==progress.phone))
@@ -137,7 +171,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         op.current=null
         changed()
         const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可直接回复。':'可在会话中授权回复。'
-        notify(seat?'正在读取群目录，请选择要接收的群聊':'助理 '+account+' 已开启后台接收。'+hint)
+        notify(seat?'正在读取群目录，请选择要接收的群聊':label+' '+account+' 已开启后台接收。'+hint)
         if(seat||fromChat)leave('chat',{role:row.role,synced:fromChat})
         else leave()
         return
@@ -201,11 +235,11 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     if(webLogin&&(!webLogin.current(me)||me!==progress.phone))return fail(new Error('网页登录已变化，请重新核对本人号码。'))
     show({...progress,phase:'syncing'})
     step(job,'start',{ticket:job.ticket,confirm,...(webLogin?{webPhone:me}:{}),...scope,interval,background,profileNames:!seat&&background&&profileNames,resume:canResume&&resume,...(canCollect?{portraits}:{}),
-      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
+      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,...(autoRead&&send&&direct&&!simple&&!seat&&background?{autoRead:true}:{}),sendFiles:seat&&send&&sendFiles})
   }
   function reset(transport=config.transport){
     setLiveEvents(false)
-    ask('');setMedia(false);setSend(false);setSendFiles(false);keep(fromChat||seat||direct);stop();selectRange(fromChat?'all':'single');identify('');frequency(0);permitPair(false);warn('');allow(false);approve(false)
+    ask('');setMedia(false);setSend(false);setAutoRead(false);setSendFiles(false);keep(fromChat||seat||direct);stop();selectRange(fromChat?'all':'single');identify('');frequency(0);permitPair(false);warn('');allow(false);approve(false)
     if(seat&&(direct||transport!==config.transport)){
       configure(null);show({phase:'loading'});setMethod({transport})
     }else show({phase:'setup'})
@@ -219,10 +253,10 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const authorize=editAuthorization||(()=>leave('enrich',{tab:'coverage',account,authorize:true}))
   const picker=<>
     <label class="field">接收范围<select value={range}
-      onChange={e=>{selectRange(e.currentTarget.value);approve(false);identify('');setSend(false);setLiveEvents(false)}}>
+      onChange={e=>{selectRange(e.currentTarget.value);approve(false);identify('');setSend(false);setAutoRead(false);setLiveEvents(false)}}>
       <option value="single">仅指定一位联系人</option><option value="all">全部可用私聊</option>
       <option value="customers">跟随客户中心</option><option value="known">仅本机已有私聊</option></select></label>
-    {known&&<p class="mt-hint">{follow?'仅接收客户中心名单内的号码，最多 1 万个有效国际号码。持续接收时自动纳入新增客户。要接收未匹配号码，请选「全部可用私聊」。':'按助理 '+account+' 开始时已有的会话接收，最多 1 万个。不会自动收录新号码或同步通讯录。'}
+    {known&&<p class="mt-hint">{follow?'仅接收客户中心名单内的号码，最多 1 万个有效国际号码。持续接收时自动纳入新增客户。要接收未匹配号码，请选「全部可用私聊」。':'按'+label+' '+account+' 开始时已有的会话接收，最多 1 万个。不会自动收录新号码或同步通讯录。'}
       {direct?'不请求整份历史，可按会话补收。':'WAHA 可能读取会话目录，只获取范围内的私聊消息。'}</p>}
     {single&&<label class="field">测试联系人号码<input value={peer} type="tel" autoComplete="off"
       placeholder="例如 +12025550123" maxLength={24} onInput={e=>{identify(e.currentTarget.value.replace(/[ ()-]/g,''));approve(false)}}/></label>}
@@ -239,7 +273,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const operationName=key=>key==='transport'?'切换到'+(direct?'本机 WAHA':'设备直连'):actions[key]
   const blocked=!seat&&config&&(config.paused||!config.archive)
   const result=['done','failed','stopped'].includes(phase)
-  return <Modal title={(seat?'连接'+(row.role==='vip'?' VIP ':'客服')+'群聊':'接收私聊')+' · '+account} close={()=>leave()}>
+  return <Modal title={(seat?'连接'+(row.role==='vip'?' VIP ':'客服')+'群聊':row.role==='third'?'接收三方私聊':'接收私聊')+' · '+account} close={()=>leave()}>
     <section class={phase==='ready'?'mt-stack device-review':'mt-stack'}>
       {phase==='loading'&&<p role="status">正在检查本机授权…</p>}
       {phase==='setup'&&!operation&&(blocked?<div class="mt-stack">
@@ -247,9 +281,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           <p>允许本账号在这台电脑保存一对一聊天记录。首次采集请用网页登录的同一号码配对。</p>
           <button class="btn primary" onClick={quickGrant}>允许保存私聊并继续</button>
         </>}
-        {(!simple||config.paused)&&<p>{config.paused?'接收已暂停。请在自动化中心检查本助理的接收范围。':'请先在助理授权中开启一对一聊天记录导入。不会开启模型或媒体权限。'}</p>}
+        {(!simple||config.paused)&&<p>{config.paused?'接收已暂停。请在自动化中心检查本助理的接收范围。':row.role==='third'?'请先授权在本机保存此账号的三方私聊。':'请先在助理授权中开启一对一聊天记录导入。不会开启模型或媒体权限。'}</p>}
         {config.paused?<button class="btn" onClick={()=>leave('automation',{tab:'feeds'})}>查看接收范围</button>:
-          <button class="btn" onClick={authorize}>检查助理授权</button>}
+          <button class="btn" onClick={authorize}>检查{label}授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
         {seat&&<label class="field">接入方式<select value={config.transport} onChange={e=>reset(e.currentTarget.value)}>
           <option value="waha">本机 WAHA</option><option value="device">设备直连</option>
@@ -274,7 +308,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         </>}
         {(!direct||config.installed)&&<>
         {webConflict&&<p class="mt-error" role="alert">本人号码与该助理原绑定号码不一致，请检查网页版登录账号。</p>}
-        {!seat&&!config.media&&<p class="mt-hint">接收附件和采集会话头像需要媒体权限。<button class="link" type="button" onClick={authorize}>检查助理授权</button></p>}
+        {!seat&&!config.media&&<p class="mt-hint">接收附件和采集会话头像需要媒体权限。<button class="link" type="button" onClick={authorize}>检查{label}授权</button></p>}
         <label><input type="checkbox" checked={consent} onChange={e=>allow(e.currentTarget.checked)}/> 我允许检查此会话的登录身份{simple&&'，需要配对时在本机显示二维码'}</label>
         <div class="form-actions"><button class="btn primary" disabled={!!operation||!consent||!!webConflict||webLogin&&!valid(me)||direct&&(!valid(me)||invalidPeer(me))}>核对身份</button></div>
         </>}
@@ -283,9 +317,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         <p role="status">登录号码　<strong><bdi>{progress.phone}</bdi></strong>　·　{direct?'设备直连':config.source}</p>
         {webLogin&&<p class={webConflict?'mt-error':'mt-hint'} role="status">{webConflict?'网页版与采集号码不一致，已阻止接收。':webLogin.phone?'与网页版本人资料号码一致。':'与手动填写的网页版号码一致，请确认这是当前登录账号。'}</p>}
         {seat?<p class="mt-hint">连接后可逐群选择是否接收附件。{direct?'接收未归档群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}群成员不会自动加入客户主档。</p>:
-          direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时助理 '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含授权范围内的实时附件和设备回传的历史附件')}。</p>:<>
+          direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时'+label+' '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含授权范围内的实时附件和设备回传的历史附件')}。</p>:<>
           {picker}
-          <label><input type="checkbox" checked={background} onChange={e=>{keep(e.currentTarget.checked);setLiveEvents(false);setSend(false);approve(false)}}/> 保持在线连接 · 切换页面或锁定后继续接收</label>
+          <label><input type="checkbox" checked={background} onChange={e=>{keep(e.currentTarget.checked);setLiveEvents(false);setSend(false);setAutoRead(false);approve(false)}}/> 保持在线连接 · 切换页面或锁定后继续接收</label>
           <label class="field">接收频率<select value={String(interval)} onChange={e=>{frequency(Number(e.currentTarget.value));setLiveEvents(false);approve(false)}}>
             <option value="0">{background?(liveEvents?'实时通知 + ':'')+'每 '+(single?5:15)+' 秒检查一次':'只接收一次'}</option>
             {[5,15,30].map(n=><option key={n} value={n}>每 {n} 分钟检查一次</option>)}
@@ -300,10 +334,14 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
-        {!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 点击发送或回车直接发出</label>}
+        {!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setAutoRead(false);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 点击发送或回车直接发出</label>}
+        {!simple&&direct&&!seat&&background&&send&&<label>
+          <input type="checkbox" checked={autoRead} onChange={e=>{setAutoRead(e.currentTarget.checked);approve(false)}}/> 本次连接自动回传私聊已读
+          <br/><span class="mt-hint">仅回传本次连接收到、前台读到底时可见的新来信。对方可能看到蓝钩。锁定、断线或停止后关闭。</span>
+        </label>}
         {seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
         {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）</label>}
-        {!seat&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
+        {row.role==='assistant'&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
           <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
         </label>}
         {!seat&&suggestFill&&!known&&<label><input type="checkbox" checked={fillWhenLinked}
@@ -318,7 +356,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         </div>
       </>}
       {controls.length>0&&(operation?<div class="device-control">
-        <p>确认{operationName(operation)} · {operation==='transport'||direct?account:config.source}？{operation==='transport'?'保留原助理的历史和授权，仍需核对同一个登录号码。切换不会解除手机配对。':operation==='forget'?'下次需要重新扫码。要解除手机关联，请在手机上退出此设备。':operation==='logout'?'将解除登录，下次需要重新配对。':operation==='stop'||operation==='restart'?'会中断当前会话的连接。':'将更改这台电脑上的 WAHA 会话。'}</p>
+        <p>确认{operationName(operation)} · {operation==='transport'||direct?account:config.source}？{operation==='transport'?'保留原账号的历史和授权，仍需核对同一个登录号码。切换不会解除手机配对。':operation==='forget'?'下次需要重新扫码。要解除手机关联，请在手机上退出此设备。':operation==='logout'?'将解除登录，下次需要重新配对。':operation==='stop'||operation==='restart'?'会中断当前会话的连接。':'将更改这台电脑上的 WAHA 会话。'}</p>
         <div class="form-actions"><button class="btn" onClick={()=>ask('')}>取消操作</button>
           <button class="btn primary" onClick={control}>确认{operationName(operation)}</button></div>
       </div>:<div class="mt-actions">{controls.map(key=><button key={key} class="link" onClick={()=>{ask(key);approve(false);allow(false)}}>{operationName(key)}</button>)}</div>)}
@@ -356,9 +394,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         {config&&(result||phase==='offline')&&<button class="btn" onClick={()=>reset()}>重新核对</button>}
         {!seat&&result&&progress.discovered!=null&&<>
           <button class="btn" onClick={()=>leave('automation',{tab:'batches'})}>查看接收批次</button>
-          <button class="btn" onClick={()=>leave('chat',{role:'assistant'})}>此助理的会话</button>
+          <button class="btn" onClick={()=>leave('chat',{role:row.role,synced:true})}>此{label}的会话</button>
         </>}
-        {!seat&&result&&<button class="btn primary" onClick={()=>leave('enrich',{tab:'coverage'})}>查看归档</button>}
+        {row.role==='assistant'&&result&&<button class="btn primary" onClick={()=>leave('enrich',{tab:'coverage'})}>查看归档</button>}
       </div>}
     </section>
   </Modal>
@@ -391,7 +429,7 @@ function historyNotice(row){
 
 export function archiveNotice(row){
   if(row.archiveWaiting)return '收发已暂停，核对完成后自动恢复。'
-  return row.role==='assistant'&&row.archiveLimited?'正在后台核对归档，已按授权接收私聊。已标记为归档的会话仍需核实。':''
+  return ['assistant','third'].includes(row.role)&&row.archiveLimited?'正在后台核对归档，已按授权接收私聊。已标记为归档的会话仍需核实。':''
 }
 
 function privateSyncHint(row) {
@@ -434,7 +472,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
     try{
       const group=item.account===''
       await call((group?'groupSync.':'device.')+action,{account:item.account,ticket:item.ticket,
-        ...(action==='retryArchive'?{approval:item.approval,confirm:true}:{})})
+        ...(action==='retryArchive'?{role:item.role,approval:item.approval,confirm:true}:{})})
       review(null)
       if(expand)expandScope({account:item.account,stoppedTicket:item.ticket})
       else if(action==='stop')notify(group?'已停止监控号同步':'已停止'+label(item)+' 的在线连接')
@@ -450,9 +488,9 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
       const scope=seat?(r.catalogReady?'已选 '+r.watching.length+' / '+r.discovered+' 个群':'读取群目录中'):
         (r.followCustomers?'跟随客户中心 · '+r.customerCount+' 位':r.knownOnly?'仅本机已有私聊':r.peer||(direct&&!r.includeArchived?'仅未归档私聊':'全部可用私聊'))+
         (r.includeArchived?'':direct&&(r.peer||r.knownOnly)?' · 仅未归档':'')+(r.media?' · 含附件':'')
-      const personal=r.role==='assistant'&&direct
+      const personal=['assistant','third'].includes(r.role)&&direct
       const canRetry=r.canRetryArchive&&!r.knownOnly
-      const canExpand=expandScope&&r.role==='assistant'&&(r.knownOnly||r.followCustomers||r.peer)
+      const canExpand=expandScope&&['assistant','third'].includes(r.role)&&(r.knownOnly||r.followCustomers||r.peer)
       const reviewed=pending&&pending.ticket===r.ticket&&pending.approval===r.approval
       const confirming=canRetry&&reviewed&&!pending.expand
       const expanding=canExpand&&reviewed&&pending.expand
@@ -468,6 +506,10 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           <strong>{label(r)}</strong>　<span class="sync-status" data-live={!retry&&!r.archiveWaiting&&(push||r.phase==='online')}>{state}</span>
           {r.liveStatus&&!push&&<small>{r.liveStatus==='unavailable'?'实时通知不可用':r.liveStatus==='retrying'?'通知重连中':'正在连接通知'}，每 {r.interval} 秒检查一次</small>}
           <small>{direct?'设备直连':'WAHA'} · {r.account?scope+(r.sendFiles?' · 可发送文字和附件':r.send?' · 可直接发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
+          {!compact&&direct&&r.account&&<small title="仅统计本次接收期间确实改变本机未读的消息。手机上的手工未读标记不计入。">本人已读同步 {r.readSynced||0} 条
+            {r.readSubmitted>0&&<span title="设备已提交，手机显示以实际为准"> · 已自动回传 {r.readSubmitted} 条</span>}</small>}
+          {r.autoRead&&<small>已开启私聊已读回传。停止连接可关闭。</small>}
+          {r.readIssue&&<small role="status" class="sync-issue">部分已读回传未确认，请核对手机。</small>}
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
           {personal&&!r.archiveWaiting&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}
@@ -480,7 +522,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         <div class="device-id">
           <strong>{r.account?'新增 '+(r.added+(direct||waiting?0:r.linked+r.pending))+' 条':'已核对 '+(r.members?r.checkedGroups:r.discovered)+' 个群'}</strong>
           {r.namesSaved>0&&<small>已补齐 {r.namesSaved} 位客户的显示名</small>}
-          {r.role==='assistant'&&r.portraits&&<small>自动采集会话头像 · 已保存 {r.portraitsSaved} 张</small>}
+          {['assistant','third'].includes(r.role)&&r.portraits&&<small>自动采集会话头像 · 已保存 {r.portraitsSaved} 张</small>}
           {personal&&(r.lastLive||r.lastHistory)?<>
             {r.lastLive&&<small>最近新消息　{r.lastLive}</small>}
             {r.lastHistory&&<small>最近历史　{r.lastHistory}</small>}
@@ -488,22 +530,22 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         </div>
         <div class="mt-actions">
           {canExpand&&!expanding&&<button class="link" disabled={busy} onClick={()=>review({...r,expand:true})}>切换到全部私聊</button>}
-          {personal&&<button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>}
+          {personal&&r.role==='assistant'&&<button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>}
           {canRetry&&!confirming&&<button class="link" disabled={busy} onClick={()=>review(r)}>重试历史</button>}
           {(waiting||retry)&&(!direct||!r.account)&&<button class="link" disabled={busy} onClick={()=>run(r,'now')}>立即同步</button>}
-          {!inChat&&<button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account,synced:r.role==='assistant'}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>}
+          {!inChat&&<button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account,synced:['assistant','third'].includes(r.role)}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>}
           <button class="btn" disabled={busy} onClick={()=>run(r,'stop')}>停止连接</button>
         </div>
         {personal&&r.liveReceived!=null&&(compact?<details class="wa-stats">
           <summary>查看接收统计</summary><PrivateProgress row={r}/>
         </details>:<PrivateProgress row={r}/>)}
         {expanding&&<div class="mt-actions sync-confirm">
-          <span>将停止助理 {r.account} 的当前连接，保留历史和配对。重新核对身份并授权后才会接收全部私聊，包括未匹配号码。取消后续授权将保持断开。</span>
+          <span>将停止{label(r)} 的当前连接，保留历史和配对。重新核对身份并授权后才会接收全部私聊，包括未匹配号码。取消后续授权将保持断开。</span>
           <button class="btn" disabled={busy} onClick={()=>review(null)}>取消</button>
           <button class="btn primary" disabled={busy} onClick={()=>run(r,'stop',true)}>停止并重新核对</button>
         </div>}
         {confirming&&<div class="mt-actions sync-confirm">
-          <span>向助理 {r.account} 的手机重新请求私聊历史{r.includeArchived?'':'，仅未归档私聊'}。最多请求近 90 天、64 MB，实际范围由手机决定。</span>
+          <span>向{label(r)} 的手机重新请求私聊历史{r.includeArchived?'':'，仅未归档私聊'}。最多请求近 90 天、64 MB，实际范围由手机决定。</span>
           <button class="btn" disabled={busy} onClick={()=>review(null)}>取消</button>
           <button class="btn primary" disabled={busy} onClick={()=>run(r,'retryArchive')}>确认重试</button>
         </div>}

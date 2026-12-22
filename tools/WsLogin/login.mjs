@@ -12,7 +12,7 @@ import {randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupText} from './desktop-history.mjs';
 import {deviceContacts,portraitData,monitorProfiles} from './contact.mjs';
-import {deskReceipts} from './receipts.mjs';
+import {deskReceipts,readableId} from './receipts.mjs';
 import {privateChannel,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
@@ -268,12 +268,22 @@ function connect(restore){
     const isLid=jid=>/^\d{1,22}(?::\d+)?@lid$/.test(jid);
     const privateNumber=jid=>/^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1];
     const active=()=>live() && online;
-    let archiveGrant,waitForNumber,clearPrivate,checkPrivate;
+    let archiveGrant,waitForNumber,clearPrivate,checkPrivate,scopeVersion=0;
+    const readGrant=()=>{
+        const archived=archiveGrant,version=scopeVersion,customers=known;
+        return ()=>active() && !restore && !awaitingGrant && archived===archiveGrant && version===scopeVersion && customers===known;
+    };
+    const onRead=desktopChat?(item,scope)=>embedded(item,scope):undefined;
     const includeArchived=(phone,key)=>archiveGrant?.(phone,key);
     // Keep only recent inbound keys on this socket. Never infer a read destination from a command.
     const inbound=new Map();
     const remember=desktopPrivate?(phone,key,at)=>{
-        if(key.fromMe!==false || key.participant && privateNumber(key.participant)!==phone.slice(1))return;
+        if(key.fromMe!==false || !Object.hasOwn(key,'fromMe') || !readableId(key.id) ||
+            key.participant && privateNumber(key.participant)!==phone.slice(1))return;
+        const remoteJid=key.remoteJid.replace(/:\d+(?=@)/,'');
+        const alias=[remoteJid,key.remoteJidAlt].find(isLid);
+        if(!isLid(remoteJid) && privateNumber(remoteJid)!==phone.slice(1) ||
+            alias && (selfAddress(alias) || disputed.has(aliasId(alias))))return;
         let keys=inbound.get(phone);
         if(!keys){
             if(inbound.size>=256)inbound.delete(inbound.keys().next().value);
@@ -287,10 +297,64 @@ function connect(restore){
             if(at<oldest[1].at)return;
             keys.delete(oldest[0]);
         }
-        keys.set(key.id,{remoteJid:key.remoteJid.replace(/:\d+(?=@)/,''),at});
+        keys.set(key.id,{remoteJid,alias:alias && aliasId(alias),at});
     }:undefined;
+    let pendingRead,privacyQuery;
+    async function submitRead(cmd){
+        const {phone,id,originalId,additionalIds=[]}=cmd;
+        if(!desktopPrivate || cmd.jid!==undefined || cmd.token!==undefined || typeof phone!=='string' ||
+            !/^\+[1-9]\d{6,14}$/.test(phone) || ownMember({phone}) || typeof id!=='string' || !/^[A-F0-9]{32}$/.test(id) ||
+            !Array.isArray(additionalIds) || additionalIds.length>49)throw Error('invalid read');
+        const ids=[originalId,...additionalIds];
+        if(new Set(ids).size!==ids.length || ids.some(value=>value===id || !readableId(value)))throw Error('invalid read targets');
+        const entries=ids.map(value=>inbound.get(phone)?.get(value));
+        const remoteJid=entries[0]?.remoteJid,peer=phone.slice(1)+'@s.whatsapp.net';
+        if(!remoteJid || entries.some(entry=>entry?.remoteJid!==remoteJid))throw Error('mixed or unknown conversation');
+        const aliases=new Set(entries.map(entry=>entry.alias).filter(Boolean));
+        if(aliases.size>1)throw Error('conflicting addresses');
+        const [alias]=aliases;
+        const keys=ids.map(id=>({remoteJid,id,fromMe:false}));
+        const currentGrant=readGrant(),canceled=Promise.withResolvers();
+        const request={id,cancel(){request.stopped=true;canceled.resolve();}};
+        const granted=()=>!request.stopped && currentGrant() && includes(phone) && !ownMember({phone}) &&
+            (!alias || !disputed.has(alias) && !selfAddress(alias)) &&
+            keys.every((key,i)=>inbound.get(phone)?.get(key.id)===entries[i] &&
+                (archive.permits(peer,alias,entries[i].at) || includeArchived(phone,key)));
+        if(!granted())throw Error('unavailable conversation');
+        if(recentSends.has(id))return;
+        if(pendingRead && !pendingRead.stopped)throw Error('read in progress');
+        if(!firstAttempt(id))return;
+        pendingRead=request;
+        // The native host may lock without disconnecting. Race only preflight
+        // operations: once submitted, an SDK receipt cannot be recalled.
+        const timer=setTimeout(request.cancel,20000).unref();
+        const checked=async operation=>{
+            const result=await Promise.race([operation,canceled.promise]);
+            if(!granted())throw Error('conversation changed');
+            return result;
+        };
+        try{
+            if(alias && privateNumber(await checked(lookup(alias)))!==phone.slice(1))throw Error('conversation changed');
+            // An earlier canceled lookup can still write to the SDK's shared
+            // privacy cache. Drain it before refreshing read vs read-self.
+            if(privacyQuery)await checked(privacyQuery.catch(()=>{}));
+            if(!granted())throw Error('conversation changed');
+            privacyQuery=current.fetchPrivacySettings(true).finally(()=>{privacyQuery=undefined;});
+            const privacy=await checked(privacyQuery);
+            if(!['all','none'].includes(privacy?.readreceipts))throw Error('privacy unavailable');
+            if(alias && privateNumber(await checked(lookup(alias)))!==phone.slice(1))throw Error('conversation changed');
+            if(!granted())throw Error('conversation changed');
+        }finally{
+            clearTimeout(timer);
+            if(pendingRead===request)pendingRead=undefined;
+        }
+        cmd.dispatched=true;
+        await current.readMessages(keys);
+        if(!granted())throw Error('conversation changed');
+        emit('private-read',{id,phone,originalId});
+    }
     const history=desktopChat?desktopHistory({connectionId,emit,active,groupChat,includes,selected,
-        allowed,archive,includeArchived,onDemand:ht.ON_DEMAND,withReactions,remember}):null;
+        allowed,archive,includeArchived,onDemand:ht.ON_DEMAND,withReactions,remember,onRead}):null;
     const selfAddress=jid=>typeof jid==='string' && jid && ownMember({identity:jid.replace(/:\d+(?=@)/,'')});
     // In linked-device echoes Baileys can put the sender's alias alongside
     // the recipient. Never learn a recipient mapping from our own address.
@@ -370,6 +434,28 @@ function connect(restore){
     // Hold only this request (no message bodies) until the initial scope is confirmed.
     const pending=[];
     let offlineTimer,awaitingGrant=desktopPrivate && !restore;
+    // A monitor has no authorized groups until the host checks the directory.
+    // Delay the batch request, never a member notification or message body.
+    let finishMonitorPreview;
+    if(desktopGroups && !groupChat){
+        const preview='CB:ib,,offline_preview';
+        const listeners=current.ws.rawListeners(preview);
+        if(listeners.length){
+            let first;
+            const hold=node=>{first??=node;};
+            for(const listener of listeners)current.ws.off(preview,listener);
+            current.ws.on(preview,hold);
+            finishMonitorPreview=release=>{
+                finishMonitorPreview=undefined;
+                clearTimeout(offlineTimer);
+                current.ws.off(preview,hold);
+                if(!release || !active())return;
+                // Restore the original once wrappers and rejection handling.
+                for(const listener of listeners)current.ws.on(preview,listener);
+                if(first)current.ws.emit(preview,first);
+            };
+        }
+    }
     function resumeOffline(){
         if(awaitingGrant){
             if(!active() || !(known || canSync() || chats.size))return;
@@ -436,7 +522,7 @@ function connect(restore){
             if(desktopPrivate && online)void chats.get(scope.phone).open();
             return;
         }
-        const chat=privateChannel(scope.phone,scope.anchor,emit,()=>!stopped && socket===current,()=>!known && !canSync(),archive.permits,remember);
+        const chat=privateChannel(scope.phone,scope.anchor,emit,()=>!stopped && socket===current,()=>!known && !canSync(),archive.permits,remember,onRead);
         chats.set(scope.phone,chat);chat.attach(current);
         if(online)void chat.open();
     }
@@ -496,7 +582,7 @@ function connect(restore){
         let historyMedia;
         const media=mediaInbox(emit,downloadContentFromMessage,()=>mediaEnabled && transportLive(),
             row=>includes(row.phone) && (!row.history || historyMedia && canSync() && active()) &&
-                (row.archived?archiveGrant?.(row.phone):archive.permits(row.phone.slice(1)+'@s.whatsapp.net',null,row.at)),remember);
+                (row.archived?archiveGrant?.(row.phone):archive.permits(row.phone.slice(1)+'@s.whatsapp.net',null,row.at)),remember,onRead);
         if(desktopPrivate)conversationList=conversationDirectory({
             lookup,active:()=>active() && !restore && canSync() && inboxReady(),ready:()=>archive.ready,
             allowed,permits:archive.permits,archived:includeArchived,emit,contacts:contacts.directory,selfAddress,
@@ -509,7 +595,6 @@ function connect(restore){
         // Messages and receipts may precede the SDK's mapping. Only the approved
         // all-conversations scope may hold a message body while waiting.
         const waiting=new Set(),maxWaiting=64;
-        let scopeVersion=0;
         clearPrivate=(historyOnly=false)=>{
             if(!historyOnly){
                 checking?.resolve(false);
@@ -615,7 +700,7 @@ function connect(restore){
                     if(!valid())return;
                     let missing=false;
                     await directHistory({messages:[item]},pn?()=>pn:lookup,deliver,valid,allowed,archive.permits,archived,
-                        {onMedia,withReactions,remember,onMissing:()=>{missing=true;}});
+                        {onMedia,withReactions,remember,onRead,onMissing:()=>{missing=true;}});
                     if(!owner || missing || !valid() || transfer!==owner || completed || historyStop==='declined' || historyStop==='unsupported')return;
                     owner.resolvedNumber();
                     if(owner.result)finishSync(owner.result);
@@ -755,6 +840,7 @@ function connect(restore){
                     remember?.(phone,item.key,row.at);
                     if(!regular)row.archived=true;
                     emit('private-text',{...row,notify:received});
+                    onRead?.(item,row);
                 }else{
                     if(discover && !chats.has(phone) && privateText(item,peer,lid))add({phone});
                     chats.get(phone)?.messages([item],lid,received);
@@ -840,7 +926,7 @@ function connect(restore){
                     ?trackHistory(attempt,offer,matched,conflict):{deliver:deliverBatch,onMedia:offer};
                 const owner=desktopPrivate && matched && attempt===requestId && !completed?transfer:undefined;
                 await directHistory(batch,lookup,deliver,active,allowed,archive.permits,archived,
-                    {onMedia,withReactions,remember,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver,owner)});
+                    {onMedia,withReactions,remember,onRead,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver,owner)});
                 // Flush originals first so old controls do not exhaust the live out-of-order queue.
                 if(desktopPrivate && (directory || matched))for(const item of batch.messages??[]){
                     if(!active())return;
@@ -885,6 +971,10 @@ function connect(restore){
         current.ev.on('chats.upsert',observeChats);
         current.ev.on('chats.update',rows=>observeChats(rows,true));
         control=async cmd=>{
+            if(desktopPrivate && cmd.action==='desktop-cancel-read'){
+                if(cmd.connectionId===connectionId && pendingRead && cmd.id===pendingRead.id)pendingRead.cancel();
+                return;
+            }
             if(desktopPrivate && (cmd.action==='sync-settings' || cmd.action==='add' && (awaitingGrant || cmd.connectionId) || cmd.includeArchived===true || cmd.historyMedia===true) && cmd.connectionId!==connectionId)return;
             if(desktopPrivate && cmd.action==='desktop-history-drained'){
                 if(cmd.connectionId===connectionId && outstanding>0){
@@ -902,31 +992,13 @@ function connect(restore){
             if(sending && cmd.connectionId!==connectionId)throw Error('send belongs to a previous connection');
             if(known && (sending || ['add','portrait','history','read'].includes(cmd.action)) &&
                (!includes(cmd.phone) || cmd.action==='history' || cmd.action==='read'))throw Error('outside approved conversations');
+            if(reading)return submitRead(cmd);
             if(sending || ['portrait','history','read'].includes(cmd.action)){
                 const jid=String(cmd.phone??'').slice(1)+'@s.whatsapp.net';
                 const regular=await allowed(jid);
                 const reply=sending && includeArchived(cmd.phone);
                 if(!reply && (!regular || desktopPrivate && (!active() || !archive.permits(jid))))
                     throw Error('conversation archived or unverified');
-            }
-            if(reading){
-                const {phone,id,originalId}=cmd,entry=inbound.get(phone)?.get(originalId);
-                if(!entry || cmd.jid || typeof id!=='string' || !/^[A-F0-9]{32}$/.test(id) || id===originalId ||
-                    /[@\s\p{Cc}]/u.test(originalId) || ownMember({phone}))throw Error('invalid read');
-                const peer=phone.slice(1)+'@s.whatsapp.net',key={remoteJid:entry.remoteJid,id:originalId,fromMe:false};
-                if(isLid(key.remoteJid)){
-                    const mapped=await lookup(key.remoteJid);
-                    if(mapped && privateNumber(mapped)!==phone.slice(1))throw Error('conversation changed');
-                }
-                const granted=()=>active() && !restore && includes(phone) && inbound.get(phone)?.get(originalId)===entry &&
-                    (archive.permits(peer,key.remoteJid,entry.at) || includeArchived(phone,key));
-                if(!granted())throw Error('unavailable conversation');
-                if(!firstAttempt(id))return;
-                cmd.dispatched=true;
-                await current.readMessages([key]);
-                if(!granted())throw Error('conversation changed');
-                emit('private-read',{id,phone,originalId});
-                return;
             }
             if(cmd.action==='portrait'){
                 const {id,phone}=cmd;
@@ -1031,7 +1103,11 @@ function connect(restore){
     }
     socket=current;
     let syncing=false,refreshQueued=false,directoryTimer,joined=new Set(),pumping=false;
-    const slots=new Map(),early=[];
+    const slots=new Map(),early=[],notices=new Map();
+    function pruneNotices(){
+        if(!watchEvents)return notices.clear();
+        for(const [key,event] of notices)if(watchSelection.get(event.jid)!==event.token)notices.delete(key);
+    }
     const profiles=desktopGroups && !groupChat?monitorProfiles(current,{emit,selected,own:ownMember}):null;
     let haveDirectory=false;
 
@@ -1113,6 +1189,7 @@ function connect(restore){
                         slots.delete(jid);
                     }
                     profiles?.prune(watchSelection,profiles.enabled);
+                    pruneNotices();
                     history?.recheck();
                     return;
                 }
@@ -1146,7 +1223,7 @@ function connect(restore){
     }
     let mediaRooms=new Set();
     const files=desktopGroups && groupChat?mediaInbox(emit,downloadContentFromMessage,active,
-        row=>mediaRooms.has(row.jid) && selected(row.jid,row.token) && archive.permits(row.jid,null,row.at)):null;
+        row=>mediaRooms.has(row.jid) && selected(row.jid,row.token) && archive.permits(row.jid,null,row.at),undefined,onRead):null;
     async function groupFile(item,jid,token){
         const {participant,participantAlt:alt,id,fromMe}=item.key;
         const sender=participant || item.participant;
@@ -1161,8 +1238,8 @@ function connect(restore){
         if(!number || alt && !isLid(alt) && privateNumber(alt)!==number || ownMember({identity:sender,phone:'+'+number}))return;
         files.group(item,{jid,token,author:number+'@s.whatsapp.net'});
     }
-    const replayChange=desktopChat && deskReceipts({socket:current,emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
-        checkPrivate,canSync,privateEcho,selfAddress,receiving:()=>known || restore?.known || discover || chats.size,
+    const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
+        checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
         groupChat,watch:jid=>watchSelection.get(jid),selected});
     if(groupChat)current.ev.on('messages.upsert',async ({messages,type})=>{
         const received=type==='notify' || type==='append';
@@ -1173,7 +1250,10 @@ function connect(restore){
             if(!token || (desktopGroups && fromMe && recentSends.has(id)) || !await allowed(jid,null,item.messageTimestamp))continue;
             if(!live() || watchSelection.get(jid)!==token || (haveDirectory && !joined.has(jid)))continue;
             const row=groupText(item,desktopGroups);
-            if(row)emit('group-text',{jid,token,...row,notify:received});
+            if(row){
+                emit('group-text',{jid,token,...row,notify:received});
+                onRead?.(item,{jid,token,at:row.at});
+            }
             else if(files && mediaRooms.has(jid))void groupFile(item,jid,token);
         }
     });
@@ -1264,10 +1344,12 @@ function connect(restore){
                 if(files)mediaRooms=new Set(cmd.groups.filter(row=>row.media===true).map(row=>row.jid));
             }
             watchSelection=next;
+            pruneNotices();
             profiles?.prune(next,cmd.profiles===true && (readMembers || watchEvents));
             files?.recheck();
             history?.recheck();
             reconcile();
+            finishMonitorPreview?.(true);
             resumeOffline();
         }
     };
@@ -1280,14 +1362,36 @@ function connect(restore){
         const jid=node.attrs?.from,token=watchSelection.get(jid);
         if(!watchEvents && !profiles?.enabled || !token || !live() || (haveDirectory && !slots.has(jid)))return;
         try{
-            for(const event of membershipNotice(node,jid)){
+            let issue=false;
+            function reject(row){
+                issue=true;
+                if(row)profiles?.invalidate(jid,token,row);
+            }
+            if(desktopGroups && (!/^\d{10,12}$/.test(node.attrs.t) || Number(node.attrs.t)<1230768000 ||
+                Number(node.attrs.t)>Date.now()/1000+86400))throw Error('invalid event time');
+            for(const event of membershipNotice(node,jid,desktopGroups?reject:undefined)){
                 if(desktopGroups && ownMember(event))continue;
+                if(desktopGroups && watchEvents){
+                    // The host identifies a change by source and member, not
+                    // by array position. Keep no message, portrait or name.
+                    const {source,identity,phone,kind,at,removed}=event;
+                    const key=JSON.stringify([jid,token,source,identity]),prior=notices.get(key);
+                    if(prior){
+                        if(prior.kind!==kind || prior.at!==at || prior.phone!==phone || prior.removed!==removed){
+                            reject(prior);reject(event);
+                        }
+                        continue;
+                    }
+                    if(notices.size>=8192)notices.delete(notices.keys().next().value);
+                    notices.set(key,{jid,token,identity,phone,kind,at,removed});
+                }
                 if(watchEvents || event.kind==='退群')profiles?.observe(jid,token,event);
                 if(!watchEvents)continue;
                 if(haveDirectory)emit('member-event',{...event,token});
                 else if(early.length<8192)early.push({event,token});
                 else throw Error('notification buffer full');
             }
+            if(issue && online && watchEvents)emit('member-error',{jid,token,event:true});
         }catch{if(online && watchEvents)emit('member-error',{jid,token,event:desktopGroups||undefined});}
     };
     if(!privateMode && !(desktopGroups && groupChat))current.ws.on('CB:notification,type:w:gp2',onNotice);
@@ -1318,6 +1422,9 @@ function connect(restore){
             if(desktopConnection){
                 identity=inboxIdentity(auth.state.creds.me,current.user);
                 if(!identity || restore && restore.identity!==identity){fail('session-error');return;}
+                // Directory-only sessions may never grant a watch. Let the
+                // SDK finish bootstrap with the ordinary empty-scope filter.
+                if(finishMonitorPreview)offlineTimer=setTimeout(()=>finishMonitorPreview?.(true),45000).unref();
                 if(restore)offlineTimer=setTimeout(()=>{
                     if(!restore || !transportLive())return;
                     if(desktopPrivate)fail('session-error');
@@ -1335,6 +1442,8 @@ function connect(restore){
             if(!privateMode && (targetTitle || allGroups)){void syncGroups();directoryTimer=setInterval(()=>void syncGroups(true),300000);directoryTimer.unref();}
         }
         if(update.connection==='close'){
+            finishMonitorPreview?.(false);
+            pendingRead?.cancel();
             finishArchiveAttempt();
             if(desktopPrivate && online){
                 if(Date.now()-openedAt>=60000)retries=0;

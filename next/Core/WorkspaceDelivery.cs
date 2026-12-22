@@ -233,7 +233,7 @@ public static partial class Workspace
         {
             if(approval!.Fingerprint!=fingerprint)throw Changed();
             if(repeat!=null && !args.Flag("confirmRepeat"))
-                throw new InvalidOperationException("该助理刚向此号码发送过相同内容，请核对是否需要重复发送。");
+                throw new InvalidOperationException("该账号刚向此号码发送过相同内容，请核对是否需要重复发送。");
             if(resolve)
             {
                 string verified=args.Text("verified",10);
@@ -311,7 +311,10 @@ public static partial class Workspace
                 threadId,scoped?ids.GetRawText():"[]");
             int facts=Int("SELECT count(*) FROM as_fact f JOIN ws_message m ON m.id=f.message WHERE f.result IS NULL AND m.thread=$p0",threadId);
             var (readOnly,deleted,_)=ThreadAccess(data,threadId);
-            return new {facts,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,readOnly,deleted,
+            // Compare chronological and insertion order at one read boundary.
+            // The UI's inbox snapshot may predate this receipt query.
+            int lastId=Int("SELECT coalesce(last_message,0) FROM ws_thread WHERE id=$p0",threadId);
+            return new {facts,lastId,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,readOnly,deleted,
                 receipts=rows.ToDictionary(x=>x.id,x=>x.label)};
         }
 
@@ -327,17 +330,17 @@ public static partial class Workspace
                 JOIN as_auth a ON a.account=m.code
                 JOIN ws_customer c ON c.id=$p2
                 LEFT JOIN auto_feed f ON f.account=m.code AND f.generation=m.generation
-                WHERE m.code=$p0 AND m.generation=$p1 AND m.role='assistant' AND m.binding<>'' AND m.enabled=1
+                WHERE m.code=$p0 AND m.generation=$p1 AND m.role IN ('assistant','third') AND m.role=$p3 AND m.binding<>'' AND m.enabled=1
                     AND m.scope='all' AND a.archive=1 AND coalesce(f.paused,0)=0
                     AND $p2=coalesce((SELECT t.customer FROM as_pending p JOIN ws_message w ON w.id=p.message
                         JOIN ws_thread t ON t.id=w.thread WHERE p.phone=c.phone AND p.message IS NOT NULL ORDER BY p.id LIMIT 1),$p2)
-                """,r=>new{name=r.GetString(0),media=r.GetBoolean(1)},scope.Account,scope.Generation,scope.Customer).SingleOrDefault()
-                ?? throw new InvalidOperationException("请检查助理授权、接收状态与号码归属。");
+                """,r=>new{name=r.GetString(0),media=r.GetBoolean(1)},scope.Account,scope.Generation,scope.Customer,args.Text("role",20,"assistant")).SingleOrDefault()
+                ?? throw new InvalidOperationException("请检查私聊授权、接收状态与号码归属。");
             string token=Text(args,"expectedFile",32),filename="";
             byte[]? bytes=null;
             if(token!="")
             {
-                if(!row.media)throw new InvalidOperationException("本次含附件，请先在助理授权中核对媒体权限。");
+                if(!row.media)throw new InvalidOperationException("本次含附件，请先在私聊授权中核对媒体权限。");
                 (filename,bytes)=Rows("SELECT filename,attachment FROM as_draft_file WHERE thread=$p0 AND token=$p1",
                     r=>(r.GetString(0),(byte[])r[1]),scope.Target,token).Single();
                 CheckReply(data,scope.Target,filename);

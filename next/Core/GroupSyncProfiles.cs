@@ -11,10 +11,12 @@ internal sealed partial class GroupSync
         string defaultChannel="";
         int profileNames,profilePhotos,profileChecked,profileSkipped;
         long nextProfile;
+        int profileRetries;
+        readonly HashSet<(Groups.Peer Peer,string Token)> approvedPeers=new();
         // Give new arrivals and previously unchecked members priority over
         // repeated attempts when a large roster takes longer than the refresh interval.
         long sequence;
-        sealed record Candidate(long Attempt,long Order,Groups.Peer Peer);
+        sealed record Candidate(long Attempt,long Order,Groups.Peer Peer,Groups.ProfileTarget? Expected=null,int Retry=0);
         readonly SortedSet<Candidate> candidates=new(Comparer<Candidate>.Create((a,b)=>
             (a.Attempt,a.Order).CompareTo((b.Attempt,b.Order))));
         readonly Dictionary<string,long> lastAttempt=new(StringComparer.Ordinal);
@@ -24,6 +26,7 @@ internal sealed partial class GroupSync
             CancellationTokenSource Stop,Task<(string Name,string Photo)> Response)
         {
             public string HeaderName="";
+            public int Retry;
         }
         Lookup? lookup;
         int ProfilePending=>candidates.Count+(lookup==null?0:1);
@@ -42,22 +45,48 @@ internal sealed partial class GroupSync
             candidates.Clear();
             missingNames.Clear();
             checkedPhones.Clear();
+            approvedPeers.Clear();
+            profileRetries=0;
             profileNames=profilePhotos=profileChecked=profileSkipped=0;
         }
 
         // Keep the event and roster paths fast. No image data lives in this queue.
-        void EnqueueProfile(int id,string key,WahaClient.GroupMember person,bool recheck=false)
+        void EnqueueProfile(Target item,WahaClient.GroupMember person,bool recheck=false)
         {
             if(!profiles || person.phone=="" || person.phone==phone || person.identity=="")return;
+            var peer=new Groups.Peer(item.Id,item.Key,person.identity,person.phone,item.Version);
+            if(approvedPeers.Count<20000)approvedPeers.Add((peer,watches.GetValueOrDefault(item.Key)??""));
             if(recheck)checkedPhones.Remove(person.phone);
             if(checkedPhones.Contains(person.phone))return;
             candidates.Add(new(recheck?-1:lastAttempt.GetValueOrDefault(person.phone),++sequence,
-                new(id,key,person.identity,person.phone)));
+                peer));
             if(candidates.Count>10000)
             {
                 candidates.Remove(candidates.Max!);
                 profileSkipped++;
             }
+        }
+
+        object RetryProfiles(ModuleDb sql,JsonElement args)
+        {
+            if(!Background || !members || !profiles)throw new ArgumentException("请先授权后台同步名册及补齐成员资料。");
+            if(phase!="waiting" || NeedsRecovery || direct!=null && (connection=="" || direct.Connection!=connection))
+                throw new ArgumentException("请等待群组同步或连接恢复后再试。");
+            var item=new Target(args.Int("groupId"),args.Text("externalId",180),args.Int("version"));
+            if(generation!=args.Int("generation") || !directory.ContainsKey(item.Key) || !Watched(sql,item))
+                throw new ArgumentException("群组或授权已变化，请刷新后重试。");
+            var token=watches.GetValueOrDefault(item.Key)??"";
+            var queued=candidates.Select(c=>c.Peer.Phone).ToHashSet();
+            if(lookup!=null)queued.Add(lookup.Target.Peer.Phone);
+            int count=0;
+            foreach(var target in Groups.RetryTargets(sql,item.Id,item.Key,args))
+            {
+                if(candidates.Count>=10000)break;
+                if(!approvedPeers.Contains((target.Peer,token)) || !queued.Add(target.Peer.Phone))continue;
+                candidates.Add(new(-1,++sequence,target.Peer,target));
+                count++;
+            }
+            return new {count};
         }
 
         bool Current(Lookup pending)=>directory.ContainsKey(pending.Target.Peer.Group) &&
@@ -72,16 +101,20 @@ internal sealed partial class GroupSync
             (string Name,string Photo) card;
             try { card=pending.Response.GetAwaiter().GetResult(); }
             catch(WahaClient.IdentityMismatch){throw;}
-            catch(WahaClient.Throttled)
+            catch(Exception ex) when(ex is WahaClient.Transient or OperationCanceledException or IOException)
             {
-                // Do not keep probing a busy service. Roster and event handling remain independent.
-                nextProfile=Environment.TickCount64+60000;
-                profileSkipped+=candidates.Count+1;
-                candidates.Clear();
+                // Pause only profile traffic. Never discard the remaining roster on a 429.
+                // Keep the original customer proof so a retry cannot cross a reassignment.
+                nextProfile=Environment.TickCount64+(ex is WahaClient.Throttled?60000:2000*(pending.Retry+1));
+                if(Current(pending) && pending.Retry<2 && candidates.Count<10000)
+                {
+                    profileRetries++;
+                    candidates.Add(new(-1,++sequence,pending.Target.Peer,pending.Target,pending.Retry+1));
+                }
+                else profileSkipped++;
                 return;
             }
-            catch(Exception ex) when(ex is InvalidOperationException or OperationCanceledException or
-                IOException or ArgumentException or FormatException)
+            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or FormatException)
             {
                 profileSkipped++;
                 return;
@@ -99,6 +132,12 @@ internal sealed partial class GroupSync
             Validate(sql);
             var filled=Groups.CompleteProfile(sql,pending.Target,card.Name,card.Photo);
             if(!Current(pending) || !filled.Name && !filled.Photo){profileSkipped++;return;}
+            // A photo saved here advances the customer version. Accept a later
+            // name against that version only, never after another edit or lock.
+            var peer=pending.Target.Peer;
+            var hint=(pending.Token,peer.Identity,peer.Phone);
+            if(filled.Photo && missingNames.ContainsKey(hint) && Groups.MissingProfile(sql,peer) is {Name:true} next)
+                missingNames[hint]=next;
             tx.Commit();
             if(filled.Name)profileNames++;
             if(filled.Photo)profilePhotos++;
@@ -121,10 +160,7 @@ internal sealed partial class GroupSync
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
-            var target=Groups.MissingProfile(sql,original.Peer);
-            if(target is not {Name:true} || target.Customer!=original.Customer || target.Member!=original.Member ||
-               target.Stamp!=original.Stamp || !Groups.CompleteProfile(sql,target,label,"").Name ||
-               direct?.Connection!=connection)return;
+            if(!Groups.CompleteProfile(sql,original,label,"").Name || direct?.Connection!=connection)return;
             tx.Commit();
             profileNames++;
             Committed=true;
@@ -152,17 +188,18 @@ internal sealed partial class GroupSync
                 if(lastAttempt.Count>=20000)lastAttempt.Clear();
                 lastAttempt[peer.Phone]=Environment.TickCount64;
                 string token=watches.GetValueOrDefault(peer.Group)??"";
-                if(directory.ContainsKey(peer.Group) && !checkedPhones.Contains(peer.Phone) &&
+                if(directory.ContainsKey(peer.Group) && (candidate.Expected!=null || !checkedPhones.Contains(peer.Phone)) &&
                    (direct==null || token!="" && connection==direct.Connection) &&
-                   Groups.MissingProfile(sql,peer) is {} target)
+                   Groups.MissingProfile(sql,peer) is {} target &&
+                   (candidate.Expected==null || candidate.Expected==target && approvedPeers.Contains((peer,token))))
                 {
                     checkedPhones.Add(peer.Phone);
                     var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                     stop.CancelAfter(TimeSpan.FromSeconds(25));
                     var task=direct!=null ?
                         direct.GroupProfile(connection,peer.Group,token,peer.Identity,peer.Phone,target.Name,target.Photo,stop.Token) :
-                        client!.VerifiedProfile(phone,peer.Phone,target.Photo,stop.Token);
-                    lookup=new(target,connection,token,stop,task);
+                        client!.VerifiedProfile(phone,peer.Phone,target.Photo,stop.Token,retryPhoto:candidate.Retry<2);
+                    lookup=new(target,connection,token,stop,task){Retry=candidate.Retry};
                     nextProfile=Environment.TickCount64+500;
                     return;
                 }

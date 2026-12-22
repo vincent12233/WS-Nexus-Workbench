@@ -27,6 +27,8 @@ export function useTranslationTasks(contact,enabled,revision,notify){
 export function InlineTranslation({item,close,saved,go,notify}) {
   const {contact,messageId=0,latest=false,original,file,task}=item
   const {threadId,account}=contact
+  const third=contact.role==='third'
+  const label=third?'三方':'助理'
   const args={...scope(contact),messageId,latest}
   const [source,setSource]=useState(null)
   const [text,setText]=useState('')
@@ -44,7 +46,7 @@ export function InlineTranslation({item,close,saved,go,notify}) {
       if(original!=null&&(data.text!==original||draft&&data.file!==file))
         throw Error('原文或附件已有修改，请返回会话重新核对。')
       setSource(data);setText(data.translation||data.suggestion||'')
-      if(latest&&data.model){
+      if(!third&&latest&&data.model){
         const rows=await translate({...args,op:'states'})
         if(active)setJob(rows.find(row=>row.messageId===messageId))
       }
@@ -52,6 +54,7 @@ export function InlineTranslation({item,close,saved,go,notify}) {
     return ()=>{active=false}
   },[reload])
   function assistant(requestId){
+    if(third)return
     close()
     go('assistant',{mode:'翻译',threadId,messageId,requestId,draft:draft?source.text:''})
   }
@@ -71,19 +74,19 @@ export function InlineTranslation({item,close,saved,go,notify}) {
   const failed=job?.status==='处理失败'
   return <Modal title={draft?'翻译草稿':latest?'翻译最新消息':'翻译原文'} close={()=>!busy&&close()}>
     <div class="as-form chat-translation">
-      <strong>{contact.name} · 助理 {account}</strong>
-      {source?<><small>{draft?'当前回复草稿':source.outgoing?'助理回复':'客户来信'} · 默认译为{source.language}</small>
+      <strong>{contact.name} · {label} {account}</strong>
+      {source?<><small>{draft?'当前回复草稿':source.outgoing?label+'回复':'客户来信'} · 默认译为{source.language}</small>
         <div class="as-preview">{source.text}</div>
-        {job&&<section class="chat-translation-task">
+        {!third&&job&&<section class="chat-translation-task">
           <strong>#{job.id} · {job.model} · {job.status}</strong>
           {failed&&<p>{job.error}。重新准备会作废旧凭证，需再次确认调用或导出。</p>}
           <button class="link" disabled={busy} onClick={()=>failed?act(true):assistant(job.id)}>{failed?'重新准备请求':'打开翻译请求'}</button>
         </section>}
         <label class="field">译文<textarea aria-label="译文" rows={4} maxLength={16000} value={text}
-          placeholder="手工填写译文，或选择模型与语言" onInput={e=>setText(e.currentTarget.value)}/></label>
+          placeholder={third?'手工填写译文':'手工填写译文，或选择模型与语言'} onInput={e=>setText(e.currentTarget.value)}/></label>
         {source.suggestion&&text===source.suggestion&&!source.translation&&<small>已带入本会话相同方向、相同原文的唯一译文，请核对。</small>}
         <div class="toolbar">
-          <button class="link" onClick={()=>assistant()} disabled={busy}><Languages/>选择模型与语言</button>
+          {!third&&<button class="link" onClick={()=>assistant()} disabled={busy}><Languages/>选择模型与语言</button>}
           <button class="link" disabled={!text.trim()} onClick={()=>copyTranslation(text,notify)}><Copy/>复制译文</button>
         </div>
         <small>{clear?'移除译文会保留原文。':draft?'仅替换草稿文字，保留附件。编辑前可恢复原稿。':'保存后在原文下显示译文。'}不会自动发送。</small>

@@ -114,6 +114,7 @@ def test(ctx, home):
             click(modal(a), "保存文件")
         lines = result.value.path().read_text("utf-8-sig").splitlines()
         assert len(lines)==2 and all(x in lines[1] for x in ("同时建档","城市0","测试渠道"))
+        a.locator(".crm-more").click()
         click(a, "资料治理")
         click(a, "批次")
         click(a, "重复号码")
@@ -158,6 +159,7 @@ def profile(ctx, home):
         expect(page.locator(".identity h2")).to_have_text(name)
         expect(page.locator(".details")).to_contain_text("手工测试城市")
         click(page, "所有客户")
+        page.locator(".crm-more").click()
         click(page.locator(".crm:visible"), "文件")
         expect(page.locator("dialog[open]")).to_contain_text("全部有效客户")
         assert not errors,errors

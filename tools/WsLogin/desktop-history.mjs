@@ -21,7 +21,7 @@ export function groupText(item,desktop){
 
 // A request belongs to one socket and one approved conversation. The SDK returns
 // a different ID for the peer operation. Only that ID can unlock its history.
-export function desktopHistory({connectionId,emit,active,groupChat,includes,selected,allowed,archive,includeArchived,onDemand,withReactions,remember}){
+export function desktopHistory({connectionId,emit,active,groupChat,includes,selected,allowed,archive,includeArchived,onDemand,withReactions,remember,onRead}){
     let pending;
     // A canceled or repeated page must never enter automatic private archive import.
     const manual=new Set();
@@ -95,7 +95,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
             if(pending!==job || !permitted(job) || !job.scope.archived && batch.chats?.some(c=>c.archived &&
                 (plain(c.id)===peer || plain(c.pnJid)===peer || job.lid && plain(c.id)===job.lid)))
                 return finish(job,'unavailable');
-            const texts=[],keys=[];
+            const texts=[],items=[];
             for(const item of batch.messages??[]){
                 const key=item?.key;
                 if(!key || !validId(key.id) || key.id===job.anchor.key || item.messageStubType)continue;
@@ -114,11 +114,13 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                 }
                 if(!row || row.at>job.anchor.at || !permitted(job,key,row.at))continue;
                 texts.push(row);
-                if(remember)keys.push(key);
+                items.push(item);
                 if(texts.length===50)break;
             }
-            if(pending===job)keys.forEach((key,i)=>remember(job.phone,key,texts[i].at));
+            if(pending!==job || !permitted(job))return finish(job,'unavailable');
+            items.forEach((item,i)=>remember?.(job.phone,item.key,texts[i].at));
             finish(job,'returned',texts);
+            items.forEach((item,i)=>onRead?.(item,{...job.scope,at:texts[i].at,history:true}));
         }catch{finish(job,'error');}
     }
     return {command,receive,owns,allow,cancel,

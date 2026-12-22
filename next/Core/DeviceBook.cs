@@ -8,8 +8,8 @@ internal sealed partial class DeviceImport
     object BookAction(SqliteConnection db,string action,JsonElement args)
     {
         if(!jobs.TryGetValue(args.Text("ticket",32),out var job) || job.Account!=args.Text("account",30) ||
-            job.Role!="assistant" || !job.Background)
-            throw new InvalidOperationException("请先为该助理开启全部私聊的在线连接。");
+            job.Role is not ("assistant" or "third") || job.Role!=args.Text("role",20,"assistant") || !job.Background)
+            throw new InvalidOperationException("请核对账号和连接状态，仅接收全部私聊的在线账号可读取通讯录。");
         return job.Book(db,action,args);
     }
 
@@ -46,11 +46,11 @@ internal sealed partial class DeviceImport
             {
                 CheckAccess(db);
                 if(!args.Flag("confirm") || args.Int("approval",-1)!=ApprovalVersion)
-                    throw new InvalidOperationException("请重新核对助理并确认读取通讯录。");
+                    throw new InvalidOperationException("请重新核对账号并确认读取通讯录。");
                 if(contact!=null || known!=null || phone=="" || phase is not ("online" or "waiting" or "syncing") ||
                     direct!=null && (direct.Status!="WORKING" || direct.ContactsPaused))
-                    throw new InvalidOperationException("请确认助理已在线，接收范围为全部私聊，并等待归档核对完成。");
-                if(book!=null)throw new InvalidOperationException("正在读取此助理的通讯录，请稍后再试。");
+                    throw new InvalidOperationException("请确认账号已在线，接收范围为全部私聊，并等待归档核对完成。");
+                if(book!=null)throw new InvalidOperationException("正在读取此账号的通讯录，请稍后再试。");
                 var cts=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                 cts.CancelAfter(TimeSpan.FromMinutes(1));
                 book=new(ApprovalVersion,cts,direct!=null?direct.ReadBook(cts.Token):client!.ReadBook(phone,cts.Token));

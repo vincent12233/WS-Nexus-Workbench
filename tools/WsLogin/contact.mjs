@@ -37,7 +37,7 @@ const limit=10000;
 // events only. It never asks the phone for history or probes unfamiliar numbers.
 export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,includes,media,manualBatch,
     all=()=>false,own=()=>false,ready=()=>true,archiveWork,historyPage=batch=>batch}){
-    const seen=new Map(),lookups=new Map();
+    const seen=new Map(),lookups=new Map(),waitingNames=new Set();
     let page,truncated=false,generation=0;
     function save(phone,name,pushname,lid){
         const jid=address(phone);
@@ -49,6 +49,10 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         seen.delete(phone);
         if(seen.size>=limit){seen.delete(seen.keys().next().value);truncated=true;}
         seen.set(phone,row);
+        // The first capture can run before the phone supplies a push name.
+        // Wake only an already requested lookup. Never send the name here.
+        if(row.pushname && ready() && permits(jid,row.uid) && waitingNames.delete(phone))
+            emit('desktop-name-ready',{connectionId,phone});
     }
     async function contacts(rows,mappings=[]){
         if(!active() || !rows.length)return;
@@ -139,12 +143,16 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         if(valid()){
             const card=thumbnail && !publicName?null:seen.get(phone);
             const pushname=card && permits(address(phone),card.uid)?card.pushname:undefined;
+            if(publicName && !pushname){
+                if(waitingNames.size>=limit)waitingNames.delete(waitingNames.values().next().value);
+                waitingNames.add(phone);
+            }
             if(retryPhoto)header.retryPhoto=retryPhoto;
             emit('desktop-contact',{...header,result:'ok',name:capture?undefined:card?.name,pushname,data});
         }else emit('desktop-contact',{...header,result:'unavailable'});
     }
     function reset(){
-        generation++;page=undefined;truncated=false;seen.clear();
+        generation++;page=undefined;truncated=false;seen.clear();waitingNames.clear();
         for(const controller of lookups.values())controller.abort();
         lookups.clear();
     }
@@ -206,13 +214,18 @@ export function monitorProfiles(socket,{emit,selected,own}){
     function discard(entry){
         if(!entry)return;
         entries.delete(key(entry.jid,entry.identity));
-        if(!entry.left)phones.delete(key(entry.jid,entry.phone));
+        if(entry.phone && phones.get(key(entry.jid,entry.phone))===entry)phones.delete(key(entry.jid,entry.phone));
         if(current?.entry===entry)current.controller.abort();
     }
     function conflict(entry){
         if(!entry)return;
         entry.conflict=true;
         if(current?.entry===entry)current.controller.abort();
+    }
+    function invalidate(jid,token,{identity,phone}){
+        if(!enabled || !selected(jid,token))return;
+        conflict(entries.get(key(jid,identity)));
+        if(phone)conflict(phones.get(key(jid,phone)));
     }
     function prune(selection,allow){
         enabled=allow;
@@ -222,26 +235,40 @@ export function monitorProfiles(socket,{emit,selected,own}){
         if(!enabled || !selected(jid,token) || own(row))return;
         const {identity,phone}=row;
         const k=key(jid,identity),old=entries.get(k),peer=phone?phones.get(key(jid,phone)):null;
+        // A late event is still part of the audit trail. It must not change
+        // the current profile grant. If times tie, a departure wins.
+        const at=roster?0:row.at??0;
+        if(!roster && (old?.at>at || peer?.at>at))return;
+        if(old?.conflict || peer?.conflict || old && peer && old!==peer ||
+            old?.phone && phone && old.phone!==phone ||
+            peer && peer.identity!==identity && identity!==address(phone) && peer.identity!==address(phone)){
+            invalidate(jid,token,row);
+            return;
+        }
+        const prior=old || peer;
         if(row.kind==='退群'){
-            discard(old);
-            discard(peer);
-            // Do not let an older in-flight roster restore a departed member.
+            // A phone-only or LID-only departure blocks both addresses of
+            // the verified pair, including an in-flight roster under either.
+            discard(prior);
             if(entries.size>=20000)discard(entries.values().next().value);
-            entries.set(k,{jid,token,identity,phone,left:true});
+            const left={jid,token,identity:lidOf(identity)?identity:prior?.identity || identity,
+                phone:phone || prior?.phone || '',at,left:true};
+            entries.set(key(jid,left.identity),left);
+            if(left.phone)phones.set(key(jid,left.phone),left);
             return;
         }
-        if(!/^\+[1-9]\d{6,14}$/.test(phone) || roster && old?.left)return;
-        if(old && !old.left && old.phone!==phone || peer && peer.identity!==identity){
-            conflict(old);
-            conflict(peer);
-            return;
-        }
-        if(old && !old.left){
-            if(!old.name)old.name=memberName(row);
+        if(!/^\+[1-9]\d{6,14}$/.test(phone))return;
+        if(prior?.left){
+            if(roster || !at || at<=prior.at)return;
+            discard(prior);
+        }else if(prior){
+            if(prior.identity!==identity){conflict(prior);return;}
+            if(!roster)prior.at=at;
+            if(!prior.name)prior.name=memberName(row);
             return;
         }
         if(entries.size>=20000)discard(entries.values().next().value);
-        const entry={jid,token,identity,phone,name:memberName(row)};
+        const entry={jid,token,identity,phone,at,name:memberName(row)};
         entries.set(k,entry);
         phones.set(key(jid,phone),entry);
     }
@@ -259,20 +286,37 @@ export function monitorProfiles(socket,{emit,selected,own}){
     function contacts(rows){
         if(!enabled || !entries.size || !Array.isArray(rows))return;
         const cards=new Map();
-        for(const row of rows)if(row?.id)cards.set(normalized(row.id),row);
+        // Check both directions of every supplied mapping before exposing
+        // any name. Never let a later card overwrite conflicting evidence.
+        for(const row of rows)if(row?.id){
+            for(const id of new Set([row.id,row.lid,row.phoneNumber].map(normalized))){
+                if(!id)continue;
+                if(!cards.has(id))cards.set(id,[]);
+                cards.get(id).push(row);
+            }
+        }
         for(const entry of entries.values()){
             if(entry.left || entry.conflict)continue;
             const pn=address(entry.phone);
-            const card=cards.get(entry.identity) || cards.get(pn);
-            if(!card)continue;
-            if(card.isMe || card.isBlocked || card.phoneNumber && normalized(card.phoneNumber)!==pn ||
-                card.number && card.number!==entry.phone && card.number!==entry.phone.slice(1) ||
-                card.lid && entry.identity!==pn && normalized(card.lid)!==entry.identity ||
-                own({identity:normalized(card.lid)||entry.identity,phone:entry.phone})){
-                conflict(entry);
-                continue;
+            if(!cards.has(entry.identity) && !cards.has(pn))continue;
+            let alias=lidOf(entry.identity),name='',otherName='';
+            for(const card of new Set([...(cards.get(entry.identity)??[]),...(cards.get(pn)??[])])){
+                // A phone-only roster never authorizes learning a LID from
+                // someone else's contact card by its secondary number.
+                if(entry.identity===pn && lidOf(card.id))continue;
+                const who=memberIdentity(card.id,card.phoneNumber,card.lid);
+                const lid=lidOf(who?.identity);
+                if(!who || card.isMe || card.isBlocked || who.phone && who.phone!==entry.phone ||
+                    card.number && card.number!==entry.phone && card.number!==entry.phone.slice(1) ||
+                    lid && alias && lid!==alias || own({identity:who.identity,phone:entry.phone})){
+                    conflict(entry);
+                    break;
+                }
+                if(lid)alias=lid;
+                if(normalized(card.id)===entry.identity)name=memberName(card)||name;
+                else if(normalized(card.id)===pn)otherName=memberName(card)||otherName;
             }
-            label(entry,memberName(card));
+            if(!entry.conflict)label(entry,name||otherName);
         }
     }
     // The relay exposes a sender label on the group envelope. No message
@@ -337,5 +381,5 @@ export function monitorProfiles(socket,{emit,selected,own}){
         socket.ev.off('contacts.update',contacts);
         socket.ws.off('CB:message',header);
     }
-    return {observe,lookup,prune,close,get enabled(){return enabled;}};
+    return {observe,lookup,prune,close,invalidate,get enabled(){return enabled;}};
 }

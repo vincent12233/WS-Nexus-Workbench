@@ -11,7 +11,7 @@ const summary = {customers:'客户',accounts:'账号',threads:'助理会话',mes
 const roles = {monitor:'监控号',assistant:'普通助理',support:'客服',vip:'VIP 群聊',third:'三方'}
 const seatRole=role=>role==='support'||role==='vip'
 const preferred=role=>seatRole(role)||role==='monitor'?'waha':'device'
-const ranges = {monitor:'所有可用群组',assistant:'全部私聊，归档按本次授权',support:'仅客服群聊',vip:'仅 VIP 群聊',third:'仅三方会话'}
+const ranges = {monitor:'所有可用群组',assistant:'全部私聊，归档按本次授权',support:'仅客服群聊',vip:'仅 VIP 群聊',third:'三方私聊，归档按本次授权'}
 const kinds = {manual:'手动快照',auto:'自动快照',before:'恢复前保护副本',reset:'清空前副本'}
 const categoryNames = {message:'消息',operation:'操作',group:'群组',system:'系统',connection:'连接',enriched:'补档',batch:'接收批次',request:'助手请求',rule:'规则执行',task:'跟进任务',ledger:'业务变更'}
 const size = bytes=>bytes>1048576 ? (bytes/1048576).toFixed(2)+' MB' : Math.ceil(bytes/1024)+' KB'
@@ -547,6 +547,9 @@ function Retention(props) {
 
 export function Accounts(props) {
   const [tab,change]=useTab(props.target,accountTabs)
+  // Keep the pairing dialog mounted when a grant refreshes the account table.
+  const [device,setDevice]=useState(null)
+  useEffect(()=>{if(!props.active||tab!=='accounts')setDevice(null)},[props.active,tab])
   const [selected,select]=useState(null)
   const [filters,filter]=useState({role:'',state:'',search:''})
   useEffect(()=>{
@@ -557,28 +560,27 @@ export function Accounts(props) {
   return <Page navigation={<Tabs items={accountTabs} value={tab} onChange={key=>{select(null);change(key)}}/>}
     class="mt" title="账号与接收" icon={Radio}
     actions={<button class="btn" onClick={()=>props.go('maintenance',{tab:'health'})}>工作区诊断</button>}>
-    {tab==='accounts' && <AccountRows {...props} filters={filters} filter={filter} selected={selected}
+    {tab==='accounts' && <AccountRows {...props} setDevice={setDevice} filters={filters} filter={filter} selected={selected}
       log={code=>{select(code);change('logs')}}/>}
+    {tab==='accounts' && device && props.active && <DeviceImport {...props} authorizationOnly={device.authorizationOnly} row={device} close={()=>setDevice(null)}/>}
     {tab==='excluded' && <Excluded {...props}/>}
     {tab==='logs' && <Logs {...props} key={selected} selected={selected} back={()=>change('accounts')}/>}
   </Page>
 }
 
 function AccountRows(props) {
-  const {filters,filter,log,selected,refresh,notify}=props
+  const {filters,filter,log,selected,refresh,notify,setDevice}=props
   const accounts=useQuery(props,'accounts')
-  const [device,setDevice]=useState(null)
   const [pendingPairings,setPendingPairings]=useState([])
   const opened=useRef(null)
   useEffect(()=>{
     const target=props.target
     if(!props.active||props.demo||trial||!target?.connect||opened.current===target||!accounts?.rows)return
     opened.current=target
-    const row=accounts.rows.find(r=>r.code===target.code&&r.role===target.role&&seatRole(r.role))
-    if(!row?.binding||!row.enabled||row.scope!=='all')notify('请先绑定并启用群聊账号，授权接收范围。')
+    const row=accounts.rows.find(r=>r.code===target.code&&r.role===target.role&&r.role!=='monitor')
+    if(!row?.binding||!row.enabled||row.scope!=='all')notify('请先绑定并启用账号，授权接收范围。')
     else if(!props.connections.rows.some(r=>r.account===row.code))setDevice(row)
   },[props.active,props.target,accounts])
-  useEffect(()=>{if(!props.active)setDevice(null)},[props.active])
   const [modal,show]=useState(null)
   const {run,busy,problem}=useTask()
   if (!accounts || accounts.error) return <Loading data={accounts}/>
@@ -605,7 +607,7 @@ function AccountRows(props) {
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
       <button class="btn primary" disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
     </div>
-    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收，助理可在客户会话内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
+    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理和三方账号分别接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收，助理和三方账号可在私聊内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
     {!props.demo&&!trial&&<ActiveConnections {...props}/>}
     {pendingPairings.length>0&&<div class="mt-error" role="alert">
       账号 {pendingPairings.join('、')} 在当前工作区已失效，但本机仍留有配对资料。请在手机 WhatsApp 的「已关联设备」中退出这台电脑。
@@ -615,7 +617,7 @@ function AccountRows(props) {
     <Grid data={{rows:filtered}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"
       row={row=><tr key={row.code} aria-selected={row.code===selected}>
         <td>{row.nickname && <strong>{row.nickname} · </strong>}{who(row.code)}<small>{row.binding || (row.revision?'历史记录':'本机记录')} · 第 {row.generation} 代</small></td>
-        <td>{roles[row.role]}<small>{row.role==='third'?'仅本机':(row.role==='assistant'?'':'偏好 ')+(row.transport==='device'?'设备直连':'WAHA')} · {row.threads} 会话</small>
+        <td>{roles[row.role]}<small>{(seatRole(row.role)||row.role==='monitor'?'偏好 ':'')+(row.transport==='device'?'设备直连':'WAHA')} · {row.threads} 会话</small>
           {row.phoneTail&&<small title={'上次核对 · '+row.identifiedAt}>已核对尾号 {row.phoneTail}</small>}</td>
         <td><span class={'status'+(status(row)==='已启用'?'':' attention')}>{status(row)}</span><small>{row.stamp}</small></td>
         <td>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled && <small>当前已停止</small>}</td>
@@ -628,8 +630,10 @@ function AccountRows(props) {
             {row.enabled ?
               <button class="link" disabled={busy} onClick={()=>show({row,operation:'pause'})}>停用</button> :
               <button class="link" disabled={busy} onClick={()=>update(row,'resume','已启用本机账号，请核对接收授权')}>启用</button>}
+            {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
+              <button class="link" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
             {!props.demo&&!trial&&row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)&&<>
-              {row.role==='assistant'&&<button class="link" disabled={busy} onClick={()=>setDevice(row)}>{row.transport==='device'?'设备登录':'接收私聊'}</button>}
+              {['assistant','third'].includes(row.role)&&<button class="link" disabled={busy} onClick={()=>setDevice(row)}>{row.transport==='device'?'设备登录':'接收私聊'}</button>}
               {seatRole(row.role)&&<button class="link" disabled={busy} onClick={()=>setDevice(row)}>连接群聊</button>}
               {row.role==='monitor'&&<button class="link" disabled={busy} onClick={()=>props.go('groups',{sync:true})}>同步群组</button>}
             </>}
@@ -640,13 +644,13 @@ function AccountRows(props) {
           {['monitor','assistant'].includes(row.role) && <button class="link" onClick={()=>props.go('automation',{tab:'sync',account:row.code})}>接收核对</button>}
           {row.role==='assistant'&&row.enabled&&row.scope==='all'&&<button class="link"
             onClick={()=>props.go('enrich',{tab:'import',account:row.code})}>导入此助理私聊</button>}
-          {row.role!=='monitor' && <button class="link" onClick={()=>props.go('chat',{role:row.role,account:row.code})}>会话</button>}
+          {row.role!=='monitor' && <button class="link" onClick={()=>props.go('chat',{role:row.role,account:row.code,
+            synced:row.role==='third'&&props.connections.rows.some(r=>r.role==='third'&&r.account===row.code)})}>会话</button>}
           <button class="link" onClick={()=>log(row.code)}><History/>日志</button>
           <button class="link mt-delete" disabled={busy} title={'删除账号 · '+who(row.code)}
             onClick={()=>show({row,operation:'delete'})}>删除</button>
         </div></td>
       </tr>}/>
-    {device && props.active && <DeviceImport {...props} row={device} close={()=>setDevice(null)}/>}
     {modal && <AccountForm {...props} {...modal} close={()=>show(null)}
       pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}
   </>
@@ -689,7 +693,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
         <label class="field">绑定名称<input value={form.binding} maxLength={60} required placeholder="填写设备或账号名称"
           onInput={e=>change({binding:e.target.value})}/></label>
         <label class="field">接入偏好<select value={form.transport} onChange={e=>change({transport:e.target.value})}>
-          <option value="device">{form.role==='third'?'仅本机':'设备直连'}</option>{form.role!=='third' && <option value="waha">WAHA</option>}
+          <option value="device">设备直连</option><option value="waha">WAHA</option>
         </select></label>
         <p class="mt-hint">仅保存本机配置。监控号只有一个，重新绑定会隔离上一代群资料。其他用途需各用独立编号。</p>
       </>}
@@ -708,7 +712,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
       {deleting&&<>
         <p><strong>{accountName(row)}</strong>{row.phoneTail&&' · 登录号码尾号 '+row.phoneTail}</p>
         <p>将从账号管理移除此账号，停止该账号在当前工作区的收发并解除授权。客户资料和历史会话会保留。</p>
-        {row.role!=='third'&&<p class="mt-hint">如需解除 WhatsApp 设备关联，请在手机的「已关联设备」中退出这台电脑。</p>}
+        <p class="mt-hint">如需解除 WhatsApp 设备关联，请在手机的「已关联设备」中退出这台电脑。</p>
         <p class="mt-hint">{row.role==='monitor'?'之后可通过「新增账号」重新绑定监控号，新旧群目录相互独立。':
           '编号 '+row.code+' 仅供历史查询，不能复用。再次添加账号需使用新编号。'}</p>
         <label><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>check(e.target.checked)}/>

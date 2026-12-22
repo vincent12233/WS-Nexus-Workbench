@@ -16,7 +16,7 @@ const fieldNames={city:'所在城市',job:'职业',years:'投资年限',age:'年
 const value=e=>e.currentTarget.value
 const ask=(action,args)=>call('assistant.'+action,args)
 const options=values=>values.map(x=><option key={x}>{x}</option>)
-const accountOptions=accounts=>accounts.map(x=><option key={x.account} value={x.account}>助理 {x.account}</option>)
+const accountOptions=accounts=>accounts.map(x=><option key={x.account} value={x.account}>{x.role==='third'?'三方':'助理'} {x.account}</option>)
 const fields=Object.entries(fieldNames).map(([key,text])=><option key={key} value={key}>{text}</option>)
 
 export function fileBase64(file) {
@@ -52,12 +52,13 @@ function useList(action,params,{active,revision,notify}) {
 }
 
 export function Authorize({accounts,initial,close,refresh,go}) {
-  const [record,setRecord]=useState(accounts.find(a=>a.account===initial)||accounts[0])
+  const [record,setRecord]=useState(()=>initial?accounts.find(a=>a.account===initial):accounts[0])
   const [error,setError]=useState('')
   const update=patch=>setRecord({...record,...patch})
-  if(!record) return <Modal title="助理授权" close={close}><p>请先在账号管理添加普通助理。</p>
+  if(!record) return <Modal title="助理授权" close={close}><p>{initial?'找不到指定的授权账号，请重新核对账号。':'请先在账号管理添加普通助理。'}</p>
     <button class="btn" onClick={()=>{close();go('accounts')}}>账号管理</button></Modal>
-  return <Modal title="助理授权与偏好" close={close}>
+  const third=record.role==='third'
+  return <Modal title={third?'三方私聊授权':'助理授权与偏好'} close={close}>
     <form class="as-form" onSubmit={async e=>{
       e.preventDefault()
       try { await ask('authorize',record);await refresh();close() } catch(e) { setError(e.message) }
@@ -65,16 +66,16 @@ export function Authorize({accounts,initial,close,refresh,go}) {
       <select aria-label="授权账号" value={record.account} onChange={e=>{setError('');setRecord(accounts.find(a=>a.account===value(e)))}}>
         {accountOptions(accounts)}
       </select>
-      <p>这些设置只对当前助理生效。开启归档后仍需手动选择文件或确认本机接收，不会自动连接设备或在线模型。</p>
-      {[['archive','允许导入一对一聊天记录','只导入你能提供的文字，包括已归档和未读的记录。不会向对方发送已读回执。'],
-        ['media','允许接收私聊附件','单件上限 8 MiB。连接助理并开启媒体附件和持续接收后，可选自动采集会话头像。'],['model','允许 AI 分析当前助理的私聊','用于助手任务与多语言补档。在线调用或开启自动补档前，需另行确认范围和费用。'],
-        ['block','拦截包含中文的助理回复']].map(([key,label,note])=>
+      <p>{third?'只授权所选三方账号。保存后仍需核对登录号码和接收范围。更改归档或媒体授权会停止已有连接。':'这些设置只对当前助理生效。开启归档后仍需手动选择文件或确认本机接收，不会自动连接设备或在线模型。'}</p>
+      {[['archive',third?'允许保存三方私聊记录':'允许导入一对一聊天记录',third?'在本机保存此账号授权范围内的一对一聊天。不会向对方发送已读回执。':'只导入你能提供的文字，包括已归档和未读的记录。不会向对方发送已读回执。'],
+        ['media','允许接收私聊附件','单件上限 8 MiB。连接账号并开启媒体附件和持续接收后，可选自动采集会话头像。'],['model','允许 AI 分析当前助理的私聊','用于助手任务与多语言补档。在线调用或开启自动补档前，需另行确认范围和费用。'],
+        ['block','拦截包含中文的助理回复']].filter(([key])=>!third||key==='archive'||key==='media').map(([key,label,note])=>
         <label key={key}><input type="checkbox" checked={record[key]} onChange={e=>update({[key]:e.currentTarget.checked})}/>{label}{note&&<small>{note}</small>}</label>)}
-      <div class="form-grid">
+      {!third&&<><div class="form-grid">
         <label>翻译偏好<select value={record.mode} onChange={e=>update({mode:value(e)})}>{options(['手动','双向','只收','只发','关闭'])}</select></label>
         <label>目标语言<input value={record.language} required maxLength={30} onInput={e=>update({language:value(e)})}/></label>
       </div>
-      <small>只收表示仅翻译客户来信，只发表示仅翻译助理回复。也可以手工录入译文。</small>
+      <small>只收表示仅翻译客户来信，只发表示仅翻译助理回复。也可以手工录入译文。</small></>}
       {error&&<p role="alert">{error}</p>}
       <div class="form-actions"><button class="btn primary">保存设置</button></div>
     </form>
@@ -1063,23 +1064,26 @@ export function Assistant(props) {
   const snapshot=useListThread(props,threadId)
   const row=snapshot?.contacts.find(x=>x.threadId===threadId)
   const auth=accounts?.find(x=>x.account===row?.account)
+  const third=personal&&row?.role==='third'
+  const allowSettings=!personal||!threadId||!!row&&!third
   useEffect(()=>{setMode(target?.mode||'运营分析');setPlan(target?.planId||0);setSettings(null);setSource(i=>i+1)},[target])
   return <Page navigation={<Tabs value={mode} onChange={setMode} items={[...generalModes,...privateModes]}/>}
     class="assistant-view" title="AI 助手与翻译" icon={Languages}
     actions={<><button class="btn" onClick={()=>setService(true)}>模型设置</button>
-      <button class="btn" onClick={()=>setSettings(row?.account||'')}><Settings/>助理授权</button></>}>
+      {allowSettings&&<button class="btn" onClick={()=>setSettings(row?.account||'')}><Settings/>助理授权</button>}</>}>
     {active&&service&&defaults&&<ServiceDefaults defaults={defaults} close={()=>setService(false)} refresh={props.refresh}/>}
     <div class="module-split">
       <section>
-        {personal&&!row?<Empty><p>请先选择一个私聊会话。</p><button class="btn" onClick={()=>go('chat')}>打开消息工作台</button></Empty>:
+        {third?<Empty>三方私聊仅支持在会话内手工录入译文。</Empty>:
+          personal&&!row?<Empty><p>请先选择一个私聊会话。</p><button class="btn" onClick={()=>go('chat')}>打开消息工作台</button></Empty>:
           <Ask {...props} {...localSettings} openPlan={openPlan} defaults={defaults} key={mode+'-'+threadId+'-'+source} mode={mode}
             contact={personal?{...row,...auth}:null} openSettings={setSettings}/>}
         {mode==='自动化管理'&&!!planId&&<FollowPlan key={planId} {...props} id={planId}/>}
         {row&&<button class="link" onClick={()=>openChat(threadId,true)}>回到原会话</button>}
       </section>
-      <Requests {...props} {...localSettings} accounts={accounts} openPlan={openPlan} threadId={threadId} requestId={requestId} key={threadId+'/'+(requestId||0)}/>
+      {allowSettings&&<Requests {...props} {...localSettings} accounts={accounts} openPlan={openPlan} threadId={threadId} requestId={requestId} key={threadId+'/'+(requestId||0)}/>}
     </div>
-    {active&&settings!==null&&accounts&&<Authorize {...props} accounts={accounts} initial={settings} close={()=>setSettings(null)}/>}
+    {active&&allowSettings&&settings!==null&&accounts&&<Authorize {...props} accounts={accounts} initial={settings} close={()=>setSettings(null)}/>}
   </Page>
 }
 

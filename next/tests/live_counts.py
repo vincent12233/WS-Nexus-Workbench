@@ -83,6 +83,12 @@ def check_group_replays(call, runtime):
         device.incoming(FIRST, "实时来信", id="LIVE", author="12025550134@s.whatsapp.net", at=at)
     live = wait(lambda: call("assistant.room", **target), lambda page: len(page["messages"]) == 2)
     assert live["unread"] == 1
+    customer = call("customers.save", phone="+12025550134", name="Nisha")
+    incoming, own = call("assistant.room", **target)["messages"]
+    assert incoming["author"]["id"] == customer["id"] and incoming["author"]["name"] == "Nisha"
+    assert incoming["sender"] == "+12025550134" and not own.get("author")
+    call("customers.save", phone="12025550134", name="待核实")
+    assert not call("assistant.room", **target)["messages"][0].get("author")
     counts(call, support=1, vip=1, third=1)
     # The phone can return an earlier message stamped in the very same second.
     # It must not replace the last live sender when the preview is our own reply.
@@ -118,7 +124,9 @@ def check_private(call, runtime):
     a.private("己方", key="out", at=now+2, outgoing=True)
     a.emit("private-batch", texts=[dict(phone=CONTACT, body="静默历史", key="past", at=now-600, outgoing=False)])
     wait(lambda: call("workspace.snapshot"), lambda x: x["waitingCount"] == 5)
-    assert counts(call, assistant=3, vip=1, third=1)["unreadCount"] == 2
+    state = counts(call, assistant=3, vip=1, third=1)
+    assert state["unreadCount"] == 2
+    assert [(r["account"], r["waiting"], r["unread"]) for r in state["privateCounts"]] == [("A", 4, 2), ("B", 1, 1)]
     waiting, = call("assistant.coverage", kind="inbox", account="A")["rows"]
     assert waiting["outgoingLast"] and waiting["outgoing"] and waiting["unreadMessages"] == 2
     pending = call("assistant.pending", account="B", phone=CONTACT)

@@ -18,7 +18,7 @@ internal sealed partial class DeviceImport
         readonly HashSet<string> queuedPortraits=new(StringComparer.Ordinal);
         readonly Dictionary<string,(long Until,bool Pending)> attemptedPortraits=new(StringComparer.Ordinal);
         readonly PriorityQueue<(string Peer,long Until,int Attempt),long> portraitRetries=new();
-        sealed record PortraitQuery(Workspace.PortraitTarget Target,int Approval,int Attempt,
+        sealed record PortraitQuery(Workspace.PortraitTarget Target,int Approval,int Attempt,bool NameOnly,
             CancellationTokenSource Stop,Task<(string Name,string Photo,string Retry)> Response);
         PortraitQuery? portraitQuery;
 
@@ -128,9 +128,9 @@ internal sealed partial class DeviceImport
             newestHistory=end;
         }
 
-        Workspace.PortraitTarget? Target(ModuleDb sql,string peer) =>
+        Workspace.PortraitTarget? Target(ModuleDb sql,string peer,bool allowPhoto=true) =>
             Allowed(sql,peer)?Workspace.MissingConversationPortrait(sql,Account,peer,
-                portraits && Assistant.CanReceiveMedia(sql,Account,peer),profileNames):null;
+                allowPhoto && portraits && Assistant.CanReceiveMedia(sql,Account,peer),profileNames):null;
 
         async Task<(string Name,string Photo,string Retry)> ReadPortrait(Workspace.PortraitTarget target,CancellationToken token)
         {
@@ -156,7 +156,7 @@ internal sealed partial class DeviceImport
         {
             long now=Environment.TickCount64;
             if(throttled)nextPortrait=now+60000;
-            if(query.Attempt>=2 || portraitRetries.Count>=10000 || query.Approval!=ApprovalVersion)return;
+            if(query.NameOnly || query.Attempt>=2 || portraitRetries.Count>=10000 || query.Approval!=ApprovalVersion)return;
             string peer=query.Target.Peer;
             if(attemptedPortraits.TryGetValue(peer,out var attempt))
                 portraitRetries.Enqueue((peer,attempt.Until,query.Attempt+1),now+(throttled || query.Attempt>0?60000:5000));
@@ -182,7 +182,7 @@ internal sealed partial class DeviceImport
             var sql=new ModuleDb(db,tx);
             Validate(sql);
             string peer=query.Target.Peer;
-            var current=Target(sql,peer);
+            var current=Target(sql,peer,query.Target.Photo);
             if(current!=query.Target)
             {
                 // Never reuse a stale reply. A concurrent edit can leave just one
@@ -228,9 +228,10 @@ internal sealed partial class DeviceImport
                 notifyPortraits=now+3000;
             }
             bool checkLinks=now>=nextThreadCheck && queuedPortraits.Count<=9400;
+            bool namesReady=profileNames && direct!=null && direct.NameHints.Reader.TryPeek(out _);
             bool retry=portraitRetries.TryPeek(out _,out long due) && due<=now;
             if(portraitQuery!=null || !PortraitReady || now<nextPortrait ||
-                !checkLinks && !retry && portraitThread==0 && queuedPortraits.Count==0)return;
+                !checkLinks && !retry && !namesReady && portraitThread==0 && queuedPortraits.Count==0)return;
             var sql=new ModuleDb(db);
             Validate(sql);
             if(checkLinks)NewlyLinked(sql,now);
@@ -239,6 +240,7 @@ internal sealed partial class DeviceImport
             while(Environment.TickCount64<now+12)
             {
                 int attempt=0;
+                bool nameOnly=false;
                 if(recentPortraits.TryDequeue(out string? peer))queuedPortraits.Remove(peer);
                 else if(portraitRetries.TryPeek(out var next,out due) && due<=now)
                 {
@@ -247,15 +249,26 @@ internal sealed partial class DeviceImport
                     peer=next.Peer;
                     attempt=next.Attempt;
                 }
+                else if(namesReady && direct!.NameHints.Reader.TryRead(out var hint))
+                {
+                    // Recheck the current owner and grant, then read only the public
+                    // label from the device cache. Never re-request a hidden photo.
+                    if(hint.Approval!=direct.ApprovalVersion)continue;
+                    peer=hint.Peer;
+                    nameOnly=true;
+                }
                 else if(olderPortraits.TryDequeue(out peer))queuedPortraits.Remove(peer);
                 else return;
-                if(Target(sql,peer) is {} target)
+                if(Target(sql,peer,!nameOnly) is {} target)
                 {
-                    if(attemptedPortraits.Count>=20000)attemptedPortraits.Clear();
-                    attemptedPortraits[peer]=(Environment.TickCount64+30*60*1000,target.Customer==0);
+                    if(!nameOnly)
+                    {
+                        if(attemptedPortraits.Count>=20000)attemptedPortraits.Clear();
+                        attemptedPortraits[peer]=(Environment.TickCount64+30*60*1000,target.Customer==0);
+                    }
                     var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                     stop.CancelAfter(TimeSpan.FromSeconds(25));
-                    portraitQuery=new(target,ApprovalVersion,attempt,stop,ReadPortrait(target,stop.Token));
+                    portraitQuery=new(target,ApprovalVersion,attempt,nameOnly,stop,ReadPortrait(target,stop.Token));
                     nextPortrait=Environment.TickCount64+500;
                     return;
                 }

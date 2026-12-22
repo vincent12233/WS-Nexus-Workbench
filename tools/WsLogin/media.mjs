@@ -6,7 +6,7 @@ const fields={image:'imageMessage',document:'documentMessage',audio:'audioMessag
 const incoming={imageMessage:['image','image','图片.jpg','image/jpeg'],documentMessage:['document','document','附件','application/octet-stream'],
     audioMessage:['audio','audio','语音.ogg','audio/ogg'],videoMessage:['document','video','视频.mp4','video/mp4'],
     ptvMessage:['document','ptv','视频.mp4','video/mp4'],stickerMessage:['image','sticker','贴图.webp','image/webp']};
-export function mediaInbox(emit,download,active,permits=()=>true,remember){
+export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead){
     const pending=new Map();
     let processing,busy=false;
     function offer(item,phone,notify=false,archived=false,history=false,room){
@@ -27,7 +27,10 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember){
             if(!permits(row))return;
             for(const {row:prior} of pending.values()){
                 if(room){
-                    if(prior.jid===room.jid && prior.token===room.token && prior.id===k.id)return;
+                    if(prior.jid===room.jid && prior.token===room.token && prior.id===k.id){
+                        onRead?.(item,row);
+                        return;
+                    }
                     continue;
                 }
                 if(prior.phone!==phone || prior.outgoing!==k.fromMe || prior.key!==k.id || prior.archived!==archived)continue;
@@ -38,6 +41,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember){
                     // The desktop may already have the file and decline the pending offer.
                     emit('desktop-ack',{phone,id:k.id,outgoing:true,archived,ack});
                 }
+                onRead?.(item,row);
                 return true;
             }
             // Count both offers awaiting approval and approved jobs, reserving space for live messages.
@@ -50,6 +54,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember){
             pending.set(token,{msg,row,size,downloadType,issue,key:k});
             if(room)emit('group-media-offer',{...info,request:token,name:row.name,mime:row.mime});
             else emit('private-media-offer',{token,...info});
+            onRead?.(item,row);
             return true;
         }
     }

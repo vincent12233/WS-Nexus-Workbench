@@ -51,7 +51,16 @@ def check(context, home):
                 for(const row of reply.result?.contacts??[])if(row.name==='当前会话')row.lastId=0
                 return reply
             }
-            window.catchUp=()=>{window.dispatch=send; window.dispatchEvent(new Event('focus'))}
+            // Deliver a new message after the inbox snapshot, just before
+            // receipts are read. It must not be mistaken for a backfill.
+            window.catchUp=()=>{
+              window.dispatch=async req=>{
+                if(req.action==='workspace.receipts'&&!window.releaseReceipt)
+                  await new Promise(done=>window.releaseReceipt=done)
+                return send(req)
+              }
+              window.dispatchEvent(new Event('focus'))
+            }
         }""")
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
@@ -72,7 +81,9 @@ def check(context, home):
             expect(online).to_be_enabled(timeout=12000)
             expect(draft).to_have_value("等列表更新")
             draft.fill("正在输入下一句")
+            page.wait_for_function("!!window.releaseReceipt")
             receive(peer, "0960001000", "31", "自动显示来信")
+            page.evaluate("window.releaseReceipt()")
             expect(messages).to_contain_text("自动显示来信", timeout=6000)
             expect(draft).to_be_focused()
             expect(draft).to_have_value("正在输入下一句")

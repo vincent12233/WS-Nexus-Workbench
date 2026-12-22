@@ -134,6 +134,7 @@ def check(context, home, peer):
         target = peer("customers.save", name="同号保留档", phone=TRASH)["id"]
         assert peer("assistant.pending", phone=TRASH)["total"] == 2
         page.locator("nav [data-page=customers]").click()
+        page.locator(".crm-more").click()
         click("资料治理", page)
         click("封存", page)
         page.locator(".crm-name").filter(has_text="历史档案").click()

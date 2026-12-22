@@ -195,7 +195,7 @@ export function conversationDirectory({lookup,active,ready,allowed,permits,archi
     };
 }
 
-export async function directHistory(batch,lookup,deliver,active,allowed=()=>true,permits=()=>true,archived,{onMedia,onMissing,withReactions,remember,skipChats=false}={}) {
+export async function directHistory(batch,lookup,deliver,active,allowed=()=>true,permits=()=>true,archived,{onMedia,onMissing,withReactions,remember,onRead,skipChats=false}={}) {
     if(!active())return;
     const {resolve,mappings}=historyResolver(batch,lookup),directory=new Map();
     if(!skipChats)for(const chat of batch.chats??[]){
@@ -207,15 +207,21 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
     const all=[...directory.values()];
     for(let i=0;i<all.length && active();i+=100)await deliver({people:all.slice(i,i+100).filter(r=>permits(r.phone.slice(1)+'@s.whatsapp.net')),texts:[]});
     // Keep even a batch of heavily escaped Unicode messages below the native IPC limit.
-    let texts=[],keys=[],length=0;
+    let texts=[],items=[],length=0;
     async function flush(){
+        const accepted=[];
         const rows=texts.filter((r,i)=>{
             if(!(r.archived?archived(r.phone):permits(r.phone.slice(1)+'@s.whatsapp.net',null,r.at)))return false;
-            remember?.(r.phone,keys[i],r.at);
+            remember?.(r.phone,items[i].key,r.at);
+            if(onRead)accepted.push(items[i]);
             return true;
         });
-        if(rows.length)await deliver({people:[],texts:rows});
-        texts=[];keys=[];length=0;
+        if(rows.length){
+            const drain=deliver({people:[],texts:rows});
+            accepted.forEach((item,i)=>onRead(item,rows[i]));
+            await drain;
+        }
+        texts=[];items=[];length=0;
     }
     const messages=batch.messages??[];
     let processed=0;
@@ -240,7 +246,7 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
         const size=JSON.stringify(row).length;
         if(texts.length && (length+size>240000 || texts.length>=96))await flush();
         texts.push(row);length+=size;
-        if(remember)keys.push(msg.key);
+        if(remember || onRead)items.push(msg);
     }
     if(texts.length && active())await flush();
 }

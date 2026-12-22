@@ -24,9 +24,14 @@
 .inbox-bar.live-channels button[aria-pressed=true] { background:color-mix(in srgb,var(--selected) 45%,var(--paper)); color:var(--accent) }
 .live-enter { margin-left:auto; color:var(--quiet); font-size:12px; display:flex; align-items:center; gap:4px }
 .live-enter svg { width:14px }
+.live-channels button[data-issue=true] .live-enter { color:var(--alert);font-weight:600 }
+.live-channels button[data-issue=true] strong::after {
+  content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-left:5px;
+  background:var(--alert); vertical-align:middle;
+}
 .live-count { display:inline-grid; place-items:center; min-width:20px; height:20px; padding-inline:5px; background:var(--accent); color:var(--paper); border-radius:12px; font:600 12px/1 Geist,sans-serif; flex:none }
 .live-channels .live-count { border-radius:7px }
-.live-column { display:flex; flex-direction:column; min-height:0; padding-top:14px }
+.live-column { position:relative; min-width:0; display:flex; flex-direction:column; min-height:0; padding-top:12px }
 .live-search { display:flex; align-items:center; background:var(--rail); color:var(--quiet); border-radius:var(--radius); gap:8px; padding:0 10px; margin:0 5%; height:36px; flex:none }
 .live-search:focus-within { outline:2px solid var(--focus) }
 .live-search svg { width:16px }
@@ -37,27 +42,44 @@
 .live-filter button[aria-pressed=true] { color:var(--accent); background:var(--selected); font-weight:600 }
 .live-filter select { max-width:48%; margin-left:auto; color:var(--quiet); cursor:pointer }
 .live-filter option { background:var(--paper) }
-.live-rows { overflow:auto; overscroll-behavior:contain; min-height:0; flex:1; scrollbar-width:thin }
-.live-rows .live-row { width:100%; display:flex; text-align:left; align-items:flex-start; gap:12px; padding:0 5%; border-radius:0; white-space:nowrap }
+.live-rows { overflow-anchor:none; overflow:auto; overscroll-behavior:contain; min-height:0; flex:1; scrollbar-width:thin }
+.live-rows .live-row { width:100%; display:flex; text-align:left; align-items:center; gap:11px; padding:0 5%; border-radius:0; white-space:nowrap }
 .live-row:hover,.live-channels button:hover,.live-info button:hover { background:var(--hover) }
-.live-row>.live-icon,.live-row>.chat-thumbnail,.live-row>.avatar { margin-top:12px; flex:none }
-.live-row .avatar,.live-row>.live-icon,.live-row>.chat-thumbnail { width:40px; height:40px }
+.live-row>:first-child { flex:none }
+.live-row .avatar,.live-row>.live-icon,.live-row>.chat-thumbnail,.live-group-art { width:40px; height:40px }
 .live-row .initials { color:var(--tone); background:var(--wash) }
-.live-row-text { padding:12px 0 10px; border-bottom:1px solid var(--rule); min-width:0; flex:1; display:grid; gap:5px }
+.live-row-text { padding:14px 0; border-bottom:1px solid var(--rule); min-width:0; flex:1; display:grid; gap:5px }
 .live-title,.live-meta { display:flex; align-items:center; min-width:0; gap:6px }
-.live-title strong,.live-row-text>small,.live-meta b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.live-title strong,.live-meta small,.live-title b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .live-title strong { font-size:15px; color:var(--ink); font-weight:600 }
 .live-title time { margin-left:auto; font-size:12px; flex:none }
 .live-title svg { width:14px; height:14px }
-.live-row-text>small { font-size:13px; color:var(--body); text-align:left }
+.live-meta small { font-size:13px; color:var(--body); text-align:left }
 .live-meta { color:var(--quiet); font-size:12px; min-height:20px }
-.live-meta b { border-radius:4px; padding:1px 6px; color:var(--tone); background:var(--wash); font-weight:500; max-width:60% }
+.live-title b { border-radius:4px; padding:1px 6px; color:var(--tone); background:var(--wash); font-weight:500; max-width:29%; font-size:11px; flex-shrink:0 }
 .live-meta .live-count { margin-left:auto }
 .live-row[data-unread=true] time { color:var(--accent); font-weight:600 }
+.live-meta small { flex:1 }
+.live-meta>span:not(.live-count) { font-size:11px; color:var(--quiet) }
+.live-group-art { background-size:cover; border-radius:50% }
+.live-row .live-icon { border-radius:50%; font-size:16px; font-weight:600 }
+.live-row[data-unread=true] .live-meta small { color:var(--ink) }
+.live-row[data-unread=true] .live-title strong { font-weight:700 }
+.live-row .live-title time { color:var(--quiet) }
+.live-filter .live-new { font-size:12px; color:var(--accent); background:var(--selected); font-weight:600; white-space:nowrap }
+.live-filter .live-new:hover { box-shadow:inset 0 0 0 1px var(--accent) }
+.live-filter:has(.live-new) button { white-space:nowrap; padding-inline:5px }
+.live-filter select { min-width:0 }
+.shell[data-reception]:not(.dark,.berry) .chat-workspace .messages { background-color:#edf5f2 }
+.shell[data-reception]:not(.dark,.berry) .chat-workspace .message.outgoing>div { background:#cdf2e5 }
 .live-empty { display:flex; flex-direction:column; align-items:center; padding:44px 16px 12px; gap:12px; font-size:13px; color:var(--quiet) }
 .live-empty button { display:flex; align-items:center; font-size:13px }
 .live-column footer { display:flex; align-items:center; justify-content:space-around; font-size:13px; border-top:1px solid var(--rule); padding:6px 0 }
 .chat-workspace .message .live-author { display:block; font-size:12px; font-weight:600; color:var(--body); margin-bottom:4px; overflow-wrap:anywhere }
+.chat-workspace .message .member-author { display:flex; align-items:center; gap:6px; padding:0 0 3px; color:var(--accent) }
+.chat-workspace .message .member-author :is(.avatar,.chat-thumbnail) { width:25px; height:25px; font-size:11px }
+.member-author small { font-size:11px; color:var(--quiet) }
+.chat-workspace .messages { background:radial-gradient(color-mix(in srgb,var(--body) 6%,transparent) 1px,transparent 1px) center / 19px 19px, var(--rail); overscroll-behavior:contain }
 .chat-workspace .outgoing .live-author { text-align:right; color:var(--accent) }
 .chat-workspace .message.outgoing>div { background:var(--selected); color:var(--ink) }
 .chat-workspace .outgoing .translation { color:var(--body) }
@@ -70,13 +92,31 @@
 .live-info dt,.live-info small { color:var(--quiet) }
 .live-info button { display:flex; justify-content:space-between; width:100%; padding:10px 6px }
 .live-info button b { color:var(--accent) }
+@container chat-screen (min-width:1000px) {
+  .screen[data-screen=chat] .chat-workspace { height:calc(100% - 38px); margin:18px 20px 20px; border:1px solid var(--rule); border-radius:14px; overflow:hidden }
+  .screen[data-screen=chat] .wa-shell { overflow:hidden }
+  .live-row-text { padding:9px 0; gap:4px; border-color:transparent }
+  .live-rows .live-row { width:calc(100% - 20px); padding:0 11px; margin-inline:10px; border-radius:10px }
+  .live-title b { background:var(--paper); border:1px solid var(--rule); color:var(--body); font-size:11px; padding:0 5px }
+  .inbox-bar.live-channels .live-count { color:var(--tone); background:var(--wash) }
+  .live-icon { width:32px; height:32px; border-radius:9px }
+  .chat-workspace .live-filter:has(.live-new) button { padding-inline:7px }
+  .live-filter:has(.live-new) select { min-width:24px; flex:1; text-align:right }
+  .live-overview .live-channels button { padding-inline:20px }
+
+  .live-overview .inbox-bar.live-channels button { height:60px; font-size:16px }
+  .live-tools .live-mode { border-radius:10px }
+  .live-tools .live-mode button { border-radius:8px }
+  .live-search { border-radius:10px }
+  .live-filter button { border-radius:14px; padding-inline:12px }
+}
 @container chat-screen (min-width:1180px) {
   .chat.chat-seats[data-room=open] { grid-template-columns:clamp(250px,24%,340px) minmax(0,1fr) clamp(222px,20%,300px) }
   .live-info { display:block }
 }
 @container chat-screen (width < 1070px) {
   .live-rows .live-row { gap:7px }
-  .live-row .avatar,.live-row>.live-icon,.live-row>.chat-thumbnail { width:32px; height:32px }
+  .live-row .avatar,.live-row>.live-icon,.live-row>.chat-thumbnail,.live-group-art { width:32px; height:32px }
   .inbox-bar.live-channels button { gap:7px; font-size:14px }
   .live-enter { display:none }
 }
@@ -108,3 +148,16 @@
 .live-route bdi:first-child { flex:none; max-width:36%; font-weight:600 }
 .live-route svg { width:14px; height:14px; flex:none }
 .chat .compose .chat-send:not(:disabled) { background:var(--accent); color:var(--paper); border-color:var(--accent) }
+
+/* Keep contacts reachable when account and portrait filters are open on a laptop. */
+@media (max-height:790px) {
+  .screen[data-screen=chat] .chat-workspace:not(.live-overview) {
+    height:100%; margin:0; border:none; border-radius:0;
+  }
+  .chat-workspace:not(.live-overview) .live-tools { min-height:38px; padding-block:2px }
+  .chat-workspace:not(.live-overview) .live-channels button { height:40px }
+  .chat-private .chat-filters-top { padding-bottom:6px }
+  .chat-private .chat-filters-top .find { margin-bottom:6px }
+  .chat-private .chat-categories button { min-height:26px }
+  .chat-private .people .chat-filter { gap:5px; padding:3px 4px 8px }
+}

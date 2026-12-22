@@ -41,6 +41,8 @@ internal sealed partial class DirectClient : IDisposable
     // together so a directory of individual updates cannot monopolize the pipe.
     readonly Channel<(string Phone,long At)> directory=
         Channel.CreateBounded<(string,long)>(10000);
+    // Best-effort hints only. Never wait on a profile lookup to read messages.
+    internal readonly Channel<(string Peer,int Approval)> NameHints=Channel.CreateBounded<(string,int)>(10000);
     internal int HistoryQueued=>historyPages.Reader.Count;
     internal bool PacketsReady=>inbox.Reader.TryPeek(out _) || historyPages.Reader.TryPeek(out _) ||
         historyOffers.Reader.TryPeek(out _) || directory.Reader.TryPeek(out _);
@@ -51,7 +53,8 @@ internal sealed partial class DirectClient : IDisposable
     string? customerRequest;
     internal bool CheckingCustomers=>Volatile.Read(ref customerRequest)!=null;
     internal string? TakeCustomerRequest()=>Interlocked.Exchange(ref customerRequest,null);
-    bool AllPrivate=>role=="assistant" && scope=="" && known==null;
+    bool PrivateSocket=>role is "assistant" or "third";
+    bool AllPrivate=>PrivateSocket && scope=="" && known==null;
     // Full-inbox packets and directory rows were authenticated at enqueue.
     // Roster-bound sessions keep waiting for the renewed contact scope.
     internal bool CanDrain=>Status=="WORKING" || (AllPrivate && active && Status=="RECONNECTING");
@@ -87,8 +90,65 @@ internal sealed partial class DirectClient : IDisposable
         internal readonly bool Outgoing=outgoing;
         internal readonly string Target=target, Grant=grant, Text=text, OriginalId=originalId, Id=Guid.NewGuid().ToString("N").ToUpperInvariant();
         internal readonly TaskCompletionSource<WahaClient.Sent> Result=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal long Echo;
-        internal int? Ack;
+        long echo;
+        int? echoAck;
+        bool reported;
+        internal bool HasEvidence=>reported || echo!=0;
+
+        static long SentTime(JsonElement data)=>data.TryGetProperty("at",out var value) &&
+            value.ValueKind==JsonValueKind.Number && value.TryGetInt64(out long at) &&
+            at>=1_230_768_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400?at:0;
+
+        internal void ObserveText(JsonElement data)
+        {
+            // Media is confirmed by the helper after checking the upload and caption.
+            // An SDK caption echo is not evidence that the attachment was uploaded.
+            if(Control!="send")return;
+            var at=SentTime(data);
+            if(at==0 || data.TryGetProperty("jid",out _) || !data.TryGetProperty("body",out var body) ||
+                body.ValueKind!=JsonValueKind.String || !body.ValueEquals(Text))
+            {
+                Result.TrySetException(Unknown());
+                return;
+            }
+            echo=at;
+            echoAck=Workspace.MergeAck(echoAck,Ack(data));
+            if(reported)CompleteText();
+        }
+
+        internal void ConfirmPrivate(string kind,JsonElement data)
+        {
+            if(data.TryGetProperty("jid",out _) || data.TryGetProperty("phone",out var peer) &&
+                (peer.ValueKind!=JsonValueKind.String || !peer.ValueEquals(Target)))
+            {
+                Result.TrySetException(Unknown());
+                return;
+            }
+            if(Control=="media-send" && kind=="private-uploaded" && SentTime(data) is >0 and var at)
+                Result.TrySetResult(new(Key(Target,true,Id),at,null));
+            else if(Control=="send" && kind=="private-sent")
+            {
+                // Normally the helper emits the text first, then an id-only confirmation.
+                // Tolerate a late echo without blocking the single reader or treating the id as proof.
+                if(reported)return;
+                reported=true;
+                if(echo!=0)CompleteText();
+                else _=ExpireMissingEcho(Result);
+            }
+            else Result.TrySetException(Unknown());
+        }
+
+        void CompleteText()
+        {
+            if(echoAck==-1)Result.TrySetException(Unknown());
+            else Result.TrySetResult(new(Key(Target,true,Id),echo,echoAck));
+        }
+
+        static async Task ExpireMissingEcho(TaskCompletionSource<WahaClient.Sent> result)
+        {
+            await Task.Delay(3000);
+            result.TrySetException(Unknown());
+        }
     }
     Pending? sending;
     static WahaClient.Uncertain Unknown()=>new("设备未确认发送结果，请在手机中核对后再处理。");
@@ -128,8 +188,8 @@ internal sealed partial class DirectClient : IDisposable
 
     internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false)
     {
-        if(role is not ("assistant" or "support" or "vip" or "monitor") || (role=="monitor")!=(account=="")
-            || role!="assistant" && (media || peer!=""))
+        if(role is not ("assistant" or "third" or "support" or "vip" or "monitor") || (role=="monitor")!=(account=="")
+            || role is not ("assistant" or "third") && (media || peer!=""))
             throw new InvalidOperationException("请核对当前账号用途和接收范围。");
         this.role=role;
         if(!Installed)throw new InvalidOperationException("此安装包缺少设备组件或 Node.js 22 以上运行环境。");
@@ -174,7 +234,7 @@ internal sealed partial class DirectClient : IDisposable
                 child.BeginErrorReadLine();
                 child.StandardInput.AutoFlush=true;
                 // No discovery, media or history until the operator confirms the verified identity.
-                child.StandardInput.WriteLine(role=="assistant"
+                child.StandardInput.WriteLine(PrivateSocket
                     ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow})
                     :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
                 _=Task.Run(ReadLoop);
@@ -223,7 +283,7 @@ internal sealed partial class DirectClient : IDisposable
         this.media=media;
         this.includeArchived=includeArchived;
         active=true;
-        if(role=="assistant")_=Configure(initialSync:true);
+        if(PrivateSocket)_=Configure(initialSync:true);
     }
 
     async Task Write(object command,string connection,CancellationToken token,CancellationToken? writing=null)
@@ -297,6 +357,7 @@ internal sealed partial class DirectClient : IDisposable
                     selection=null;
                     state=new(kind=="reconnecting"?"RECONNECTING":"STARTING");
                     sending?.Result.TrySetException(Unknown());
+                    foreach(var request in reading.Values)request.Result.TrySetResult(false);
                     continue;
                 }
                 if(kind=="revoked"){Fail("关联已在手机上解除，请重新配对。","REVOKED");return;}
@@ -313,7 +374,7 @@ internal sealed partial class DirectClient : IDisposable
                     Volatile.Write(ref history,new());
                     approvalVersion++;
                     state=new("WORKING",Connection:id);
-                    if(active && role=="assistant")await Configure();
+                    if(active && PrivateSocket)await Configure();
                     continue;
                 }
                 var packetConnection=data.Text("connectionId");
@@ -322,7 +383,7 @@ internal sealed partial class DirectClient : IDisposable
                 {
                     // The helper acknowledged the private message scope on this socket.
                     // Contact data and explicitly archived packets still need an actual index.
-                    if(active && role=="assistant" && includeArchived && Status=="WORKING" &&
+                    if(active && PrivateSocket && includeArchived && Status=="WORKING" &&
                         packetConnection!="" && packetConnection==Connection)
                     {
                         if(verifiedArchive==packetConnection)approvalVersion++;
@@ -334,7 +395,7 @@ internal sealed partial class DirectClient : IDisposable
                 }
                 if(kind is "archive-wait" or "archive-ready")
                 {
-                    if(Status=="WORKING" && (role=="assistant" || data.Text("connectionId")==Connection))
+                    if(Status=="WORKING" && (PrivateSocket || data.Text("connectionId")==Connection))
                     {
                         archiveWaiting=kind=="archive-wait";
                         verifiedArchive=archiveWaiting?"":packetConnection;
@@ -367,8 +428,17 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-history"){ReceiveHistory(data);continue;}
                 if(kind=="desktop-book"){ReceiveBook(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
+                if(kind=="desktop-name-ready")
+                {
+                    string peer=data.Text("phone",24);
+                    if(PrivateSocket && ContactsReady && packetConnection==Connection && Includes(peer))
+                        NameHints.Writer.TryWrite((peer,ApprovalVersion));
+                    continue;
+                }
+                if(kind is "private-read" or "private-command-error" && CompleteRead(kind,data))continue;
+                if(kind=="desktop-self-read"){await QueueSelfRead(data);continue;}
                 if(kind=="desktop-ack"){await QueueReceipt(data);continue;}
-                if(role!="assistant")
+                if(!PrivateSocket)
                 {
                     if(GroupPacket(kind,data))await inbox.Writer.WriteAsync((data.Clone(),false),stop.Token);
                     continue;
@@ -396,20 +466,17 @@ internal sealed partial class DirectClient : IDisposable
                         else pending.Result.TrySetException(Unknown());
                     }
                     else if(kind=="private-command-error")
-                        pending.Result.TrySetException(data.Flag("dispatched",true)?Unknown():new InvalidOperationException("设备未发出消息，请核对连接、联系人及归档状态。"));
-                    else if(pending.OriginalId=="")
-                    {
-                        long at=kind=="private-sent"?pending.Echo:data.GetProperty("at").GetInt64();
-                        if(at>0)pending.Result.TrySetResult(new(Key(pending.Target,true,pending.Id),at,pending.Ack));
-                        else pending.Result.TrySetException(Unknown());
-                    }
+                        pending.Result.TrySetException(pending.HasEvidence || !TryFlag(data,"dispatched",out var dispatched) || dispatched
+                            ?Unknown():new InvalidOperationException("设备未发出消息，请核对连接、联系人及归档状态。"));
+                    else if(pending.OriginalId=="")pending.ConfirmPrivate(kind,data);
                 }
-                else if(kind=="private-text" && sending is { } current && data.Text("key")==current.Id &&
-                    data.Text("phone")==current.Target && data.Flag("outgoing"))
+                else if(kind=="private-text" && sending is {OriginalId:""} current && PacketKey(data)==current.Id &&
+                    data.TryGetProperty("phone",out var peer) && peer.ValueKind==JsonValueKind.String &&
+                    peer.ValueEquals(current.Target) && TryFlag(data,"outgoing",out var outgoing) && outgoing)
                 {
-                    if(data.Flag("archived") && (!ArchiveVerified || packetConnection!=Connection))continue;
-                    current.Echo=data.GetProperty("at").GetInt64();
-                    current.Ack=Workspace.MergeAck(current.Ack,Ack(data));
+                    if(data.TryGetProperty("archived",out _) && (!TryFlag(data,"archived",out var archived) ||
+                        archived && (!ArchiveVerified || packetConnection!=Connection)))continue;
+                    current.ObserveText(data);
                 }
                 else if(kind=="private-directory")
                     await QueueDirectory(data,packetConnection);
@@ -448,6 +515,18 @@ internal sealed partial class DirectClient : IDisposable
     static string PacketKey(JsonElement item,string field="key")=>item.TryGetProperty(field,out var key) &&
         key.ValueKind==JsonValueKind.String && key.GetString() is {Length:>0 and <=160} id &&
         !id.Any(c=>c=='@' || char.IsWhiteSpace(c) || char.IsControl(c))?id:"";
+    // Protocol fields are already canonical. A malformed field must never
+    // be trimmed into another contact or throw away a whole page of traffic.
+    internal static string WireText(JsonElement row,string field,int max=240)=>
+        row.TryGetProperty(field,out var v) && v.ValueKind==JsonValueKind.String &&
+        v.GetString() is {} text && text.Length<=max && !text.Contains('\0')?text:"";
+
+    internal static bool OptionalFlag(JsonElement row,string field,out bool value)
+    {
+        value=false;
+        return !row.TryGetProperty(field,out _) || TryFlag(row,field,out value);
+    }
+
     static bool TryFlag(JsonElement row,string field,out bool value)
     {
         row.TryGetProperty(field,out var flag);
@@ -509,7 +588,7 @@ internal sealed partial class DirectClient : IDisposable
         Func<string,bool> allowed,Func<string,bool> mediaAllowed,Func<string,string,bool,int> matchCount)
     {
         var rows=new List<(string,WahaClient.Message)>();
-        if(role!="assistant" || !active || !CanDrain)return rows;
+        if(!PrivateSocket || !active || !CanDrain)return rows;
         bool CanFetch(string phone)=>media && Includes(phone) && allowed(phone) && mediaAllowed(phone);
         void Add(JsonElement item,bool verified,bool file=false,bool batch=false)
         {
@@ -522,7 +601,8 @@ internal sealed partial class DirectClient : IDisposable
                 !item.TryGetProperty("at",out var stamp) || stamp.ValueKind!=JsonValueKind.Number ||
                 !stamp.TryGetInt64(out long at) || at<1_230_768_000 || at>DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400 ||
                 !TryFlag(item,"outgoing",out bool outgoing) ||
-                item.TryGetProperty("archived",out _) && !TryFlag(item,"archived",out archived) ||
+                !OptionalFlag(item,"archived",out archived) || !OptionalFlag(item,"history",out var history) ||
+                !OptionalFlag(item,"notify",out var notify) ||
                 !item.TryGetProperty(file?"caption":"body",out var caption) || caption.ValueKind!=JsonValueKind.String)
             {InvalidRows++;return;}
             var id=PacketKey(item);
@@ -533,8 +613,8 @@ internal sealed partial class DirectClient : IDisposable
             string name="";
             if(file)
             {
-                if(!CanFetch(phone) || item.Flag("history")&&!AllPrivate)return;
-                name=WahaClient.MediaName(item.Text("name"),item.Text("mime"));
+                if(!CanFetch(phone) || history&&!AllPrivate)return;
+                name=WahaClient.MediaName(WireText(item,"name"),WireText(item,"mime"));
                 if(name==""){MediaIssues++;return;}
                 if(!item.TryGetProperty("data",out var encoded) || encoded.ValueKind!=JsonValueKind.String ||
                     !encoded.TryGetBytesFromBase64(out bytes) || bytes.Length is 0 or >8*1024*1024 ||
@@ -543,7 +623,7 @@ internal sealed partial class DirectClient : IDisposable
             }
             if(!string.IsNullOrWhiteSpace(body))
                 rows.Add((phone,new(Key(phone,outgoing,id),body,outgoing,at,outgoing?Ack(item):null,name,bytes,archived,
-                    !batch && !item.Flag("history") && item.Flag("notify"),Reactions:Reactions(item))));
+                    !batch && !history && notify,Reactions:Reactions(item))));
         }
         bool Consume((JsonElement Data,bool Archive) packet)
         {
@@ -556,8 +636,8 @@ internal sealed partial class DirectClient : IDisposable
             {
                 case "desktop-reaction":
                 case "desktop-change":
-                    string peer=payload.Text("phone"),original=PacketKey(payload,"id"),change=payload.Text("change");
-                    if(connection=="" || payload.Flag("archived")&&!verified ||
+                    string peer=WireText(payload,"phone",24),original=PacketKey(payload,"id"),change=WireText(payload,"change");
+                    if(connection=="" || !OptionalFlag(payload,"archived",out var archived) || archived&&!verified ||
                         original=="" || !Includes(peer) || !allowed(peer) || payload.TryGetProperty("jid",out _) ||
                         !TryFlag(payload,"outgoing",out var sent))break;
                     string keyId=Key(peer,sent,original);
@@ -568,10 +648,11 @@ internal sealed partial class DirectClient : IDisposable
                         break;
                     }
                     if(change is not ("edit" or "revoke"))break;
-                    string text=change=="edit"?payload.GetProperty("body").GetString()??"":"";
-                    long at=payload.GetProperty("at").GetInt64();
-                    if(change=="edit" && (at<1_230_768_000 || at>DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400 ||
-                        string.IsNullOrWhiteSpace(text) || text.Length>16000 || text.Contains('\0')))break;
+                    string text=change=="edit"?WireText(payload,"body",16000):"";
+                    if(!payload.TryGetProperty("at",out var stamp) || stamp.ValueKind!=JsonValueKind.Number ||
+                        !stamp.TryGetInt64(out long at) || at<0 || at>DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400 ||
+                        change=="edit" && (at<1_230_768_000 || string.IsNullOrWhiteSpace(text)))
+                    {InvalidRows++;break;}
                     rows.Add((peer,new(keyId,text,sent,0,Change:change,ChangedAt:at)));
                     break;
                 case "private-media-offer":
@@ -628,15 +709,15 @@ internal sealed partial class DirectClient : IDisposable
         byte[]? attachment,bool confirm,CancellationToken token,Workspace.Quote? replyTo=null)
     {
         var connection=state.Connection;
-        if(role!="assistant" || !confirm || !active || connection=="" || expectedMe!=self || !Includes(peer))
+        if(!PrivateSocket || !confirm || !active || connection=="" || expectedMe!=self || !Includes(peer))
             throw new InvalidOperationException("请重新核对账号、接收范围及发送对象。");
         if(attachment!=null && !media)throw new InvalidOperationException("请先授权媒体并重新连接。");
         if(attachment==null && string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("请填写回复。");
-        var pending=new Pending(peer);
+        var pending=new Pending(peer,text:text,control:attachment==null?"send":"media-send");
         string mime=attachment==null?"":WahaClient.Mime(filename);
         string kind=WahaClient.MediaKind(mime,text);
         var quote=replyTo==null?null:new {id=replyTo.Id,outgoing=replyTo.Outgoing,text=replyTo.Text};
-        return Submit(pending,new {action=attachment==null?"send":"media-send",phone=peer,id=pending.Id,text,quote,
+        return Submit(pending,new {action=pending.Control,phone=peer,id=pending.Id,text,quote,
             connectionId=connection,kind,name=filename,mime,data=attachment},connection,token);
     }
 
@@ -644,7 +725,7 @@ internal sealed partial class DirectClient : IDisposable
         string kind,string text,CancellationToken token)
     {
         var connection=Connection;
-        if(role!="assistant" || !active || archiveWaiting || connection=="" || expectedMe!=self || !Includes(peer) || originalId=="")
+        if(!PrivateSocket || !active || archiveWaiting || connection=="" || expectedMe!=self || !Includes(peer) || originalId=="")
             throw new InvalidOperationException("请重新核对账号、接收范围及发送对象。");
         var pending=new Pending(peer,text:text,originalId:originalId,control:kind,outgoing:outgoing);
         string id=pending.Id;
@@ -661,7 +742,7 @@ internal sealed partial class DirectClient : IDisposable
         if(Interlocked.CompareExchange(ref sending,pending,null)!=null)
             throw new InvalidOperationException("本账号仍有待确认的发送。");
         LastSubmission=pending.Id;
-        bool started=false;
+        bool started=false,acquired=false;
         try
         {
             // A lock cancels queued sends and receipt waits. Once a line starts,
@@ -669,14 +750,29 @@ internal sealed partial class DirectClient : IDisposable
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(45));
             using var activeSend=CancellationTokenSource.CreateLinkedTokenSource(token,deadline.Token);
-            if(role=="assistant")await Write(new {action="add",phone=pending.Target,connectionId=connection},connection,activeSend.Token,deadline.Token);
+            using var attempt=pending.Control=="read"?TrackRead(pending.Target,[pending.OriginalId],activeSend):null;
+            if(pending.Control=="read")
+            {
+                int approval=ApprovalVersion;
+                await receiptGate.WaitAsync(activeSend.Token);
+                acquired=true;
+                if(approval!=ApprovalVersion || archiveWaiting || Connection!=connection || !Includes(pending.Target))
+                    throw new InvalidOperationException("连接已改变，请重新核对账号。");
+            }
+            if(PrivateSocket)await Write(new {action="add",phone=pending.Target,connectionId=connection},connection,activeSend.Token,deadline.Token);
             started=true;
             await Write(command,connection,activeSend.Token,deadline.Token);
-            return await pending.Result.Task.WaitAsync(activeSend.Token);
+            return pending.Control=="read"
+                ? await AwaitRead(pending.Result.Task,connection,pending.Id,activeSend.Token)
+                : await pending.Result.Task.WaitAsync(activeSend.Token);
         }
         catch(InvalidOperationException ex) when(ex is not ObjectDisposedException){throw;}
         catch {throw started?Unknown():new InvalidOperationException("未发送，请重新核对设备连接。");}
-        finally {Interlocked.CompareExchange(ref sending,null,pending);}
+        finally
+        {
+            if(acquired)receiptGate.Release();
+            Interlocked.CompareExchange(ref sending,null,pending);
+        }
     }
 
     void Terminate()

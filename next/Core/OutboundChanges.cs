@@ -69,7 +69,7 @@ internal sealed partial class DeviceImport
             SELECT operation FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest GLOB $p2 AND phase IN ('sending','unknown')
             """,job.Account,item.Peer,Workspace.ChangeMarker(item.Pending)) as string??"";
         if(action=="send.changeStatus")return new {edit=item.CanModify&&item.Within(15),revoke=item.CanModify&&item.Within(2880),
-            read=!item.Outgoing,react=true,myReaction=item.Mine,pending=prior};
+            read=job.CanReportRead(item),react=true,myReaction=item.Mine,pending=prior};
         if(resolve)
         {
             if(!args.Flag("confirm") || args.Text("verified")!="failed" || prior=="" || args.Text("operation")!=prior)throw Changed();
@@ -82,7 +82,7 @@ internal sealed partial class DeviceImport
         string kind=args.Text("change"),text=args.Text("text",16000);
         if(kind=="read")
         {
-            if(item.Outgoing || text!="" || job.Ticket!=args.Text("connection",32) ||
+            if(!job.CanReportRead(item) || text!="" || job.Ticket!=args.Text("connection",32) ||
                 job.ApprovalVersion!=args.Int("approval",-1))throw Changed();
         }
         else if(kind=="react")
@@ -133,6 +133,9 @@ internal sealed partial class DeviceImport
 
     sealed partial class Job
     {
+        public bool CanReportRead(Workspace.ChangeTarget source)=>!source.Outgoing && (direct==null ||
+            !direct.AmbiguousRead(source.Peer,source.Key) && !direct.AwaitingReadCheck(source.Peer,source.Key));
+
         public Workspace.ChangeTarget ChangeSource(ModuleDb sql,JsonElement args)
         {
             var source=Workspace.ChangeSource(sql,args);

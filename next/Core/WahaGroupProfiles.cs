@@ -53,14 +53,14 @@ internal sealed partial class WahaClient
             Field(row,"isBlocked").ValueKind==JsonValueKind.True ||
             Text(row,"number") is {Length:>0} number && number!=peer && number!=peer[1..] ||
             Present(Field(row,"phoneNumber")) && Address(Field(row,"phoneNumber")).Phone!=peer)return false;
-        foreach(var field in new[]{"pn","contactId"})
+        foreach(var field in new[]{"pn","contactId","jid"})
             if(Present(Field(row,field)) && Address(Field(row,field)).Phone!=peer)return false;
         return true;
     }
 
     // The caller supplies one verified group member or private peer. Do not read the full
     // address book, chat history or a URL returned by the device.
-    internal Task<(string Name,string Photo)> VerifiedProfile(string me,string peer,bool photo,CancellationToken token,bool publicNameOnly=false)=>
+    internal Task<(string Name,string Photo)> VerifiedProfile(string me,string peer,bool photo,CancellationToken token,bool publicNameOnly=false,bool retryPhoto=false)=>
         Read(async ct=>{
             if(peer==me || !peer.StartsWith('+') || !Digits(peer[1..]) || peer[1]=='0')throw InvalidResponse();
             await RequireSameSession(me,ct).ConfigureAwait(false);
@@ -89,8 +89,12 @@ internal sealed partial class WahaClient
                         if(MatchesMember(value,me,peer,requireId:false))image=MemberPhoto(value);
                     }
                 }
-                catch(OperationCanceledException) when(!ct.IsCancellationRequested) { }
+                catch(OperationCanceledException) when(!ct.IsCancellationRequested)
+                {
+                    if(retryPhoto)throw new Transient("成员头像查询超时。");
+                }
                 catch(Throttled) { throw; }
+                catch(Exception ex) when(retryPhoto && ex is Transient or HttpRequestException or IOException) { throw; }
                 catch(Exception ex) when(ex is HttpRequestException or IOException or JsonException
                     or InvalidOperationException or FormatException) { }
             }

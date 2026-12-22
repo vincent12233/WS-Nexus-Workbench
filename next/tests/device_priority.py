@@ -119,6 +119,19 @@ def check(call, runtime):
     bodies = [row["text"] for row in records["messages"]]
     assert len(bodies) == 21 and "history 0" in bodies and "corrupt replay" not in bodies
     assert "valid after conflict" in bodies
+
+    # A malformed edit or a broken metadata flag must not roll back valid
+    # arrivals in the same device turn or stop the receiver.
+    incoming = dict(state="private-text", phone=CONTACT, notify=True, outgoing=False, at=at+100)
+    original = dict(state="desktop-change", id="OK", phone=CONTACT, outgoing=False, change="edit")
+    device.emit("burst", rows=[
+        dict(incoming, key="OK", body="retained"),
+        dict(original, at=at+110), dict(original, at="broken", body="corrupt edit"),
+        dict(incoming, key="NO", body="bad flag", notify="false"),
+        dict(incoming, key="AFTER", body="still online")])
+    wait(state, lambda row: row["invalid"] == 7)
+    saved = [m["body"] for m in call("assistant.pending", phone=CONTACT)["rows"]]
+    assert "retained" in saved and "still online" in saved and "bad flag" not in saved, saved
     call("device.stop", ticket=ticket)
 
     # A single-peer grant cannot be broadened by a directory packet.

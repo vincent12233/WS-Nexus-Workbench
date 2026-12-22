@@ -5,15 +5,18 @@ namespace Nexus;
 public static partial class Groups
 {
     // Internal only. A caller cannot submit an arbitrary phone number through the desktop bridge.
-    internal sealed record Peer(int GroupId,string Group,string Identity,string Phone);
+    internal sealed record Peer(int GroupId,string Group,string Identity,string Phone,int GroupVersion);
     internal sealed record ProfileTarget(Peer Peer,int Member,int Customer,int Version,string Stamp,bool Name,bool Photo);
 
     internal static int SetChannel(ModuleDb sql,int groupId,string channel)=>new Store(sql).SetChannel(groupId,channel);
-    internal static int ReconcileRoster(ModuleDb sql,int groupId,string group,WahaClient.GroupMember[] rows) =>
-        new Store(sql).ReconcileRoster(groupId,group,rows);
+    internal static int ReconcileRoster(ModuleDb sql,int groupId,string group,WahaClient.GroupMember[] rows,string stamp) =>
+        new Store(sql).ReconcileRoster(groupId,group,rows,stamp);
     internal static ProfileTarget? MissingProfile(ModuleDb sql,Peer row)=>new Store(sql).MissingProfile(row);
     internal static (bool Name,bool Photo) CompleteProfile(ModuleDb sql,ProfileTarget expected,string name,string photo)=>
         new Store(sql).CompleteProfile(expected,name,photo);
+
+    internal static List<ProfileTarget> RetryTargets(ModuleDb sql,int groupId,string key,JsonElement args)=>
+        new Store(sql).RetryTargets(groupId,key,args);
 
     sealed partial class Store
     {
@@ -27,6 +30,21 @@ public static partial class Groups
             return 1;
         }
 
+        const string DirectoryIssue="""
+            (g.external_id='' OR EXISTS(SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND e.status='pending'))
+            """;
+        const string HasName="c.name NOT IN ('',c.phone)";
+        static string HasPhoto=>$"(c.avatar IS NOT NULL OR (coalesce(p.avatar_data,'')<>'' AND {PortraitAllowed}))";
+        // An unresolved reassignment of the very same identity in another group
+        // also suspends enrichment. Do not search across monitor generations.
+        static string ProfileReadable=>Readable+$"""
+             AND {Assistant.UniqueProfile}
+             AND (g.generation,m.phone) NOT IN (
+                SELECT d.generation,i.phone FROM ws_group_event conflict JOIN ws_group d ON d.id=conflict.group_id
+                JOIN ws_group_identity i ON i.generation=d.generation AND i.identity=conflict.identity
+                WHERE d.account='' AND conflict.status='pending' AND conflict.phone NOT IN ('',i.phone))
+            """;
+
         static string ProfileRows=>$"""
             SELECT m.id,c.id,c.version,m.stamp,
                 {Workspace.MissingName},
@@ -37,18 +55,18 @@ public static partial class Groups
             JOIN ws_group_identity i ON i.generation=g.generation AND i.identity=m.identity AND i.phone=m.phone
             LEFT JOIN crm_profile p ON p.customer=c.id
             WHERE g.generation=$p0 AND g.account='' AND g.id=$p1 AND g.external_id=$p2 AND g.watched=1
-              AND m.active=1 AND coalesce(p.locked,0)=0 AND {Readable}
+              AND m.active=1 AND coalesce(p.locked,0)=0 AND {ProfileReadable}
             """;
 
         // A repeated roster may have arrived while a customer was locked. Reapply
         // only the fields from the same verified member, without replaying events.
-        public int ReconcileRoster(int groupId,string group,WahaClient.GroupMember[] rows)
+        public int ReconcileRoster(int groupId,string group,WahaClient.GroupMember[] rows,string stamp)
         {
             var current=sql.Rows(ProfileRows+"""
-                 AND ((c.name IN ('',c.phone) AND m.name NOT IN ('',m.phone))
+                 AND m.stamp<=$p4 AND ((c.name IN ('',c.phone) AND m.name NOT IN ('',m.phone))
                     OR (g.channel<>'' AND coalesce(p.channel,'')='')
                     OR ($p3 AND c.avatar IS NULL AND coalesce(p.avatar_data,'')=''))
-                """,r=>(Id:r.GetInt64(0),Identity:r.GetString(6),Phone:r.GetString(7)),generation,groupId,group,rows.Any(r=>r.photo!=null))
+                """,r=>(Id:r.GetInt64(0),Identity:r.GetString(6),Phone:r.GetString(7)),generation,groupId,group,rows.Any(r=>r.photo!=null),stamp)
                 .ToDictionary(m=>(m.Identity,m.Phone),m=>m.Id);
             int changed=0;
             using var batch=sql.ReuseCommands();
@@ -61,9 +79,9 @@ public static partial class Groups
         // Use the same current member, owner and permissions before each remote read
         // and again before saving its response. Never treat a LID as a phone number.
         public ProfileTarget? MissingProfile(Peer row) =>
-            sql.Rows(ProfileRows+" AND m.identity=$p3 AND m.phone=$p4",
+            sql.Rows(ProfileRows+" AND m.identity=$p3 AND m.phone=$p4 AND g.version=$p5",
                 r=>new ProfileTarget(row,r.GetInt32(0),r.GetInt32(1),r.GetInt32(2),r.GetString(3),
-                    r.GetBoolean(4),r.GetBoolean(5)),generation,row.GroupId,row.Group,row.Identity,row.Phone)
+                    r.GetBoolean(4),r.GetBoolean(5)),generation,row.GroupId,row.Group,row.Identity,row.Phone,row.GroupVersion)
                 .SingleOrDefault(t=>t.Name || t.Photo);
 
         public (bool Name,bool Photo) CompleteProfile(ProfileTarget expected,string name,string photo)
@@ -79,7 +97,58 @@ public static partial class Groups
             return (name!="",photo!="");
         }
 
-        static string PortraitAllowed=>Readable+"""
+        // Bulk and single retries are both derived from validated, active members.
+        // Never accept a caller-supplied phone or a stale member/customer pairing.
+        public List<ProfileTarget> RetryTargets(int groupId,string key,JsonElement args)
+        {
+            bool all=args.Flag("all");
+            if(all==args.TryGetProperty("id",out _))throw new ArgumentException("请指定补查范围。");
+            return sql.Rows(ProfileRows+"""
+                 AND ($p3 OR (m.id=$p4 AND m.customer=$p5 AND c.version=$p6 AND m.stamp=$p7))
+                 ORDER BY m.id
+                """,r=>new ProfileTarget(new Peer(groupId,key,r.GetString(6),r.GetString(7),args.Int("version")),r.GetInt32(0),
+                    r.GetInt32(1),r.GetInt32(2),r.GetString(3),r.GetBoolean(4),r.GetBoolean(5)),
+                generation,groupId,key,all,args.Int("id"),args.Int("customer"),args.Int("customerVersion"),args.Text("stamp"))
+                .Where(t=>t.Name||t.Photo).ToList();
+        }
+
+        public object Member(JsonElement args)
+        {
+            if(args.Int("generation",-1)!=generation)return new {available=false};
+            int groupId=args.Int("groupId"),customer=args.Int("customer");
+            var detail=sql.Rows($"""
+                SELECT coalesce(p.assistant,'') AS assistant,
+                  (SELECT max(stamp) FROM ws_group_speech s WHERE s.customer=c.id AND s.phone=m.phone AND s.group_id=g.id) AS lastSpeech,
+                  (SELECT verb FROM crm_history h WHERE h.customer=c.id AND
+                     (CASE WHEN json_valid(detail) THEN detail->>'$.name[1]' END=c.name OR
+                       (verb='私聊同步' AND detail LIKE '%显示名%') OR
+                       (verb='群组同步' AND detail LIKE '% · 补齐姓名%')) ORDER BY h.id DESC LIMIT 1) AS nameSource,
+                  (SELECT verb FROM crm_history h WHERE h.customer=c.id AND
+                     (verb='更换头像' OR (verb='私聊同步' AND detail LIKE '%头像%') OR
+                       (verb='群组同步' AND detail LIKE '% · 补齐头像')) ORDER BY h.id DESC LIMIT 1) AS photoSource
+                FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
+                LEFT JOIN crm_profile p ON p.customer=m.customer
+                WHERE g.account='' AND g.generation=$p0 AND g.id=$p1 AND m.id=$p2 AND c.id=$p3 AND c.version=$p4
+                  AND m.stamp=$p5 AND {PortraitAllowed}
+                """,Row,generation,groupId,args.Int("id"),customer,args.Int("version"),args.Text("stamp")).SingleOrDefault();
+            if(detail==null)return new {available=false};
+            var memberships=sql.Rows($"""
+                SELECT g.id,g.name,g.alias,g.external_id AS externalId
+                FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
+                WHERE g.account='' AND g.generation=$p0 AND m.customer=$p1 AND m.active=1 AND {PortraitAllowed}
+                ORDER BY g.id=$p2 DESC,g.name,g.id
+                """,Row,generation,customer,groupId);
+            var accounts=sql.Rows("""
+                SELECT a.code,t.id AS threadId FROM ws_account a
+                LEFT JOIN maintenance_account b ON a.code=b.code
+                LEFT JOIN ws_thread t ON t.account=a.code AND t.customer=$p0
+                WHERE a.code<>'' AND (b.code IS NULL OR (b.role='assistant' AND b.enabled=1 AND b.binding<>'' AND b.transport<>'deleted'))
+                ORDER BY a.code
+                """,Row,customer);
+            return new {available=true,detail,memberships,accounts};
+        }
+
+        static string PortraitAllowed=>ProfileReadable+"""
              AND g.watched=1 AND NOT EXISTS(SELECT 1 FROM maintenance_account a
                 LEFT JOIN auto_feed f ON f.account=a.code WHERE a.code='' AND
                 (a.role<>'monitor' OR a.enabled=0 OR a.binding='' OR a.scope<>'all' OR a.transport='deleted'

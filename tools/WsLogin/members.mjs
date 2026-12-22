@@ -2,7 +2,6 @@ import {memberIdentity,memberName} from './contact.mjs';
 
 // Decode sender metadata only within the scope selected by the caller.
 const children = node => Array.isArray(node?.content) ? node.content : [];
-const pn = /^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/;
 const lid = /^(\d{1,22})(?::\d+)?@lid$/;
 function member(node) {
     const a = node.attrs ?? {};
@@ -64,21 +63,52 @@ export async function readRoster(query, jid, {withRoles=false,exclude}={}) {
 
 // A remove stanza also represents leaving voluntarily. Only compare verified ids of the same address type.
 function removedByAnother(actor,participant){
-    const ids=values=>values.filter(v=>pn.test(v)||lid.test(v)).map(v=>v.replace(/:\d+(?=@)/,''));
-    const who=ids([actor.participant,actor.participant_pn]), whom=ids([participant.jid,participant.lid,participant.phone_number]);
-    if(who.some(id=>whom.includes(id)))return false;
-    return who.some(id=>whom.some(other=>id.split('@')[1]===other.split('@')[1]));
+    const who=memberIdentity(actor.participant??actor.participant_pn??actor.participant_lid,
+        actor.participant_pn,actor.participant_lid);
+    if(!who || who.identity===participant.identity || who.phone && who.phone===participant.phone)return false;
+    return !!(who.phone && participant.phone) || lid.test(who.identity) && lid.test(participant.identity);
 }
-export function membershipNotice(node,jid) {
+export function membershipNotice(node,jid,onIssue) {
     if (node.tag!=='notification' || node.attrs.from!==jid || node.attrs.type!=='w:gp2') return [];
     const source=node.attrs.id, at=Number(node.attrs.t);
-    if (!source || source.length>160 || !Number.isSafeInteger(at) || at<=0) throw new Error('invalid event source');
-    const events=[];
-    for (const action of children(node)) {
-        if (!['add','remove','leave'].includes(action.tag)) continue;
-        for (const p of children(action).filter(p=>p.tag==='participant'))
-            events.push({jid,at,source,kind:action.tag==='add'?'进群':'退群',...member(p),
-                ...(action.tag==='remove' && removedByAnother(node.attrs,p.attrs??{})?{removed:true}:{})});
+    if (typeof source!=='string' || !source || source.length>160 || /[\s\p{Cc}]/u.test(source) ||
+        !Number.isSafeInteger(at) || at<=0)throw new Error('invalid event source');
+    const events=[],blocked=new Set(),byId=new Map(),byPhone=new Map();
+    function reject(row){
+        if(!onIssue)throw new Error('invalid member identity');
+        if(row?.identity)blocked.add(row.identity);
+        if(row?.phone)blocked.add(row.phone);
+        onIssue(row);
     }
-    return events;
+    for (const action of children(node)) {
+        if (!['add','remove','leave'].includes(action?.tag)) continue;
+        const participants=children(action).filter(p=>p?.tag==='participant');
+        if(!participants.length && onIssue)onIssue();
+        for (const p of participants){
+            let person;
+            try{person=member(p);}catch{
+                // Exclude every claimed address of a malformed participant.
+                // An unrelated member in this same notification is still usable.
+                reject();
+                for(const id of [p.attrs?.jid,p.attrs?.phone_number,p.attrs?.lid]){
+                    const partial=memberIdentity(id);
+                    if(partial)reject(partial);
+                }
+                continue;
+            }
+            const event={jid,at,source,kind:action.tag==='add'?'进群':'退群',...person,
+                ...(action.tag==='remove' && removedByAnother(node.attrs,person)?{removed:true}:{})};
+            const prior=byId.get(event.identity),peer=byPhone.get(event.phone);
+            if(prior && (event.kind!==prior.kind || event.phone!==prior.phone || event.removed!==prior.removed)){
+                reject(prior);reject(event);
+            }
+            if(peer && peer.identity!==event.identity){
+                reject(peer);reject(event);
+            }
+            if(event.phone)byPhone.set(event.phone,event);
+            byId.set(event.identity,event);
+            if(!prior)events.push(event);
+        }
+    }
+    return events.filter(event=>!blocked.has(event.identity) && !blocked.has(event.phone));
 }

@@ -65,6 +65,8 @@ def check(context, tmp):
           await crm('apply',{rows,revision})
         }""")
         page.locator('[data-page="customers"]').click()
+        expect(rows).to_have_count(10)
+        crm.get_by_label("每页客户数").select_option("50")
         expect(rows).to_have_count(50)
         all_page.check()
         expect(bar).to_contain_text("已选 50 人")
@@ -95,7 +97,8 @@ def check(context, tmp):
         expect(rows.first).to_contain_text("演练客户 53")
         expect(sorted_header).to_have_attribute("aria-sort", "descending")
         click("恢复默认排序，当前按姓名 · 降序")
-        expect(sorted_header).to_have_count(0)
+        expect(sorted_header).to_have_attribute("aria-sort", "descending")
+        expect(sorted_header).to_contain_text("最近联系")
         expect(crm.get_by_role("button", name="筛选与视图")).to_be_focused()
         click("筛选与视图")
         dialog.locator("[name=city]").fill("杭州")
@@ -129,7 +132,8 @@ def check(context, tmp):
             root = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
             records = [["".join(cell.itertext()) for cell in row] for row in root.findall(".//{*}row")]
         assert "备注" not in records[0] and records[1:] == list(reversed(visible)), records
-        click("文件")
+        click("更多")
+        click("文件", dialog)
         dialog.get_by_label("导出列").select_option("full")
         dialog.get_by_label("文件类型").select_option("csv")
         with page.expect_download() as csv_file:
@@ -190,8 +194,9 @@ def check(context, tmp):
         click("显示列和宽度")
         click("恢复默认", dialog)
         click("保存列设置", dialog)
-        expect(rows.first).to_contain_text("098 7654353")
-        expect(name.locator("..")).to_have_css("max-width", "168px")
+        expect(rows.first).to_contain_text("09•• •• 4353")
+        expect(rows.first).not_to_contain_text("098 7654353")
+        expect(name.locator("..")).to_have_css("max-width", "24%")
         assert not errors, errors
     except Exception:
         print("UI errors", errors)

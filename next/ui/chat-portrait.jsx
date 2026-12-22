@@ -14,7 +14,7 @@ export const portraitKey=c=>c.unlinked?[c.account,c.phone,c.portraitId].join('/'
 export const waitingInitials=phone=><span class="avatar initials" aria-hidden="true">{phone.slice(-2)}</span>
 
 // Cache only a small thumbnail for the lifetime of this exact row and profile version.
-export function RowPortrait({contact}) {
+export function RowPortrait({contact,member=false}) {
   const host=useRef()
   const [url,setUrl]=useState('')
   useEffect(()=>{
@@ -23,8 +23,8 @@ export function RowPortrait({contact}) {
       if(!entries.some(e=>e.isIntersecting))return
       watcher.disconnect()
       try{
-        const photo=await portraitOf(contact)
-        if(!live||!photo)return
+        const photo=member?(await call('customers.portrait',{id:contact.id,version:contact.version})).photo:await portraitOf(contact)
+        if(!live||!/^data:image\/(png|jpeg|webp|gif);base64,/.test(photo))return
         const thumb=await portraitThumbnail(photo)
         if(live)setUrl(thumb)
       }catch{ /* A changed profile or unreadable photo keeps the initials. */ }

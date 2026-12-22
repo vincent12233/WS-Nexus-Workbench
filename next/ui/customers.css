@@ -1,18 +1,6 @@
-.crm-summary {
-  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) minmax(0,1.5fr);
-  margin: 8px 0 16px; padding: 10px 4px; background: var(--rail); border-radius: var(--radius-lg)
-}
-.crm-summary button { padding: 0 16px; flex-wrap: wrap; gap: 4px 12px; border-radius: var(--radius-sm); min-height: 44px }
-.crm-summary button + button { position: relative }
-.crm-summary button + button::before { content: ""; position: absolute; inset: 4px auto 4px 0; width: 1px; background: var(--border) }
-.crm-summary button[aria-pressed=true], .crm-groups button[aria-pressed=true] { color: var(--accent); background: var(--selected) }
-.crm-summary span { color: var(--body); font-size: 13px }
-.crm-summary strong { font-size: 22px; letter-spacing: -.03em; overflow-wrap: anywhere }
-.crm-summary svg { width: 15px; margin-left: auto; color: var(--quiet) }
-.crm-summary button:nth-child(2) strong { color: var(--alert) }
-.crm-summary button:last-child strong { color: var(--accent); font-size: 16px; letter-spacing: normal; text-wrap: balance }
+.crm-groups button[aria-pressed=true] { color: var(--accent); background: var(--selected) }
 .crm .toolbar select { max-width: 180px }
-.crm .module-content > .toolbar .find { flex: 1 1 180px; max-width: 280px }
+.crm-governance > .toolbar .find { flex: 1 1 180px; max-width: 280px }
 .crm-criteria { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: auto; scrollbar-width: thin }
 .crm-criteria button { max-width: 220px; height: 28px; padding: 0 8px; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--accent); background: var(--selected) }
 .crm-criteria button:focus-visible { outline-offset: -2px }
@@ -88,18 +76,10 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-wrap { white-space: normal; overflow-wrap: anywhere; min-width: 90px; max-width: 340px }
 .crm :is(th,td) button { font-size: inherit }
 .crm .module-side .btn { width: 100% }
-@container (min-width: 600px) and (max-width: 1050px) {
-  .crm-summary { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.7fr) }
-  .crm-summary button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 4px; padding: 0 12px }
-  .crm-summary strong { grid-column: 1/-1; font-size: 18px; line-height: 1.35 }
-  .crm-summary button:last-child strong { font-size: 14px }
-  .crm-summary svg { grid-area: 1/2; height: 16px }
-}
 @media (max-height: 500px) {
-  .crm-summary { padding-block: 6px; margin-block: 6px }
   .crm > .toolbar { gap: 6px }
-  .crm .module-content > .toolbar .find { flex-basis: 90px; padding-inline: 6px; gap: 4px }
-  .crm .module-content > .toolbar .find input { text-overflow: ellipsis }
+  .crm-governance > .toolbar .find { flex-basis: 90px; padding-inline: 6px; gap: 4px }
+  .crm-governance > .toolbar .find input { text-overflow: ellipsis }
 }
 @container (max-width: 700px) {
   .crm-filters .glyph, .crm-sort:only-child span { display: none }
@@ -107,12 +87,6 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 @media (forced-colors: active) {
   .crm-criteria button { border: 1px solid ButtonText }
   .crm .crm-list th .glyph { color: ButtonText }
-}
-@container (max-width: 599px) {
-  .crm-summary { grid-template-columns: 1fr 1fr; row-gap: 8px }
-  .crm-summary button:nth-child(3)::before { display: none }
-  .crm-summary button { padding: 0 12px }
-  .crm-summary strong { font-size: 18px }
 }
 @media(max-width: 560px) {
   .crm-filter { grid-template-columns: 1fr 1fr }
@@ -170,4 +144,189 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
   .crm-legacy-db .crm-guide { grid-template-columns:1fr; gap:8px }
   .crm-legacy-db .form-actions label { min-width:0 }
   .crm-legacy-db .form-actions select { width:100% }
+}
+
+/* Customer directory. The board and the selected customer scroll independently. */
+.crm-directory {
+  container: crm-master / inline-size;
+  --crm-line: color-mix(in srgb, var(--rule) 70%, var(--paper));
+  --crm-heading: color-mix(in srgb, var(--rail) 66%, var(--paper));
+  --crm-focus: color-mix(in srgb, var(--selected) 75%, var(--paper));
+  --crm-soft-border: color-mix(in srgb, var(--border) 72%, var(--paper));
+  position: relative; width: 100%; height: 100%; display: flex; gap: 16px;
+}
+.crm-board,.crm-side {
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 14px;
+  box-shadow: var(--panel-shadow); display: flex; flex-direction: column; overflow: hidden;
+}
+.crm-board { flex: 1; min-width: 0; container: crm-board / inline-size }
+.crm-board > :not(.crm-scroll),.crm-side > * { flex-shrink: 0 }
+.crm-board > .module-tabs { margin: 0; height: 59px; padding: 0 23px; gap: 30px; overflow-x: auto; white-space: nowrap }
+.crm-board > .module-tabs button { gap: 6px }
+.crm-board > .module-tabs button[aria-pressed=true] { background: transparent; box-shadow: none }
+.crm-board > .module-tabs button[aria-pressed=true]::after { content: ''; height: 3px }
+.crm-board > .module-tabs button:last-child:not([aria-pressed=true]) span:not(:empty) { color: var(--alert) }
+.crm-board > .module-tabs span { font-size: 12px; font-weight: 520 }
+.crm-board > .module-tabs button[aria-pressed=true] span { color: inherit }
+.crm-mainbar { display: flex; align-items: center; gap: 10px; min-height: 73px; padding: 8px 22px; color: var(--body) }
+.crm-mainbar .find,.crm-pick,.crm-pages select,.crm-directory :is(.crm-mainbar,.crm-side) .btn {
+  height: 36px; box-shadow: 0 1px 2px #142a3806; border: 1px solid var(--crm-soft-border); border-radius: 8px; font-size: 13px;
+}
+.crm-directory :is(.crm-mainbar,.crm-side) .primary { background: var(--signal); border-color: transparent; font-weight: 600 }
+.crm-directory :is(.crm-mainbar,.crm-side) .primary:enabled:hover { background: var(--accent) }
+.crm-mainbar .find { width: 277px; min-width: 0; background: var(--crm-heading); border-color: var(--rule); box-shadow: none }
+.crm-pick,.crm-pages label { display: flex; align-items: center; position: relative; flex: none; color: var(--body) }
+.crm-pick { width: 103px; font-weight: 500 }
+.crm-pick select,.crm-pages select { appearance: none; width: 100%; height: 100%; padding: 0 30px 0 12px; border-radius: 8px; text-overflow: ellipsis }
+.crm-pick select:focus-visible,.crm-pages select:focus-visible { outline: 2px solid var(--focus) }
+.crm-pick .glyph,.crm-pages label .glyph { position: absolute; right: 10px; pointer-events: none }
+.crm-mainbar .glyph,.crm-side .btn .glyph { width: 17px; height: 17px }
+.crm-mainbar .crm-more { margin-left: auto }
+.crm-board > :is(.crm-applied,.crm-groups,.crm-selection,.issue) { margin: 0 22px 12px; overflow: auto; max-height: 22% }
+.crm-tools { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 20px }
+.crm-tools .btn[aria-pressed=true] { background: var(--selected); color: var(--accent) }
+
+.crm-scroll { min-height: 0; flex: 1; overflow: auto }
+.crm-board-list { overflow: auto; height: 100%; scroll-padding: 42px 115px 0 0 }
+.crm-board-list:has(tbody:empty) { height: auto }
+.crm-board-list table { table-layout: fixed; min-width: 804px; color: var(--body); font-size: 13.5px }
+.crm-board-list :is(th,td) { padding: 0 7px 0 0; overflow: hidden; text-overflow: ellipsis }
+.crm-board-list :is(th,td):first-child { padding-left: 22px }
+.crm-board-list th { height: 42px; background: var(--crm-heading); color: var(--quiet); z-index: 1; border-top: 1px solid var(--crm-line); font-size: 12.5px; font-weight: 500 }
+.crm-board-list th button { min-height: 32px; gap: 5px }
+.crm-board-list th button:hover,.crm-board-list th[aria-sort] .glyph { color: var(--accent) }
+.crm-board-list th .glyph { width: 15px; height: 15px }
+.crm-board-list td { height: 65.5px; border-bottom-color: var(--crm-line) }
+.crm-board-list tbody tr { cursor: pointer; background: var(--paper) }
+.crm-board-list tbody tr:is(:hover,:focus-within) { background: var(--crm-heading) }
+.crm-board-list tbody tr.crm-current { background: var(--crm-focus) }
+.crm-board-list tbody tr[aria-selected=true] { background: var(--selected) }
+.crm-board-list :is(tr,button):focus-visible { outline-offset: -2px }
+@media (forced-colors: none) {
+  .crm-board-list input[type=checkbox]:not(:checked,:indeterminate) {
+    appearance: none; background: var(--paper); border: 1px solid color-mix(in srgb,var(--border) 86%,var(--quiet)); border-radius: 4px;
+  }
+}
+.crm-board-list .crm-name { gap: 12px }
+.crm-board-list .crm-name:not([data-color]),.crm-board-list .crm-name[data-color=""] { color: var(--ink) }
+.crm-board-list tr.crm-current .crm-row-acts button:first-child { color: var(--accent) }
+.crm-name > span:last-child,.crm-id-line { min-width: 0 }
+.crm-id-line { display: flex; gap: 7px; font-size: 14px; line-height: 1.4; align-items: center }
+.crm-board-list .crm-name small,.crm-task > small {
+  display: block; font-size: 12.5px; line-height: 1.45; margin-top: 2px; letter-spacing: .1px; overflow: hidden; text-overflow: ellipsis;
+}
+.crm-face { position: relative; background: #ddf4ed; color: #087663; height: 39px; width: 39px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 600 }
+.crm-face[data-tone="1"] { background: #e5f0ff; color: #3669b4 }
+.crm-face[data-tone="2"] { background: #f1eaff; color: #7853b4 }
+.crm-face[data-tone="3"] { background: #ffebd7; color: #a65915 }
+.crm-face[data-tone="4"] { background: #e8eff2; color: #607580 }
+.crm-face img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit }
+.crm-dot { position: absolute; bottom: -1px; right: 0; border-radius: 50%; width: 13px; height: 13px; background: #16bd82; border: 2px solid var(--paper) }
+.crm-chip { display: inline-block; max-width: 100%; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 1.25; padding: 4px 8px; font-weight: 540; border-radius: 6px }
+.crm-directory [data-tint=green] { color: #04775e; background: #e2f7ef }
+.crm-directory [data-tint=gray] { color: #566b77; background: #f0f3f6 }
+.crm-directory [data-tint=blue] { color: #356cbd; background: #e9f1ff }
+.crm-directory [data-tint=purple] { color: #7050b9; background: #f0eaff }
+.crm-directory [data-tint=amber] { color: #a76214; background: #fff3e3 }
+.crm-gold { display: inline-flex; gap: 4px; align-items: center; flex: none; font-size: 11.5px; color: #956010; background: #fff1d1; font-weight: 680 }
+.crm-gold .glyph { width: 14px; height: 14px }
+.crm-id-line .crm-gold { padding: 3px 6px; font-size: 10.5px }
+.crm-when { display: flex; align-items: center; font-weight: 510; gap: 5px }
+.crm-when[data-late] { color: var(--alert) }
+.crm-when[data-late] small { color: inherit; font-size: 11px; background: var(--tint); border-radius: 4px; padding: 2px 5px }
+.crm-when .glyph,.crm-addtask .glyph { width: 15px; height: 15px }
+.crm-board-list .crm-addtask { font-size: 13px; gap: 6px; color: var(--quiet); min-height: 32px }
+.crm-addtask:hover { color: var(--accent) }
+.crm-task { display: block; max-width: 100%; color: var(--ink); min-height: 32px; padding: 3px 0; overflow: hidden }
+.crm-row-acts { display: flex; align-items: center; gap: 7px; margin-left: -5px; color: var(--quiet) }
+.crm-row-acts button,.crm-pages button { width: 28px; height: 28px; justify-content: center }
+.crm-row-acts button:hover { color: var(--accent) }
+.crm-row-acts .glyph { width: 18px; height: 18px }
+.crm-pages { min-height: 65px; display: flex; gap: 9px; align-items: center; padding: 0 23px; font-size: 13px; color: var(--quiet); overflow-x: auto; white-space: nowrap }
+.crm-pages > span { margin-right: auto }
+.crm-pages label { height: 31px; width: 103px; margin-right: 6px }
+.crm-pages .glyph { width: 16px; height: 16px }
+.crm-pages button[aria-current] { font-weight: 630; color: var(--accent); background: var(--crm-focus) }
+
+.crm-side { position: relative; width: 360px; flex: none; padding: 0 22px 18px; overflow-y: auto }
+.crm-cover { position: absolute; inset: 0 0 auto; width: 100%; height: 102px; background: linear-gradient(115deg,#cbf0e8,#e5f7f2); pointer-events: none }
+.crm-side-head,.crm-section-head,.crm-basic dl>div,.crm-next>span { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.crm-side-head,.crm-section-head { font-size: 15px; font-weight: 660 }
+.crm-side-head { position: relative; height: 53px; margin-bottom: 0; color: #24474b }
+.crm-side-head .icon { color: inherit; margin-right: -8px }
+.crm-big-face { align-self: center; position: relative; padding: 4px; background: var(--paper); border-radius: 50%; box-shadow: 0 3px 10px #12372e12 }
+.crm-big-face .crm-face { font-size: 27px; width: 80px; height: 80px }
+.crm-big-face .glyph { width: 42px; height: 42px }
+.crm-big-face .crm-dot { right: -2px; bottom: -2px; width: 19px; height: 19px; border-width: 3px }
+.crm-side-name,.crm-phone { display: flex; align-items: center; justify-content: center; gap: 6px }
+.crm-side-name { font-size: 20px; margin-top: 14px; line-height: 1.4 }
+.crm-side-name strong { font-weight: 665; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.crm-side-name > .glyph { color: var(--signal); width: 19px; height: 19px }
+.crm-phone { font-size: 13.5px; color: var(--quiet); margin-top: 3px; font-weight: 460; letter-spacing: .1px; align-self: center }
+.crm-phone .glyph,.crm-section-head .glyph,.crm-basic dd .glyph { width: 15px; height: 15px }
+.crm-side-acts { display: flex; gap: 8px; margin: 16px 0; color: var(--body) }
+.crm-directory .crm-side-acts .btn { flex: 1; height: 38px; gap: 7px }
+.crm-side-acts .btn:last-child { flex: none; width: 39px; padding: 0 }
+.crm-next { display: flex; flex-direction: column; align-items: stretch; gap: 9px; padding: 15px 16px; border-radius: 11px; border: 1px solid var(--selected); background: color-mix(in srgb,var(--selected) 52%,var(--paper)); font-weight: 530 }
+.crm-next > span:first-child { color: var(--accent); font-size: 13px; font-weight: 630; justify-content: start }
+.crm-next .glyph { width: 17px; height: 17px }
+.crm-next .crm-when { margin-left: auto; font-weight: 620 }
+.crm-next :is(.crm-when .glyph,.crm-when small) { display: none }
+.crm-next > span:last-child > span,.crm-basic dd,.crm-basic dd button,.crm-tick > span:last-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.crm-basic,.crm-activity { border-top: 1px solid var(--rule); padding: 15px 0 }
+.crm-basic { margin-top: 15px }
+.crm-section-head { margin-bottom: 9px }
+.crm-section-head .link { color: var(--accent); gap: 5px; font-weight: 530 }
+.crm-basic dl > div { min-height: 31px; font-size: 13.5px }
+.crm-basic dt { flex: none; color: var(--quiet) }
+.crm-basic dd,.crm-basic dd button { max-width: 100%; font-weight: 500 }
+.crm-basic dd button { display: block }
+.crm-basic dd .glyph { vertical-align: -3px; margin-left: 5px; color: var(--quiet) }
+.crm-activity { padding-bottom: 3px }
+.crm-tick { position: relative; width: 100%; height: 48px; gap: 12px; padding: 0 0 0 3px; align-items: flex-start }
+.crm-tick:not(:last-child)::before { position: absolute; content: ""; height: 100%; width: 1px; background: var(--rule); left: 16px; top: 0 }
+.crm-tick > span:first-child { display: grid; place-items: center; border-radius: 50%; width: 27px; height: 27px; flex: none; z-index: 1 }
+.crm-tick .glyph { width: 15px; height: 15px }
+.crm-tick > span:last-child { font-size: 13.5px; line-height: 1.3; margin-top: 1px; color: var(--body) }
+.crm-tick small { display: block; margin-top: 3px }
+.crm-show-card { margin: auto 0 2px; color: var(--body) }
+
+@container crm-master (max-width: 1300px) {
+  .crm-side { width: 302px; padding-inline: 16px }
+}
+@container crm-master (width < 1090px) {
+  .crm-side { position: absolute; inset: 0 0 0 auto; width: min(360px,100%); z-index: 4; box-shadow: var(--shadow-float) }
+}
+@container crm-board (min-width: 650px) {
+  .crm-board-list :is(td,th):last-child { position: sticky; right: 0 }
+  .crm-board-list td:last-child { background: inherit }
+  .crm-board-list th:last-child { z-index: 2 }
+  .crm-board-list table[data-standard=false] :is(td,th):last-child { box-shadow: -1px 0 var(--rule) }
+}
+@container crm-board (max-width: 940px) {
+  .crm-board-list .crm-name { gap: 8px }
+  .crm-board-list .crm-name .crm-gold .glyph { display: none }
+  .crm-board-list .crm-when[data-late] small { display: none }
+  .crm-board > .module-tabs { padding-inline: 14px; gap: 19px }
+  .crm-mainbar { min-height: 64px; padding-inline: 14px; gap: 7px }
+  .crm-mainbar .btn { padding-inline: 9px; gap: 5px }
+  .crm-board > :is(.crm-applied,.crm-groups,.crm-selection,.issue) { margin-inline: 14px }
+}
+@container crm-board (max-width: 740px) {
+  .crm-mainbar { flex-wrap: wrap; padding-block: 11px }
+  .crm-mainbar .find { width: calc(100% - 110px) }
+  .crm-pages { padding-inline: 12px; gap: 4px; min-height: 48px }
+}
+@container crm-board (max-width: 530px) {
+  .crm-mainbar .btn:not(.primary) .glyph { display: none }
+  .crm-pages { flex-wrap: wrap; padding-block: 6px; justify-content: center }
+  .crm-pages > span { width: calc(100% - 115px) }
+}
+@media (max-height: 780px) {
+  .crm-board > .module-tabs,.crm-pages { height: 46px; min-height: 46px }
+  .crm-mainbar { min-height: 54px; padding-block: 7px }
+  .crm-board-list td { height: 56px }
+  .crm-board > .crm-selection { min-height: 48px; max-height: 100px; padding: 5px 8px; flex-wrap: nowrap }
 }

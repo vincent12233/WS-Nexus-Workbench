@@ -36,6 +36,7 @@ internal sealed partial class DeviceImport
                     INSERT OR IGNORE INTO wa_incoming(pending)
                     SELECT id FROM as_pending WHERE account=$p0 AND phone=$p1 AND external=$p2 AND outgoing=$p3
                     """,Account,peer,external,message.FromMe);
+            if(!message.FromMe)NoteArrival(peer,external);
             ReceiveReactions(sql,peer,external,message);
             ApplyEarlyChange(sql,peer,external,message.Id);
         }

@@ -133,6 +133,11 @@ public static partial class Maintenance
 
     public static bool IsExcluded(ModuleDb sql,string phone) =>
         phone.Length > 0 && sql.Id("SELECT 1 FROM crm_excluded WHERE phone IN ($p0,'+'||$p0) LIMIT 1",Registry.PhoneKey(phone).TrimStart('+'))==1;
+    // Legacy local accounts have no maintenance row. RequireReceiver must still
+    // check the selected role, ownership and the active grant before any write.
+    internal static string PrivateRole(ModuleDb sql,string code) =>
+        sql.Id("SELECT 1 FROM maintenance_account WHERE code=$p0 AND role='third'",code)==1 ? "third" : "assistant";
+
     public static void RequireAssistant(SqliteConnection db,SqliteTransaction tx,string code)
     {
         if (code.Length == 0 || new ModuleDb(db,tx).Id("SELECT count(*) FROM maintenance_account WHERE code=$p0 AND (role<>'assistant' OR enabled=0)",code) > 0)
@@ -284,7 +289,7 @@ public static partial class Maintenance
                 if (known && role=="assistant" && !args.Flag("confirm"))
                     throw new InvalidOperationException("此编号已有本机记录。请从原助理的「登记绑定」确认历史归属，换号请使用新编号。");
                 transport=args.Text("transport",16,"device");
-                if (transport!="device" && !(role is ("assistant" or "monitor" or "support" or "vip") && transport=="waha"))
+                if (transport!="device" && !(role is ("assistant" or "third" or "monitor" or "support" or "vip") && transport=="waha"))
                     throw new ArgumentException("该账号不支持所选接入方式。");
                 generation++;
                 enabled=true;
@@ -348,7 +353,7 @@ public static partial class Maintenance
         if(operation=="bind" && known && role=="assistant")
             sql.Exec("UPDATE wa_waiting_draft SET generation=$p1 WHERE account=$p0 AND generation=0",code,generation);
         if (!enabled || scope=="none" || operation=="bind" && known) StopReceiving(sql,code);
-        else if (role=="assistant" && operation is "resume" or "scope") Assistant.Relink(sql,code);
+        else if (role is ("assistant" or "third") && operation is ("resume" or "scope")) Assistant.Relink(sql,code);
         Log(sql,code,verb,$"{(code==""?"监控号":code)} · 第 {generation} 代 · {(enabled && scope=="all"?"接收开放":"停止接收")}");
         // Revocation already advanced the counter. In that case only the preceding
         // generation could have owned this binding's local sealed credentials.

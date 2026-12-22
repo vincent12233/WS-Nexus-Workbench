@@ -62,15 +62,30 @@ public static partial class Workspace
     }
 
     // Reading is local. A delayed UI request cannot mark a newer arrival as seen.
-    internal static object WaitingRead(ModuleDb sql,JsonElement args)
+    internal static object WaitingRead(ModuleDb sql,JsonElement args,Action? capture=null)
     {
         string account=Text(args,"account",30),phone=Text(args,"phone",24);
         long latest=Number(args,"latestPendingId");
         if(latest<=0 || WaitingLast(sql,account,phone)!=latest ||
            Maintenance.Generation(sql,account)!=Number(args,"generation",-1))return new {stale=true};
-        sql.Exec("""
+        // Only acknowledge the rendered page. Older clients may acknowledge the newest page.
+        var ids=args.TryGetProperty("visible",out var visible)?visible.GetRawText():"";
+        if(ids!="" && (visible.ValueKind!=JsonValueKind.Array || visible.GetArrayLength()>50 ||
+            visible.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number || !e.TryGetInt64(out _))))
+            throw new ArgumentException("已读范围无效。");
+        if(ids!="")
+        {
+            capture?.Invoke();
+            sql.Exec("""
+                DELETE FROM wa_waiting_unread WHERE pending IN (
+                    SELECT id FROM as_pending WHERE id IN (SELECT value FROM json_each($p2))
+                    AND account=$p0 AND phone=$p1 AND message IS NULL)
+                """,account,phone,ids);
+        }
+        else sql.Exec("""
             DELETE FROM wa_waiting_unread WHERE pending IN (
-                SELECT id FROM as_pending INDEXED BY as_waiting WHERE account=$p0 AND phone=$p1 AND message IS NULL)
+                SELECT id FROM as_pending INDEXED BY as_waiting WHERE account=$p0 AND phone=$p1 AND message IS NULL
+                ORDER BY stamp DESC,id DESC LIMIT 50)
             """,account,phone);
         return new {stale=false};
     }
@@ -81,7 +96,7 @@ public static partial class Workspace
         string expected=Text(args,"expectedDraft",16000,multiline:true),token=Text(args,"expectedFile",32);
         long generation=Maintenance.Generation(sql,account);
         if(generation!=Number(args,"generation",-1))throw Changed();
-        Maintenance.RequireReceiver(sql,account,"assistant",phone);
+        Maintenance.RequireReceiver(sql,account,Maintenance.PrivateRole(sql,account),phone);
         bool attach=args.TryGetProperty("file",out var file),remove=Flag(args,"remove");
         var text=Text(args,"text",16000,multiline:true);
         if(!args.TryGetProperty("text",out _) || attach&&remove)throw Changed();
@@ -140,7 +155,7 @@ public static partial class Workspace
         Assistant.UnmatchedNumber(sql,phone) && (WaitingLast(sql,account,phone)>0 || HasDirectory(sql,account,phone)) && sql.Id("""
             SELECT 1 FROM maintenance_account m JOIN as_auth a ON a.account=m.code
             LEFT JOIN auto_feed f ON f.account=m.code AND f.generation=m.generation
-            WHERE m.code=$p0 AND m.generation=$p1 AND m.role='assistant' AND m.enabled=1
+            WHERE m.code=$p0 AND m.generation=$p1 AND m.role IN ('assistant','third') AND m.enabled=1
             AND m.binding<>'' AND m.scope='all' AND a.archive=1 AND ($p2=0 OR a.media=1) AND coalesce(f.paused,0)=0
             """,account,generation,media)==1;
 

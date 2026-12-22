@@ -60,42 +60,48 @@ export function Modal({title,close,wide,children}) {
   </dialog>
 }
 
-export function CustomerPicker({value,onChange,placeholder='选择客户',disabled=false}) {
+export function CustomerPicker({value,onChange,placeholder='选择客户',disabled=false,revision=0,active=true}) {
   const [query,setQuery] = useState('')
   const [open,setOpen] = useState(false)
   const [list,setList] = useState([])
   const [current,setCurrent] = useState(null)
   const [error,setError] = useState('')
+  // A peer can edit or archive the selected record without changing its ID.
+  // Keep a missing selection explicit instead of silently broadening the filter.
   useEffect(()=>{
-    if (!value || current?.id===value) return
-    let live = true
-    call('desk.people',{id:Number(value)}).then(rows=>{ if(live) setCurrent(rows[0]) })
-      .catch(e=>{if(live) setError(e.message)})
+    if(!active)return
+    if(!value){setCurrent(null);return}
+    let live=true
+    const id=Number(value)
+    call('desk.people',{id}).then(rows=>{
+      if(live)setCurrent(rows[0]||{id,error:'客户 #'+id+' 已不可用，请重新选择。'})
+    }).catch(e=>{if(live)setCurrent({id,error:e.message})})
     return ()=>{live=false}
-  },[value])
+  },[value,revision,active])
   useEffect(()=>{
-    if(!open) return
+    if(!open||!active) return
     let live=true
     const timer = setTimeout(()=>{
       call('desk.people',{query}).then(rows=>{if(live) {setList(rows);setError('')}})
         .catch(e=>{if(live) setError(e.message)})
     },query ? 120 : 0)
     return ()=>{live=false;clearTimeout(timer)}
-  },[query,open])
+  },[query,open,revision,active])
+  const selected=value&&current?.id===Number(value)?current:null
   const pick = row => {
-    setOpen(false); setQuery(''); setList([]); setCurrent(row)
+    setOpen(false); setQuery(''); setList([]); setError(''); setCurrent(row)
     onChange(row?.id || 0,row)
   }
   return <div class="customer-picker" onFocusOut={e=>{
       if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
     }} onKeyDown={e=>{if(e.key==='Escape' && open){e.preventDefault();e.stopPropagation();setOpen(false)}}}>
     <div class="find">
-      <Search/><input aria-label={placeholder} disabled={disabled} value={open?query:value&&current?current.name+' '+current.phone:''}
+      <Search/><input aria-label={placeholder} disabled={disabled} value={open?query:selected&&!selected.error?selected.name+' '+selected.phone:''}
         placeholder={placeholder} maxLength={120} autoComplete="off" onFocus={()=>setOpen(true)}
         onInput={e=>{setOpen(true);setQuery(e.currentTarget.value)}}/>
       {!!value && !disabled && <button type="button" aria-label="清除客户" onClick={()=>pick(null)}><X/></button>}
     </div>
-    {error && <small role="alert">{error}</small>}
+    {(error||selected?.error)&&<small role="alert">{error||selected.error}</small>}
     {open && <div class="picker-results">
       {list.map(c=><button class="row" type="button" key={c.id} onMouseDown={e=>e.preventDefault()} onClick={()=>pick(c)}>{c.name}<small>{c.phone}</small></button>)}
       {!list.length && <p>没有匹配的客户</p>}

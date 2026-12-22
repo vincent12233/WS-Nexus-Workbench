@@ -13,10 +13,7 @@ internal sealed partial class GroupSync
     long revision,nextPoll;
     string error="";
     public bool HasWork=>current?.Background==true;
-    public void Changed()
-    {
-        if(current!=null)current.ScopeChanged=true;
-    }
+    public void Changed()=>current?.ChangeScope();
 
     public void Stop()
     {
@@ -106,7 +103,7 @@ internal sealed partial class GroupSync
             return result;
         }
         // A stale click on one group must not stop the monitor for all the others.
-        catch(ArgumentException) when(action is "groupSync.refreshRoster" or "groupSync.actionTargets" or "groupSync.action" or "groupSync.actionPoll"){throw;}
+        catch(ArgumentException) when(action is "groupSync.refreshRoster" or "groupSync.retryProfiles" or "groupSync.actionTargets" or "groupSync.action" or "groupSync.actionPoll"){throw;}
         catch(Exception ex){Failed(ex);throw;}
     }
 
@@ -137,16 +134,22 @@ internal sealed partial class GroupSync
         int reconnectChecks,recoveredInterruptions;
         string lastRecheck="";
         WahaClient.ParticipantStream? stream;
+        Dictionary<string,(int Version,int Scope)> eventScopes=new();
         readonly List<WahaClient.GroupChange> changes=new();
         Task? request,sessionCheck;
         long deadline,nextCheck;
-        int eventCount,eventPending,eventCreated,eventSkipped,eventDuplicates,retrySeconds=5;
+        int eventCount,eventPending,eventCreated,eventSkipped,eventDuplicates,eventConflicts,retrySeconds=5;
         string eventLast="";
         string phase="checking",phone="",status="",lastComplete="",stamp="";
         int interval,rounds,offset,changed,received,created,pending,skipped,unchanged,checkedGroups;
         bool members,events;
         public bool Background {get;private set;}
-        public bool ScopeChanged {get;set;}
+        bool ScopeChanged;
+        public void ChangeScope()
+        {
+            ScopeChanged=true;
+            stream?.ScopeChanged();
+        }
         public bool EventsReady=>lookup?.Response.IsCompleted==true || direct is {Status:"WORKING"} && (ScopeChanged || direct.PacketsReady) ||
             stream!=null && phase=="waiting" && (sessionCheck?.IsCompleted??stream.Reader.TryPeek(out _));
         public bool Committed {get;set;}
@@ -154,13 +157,13 @@ internal sealed partial class GroupSync
         public bool Finished=>phase is "done" or "offline";
         public object Progress(string? image=null,bool details=false)=>new {phase,ticket=Ticket,status,phone,image,rounds,lastComplete,changed,
             account="",generation,members,interval,monitorActions,background=Background,started=stamp!="",transport=direct==null?"waha":"device",
-            profiles,defaultChannel,profilePending=ProfilePending,profileChecked,profileSkipped,profileNames,profilePhotos,
+            profiles,defaultChannel,profilePending=ProfilePending,profileChecked,profileSkipped,profileNames,profilePhotos,profileRetries,
             discovered=directory.Count,received,created,pending,skipped,unchanged,checkedGroups,
             events,eventStatus=stream?.Status??deviceEvents,eventInterruptions=stream?.Interruptions??deviceInterruptions,
             partialRosters=rosterIssues.Count-failedRosters,failedRosters,monitoredGroups=watches.Count,issueRevision,
             rosterIssues=details || phase=="done" ? rosterIssues.Values.OrderByDescending(row=>row.failed) : null,
             recheck,reconnectChecks,reconnectingCheck,lastRecheck,
-            eventCount,eventCreated,eventPending,eventDuplicates,eventSkipped=eventSkipped+(stream?.Skipped??0),eventLast,
+            eventCount,eventCreated,eventPending,eventDuplicates,eventConflicts,eventSkipped=eventSkipped+(stream?.Skipped??0),eventLast,
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(deadline-Environment.TickCount64+999)/1000):0};
 
         public Job(SqliteConnection db,JsonElement grant,JsonElement args)
@@ -269,6 +272,8 @@ internal sealed partial class GroupSync
                 case "groupSync.now" when Background:
                     if(phase is "waiting" or "reconnecting" && (direct==null || connection!="" && direct.Connection==connection))Begin();
                     break;
+                case "groupSync.retryProfiles":
+                    return RetryProfiles(new ModuleDb(db),args);
                 case "groupSync.refreshRoster":
                     RefreshRoster(new ModuleDb(db),args);
                     break;
@@ -430,8 +435,20 @@ internal sealed partial class GroupSync
             deadline=Environment.TickCount64+interval*60000;
         }
 
+        // WAHA checks the login asynchronously after reading a batch. Reject
+        // pre-pause frames for the changed group, including those still queued,
+        // without discarding any other group's events.
+        void EventScopes(IEnumerable<Target> enabled)
+        {
+            int current=stream!.Scope;
+            eventScopes=enabled.ToDictionary(t=>t.Key,t=>(t.Version,
+                eventScopes.TryGetValue(t.Key,out var prior) && t.Version==prior.Version?prior.Scope:current));
+            ScopeChanged=false;
+        }
+
         void PollEvents(SqliteConnection db,WahaClient.ParticipantStream feed)
         {
+            if(ScopeChanged)EventScopes(Enabled(new ModuleDb(db)));
             if(sessionCheck?.IsCompleted==true)
             {
                 var check=sessionCheck;
@@ -453,24 +470,32 @@ internal sealed partial class GroupSync
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
-            int applied=0,review=0,createdNow=0,ignored=0,duplicates=0;
-            var joined=new List<(int Id,WahaClient.GroupChange Change)>();
+            int applied=0,review=0,createdNow=0,ignored=0,duplicates=0,conflicts=0;
+            var joined=new List<(Target Target,WahaClient.GroupMember Member)>();
             foreach(var change in changes)
             {
-                var id=directory.ContainsKey(change.Group)?sql.Id("""
-                    SELECT id FROM ws_group WHERE account='' AND generation=$p0 AND external_id=$p1 AND watched=1
-                    """,generation,change.Group):0;
-                if(id==0){ignored++;continue;}
+                var target=directory.ContainsKey(change.Group)?sql.Rows("""
+                    SELECT id,version FROM ws_group WHERE account='' AND generation=$p0 AND external_id=$p1 AND watched=1
+                    """,r=>new Target(r.GetInt32(0),change.Group,r.GetInt32(1)),generation,change.Group).SingleOrDefault():default;
+                if(target.Id==0 || stream!=null && (!eventScopes.TryGetValue(change.Group,out var watch) ||
+                    change.Scope<watch.Scope)){ignored++;continue;}
                 var member=change.Member;
                 // A replay can list several participants in a different order.
                 var key=SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {change.Id,member.identity}));
-                var result=Groups.InTransaction(db,tx,"groups.event",JsonSerializer.SerializeToElement(new {
-                    generation,groupId=id,stamp=change.Stamp,kind=change.Kind,source=SourcePrefix+Convert.ToHexString(key),
-                    member.identity,member.phone,member.role,member.name,member.photo,
-                    evidence=(direct==null?"WAHA · group.v2.participants · ":"设备直连 · 群成员变动 · ")+change.Kind
-                }));
+                object result;
+                try
+                {
+                    result=Groups.InTransaction(db,tx,"groups.event",JsonSerializer.SerializeToElement(new {
+                        generation,groupId=target.Id,stamp=change.Stamp,kind=change.Kind,source=SourcePrefix+Convert.ToHexString(key),
+                        member.identity,member.phone,member.role,member.name,member.photo,
+                        evidence=(direct==null?"WAHA · group.v2.participants · ":"设备直连 · 群成员变动 · ")+change.Kind
+                    }));
+                }
+                // Only a rejected duplicate has made no writes. Never suppress
+                // storage, identity or permission failures for the rest of the batch.
+                catch(Groups.SourceConflict){ignored++;conflicts++;continue;}
                 var totals=JsonSerializer.SerializeToElement(result);
-                if(profiles && change.Kind=="join" && totals.Int("count")>0)joined.Add(((int)id,change));
+                if(profiles && change.Kind=="join" && totals.Int("count")>0)joined.Add((target,member));
                 applied+=totals.Int("count");review+=totals.Int("pending");
                 createdNow+=totals.Int("created");duplicates+=totals.Int("duplicates");
             }
@@ -479,7 +504,10 @@ internal sealed partial class GroupSync
             if(saved>0)LogBatch(sql,"进退群事件",saved,applied,review,Now);
             if(direct!=null && direct.Connection!=connection){changes.Clear();return;}
             tx.Commit();
-            foreach(var (id,change) in joined)EnqueueProfile(id,change.Group,change.Member);
+            // A new membership can follow an earlier canceled or empty lookup
+            // for this number. Only an applied join can schedule a fresh check.
+            foreach(var (target,member) in joined)EnqueueProfile(target,member,recheck:true);
+            eventConflicts+=conflicts;
             Committed|=saved>0;
             eventCount+=applied;eventPending+=review;eventCreated+=createdNow;
             eventDuplicates+=duplicates;eventSkipped+=changes.Count-duplicates-applied-review;
@@ -529,8 +557,12 @@ internal sealed partial class GroupSync
                 foreach(var item in Enabled(sql))channels+=Groups.SetChannel(sql,item.Id,defaultChannel);
                 if(channels>0)sql.Log("设置群建档渠道",defaultChannel+" · "+channels+" 个群组");
             }
-            if(members || direct!=null && events)
-                foreach(var item in Enabled(sql))queue.Enqueue(item);
+            if(members || events)
+            {
+                var enabled=Enabled(sql);
+                if(stream!=null)EventScopes(enabled);
+                if(members || direct!=null)foreach(var item in enabled)queue.Enqueue(item);
+            }
             if(direct!=null && direct.Connection!=connection)return;
             tx.Commit();
             Committed|=changed>0 || channels>0;
@@ -569,6 +601,7 @@ internal sealed partial class GroupSync
                 // retain their live subscriptions, including queued events.
                 awaiting.Add(item.Key,item);
                 watches[item.Key]=Guid.NewGuid().ToString("N");
+                watchVersions[item.Key]=item.Version;
                 direct.WatchGroups(connection,watches.Select(row=>(row.Key,row.Value)),members,events,profiles:profiles);
                 deadline=Environment.TickCount64+60000;
             }
@@ -628,7 +661,11 @@ internal sealed partial class GroupSync
             void Recorded(int count=0,int issues=0,int added=0,bool same=false)
             {
                 // A previous import can have the same roster but no profile data.
-                if(profiles)foreach(var row in rows)EnqueueProfile(item.Id,item.Key,row,single!=null);
+                if(profiles)
+                {
+                    if(single!=null)approvedPeers.RemoveWhere(x=>x.Peer.GroupId==item.Id);
+                    foreach(var row in rows)EnqueueProfile(item,row,single!=null);
+                }
                 int ignored=roster.Skipped+(same?0:rows.Length-count-issues);
                 NoteRoster(item,complete?"done":"partial");
                 if(single!=null)
@@ -641,23 +678,41 @@ internal sealed partial class GroupSync
                 received+=count;pending+=issues;created+=added;skipped+=ignored;
             }
             if(rows.Length==0){Recorded();return;}
-            // Avoid writing unchanged snapshots on every timer tick. A subsequent explicit
-            // leave or other event changes the head, allowing a fresh observation.
+            // Repeated content still proves presence at the new observation time.
+            // Advance only members actually applied by that exact batch; an absent
+            // or unresolved member is never evidence of a departure or a return.
             var hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rows)));
             var previous=sql.Rows("""
-                SELECT id,source FROM ws_group_event WHERE group_id=$p0 ORDER BY id DESC LIMIT 1
-                """,r=>(id:r.GetInt64(0),source:r.GetString(1)),item.Id).SingleOrDefault();
+                SELECT id,source,stamp FROM ws_group_event WHERE group_id=$p0 ORDER BY id DESC LIMIT 1
+                """,r=>(id:r.GetInt64(0),source:r.GetString(1),at:r.GetString(2)),item.Id).SingleOrDefault();
             var prefix=SourcePrefix+(complete?"Full-":"")+hash+"-";
-            if(previous.source?.StartsWith("名单/"+prefix,StringComparison.Ordinal)==true)
+            var parts=previous.source?.Split('/');
+            if(parts is ["名单",var prior,var last] && prior.StartsWith(prefix,StringComparison.Ordinal) &&
+                long.TryParse(prior.AsSpan(prefix.Length),NumberStyles.None,CultureInfo.InvariantCulture,out _) &&
+                last==rows.Length.ToString(CultureInfo.InvariantCulture))
             {
-                if(Groups.ReconcileRoster(sql,item.Id,item.Key,rows)>0)
+                var pattern="名单/"+prior+"/*";
+                // If the last snapshot lost a race to a newer leave, its hash
+                // cannot disqualify a later snapshot that really sees a rejoin.
+                bool retry=string.CompareOrdinal(stamp,previous.at)>0 && sql.Id("""
+                    SELECT 1 FROM ws_group_event WHERE group_id=$p0 AND source GLOB $p1 AND status='stale' LIMIT 1
+                    """,item.Id,pattern)!=0;
+                if(!retry)
                 {
-                    if(direct!=null && direct.Connection!=connection)return;
-                    tx.Commit();
-                    Committed=true;
+                    int advanced=sql.Exec("""
+                        UPDATE ws_member SET stamp=$p2 WHERE group_id=$p0 AND active=1 AND stamp<$p2
+                          AND id IN (SELECT member FROM ws_group_event WHERE group_id=$p0
+                            AND source GLOB $p1 AND kind='baseline' AND status='applied')
+                        """,item.Id,pattern,stamp);
+                    if(Groups.ReconcileRoster(sql,item.Id,item.Key,rows,stamp)>0 || advanced>0)
+                    {
+                        if(direct!=null && direct.Connection!=connection)return;
+                        tx.Commit();
+                        Committed=true;
+                    }
+                    Recorded(same:true);
+                    return;
                 }
-                Recorded(same:true);
-                return;
             }
             var batch=prefix+previous.id;
             var result=Groups.InTransaction(db,tx,"groups.roster",

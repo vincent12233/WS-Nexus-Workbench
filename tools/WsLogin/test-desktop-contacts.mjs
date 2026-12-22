@@ -235,3 +235,28 @@ test('private capture distinguishes a network failure from a hidden or missing p
     await helper.lookup(portrait);
     assert.equal(packets.pop().retryPhoto,undefined);
 });
+
+test('an empty public name wakes one approved lookup when the name arrives, without disclosing it',async()=>{
+    const {ev,helper,packets,blocked}=fixture();
+    const query={...capture,thumbnail:false,photo:false,publicName:true};
+    ev.emit('contacts.upsert',[{id:peer,name:'private note'}]);
+    await helper.lookup(query);
+    assert.equal(packets.pop().pushname,'');
+    ev.emit('contacts.update',[{id:peer,name:'another note'},{id:jid(12025550128),notify:'other'}]);
+    blocked.add(peer);
+    helper.observe(phone,{key:{fromMe:false},pushName:'blocked'});
+    blocked.delete(peer);
+    helper.observe(phone,{key:{fromMe:true},pushName:'own'});
+    assert.deepEqual(packets,[]);
+    helper.observe(phone,{key:{fromMe:false},pushName:'late label'});
+    ev.emit('contacts.update',[{id:peer,notify:'updated label'}]);
+    assert.deepEqual(packets.splice(0),[{state:'desktop-name-ready',connectionId,phone}]);
+    await helper.lookup(query);
+    assert.equal(packets.pop().pushname,'updated label');
+    helper.reset();
+    await helper.lookup(query);
+    assert.equal(packets.pop().pushname,undefined);
+    helper.reset();
+    ev.emit('contacts.upsert',[{id:peer,notify:'new session'}]);
+    assert.deepEqual(packets,[]);
+});

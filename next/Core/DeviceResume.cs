@@ -12,8 +12,8 @@ internal sealed partial class DeviceImport
     sealed record ReceivePlan(string Scope,string Peer,bool Media,bool Portraits,bool IncludeArchived,
         bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false)
     {
-        internal JsonElement Args(string phone)=>JsonSerializer.SerializeToElement(new {
-            scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
+        internal JsonElement Args(string phone,string role)=>JsonSerializer.SerializeToElement(new {
+            role,scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
             suggestFill=SuggestFill,fillWhenLinked=FillWhenLinked,me=phone,confirm=true,background=true
         });
     }
@@ -22,12 +22,12 @@ internal sealed partial class DeviceImport
         Path.Combine(DirectClient.Folder(db,a.Account,a.Generation),"receive.sealed");
 
     // Disconnect also cancels plans whose receiver failed or has not started yet.
-    // Walk only assistants in this workspace, never unrelated directories.
+    // Walk only private accounts in this workspace, never unrelated directories.
     internal static void ForgetReceivePlans(SqliteConnection db)
     {
         var accounts=new ModuleDb(db).Rows("""
             SELECT code,generation FROM maintenance_account
-            WHERE role='assistant' AND transport='device' AND generation>0
+            WHERE role IN ('assistant','third') AND transport='device' AND generation>0
             """,r=>(Code:r.GetString(0),Generation:r.GetInt64(1)));
         foreach(var account in accounts)
         {
@@ -70,7 +70,7 @@ internal sealed partial class DeviceImport
     {
         var code=args.Text("account",30);
         var a=Read(new ModuleDb(db),code);
-        if(a.Role!="assistant" || a.Generation!=args.Int("generation",-1) || a.Transport!="device" ||
+        if(a.IsSeat || a.Role!=args.Text("role",20,"assistant") || a.Generation!=args.Int("generation",-1) || a.Transport!="device" ||
            !a.Archive || a.Paused || a.Phone=="" || jobs.Values.Any(j=>j.Account==code) ||
            !DirectClient.HasSession(db,code,a.Generation))return new {started=false};
         var file=new FileInfo(PlanFile(db,a));
@@ -82,7 +82,7 @@ internal sealed partial class DeviceImport
         catch(CryptographicException) { return new {started=false}; }
         var plan=JsonSerializer.Deserialize<ReceivePlan>(plain)??throw Changed();
         if(plan.Scope is not ("all" or "customers" or "single"))throw Changed();
-        var job=new Job(db,a,plan.Args(a.Phone),true);
+        var job=new Job(db,a,plan.Args(a.Phone,a.Role),true);
         job.BeginResume(plan);
         jobs.Add(job.Ticket,job);
         errors.Remove(code);
@@ -108,7 +108,7 @@ internal sealed partial class DeviceImport
             Poll(db);
             if(phase=="offline")throw new InvalidOperationException("请重新扫码连接设备。");
             if(phase!="ready")return;
-            Start(db,plan!.Args(access.Phone));
+            Start(db,plan!.Args(access.Phone,Role));
             plan=null;
         }
         public void ClearPlan(SqliteConnection db)
@@ -135,7 +135,7 @@ internal sealed partial class DeviceImport
         public void SetAutoResume(SqliteConnection db,JsonElement args)
         {
             if(!Background || !Direct || access.IsSeat || (known!=null&&!followCustomers) ||
-               args.Text("account",30)!=Account || args.Int("generation",-1)!=access.Generation ||
+               args.Text("account",30)!=Account || args.Text("role",20,"assistant")!=Role || args.Int("generation",-1)!=access.Generation ||
                !args.Flag("confirm"))throw Changed();
             CheckAccess(db);
             // Use the live receiver's scope exclusively, ignoring any caller-supplied options.

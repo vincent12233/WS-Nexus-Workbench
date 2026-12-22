@@ -10,7 +10,9 @@ function setup(groupChat=false){
     const socket={ev:new EventEmitter(),ws:new EventEmitter(),
         user:{id:'12025550121:2@s.whatsapp.net',lid:'8888:3@lid'},
         signalRepository:{lidMapping:{getPNForLID:async jid=>jid==='9999@lid'?peer:undefined}}};
+    const selfAddress=jid=>['12025550121@s.whatsapp.net','8888@lid'].includes(jid);
     deskReceipts({socket,groupChat,live:()=>state.live,watch:jid=>jid===group?state.token:null,
+        selfAddress,disputed:{has:id=>id===state.disputed},active:()=>state.live,
         selected:(jid,token)=>state.live && token===state.token,
         emit:(event,row)=>state.packets.push({event,...row}),
         receiving:()=>true,includes:value=>value===phone,
@@ -19,7 +21,12 @@ function setup(groupChat=false){
     const key={fromMe:true,id:'a',remoteJid:groupChat?group:peer};
     state.change=(update,fields={})=>socket.ev.emit('messages.update',[{key:{...key,...fields},update}]);
     state.update=(status,fields)=>state.change({status},fields);
-    state.member=(userJid,times)=>socket.ev.emit('message-receipt.update',[{key,receipt:{userJid,...times}}]);
+    state.batch=rows=>socket.ev.emit('messages.update',rows);
+    state.mapping=socket.signalRepository.lidMapping;
+    state.member=(userJid,times,fields)=>socket.ev.emit('message-receipt.update',[{key:{...key,...fields},receipt:{userJid,...times}}]);
+    state.raw=(attrs,ids=[])=>socket.ws.emit('CB:receipt',{tag:'receipt',attrs:{from:group,recipient:peer,
+        type:'read',id:key.id,participant:'8888:1@lid',t:'1730000001',...attrs},
+        content:[{tag:'list',content:ids.map(id=>({tag:'item',attrs:{id}}))}]});
     state.server=()=>socket.ws.emit('CB:ack,class:message',{attrs:{class:'message',id:key.id,from:key.remoteJid}});
     return state;
 }
@@ -48,14 +55,97 @@ test('a receipt must identify the active, authorized private conversation and an
     s.update(4);
     s.live=false;
     await flush();
-    assert.deepEqual(s.packets,[1,2,3,4,-1].map(ack=>({event:'desktop-ack',phone,ack,id:'a',outgoing:true})));
+    assert.deepEqual(s.packets.filter(p=>p.event!=='desktop-self-read'),[1,2,3,4,-1].map(ack=>({event:'desktop-ack',phone,ack,id:'a',outgoing:true})));
+    assert.deepEqual(s.packets.filter(p=>p.event==='desktop-self-read'),[{event:'desktop-self-read',id:'a',phone,outgoing:false}]);
+});
+
+test('a read of an incoming private message requires explicit READ, a verified peer and a current grant',async ()=>{
+    const s=setup();
+    const read=(id,fields={},status=4)=>s.update(status,{fromMe:false,id,...fields});
+    for(const status of [3,5,'4',true,null])read('not-read',{},status);
+    for(const id of ['','bad id','a@b','a'.repeat(161),'A'.repeat(64)])read(id);
+    read('wrong',{fromMe:null});
+    read('participant',{participant:peer});
+    read('self',{remoteJidAlt:'8888@lid'});
+    read('wrong-peer',{remoteJid:'9999@lid',remoteJidAlt:'12025550122@s.whatsapp.net'});
+    read('unconfirmed-alt',{remoteJidAlt:'9998@lid'});
+    read('lid',{remoteJid:'9999:1@lid',remoteJidAlt:peer});
+    await flush();
+    read('disputed',{remoteJid:'9999@lid'});
+    s.disputed='9999@lid';
+    read('alt',{remoteJidAlt:'9999@lid'});
+    await flush();
+    s.allowed=false;
+    read('outside');
+    await flush();
+    s.allowed=true;
+    read('closed');
+    s.live=false;
+    await flush();
+    assert.deepEqual(s.packets,[{event:'desktop-self-read',id:'lid',phone,outgoing:false}]);
+});
+
+test('a stalled incoming read lookup cannot block unrelated updates or revive after disconnection',async ()=>{
+    const s=setup(),pending=Promise.withResolvers();
+    s.mapping.getPNForLID=()=>pending.promise;
+    s.batch([
+        {key:{remoteJid:'9999@lid',fromMe:false,id:'stuck'},update:{status:4}},
+        {key:{remoteJid:peer,fromMe:false,id:'next'},update:{status:4}},
+        {key:{remoteJid:peer,fromMe:true,id:'sent'},update:{status:3}}
+    ]);
+    await flush();
+    assert.deepEqual(s.packets.map(p=>p.id).sort(),['next','sent']);
+    s.live=false;pending.resolve(peer);
+    await flush();
+    assert.equal(s.packets.length,2);
+});
+
+test('only an explicit self member read of an incoming group message can clear that exact id',async ()=>{
+    const s=setup(true);
+    const incoming={fromMe:false,participant:'8888:1@lid'};
+    const own={readTimestamp:1730000001};
+    s.raw({id:'first'});
+    s.member('8888@lid',own,{...incoming,id:'first'});
+    s.token='second';
+    s.raw({});
+    s.update(4,incoming);
+    s.member(peer,own,{...incoming,participant:peer});
+    s.member('8888@lid',own,{...incoming,participant:peer});
+    s.member('8888@lid',own,{fromMe:false});
+    s.member('8888@lid',{receiptTimestamp:1730000001},incoming);
+    s.member('8888@lid',{readTimestamp:true},incoming);
+    s.member('8888@lid',{readTimestamp:[1]},incoming);
+    s.member('8888@lid',own,{...incoming,id:'g'.repeat(141)});
+    s.member('8888@lid',own,incoming);
+    await flush();
+    assert.deepEqual(s.packets,[{event:'desktop-self-read',id:'a',jid:group,token:'second',outgoing:false}]);
+});
+
+test('a group read needs the original read/read-self frame with matching time, participant, id and watch token',async ()=>{
+    const s=setup(true),member='8888@lid';
+    const receipt=(id,readTimestamp=1730000001)=>s.member(member,{readTimestamp},{fromMe:false,participant:member,id});
+    receipt('no-frame');
+    for(const type of ['sender','played','retry',undefined]){
+        const id='not-read-'+type;
+        s.raw({type,id});receipt(id);
+    }
+    s.raw({id:'changed'});s.token='reselected';receipt('changed');
+    s.raw({id:'wrong-time'});receipt('wrong-time',1730000002);
+    s.raw({id:'wrong-peer',from:'12345679@g.us'});receipt('wrong-peer');
+    s.raw({id:'wrong-person',participant:peer});receipt('wrong-person');
+    s.raw({id:'no-direction',recipient:undefined});receipt('no-direction');
+    s.raw({id:'read',type:'read-self'},['second']);
+    receipt('read');receipt('second');receipt('second');
+    await flush();
+    assert.deepEqual(s.packets.map(p=>p.id),['read','second']);
 });
 
 test('member delivery and read are anonymous, exclude self, and expire when the group is reselected',async ()=>{
     const s=setup(true);
     s.server();
     s.member(peer,{receiptTimestamp:1});
-    s.member('9999@lid',{readTimestamp:2});
+    s.raw({recipient:undefined,participant:'9999@lid',t:'2'});
+    s.member('9999@lid',{readTimestamp:2},{participant:'9999@lid'});
     for(let i=0;i<400;i++)s.member(peer,{receiptTimestamp:1});
     s.member('8888@lid',{readTimestamp:2});
     s.member('12025550121@s.whatsapp.net',{readTimestamp:2});
@@ -65,7 +155,8 @@ test('member delivery and read are anonymous, exclude self, and expire when the 
     s.update(2,{remoteJid:'9999999@g.us'});
     await flush();
     s.token='invalidated';
-    s.member(peer,{readTimestamp:3});
+    s.raw({recipient:undefined,participant:peer,t:'3'});
+    s.member(peer,{readTimestamp:3},{participant:peer});
     s.token='second';
     await flush();
     assert.deepEqual(s.packets,[1,2,3].map(ack=>({event:'desktop-ack',jid:group,token:'first',ack,id:'a',outgoing:true})));
@@ -73,6 +164,27 @@ test('member delivery and read are anonymous, exclude self, and expire when the 
     await flush();
     assert.equal(s.packets.length,4);
     assert.deepEqual(s.packets.at(-1),{event:'desktop-ack',jid:group,token:'second',ack:2,id:'a',outgoing:true});
+});
+
+test('an outgoing group read needs the same participant and a real read frame on this watch',async ()=>{
+    const s=setup(true),at=1730000001;
+    const raw=(id,fields={},ids=[])=>s.raw({id,recipient:undefined,participant:peer,...fields},ids);
+    const high=(id,participant=peer,readTimestamp=at)=>s.member(peer,{readTimestamp},{id,participant});
+    high('missing');
+    for(const type of ['sender','played','retry','read-self',undefined]){
+        raw('not-read',{type});
+        high('not-read');
+    }
+    raw('stale');
+    s.token='next';
+    high('stale');
+    raw('wrong-time');high('wrong-time',peer,at+1);
+    raw('wrong-who',{participant:'9999@lid'});high('wrong-who');
+    raw('wrong-direction',{recipient:peer});high('wrong-direction');
+    raw('mixed');high('mixed','9999@lid');
+    raw('valid',{},['second']);high('valid');high('second');high('second');
+    await flush();
+    assert.deepEqual(s.packets,['valid','second'].map(id=>({event:'desktop-ack',jid:group,token:'next',ack:3,id,outgoing:true})));
 });
 
 const at=1730000001;

@@ -19,8 +19,8 @@ internal sealed partial class DirectClient
             !data.TryGetProperty("outgoing",out var sent) || sent.ValueKind!=JsonValueKind.True ||
             Ack(data) is not int ack ||
             id.Length is 0 or >160 || id.Any(c=>c=='@' || char.IsControl(c) || char.IsWhiteSpace(c)))return default;
-        string token=Field("token"),target=Field(role=="assistant"?"phone":"jid");
-        if(role=="assistant")
+        string token=Field("token"),target=Field(PrivateSocket?"phone":"jid");
+        if(PrivateSocket)
         {
             if(!Includes(target) || data.TryGetProperty("jid",out _) || token!="" || data.Flag("archived") && !ArchiveVerified)return default;
         }
@@ -28,7 +28,7 @@ internal sealed partial class DirectClient
         {
             if(data.TryGetProperty("phone",out _) || token=="" || !Selected(connection,target,token))return default;
             // A direct group receipt only tells us that at least one member received or read it.
-            if(ack>=2)ack=ack==2?SeatOnline.MemberReceived:SeatOnline.MemberRead;
+            ack=SeatOnline.DirectAck(ack);
         }
         return acknowledgements.Writer.WriteAsync(new(connection,target,token,id,ack),stop.Token);
     }
@@ -38,7 +38,7 @@ internal sealed partial class DirectClient
         // Give live originals a chance to commit first. History can span many polls,
         // so don't hold live receipts behind it. Early receipts are reconciled below.
         int count=Math.Min(100,acknowledgements.Reader.Count);
-        if(role=="assistant" && inbox.Reader.TryPeek(out _))return;
+        if(PrivateSocket && inbox.Reader.TryPeek(out _))return;
         for(int i=0;i<count && acknowledgements.Reader.TryRead(out var row);i++)batch.Add(row);
     }
 }
@@ -65,6 +65,35 @@ internal sealed partial class DeviceImport
             return message;
         }
 
+        WahaClient.RoomMessage WithEarlyRoomReceipts(WahaClient.RoomMessage message,string connection,
+            string target,string token,HashSet<DirectClient.Acknowledgement>? deferred)
+        {
+            if(!message.FromMe || deferred==null)return message;
+            foreach(var row in receipts)
+            {
+                if(row.Connection!=connection || row.Target!=target || row.Grant!=token ||
+                    row.Id!=message.Id || row.Expires<=Environment.TickCount64)continue;
+                deferred.Add(row);
+                return message with {Ack=Workspace.MergeAck(message.Ack,row.Status)};
+            }
+            return message;
+        }
+
+        void HoldRoomReceipt(DirectClient.Acknowledgement row,string external,ref int keep)
+        {
+            // One bounded entry per outgoing message. Never reuse a grant across
+            // unwatch/reselect or a new connection, including manual history pages.
+            for(int i=0;i<keep;i++)
+            {
+                var held=receipts[i];
+                if(held.Connection!=row.Connection || held.Target!=row.Target || held.Grant!=row.Grant ||
+                    held.Id!=external || held.Expires==0)continue;
+                receipts[i]=held with {Status=Workspace.MergeAck(held.Status,row.Status)??held.Status};
+                return;
+            }
+            if(keep<100)receipts[keep++]=row with {Id=external,Expires=Environment.TickCount64+30_000};
+        }
+
         void DrainReceipts(SqliteConnection db,DirectClient device)
         {
             device.CollectReceipts(receipts);
@@ -80,7 +109,8 @@ internal sealed partial class DeviceImport
             {
                 var row=receipts[i];
                 // Private ACKs were authenticated on arrival. Group grants belong to one socket.
-                if(rooms!=null && row.Connection!=connection)continue;
+                if(rooms!=null && (row.Connection!=connection ||
+                    !rooms.ByGroup.TryGetValue(row.Target,out var current) || current.Token!=row.Grant))continue;
                 if(row.Expires!=0)
                 {
                     if(row.Expires>Environment.TickCount64)receipts[keep++]=row;
@@ -97,7 +127,11 @@ internal sealed partial class DeviceImport
                 {
                     if(!rooms.ByGroup.TryGetValue(row.Target,out var grant) || grant.Token!=row.Grant ||
                         SeatOnline.Read(sql,rooms.Seat,grant.Id).Jid!=row.Target)continue;
-                    changed+=SeatOnline.UpdateAck(sql,grant.Id,WahaClient.RoomKey(row.Target,true,row.Id),row.Status);
+                    var external=WahaClient.RoomKey(row.Target,true,row.Id);
+                    int updated=SeatOnline.UpdateAck(sql,grant.Id,external,row.Status);
+                    changed+=updated;
+                    if(updated==0 && sql.Id("SELECT 1 FROM seat_seen WHERE room=$p0 AND external=$p1",grant.Id,external)==0)
+                        HoldRoomReceipt(row,external,ref keep);
                 }
                 else if(Allowed(sql,row.Target))
                 {

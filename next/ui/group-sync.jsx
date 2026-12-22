@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Modal, Pager } from './modules.jsx'
+import { RotateCcw } from './icons.js'
 
 const api=(method,args)=>call('groupSync.'+method,args)
 const announce=()=>window.dispatchEvent(new Event('nexus-group-sync'))
@@ -38,10 +39,10 @@ export function RosterCheck({sync,group,pin,english,disabled}){
   }
   const issue=waiting&&!checking&&!disabled&&(error||current&&['failed','cancelled'].includes(current.state))
   return <div class="grp-line grp-recheck">
-    <button class="link" onClick={check} disabled={disabled||!waiting||checking}>
-      {english?'Check this roster':'补核本群名册'}
+    <button class="btn" title={message} aria-label={english?'Check this roster':'补核本群名册'} onClick={check} disabled={disabled||!waiting||checking}>
+      <RotateCcw/>{checking?(english?'Syncing':'同步中'):english?'Sync roster':'同步名册'}
     </button>
-    <span role={issue?'alert':'status'} class={issue?'attention':''}>{message}</span>
+    {(current||issue||checking||reconnecting)&&<span role={issue?'alert':'status'} class={issue?'attention':''}>{message}</span>}
   </div>
 }
 
@@ -299,7 +300,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
         {(data.members||data.events)&&<section class="grp-check-summary grp-filing" aria-label="客户资料更新">
           <strong>建档渠道 · {data.defaultChannel?'未设置渠道的群使用「'+data.defaultChannel+'」':'沿用各群设置'}</strong>
           {data.profiles?<p>资料查询 · 已核对 {data.profileChecked??0} 位{!finished&&' · 待查询 '+(data.profilePending??0)+' 位'}
-            <br/>补齐姓名 {data.profileNames??0} 位 · 补齐头像 {data.profilePhotos??0} 位 · 跳过 {data.profileSkipped??0} 位</p>:
+            <br/>补齐姓名 {data.profileNames??0} 位 · 补齐头像 {data.profilePhotos??0} 位 · 重试 {data.profileRetries??0} 次 · 跳过 {data.profileSkipped??0} 位</p>:
             <small class="mt-hint">仅补齐名册或进群记录附带的姓名和头像。</small>}
         </section>}
         {(data.partialRosters>0||data.failedRosters>0)&&<RosterIssues key={data.issueRevision} data={data} direct={direct}

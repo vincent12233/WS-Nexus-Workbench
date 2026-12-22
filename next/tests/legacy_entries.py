@@ -275,6 +275,7 @@ def desktop(context, home, ws, zhike, digest):
             assert len(batches) == 10
             call("mixed.undo", batch=batches[-1]["id"], expect_error="关联")
             call("mixed.undo", batch=batches[-2]["id"], expect_error="先撤销")
+            page.locator(".crm-more").click()
             click("资料治理", page)
             click("批次", page)
             table = page.locator(".crm:visible tbody")

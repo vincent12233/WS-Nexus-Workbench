@@ -11,6 +11,7 @@ internal sealed partial class GroupSync
     {
         readonly Dictionary<string,Target> awaiting=new();
         Dictionary<string,string> watches=new();
+        Dictionary<string,int> watchVersions=new();
         string connection="",directoryRequest="";
         string? deviceEvents;
         int deviceInterruptions;
@@ -50,6 +51,7 @@ internal sealed partial class GroupSync
                     ResetProfiles();
                     awaiting.Clear();
                     watches.Clear();
+                    watchVersions.Clear();
                     directory.Clear();
                     connection="";
                     phase="reconnecting";
@@ -129,6 +131,7 @@ internal sealed partial class GroupSync
         {
             if(watches.Count>0)device.WatchGroups(connection,[]);
             watches.Clear();
+            watchVersions.Clear();
             if(deviceEvents=="live")deviceInterruptions++;
             if(events)deviceEvents="retrying";
             phase="reconnecting";
@@ -155,27 +158,33 @@ internal sealed partial class GroupSync
         {
             bool readMembers=members && (refresh || phase=="roster" && single==null);
             var next=new Dictionary<string,string>();
+            var versions=new Dictionary<string,int>();
             bool changed=refresh;
             foreach(var item in enabled)
             {
                 string jid=item.Key;
-                if((!refresh || profiles && events && !members) && watches.TryGetValue(jid,out var token))next.Add(jid,token);
+                // A pause followed immediately by a resume can fit between two
+                // pump ticks. The old grant is still revoked in that case.
+                if((!refresh || profiles && events && !members) && watchVersions.GetValueOrDefault(jid)==item.Version &&
+                    watches.TryGetValue(jid,out var token))next.Add(jid,token);
                 else if(refresh || phase!="directory" && (readMembers || events))
                 {
                     next.Add(jid,Guid.NewGuid().ToString("N"));
-                    if(readMembers)awaiting.Add(jid,item);
+                    if(readMembers)awaiting[jid]=item;
                     changed=true;
                 }
+                if(next.ContainsKey(jid))versions.Add(jid,item.Version);
             }
             if((!changed && next.Count==watches.Count) || device.Connection!=connection)return;
             if(!refresh)
                 foreach(var jid in watches.Keys)
-                    if(!next.ContainsKey(jid) && awaiting.Remove(jid))
+                    if((!next.ContainsKey(jid) || single?.Key==jid && next[jid]!=watches[jid]) && awaiting.Remove(jid))
                     {
                         if(single!=null)EndSingle("cancelled","此群已暂停监测，未写入本次名册。");
                         else skipped++;
                     }
             watches=next;
+            watchVersions=versions;
             if(!device.WatchGroups(connection,watches.Select(row=>(row.Key,row.Value)),members,events,profiles:profiles))return;
             if(events)deviceEvents="live";
             if(!refresh && phase!="roster")return;

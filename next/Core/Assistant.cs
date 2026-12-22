@@ -73,7 +73,7 @@ public static partial class Assistant
             "assistant.rooms" => Rooms(sql,args),
             "assistant.seatHistory" => SeatHistory.Run(sql,args),
             "assistant.room" => Room(sql,args),
-            "assistant.settings" => Settings(sql),
+            "assistant.settings" => Settings(sql,PrivateInboxRole(args)),
             "assistant.defaults" => Defaults(sql,args),
             "assistant.replyFile" => ReplyFile(sql,args,thread),
             "assistant.export" => Export(sql,args,thread),
@@ -120,7 +120,7 @@ public static partial class Assistant
         WHERE t.id=$p0 AND c.archived=0
         """,thread) as string ?? throw new InvalidOperationException("会话已停用或不存在。");
 
-    // Support and VIP group records and third-party private messages never enter customer tables.
+    // Support/VIP rooms and local third-party notes remain separate from online private threads.
     static string SeatRole(JsonElement args) => args.Text("role") switch
     {
         "support" or "vip" or "third" => args.Text("role"),
@@ -279,13 +279,17 @@ public static partial class Assistant
                 """,id,through,anchor);
             offset=(int)(newer/50)*50;
         }
-        const string select=$"""
+        // Only a platform sender with a unique current phone owner can expose a CRM card.
+        // Keep the original sender as the quote and delivery identity.
+        string select=$"""
             SELECT m.id,m.outgoing,m.sender,m.body,m.stamp,coalesce(s.quiet,0),
                    CASE WHEN s.external IS NOT NULL AND {SeatOnline.VisibleSender} THEN s.external END,s.ack,coalesce(d.phase,''),
-                   coalesce(f.filename,''),coalesce(length(f.attachment),0)
+                   coalesce(f.filename,''),coalesce(length(f.attachment),0),
+                   c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>'')
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
-
+            LEFT JOIN ws_customer c ON m.outgoing=0 AND s.external IS NOT NULL
+              AND m.sender GLOB '+[1-9]*' AND c.phone=m.sender AND {EligiblePhone} AND {UniqueProfile}
             """;
         var messages=sql.Rows(select+(unreadOnly ? """
             WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0)=0 ORDER BY m.id LIMIT 51
@@ -298,6 +302,8 @@ public static partial class Assistant
             """),r=>new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),sender=r.GetString(2),text=r.GetString(3),time=r.GetString(4),
                 unread=!r.GetBoolean(1) && !r.GetBoolean(5) && r.GetInt64(0)>room.last,
                 delivery=r.GetBoolean(1)?RoomDelivery(r,6):"",filename=r.GetString(9),size=r.GetInt32(10),
+                author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
+                    avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 canQuote=!r.IsDBNull(6) && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null},
             unreadOnly ? new object[]{id,room.last} : new object[]{id,through,args.Text("query"),offset});
         bool more=messages.Count>50;
@@ -339,7 +345,11 @@ public static partial class Assistant
         return new {rows,max,after=rows.Count==100?rows[^1].id:0};
     }
 
-    static object Settings(ModuleDb sql) => sql.Rows("""
+    static string PrivateInboxRole(JsonElement args) => args.Text("role",20,"assistant") switch {
+        "assistant"=>"assistant","third"=>"third",_=>throw new ArgumentException("请选择助理或三方私聊。")
+    };
+
+    static object Settings(ModuleDb sql,string role) => sql.Rows("""
         SELECT a.code,coalesce(p.archive,0),coalesce(p.model,0),coalesce(p.media,0),
             coalesce(p.mode,'手动'),coalesce(p.language,(SELECT language FROM as_defaults)),coalesce(p.block,0),
             (SELECT count(*) FROM as_pending WHERE account=a.code),
@@ -348,16 +358,19 @@ public static partial class Assistant
                 WHEN m.scope='none' THEN '接收已暂停' ELSE '允许本机接收' END,coalesce(m.generation,0)
         FROM ws_account a LEFT JOIN as_auth p ON p.account=a.code
         LEFT JOIN maintenance_account m ON m.code=a.code
-        WHERE a.code<>'' AND coalesce(m.role,'assistant')='assistant' AND m.transport IS NOT 'deleted' ORDER BY a.code
+        WHERE a.code<>'' AND coalesce(m.role,'assistant')=$p0 AND m.transport IS NOT 'deleted' ORDER BY a.code
         """,r => new { account=r.GetString(0),archive=r.GetBoolean(1),model=r.GetBoolean(2),media=r.GetBoolean(3),
-            mode=r.GetString(4),language=r.GetString(5),block=r.GetBoolean(6),records=r.GetInt32(7),pending=r.GetInt32(8),state=r.GetString(9),generation=r.GetInt32(10) });
+            mode=r.GetString(4),language=r.GetString(5),block=r.GetBoolean(6),records=r.GetInt32(7),pending=r.GetInt32(8),state=r.GetString(9),generation=r.GetInt32(10),role },role);
 
     static object Authorize(ModuleDb sql,JsonElement args)
     {
         var account=Required(args.Text("account",30));
         CheckBinding(sql,args,account);
         bool model=args.Flag("model"), archive=args.Flag("archive"), media=args.Flag("media");
-        if(model || archive || media) Maintenance.RequireReceiver(sql,account,"assistant");
+        var role=PrivateInboxRole(args);
+        if(role=="third" && model)throw new ArgumentException("三方私聊不启用模型授权。");
+        if(role!=Maintenance.PrivateRole(sql,account))throw new InvalidOperationException("该账号的私聊用途已变化。");
+        if(model || archive || media) Maintenance.RequireReceiver(sql,account,role);
         var mode=args.Text("mode",10,"手动");
         if(mode is not ("手动" or "双向" or "只收" or "只发" or "关闭")) throw new ArgumentException("请选择翻译方式。");
         bool revoked=!archive && sql.Id("SELECT archive FROM as_auth WHERE account=$p0",account)==1;
@@ -373,8 +386,11 @@ public static partial class Assistant
             """,account,archive,model,media,mode,Required(args.Text("language",30,"中文")),args.Flag("block"));
         if(!model) sql.Exec("UPDATE as_request SET status='已撤销' WHERE account=$p0 AND status IN ('待接入','待核对','处理失败','已核对')",account);
         if(archive) Relink(sql,account);
-        sql.Log(revoked?"关闭私聊归档":"更新助理授权","助理 "+account);
-        return Settings(sql);
+        // AssistantAuto and AssistantSweep use these audit verbs to invalidate
+        // approvals already held by another window, even after a quick re-grant.
+        sql.Log(revoked?"关闭私聊归档":role=="third"?"更新三方授权":"更新助理授权",
+            (role=="third"?"三方 ":"助理 ")+account);
+        return Settings(sql,role);
     }
 
     // A missing exact match can also mean a recycled number, an archived owner
@@ -427,7 +443,7 @@ public static partial class Assistant
             stamp.Length==16?"yyyy-MM-dd HH:mm":"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.None,out _) || string.IsNullOrWhiteSpace(body) || body.Length>16000 || body.Contains('\0') ||
             string.IsNullOrWhiteSpace(external) || external.Length>200)
             throw new ArgumentException("请检查号码、编号、时间和私聊正文。");
-        Maintenance.RequireReceiver(sql,account,"assistant",phone);
+        Maintenance.RequireReceiver(sql,account,Maintenance.PrivateRole(sql,account),phone);
         if(sql.Exec("""
             INSERT INTO as_pending(account,phone,external,stamp,outgoing,body,archived) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)
             ON CONFLICT(account,phone,external) DO NOTHING
@@ -449,11 +465,8 @@ public static partial class Assistant
         if(fillGeneration!=null)
             sql.Exec("INSERT INTO wa_fill_source(pending,generation,auto_fill) VALUES($p0,$p1,$p2)",row,fillGeneration,
                 customer==0 && fillWhenLinked);
-        if(customer==0)
-        {
-            if(live && !outgoing)sql.Exec("INSERT INTO wa_waiting_unread(pending) VALUES($p0)",row);
-            return 1;
-        }
+        if(live && !outgoing)sql.Exec("INSERT INTO wa_waiting_unread(pending) VALUES($p0)",row);
+        if(customer==0)return 1;
         Link(sql,customer,row,account,stamp,outgoing,body,external,live,backfill);
         return 2;
     }
@@ -555,7 +568,7 @@ public static partial class Assistant
             LEFT JOIN ws_thread t ON t.customer=$p2 AND t.account=p.account
             LEFT JOIN ws_message last ON last.id=t.last_message
             WHERE p.phone=$p0 AND p.message IS NULL AND ($p1='' OR p.account=$p1)
-              AND (m.code IS NULL OR m.enabled=1 AND m.scope='all' AND m.binding<>'' AND m.role='assistant')
+              AND (m.code IS NULL OR m.enabled=1 AND m.scope='all' AND m.binding<>'' AND m.role IN ('assistant','third'))
               AND ((p.archived=0 AND p.external NOT GLOB 'wa:*' AND p.external NOT GLOB 'txt:*')
                 OR EXISTS(SELECT 1 FROM as_auth h WHERE h.account=p.account AND h.archive=1))
             ORDER BY p.stamp,p.id
@@ -620,7 +633,6 @@ public static partial class Assistant
             CROSS JOIN wa_pending_ack a ON a.pending=j.value JOIN as_pending p ON p.id=a.pending AND p.outgoing=1
             JOIN ws_message m ON m.id=p.message;
             DELETE FROM wa_waiting_media WHERE pending IN (SELECT value FROM json_each($p0));
-            DELETE FROM wa_waiting_unread WHERE pending IN (SELECT value FROM json_each($p0));
             DELETE FROM wa_pending_ack WHERE pending IN (SELECT value FROM json_each($p0));
             """,ids,first,customer);
     }
@@ -680,7 +692,7 @@ public static partial class Assistant
         CheckBinding(sql,args,account);
         if(sql.Id("SELECT 1 FROM as_pending WHERE phone=$p0 AND account=$p1 AND message IS NULL LIMIT 1",phone,account)==0)
             throw new InvalidOperationException("此会话已没有待关联的记录，请刷新后核对。");
-        Maintenance.RequireReceiver(sql,account,"assistant",phone);
+        Maintenance.RequireReceiver(sql,account,Maintenance.PrivateRole(sql,account),phone);
         int target=Customer(sql,phone);
         if(target==0 || args.Int("customerId",target)!=target)
             throw new InvalidOperationException("没有匹配的有效档案或号码归属已变化，请先核对客户。");
@@ -696,17 +708,18 @@ public static partial class Assistant
                     CASE WHEN EXISTS(SELECT 1 FROM maintenance_account WHERE code=p.account AND transport='deleted')
                         THEN 0 ELSE count(u.pending) END unread,
                     EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=p.account AND d.peer=p.phone
-                        AND d.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=p.account),0)) draft
+                        AND d.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=p.account),0)) draft,max(p.id) newest
                 FROM as_pending p INDEXED BY as_waiting LEFT JOIN wa_waiting_unread u ON u.pending=p.id
                 WHERE p.message IS NULL AND ($p0='' OR p.account=$p0) AND instr(p.phone,$p1)>0
+                  AND coalesce((SELECT role FROM maintenance_account WHERE code=p.account),'assistant')=$p6
                 GROUP BY p.phone,p.account
                 UNION ALL
                 SELECT w.account,w.phone,0,
                     CASE WHEN w.newest>0 THEN datetime(w.newest,'unixepoch','localtime') ELSE '' END,0,
                     EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=w.account AND d.peer=w.phone
-                        AND d.generation=w.generation)
+                        AND d.generation=w.generation),0
                 {Workspace.DirectoryRows}
-                  AND $p3=0 AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
+                  AND m.role=$p6 AND $p3=0 AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
             ), page AS (
                 SELECT *,count(*) OVER() total FROM chats WHERE ($p3=0 OR unread>0) AND ($p4=0 OR draft)
                     AND ($p5=0 OR (
@@ -716,7 +729,7 @@ public static partial class Assistant
                           AND (tail.outgoing=0 OR coalesce(ack.ack,1)>0)
                           AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=tail.id AND kind='revoke')
                         ORDER BY tail.stamp DESC,tail.id DESC LIMIT 1)=0)
-                ORDER BY last DESC,account,phone LIMIT 50 OFFSET $p2
+                ORDER BY last DESC,newest DESC,account,phone LIMIT 50 OFFSET $p2
             )
             SELECT c.account,c.phone,c.waiting,c.last,c.total,coalesce(p.outgoing,0),coalesce(substr(p.body,1,160),''),
                 a.ack,coalesce(p.id,0),c.draft,c.unread,
@@ -726,14 +739,14 @@ public static partial class Assistant
                 SELECT id FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=c.phone AND account=c.account
                     AND stamp=c.last ORDER BY id DESC LIMIT 1)
             LEFT JOIN wa_pending_ack a ON a.pending=p.id AND p.outgoing=1
-            ORDER BY c.last DESC,c.account,c.phone
+            ORDER BY c.last DESC,c.newest DESC,c.account,c.phone
             """,r=>new {
                 account=r.GetString(0),phone=r.GetString(1),waiting=r.GetInt32(2),last=r.GetString(3),
                 total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),outgoing=r.GetBoolean(5),preview=r.GetString(6),
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
                 unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
                 directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11),portraitId=r.GetInt64(12)
-            },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"),args.Flag("replyOnly"));
+            },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"),args.Flag("replyOnly"),PrivateInboxRole(args));
         return new {rows,total=rows.FirstOrDefault()?.total??0};
     }
 
@@ -842,11 +855,12 @@ public static partial class Assistant
                     THEN (SELECT ack FROM wa_pending_ack WHERE pending=p.id)
                     ELSE (SELECT ack FROM wa_delivery WHERE message=p.message) END END,
                 coalesce((SELECT filename FROM wa_waiting_media WHERE pending=p.id),''),
-                NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1))
+                NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)),
+                EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id)
             """+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
             r=>new {id=r.GetInt32(0),account=r.GetString(1),phone=r.GetString(2),external=r.GetString(3),stamp=r.GetString(4),
                 outgoing=r.GetBoolean(5),body=r.GetString(6),archived=r.GetBoolean(7),threadId=r.GetInt32(8),name=r.GetString(9),inactive=r.GetBoolean(10),
-                generation=r.GetInt32(11),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
+                generation=r.GetInt32(11),unread=r.GetBoolean(17),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
                 canQuote=r.GetBoolean(16)&&r.GetString(15)==""&&r.GetString(3).StartsWith("wa:",StringComparison.Ordinal)&&
                     DirectClient.ReferenceKey(r.GetString(3),r.GetString(2),r.GetBoolean(5))!=null},
@@ -1074,7 +1088,7 @@ public static partial class Assistant
             string account=args.Text("account"),phone=args.Text("phone");
             if(thread<=0 || LinkedThread(sql,args.Int("lastPendingId"),account,phone)!=thread)
                 throw new InvalidOperationException("私聊关联已变化，请重新核对客户。");
-            Maintenance.RequireReceiver(sql,account,"assistant",phone);
+            Maintenance.RequireReceiver(sql,account,Maintenance.PrivateRole(sql,account),phone);
         }
         return AnalyzeRange(sql,args.Int("after"),thread,args.Text("account"),int.MaxValue);
     }
@@ -1360,6 +1374,12 @@ public static partial class Assistant
         var account=Account(sql,thread);
         var op=args.Text("op");
         var value=args.Text("value",16000);
+        void CheckTarget(int target)
+        {
+            Workspace.RequireWritable(sql,target);
+            if(Maintenance.PrivateRole(sql,account)!=Maintenance.PrivateRole(sql,Account(sql,target)))
+                throw new InvalidOperationException("助理和三方的会话不能跨角色转发。");
+        }
         if(op=="pinThread")
             sql.Exec("INSERT INTO as_pref(thread,pinned) VALUES($p0,1) ON CONFLICT(thread) DO UPDATE SET pinned=1-pinned",thread);
         else if(op=="phrase")
@@ -1377,7 +1397,7 @@ public static partial class Assistant
                 if(attached || source.ValueKind!=JsonValueKind.Object || args.Text("account",30)!=account ||
                     source.Int("generation",-1)!=Maintenance.Generation(sql,account) || args.Int("targetVersion")<=0)
                     throw new InvalidOperationException("请重新核对助理账号、来源附件和目标会话。");
-                Maintenance.RequireReceiver(sql,account,"assistant");
+                Maintenance.RequireReceiver(sql,account,Maintenance.PrivateRole(sql,account));
                 if(sql.Id("SELECT 1 FROM as_auth WHERE account=$p0 AND archive=1 AND media=1",account)!=1)
                     throw new InvalidOperationException("请先为此助理开启私聊和附件接收。");
                 if(value.Length>1024)throw new ArgumentException("附件说明最多 1024 字。");
@@ -1416,7 +1436,7 @@ public static partial class Assistant
             var targets=args.GetProperty("targets");
             if(ids.GetArrayLength() is <1 or >200 || targets.GetArrayLength() is <1 or >50)
                 throw new ArgumentException("请选择 1 至 200 条文字和 1 至 50 个目标会话。");
-            foreach(var target in targets.EnumerateArray()) Workspace.RequireWritable(sql,target.GetInt32());
+            foreach(var target in targets.EnumerateArray()) CheckTarget(target.GetInt32());
             var rows=sql.Rows("""
                 SELECT body FROM ws_message m WHERE thread=$p0 AND id IN(SELECT value FROM json_each($p1))
                     AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
@@ -1435,8 +1455,7 @@ public static partial class Assistant
         else if(op=="forward")
         {
             var target=args.Int("target");
-            Workspace.RequireWritable(sql,target);
-            Account(sql,target);
+            CheckTarget(target);
             if(sql.Exec("UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft='' AND NOT EXISTS(SELECT 1 FROM as_draft_file WHERE thread=$p0)",target,Required(value))!=1)
                 throw new InvalidOperationException("对方会话已有草稿，请先处理原稿。");
         }
@@ -1547,7 +1566,7 @@ public static partial class Assistant
         var outgoing=args.Flag("outgoing",true);
         if(!outgoing)
         {
-            Maintenance.RequireReceiver(sql,account,"assistant");
+            Maintenance.RequireReceiver(sql,account,Maintenance.PrivateRole(sql,account));
             if(sql.Id("SELECT media FROM as_auth WHERE account=$p0",account)!=1)
                 throw new InvalidOperationException("请先为此账号开启附件接收。");
         }

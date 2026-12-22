@@ -20,7 +20,10 @@ internal sealed partial class DeviceImport
     sealed partial class Job
     {
         sealed record HistoryScope(string Connection,int Approval,int Id,string Target,string Grant,int Customer,int Version);
-        sealed record PageRequest(HistoryScope Scope,DirectClient.HistoryPoint Point,DirectClient.HistoryRequest Request,long Deadline);
+        sealed record PageRequest(HistoryScope Scope,DirectClient.HistoryPoint Point,DirectClient.HistoryRequest Request,long Deadline)
+        {
+            internal readonly HashSet<DirectClient.SelfRead> HeldReads=[];
+        }
         PageRequest? history;
 
         static string LocalStamp(long seconds)=>DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime
@@ -147,15 +150,20 @@ internal sealed partial class DeviceImport
             long before=sql.Id(group?"SELECT max(id) FROM as_room_message":"SELECT max(id) FROM ws_message");
             long previousChanges=sql.Id("SELECT total_changes()");
             // A late conflict or permission change can roll back the entire page. Keep its receipts until commit.
-            var deferred=!group && receipts.Count>0?new HashSet<DirectClient.Acknowledgement>():null;
-            int inserted=0,repeated=0;
+            var deferred=receipts.Count>0?new HashSet<DirectClient.Acknowledgement>():null;
+            HashSet<string>? verified=page.HeldReads.Count==0?null:[];
+            int inserted=0,repeated=0,conflicts=0;
             if(rooms is {} state)
             {
                 var link=SeatOnline.Read(sql,state.Seat,target.Id);
                 if(link.Jid!=target.Target)throw Changed();
                 var rows=texts.EnumerateArray().Select(row=>DeviceRoomMessage(row,link.Jid))
-                    .OfType<WahaClient.RoomMessage>().Where(m=>m.At<=page.Point.at);
-                var counts=SeatOnline.Save(sql,state.Seat,link,rows,0,backfill:true);
+                    .OfType<WahaClient.RoomMessage>().Where(m=>m.At<=page.Point.at)
+                    .Select(m=>WithEarlyRoomReceipts(m,target.Connection,target.Target,target.Grant,deferred));
+                var counts=SeatOnline.Save(sql,state.Seat,link,rows,0,backfill:true,onConflict:id=>{
+                    direct!.ReadConflict(link.Jid,id);
+                    conflicts++;
+                },incomingDuplicates:verified);
                 inserted=counts.added;
                 repeated=counts.duplicate;
             }
@@ -169,10 +177,20 @@ internal sealed partial class DeviceImport
                 {
                     var message=row with {Id=DirectClient.Key(peer,row.FromMe,row.Id)};
                     string external=External(sql,peer,message);
-                    int saved=Assistant.Receive(sql,Account,peer,external,LocalStamp(row.At),
-                        row.FromMe,row.Body,archived,backfill:true,fillGeneration:suggestFill?access.Generation:null);
+                    int saved;
+                    try
+                    {
+                        saved=Assistant.Receive(sql,Account,peer,external,LocalStamp(row.At),
+                            row.FromMe,row.Body,archived,backfill:true,fillGeneration:suggestFill?access.Generation:null);
+                    }
+                    catch(Assistant.MessageConflict)
+                    {
+                        direct!.ReadConflict(peer,external);
+                        throw; // Keep the existing all-or-nothing private history contract.
+                    }
                     ObserveOriginal(sql,peer,external,message);
                     if(saved==1)throw Changed(); // The original customer must still own this number.
+                    if(saved==0 && !message.FromMe)verified?.Add(message.Id);
                     Workspace.UpdateAck(sql,Account,peer,external,WithEarlyReceipts(message,deferred).Ack);
                     if(saved==2)inserted++;
                     else repeated++;
@@ -185,6 +203,14 @@ internal sealed partial class DeviceImport
                 """,r=>(id:r.GetInt32(0),stamp:r.GetString(1)),before,target.Id);
             if(savedRows.Count!=inserted || direct!.Connection!=target.Connection || ApprovalVersion!=target.Approval)
                 throw Changed();
+            // A canceled or rejected page drops its own embedded read hints.
+            // Apply only verified duplicates after all conflicting keys are known.
+            if(verified!=null)page.HeldReads.RemoveWhere(r=>!verified.Contains(group?
+                WahaClient.RoomKey(r.Peer,false,r.Id):DirectClient.Key(r.Peer,false,r.Id)));
+            int updatedReads=0;
+            foreach(var read in page.HeldReads)
+                if(direct.Permits(read) && !direct.AmbiguousRead(read.Peer,read.Id))
+                    updatedReads+=(rooms==null?ReadPrivate(sql,read):ReadGroup(sql,rooms,read))??0;
             int ignored=texts.GetArrayLength()-inserted-repeated;
             string from=inserted==0?"":savedRows[0].stamp,through=inserted==0?"":savedRows[^1].stamp;
             if(inserted>0)
@@ -206,11 +232,13 @@ internal sealed partial class DeviceImport
                 nextAnchor=HistoryAnchor(target,next);
             bool changed=sql.Id("SELECT total_changes()")!=previousChanges;
             tx.Commit();
+            readSynced+=updatedReads;
             if(deferred!=null)receipts.RemoveAll(deferred.Contains);
             linked+=inserted;
             added+=inserted;
             duplicate+=repeated;
-            skipped+=ignored;
+            skipped+=ignored-conflicts;
+            if(rooms!=null)NoteRoomConflicts(rooms,conflicts);
             Committed|=changed;
             lastComplete=Now;
             return new {phase="done",added=inserted,duplicate=repeated,skipped=ignored,from,through,nextAnchor,

@@ -31,6 +31,15 @@ export default function makeSocket(config){
     ws.on('CB:ib,,offline_preview',node=>{
         mark('offline-request');
         if(!node.bootstrap)return;
+        if(process.env.MOCK_PREVIEW==='monitor'){
+            for(const from of [jid,'987654321@g.us']){
+                ws.emit('CB:notification,type:w:gp2',{tag:'notification',
+                    attrs:{type:'w:gp2',from,id:'offline-'+from,t:'1730000005'},
+                    content:[{tag:'add',content:people}]});
+            }
+            setImmediate(()=>mark('drained'));
+            return;
+        }
         const me='12025550199@s.whatsapp.net',outside='12025550103@s.whatsapp.net';
         const text=(id,remoteJid=peer)=>({key:{remoteJid,id,fromMe:false},messageTimestamp:1730000000,message:{conversation:id}});
         if(process.env.MOCK_PREVIEW==='key' && !config.shouldIgnoreJid(me))ev.emit('creds.update',{myAppStateKeyId:'granted'});
@@ -42,8 +51,9 @@ export default function makeSocket(config){
         }
         setImmediate(()=>mark('drained'));
     });
-    ws.on('CB:receipt',({attrs:{from,id}})=>{
-        if(!config.shouldIgnoreJid(from))ev.emit('messages.update',[{key:{remoteJid:from,id,fromMe:true},update:{status:2}}]);
+    if(process.env.MOCK_PREVIEW==='monitor')ws.once('CB:ib,,offline_preview',()=>mark('sdk-once'));
+    ws.on('CB:receipt',({attrs:{from,id,type}})=>{
+        if(!type && !config.shouldIgnoreJid(from))ev.emit('messages.update',[{key:{remoteJid:from,id,fromMe:true},update:{status:2}}]);
     });
     ws.on('CB:message',({attrs:{from,id,offline}})=>{
         if(config.shouldIgnoreJid(from))return mark('ignored-'+id);
@@ -51,12 +61,23 @@ export default function makeSocket(config){
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
     let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
+    let privacy='all',mappedPeer=peer;
     globalThis.fetch=async(url,options)=>{
         if(url.href!=='https://pps.whatsapp.net/synthetic' || options.redirect!=='error')throw Error('unexpected address');
         mark('profile-download');
         return new Response(Buffer.from('synthetic thumbnail'));
     };
     function trigger(event){
+        if(event==='repeat-preview'){
+            ws.emit('CB:ib,,offline_preview',{bootstrap:true});mark('preview-end');return;
+        }
+        if(event?.notice){
+            const {id,t='1730000005',action='add',people}=event.notice;
+            ws.emit('CB:notification,type:w:gp2',{tag:'notification',attrs:{type:'w:gp2',from:jid,id,t},
+                content:[{tag:action,content:people.map(attrs=>({tag:'participant',attrs}))}]});
+            mark('notice-end');
+            return;
+        }
         if(event?.historyResponse){
             const result={fullHistorySyncOnDemandRequestResponse:{requestMetadata:historyRequest,responseCode:event.historyResponse}};
             const protocolMessage={peerDataOperationRequestResponseMessage:{peerDataOperationResult:[result]}};
@@ -130,11 +151,13 @@ export default function makeSocket(config){
             setImmediate(()=>mark('mixed-end'));
             return;
         }
-        if(event?.upsert || event?.alias || event?.ack || event?.reaction){
+        if(event?.upsert || event?.alias || event?.ack || event?.reaction || event?.membersRead){
             if(event.receipt)ws.emit('CB:receipt',{attrs:{from:event.from,id:event.receipt}});
+            for(const attrs of event.rawReceipts??[])ws.emit('CB:receipt',{tag:'receipt',attrs});
             if(event.upsert && (!event.from || !config.shouldIgnoreJid(event.from)))
                 ev.emit('messages.upsert',{type:event.type??'notify',messages:event.upsert});
             if(event.ack)ev.emit('messages.update',event.ack);
+            if(event.membersRead)ev.emit('message-receipt.update',event.membersRead);
             if(event.reaction)ev.emit('messages.reaction',event.reaction);
             if(event.alias)ev.emit('lid-mapping.update',event.alias);
             setImmediate(()=>mark('flushed'));
@@ -151,6 +174,8 @@ export default function makeSocket(config){
             return;
         }
         if(event==='delay-roster'){delayRoster=true;mark('delayed');return;}
+        if(event?.privacy){privacy=event.privacy;mark('privacy-set');return;}
+        if(event && Object.hasOwn(event,'mappedPeer')){mappedPeer=event.mappedPeer;mark('mapping-set');return;}
         if(event==='proceed')return release();
         if(event==='fail-archive')return release(false);
         if(event==='archive'){
@@ -225,7 +250,7 @@ export default function makeSocket(config){
     });
     return {ev,ws,end(){},signalRepository:{lidMapping:{getLIDForPN:async()=>'33@lid',
         getPNForLID:async jid=>{
-            if(jid==='33@lid')return peer;
+            if(jid==='33@lid')return mappedPeer;
             if(jid==='38@lid')return cachedAlias?peer:null;
             if(jid==='39@lid')return '12025550199@s.whatsapp.net';
             if(jid==='34@lid')return '12025550102@s.whatsapp.net';
@@ -245,6 +270,13 @@ export default function makeSocket(config){
         return 'https://pps.whatsapp.net/synthetic';
     },
     async resyncAppState(){if(failDirectory)throw Error('directory unavailable');},
+    async fetchPrivacySettings(force){
+        if(force!==true)throw Error('cached privacy');
+        mark('privacy-refresh');
+        if(privacy==='failure')throw Error('private settings unavailable');
+        if(privacy==='pending'){await new Promise(r=>{release=r});return {readreceipts:'none'};}
+        return {readreceipts:privacy};
+    },
     async readMessages(keys){
         mark('read '+JSON.stringify(keys));
         if(keys[0].id==='reject')throw Error('read failed');
@@ -261,7 +293,8 @@ export default function makeSocket(config){
     async fetchMessageHistory(count,key,time){
         const session='reply-'+key.id;
         const msg=(remoteJid,id,body,at=1729999999)=>({
-            key:{remoteJid,id,participant:peer,fromMe:false},message:{conversation:body},messageTimestamp:at});
+            key:{remoteJid,id,participant:remoteJid===jid?peer:undefined,fromMe:false},message:{conversation:body},messageTimestamp:at,
+            status:4,userReceipt:remoteJid===jid?[{userJid:'4242@lid',readTimestamp:1730000001}]:[]});
         history={syncType:6,peerDataRequestSessionId:session,messages:[
             msg(jid,'A','group'),msg('987654321@g.us','B','wrong room'),msg(peer,'C','private'),
             msg('33@lid','D','lid'),msg(key.remoteJid,key.id,'anchor'),msg(key.remoteJid,'after','after',1730000001),
@@ -578,6 +611,48 @@ test('group attachments require a separate grant and allow one confirmed caption
     assert(!JSON.stringify(packets).includes(file.data));
 });
 
+test('monitor waits for a fresh watch before the first offline batch and restores the SDK listeners once',{timeout:10000},async t=>{
+    const {until,watch,calls,packets,simulate,directory,identity}=await run(t,false,false,{preview:'monitor'});
+    const count=event=>calls.filter(c=>c===event).length;
+    const events=()=>packets.filter(p=>p.state==='member-event').map(p=>[p.jid,p.token,p.connectionId]);
+    simulate('repeat-preview');await until('preview-end');
+    assert.equal(count('offline-request'),0);
+    watch([{jid,token}],false,true);await until('drained');
+    assert.deepEqual(events(),[[jid,token,identity.connectionId]]);
+    assert.equal(count('sdk-once'),1);
+    simulate('repeat-preview');await until('drained');
+    assert.equal(count('offline-request'),2);
+    assert.equal(count('sdk-once'),1);
+    assert.equal(events().length,1);
+    simulate('reconnect');const online=await until('online');await directory();
+    assert.equal(count('offline-request'),2);
+    const next='b'.repeat(32);
+    watch([{jid,token:next}],false,true);await until('drained');
+    assert.equal(count('sdk-once'),2);
+    assert.deepEqual(events(),[[jid,token,identity.connectionId],[jid,next,online.connectionId]]);
+});
+
+test('a directory-only monitor releases the preview on timeout without reading unapproved groups',{timeout:10000},async t=>{
+    const {until,calls,watch,packets,simulate,directory}=await run(t,false,false,{preview:'monitor',clock:true});
+    simulate({advance:44999});await until('advanced');
+    assert(!calls.includes('offline-request'));
+    simulate({advance:1});await until('drained');
+    assert.equal(calls.filter(c=>c==='offline-request').length,1);
+    assert(!packets.some(p=>p.state==='member-event'));
+    watch([{jid,token}],false,true);await directory();
+    assert(!packets.some(p=>p.state==='member-event'));
+    simulate('pulse');await until('enabled');
+    assert.deepEqual(packets.filter(p=>p.state==='member-event').map(p=>p.source),['join']);
+});
+
+test('a monitor close discards its pending preview and a new empty watch authorizes no members',{timeout:10000},async t=>{
+    const {until,watch,calls,packets,simulate,directory}=await run(t,false,true,{preview:'monitor'});
+    simulate('reconnect');await until('online');await directory();
+    watch([]);await until('drained');
+    assert.equal(calls.filter(c=>c==='offline-request').length,1);
+    assert(!packets.some(p=>p.state==='member-event'));
+});
+
 test('desktop monitor has separate roster and change grants and never emits conversation content',{timeout:15000},async t=>{
     const {until,calls,packets,watch,directory,simulate}=await run(t,false);
     watch([{jid,token}],false,true);
@@ -604,6 +679,52 @@ test('desktop monitor has separate roster and change grants and never emits conv
 
 const profile={action:'group-profile',jid,token,request:'1'.repeat(32),
     identity:'12025550101@s.whatsapp.net',phone:'+12025550101',name:true,photo:true};
+
+test('a bad participant cannot hide other changes and replays do not duplicate or revive group profiles',{timeout:10000},async t=>{
+    const {write,until,simulate,packets,directory}=await run(t,false);
+    write({action:'watch-groups',groups:[{jid,token}],events:true,profiles:true});await directory();
+    const first={jid:profile.identity},second={jid:'12025550102@s.whatsapp.net'};
+    const bad={jid:'12025550103@s.whatsapp.net',phone_number:'12025550104@s.whatsapp.net',notify:'争议姓名'};
+    const fire=async(id,people,attrs={})=>{simulate({notice:{id,people,...attrs}});await until('notice-end');};
+    const changes=()=>packets.filter(p=>p.state==='member-event').map(p=>[p.source,p.kind,p.phone]);
+    await fire('mixed',[first,bad,second,first]);
+    assert.deepEqual(changes(),[['mixed','进群','+12025550101'],['mixed','进群','+12025550102']]);
+    assert.equal(packets.filter(p=>p.state==='member-error' && p.event).length,1);
+    assert(!JSON.stringify(packets).includes('争议姓名'));
+    await fire('leave',[first],{action:'remove',t:'1730000006'});
+    await fire('mixed',[second,{...first,notify:'重发'}]);
+    assert.equal(changes().length,3);
+    write({...profile,photo:false});assert.equal((await until('group-profile')).result,'unavailable');
+    await fire('older',[first],{t:'1730000002'});
+    assert.deepEqual(changes().at(-1),['older','进群','+12025550101']);
+    write({...profile,photo:false});assert.equal((await until('group-profile')).result,'unavailable');
+    await fire('rejoin',[first],{t:'1730000010'});
+    await fire('prior-leave',[first],{action:'remove',t:'1730000008'});
+    write({...profile,photo:false});assert.equal((await until('group-profile')).result,'ok');
+    assert.equal(changes().length,6);
+    await fire('rejoin',[first],{action:'remove',t:'1730000010'});
+    assert.equal(changes().length,6);
+    assert.equal(packets.filter(p=>p.state==='member-error' && p.event).length,2);
+    write({...profile,photo:false});assert.equal((await until('group-profile')).result,'unavailable');
+});
+
+test('a conflicting membership stanza quarantines only disputed identities and cannot authorize profiles',{timeout:10000},async t=>{
+    const {write,until,simulate,packets,directory}=await run(t,false);
+    const grant={action:'watch-groups',groups:[{jid,token}],events:true,profiles:true};
+    write(grant);await directory();
+    const member=jid=>({jid,phone_number:profile.identity,notify:'不可采用'});
+    const safe={jid:'12025550102@s.whatsapp.net'};
+    const fire=async people=>{simulate({notice:{id:'shared',people}});await until('notice-end');};
+    await fire([member('33@lid'),safe,member('34@lid')]);
+    const events=()=>packets.filter(p=>p.state==='member-event').map(p=>[p.token,p.identity]);
+    assert.deepEqual(events(),[[token,safe.jid]]);
+    assert(!JSON.stringify(packets).includes('不可采用'));
+    write({...profile,identity:'33@lid',photo:false});assert.equal((await until('group-profile')).result,'unavailable');
+    const fresh='d'.repeat(32);
+    write({...grant,groups:[{jid,token:fresh}]});await directory();
+    await fire([safe]);
+    assert.deepEqual(events(),[[token,safe.jid],[fresh,safe.jid]]);
+});
 
 test('monitor profile requests require a current watch, grant and the exact roster identity',{timeout:10000},async t=>{
     const {write,until,packets,calls,simulate}=await run(t,false);
@@ -702,6 +823,27 @@ test('join alone may authorize a profile, a cancellation or unwatch cannot deliv
     assert(!calls.some(c=>['member-query','profile-download','username-query'].includes(c)));
 });
 
+test('a delayed roster cannot reopen an alias departure and a conflict cancels an in-flight profile photo',{timeout:10000},async t=>{
+    const {write,until,simulate,calls,packets,directory}=await run(t,false);
+    const grant={action:'watch-groups',groups:[{jid,token}],members:true,events:true,profiles:true};
+    simulate('delay-roster');await until('delayed');
+    write(grant);await until('member-query');
+    const fire=async notice=>{simulate({notice});await until('notice-end');};
+    await fire({id:'left',action:'remove',people:[{jid:'33@lid',phone_number:profile.identity}]});
+    simulate('proceed');await until('roster');
+    write(profile);assert.equal((await until('group-profile')).result,'unavailable');
+    assert(!calls.includes('profile-query'));
+    await fire({id:'returned',t:'1730000009',people:[{jid:profile.identity}]});
+    simulate('hold-photo');await until('held');
+    const request='e'.repeat(32);
+    write({...profile,request,name:false});await until('profile-query');
+    await fire({id:'contradiction',t:'1730000010',people:[{jid:profile.identity,phone_number:'12025550102@s.whatsapp.net'}]});
+    simulate('proceed');await directory();
+    assert(!calls.includes('profile-download'));
+    assert(!packets.some(p=>p.state==='group-profile' && p.request===request));
+    write({...profile,request:'f'.repeat(32)});assert.equal((await until('group-profile')).result,'unavailable');
+});
+
 test('monitor actions require opt-in and a joined group, never repeat a send or expose group content',{timeout:15000},async t=>{
     const request={action:'monitor-action',jid,operation:'send',id:'B'.repeat(32),text:'fixture'};
     const readOnly=await run(t,false);
@@ -777,6 +919,8 @@ test('group history requires the current grant, exact peer session and archive s
     assert.deepEqual(result.texts.map(m=>[m.id,m.body,m.author]),[['A','group',anchor.author],['E','same second',anchor.author]]);
     simulate('history');
     await until('ignored-history');
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-self-read').map(p=>[p.id,p.jid,p.token,p.outgoing]),
+        [['A',jid,token,false],['E',jid,token,false]]);
     write({...page,request:'f'.repeat(32),anchor:{...anchor,key:'second'}});
     await until('scoped');
     watch([]);
@@ -813,6 +957,8 @@ test('desktop private history cancels immediately and never enters automatic acc
     assert.deepEqual(result.texts.map(m=>m.id),['C','D','E']);
     simulate('history');
     await until('ignored-history');
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-self-read').map(p=>[p.id,p.phone,p.outgoing]),
+        [['C',phone,false],['D',phone,false],['E',phone,false]]);
     assert(!packets.some(p=>p.state==='private-batch' || p.state==='private-text' || p.state==='group-text'));
 });
 
@@ -846,6 +992,47 @@ const archiveRows=packets=>packets.flatMap(p=>p.state==='private-text'?[p]:p.tex
 const directPeer='12025550101@s.whatsapp.net';
 const privateRow=(id,remoteJid=directPeer,remoteJidAlt)=>({
     key:{remoteJid,remoteJidAlt,id,fromMe:false},messageTimestamp:1730000000,message:{conversation:id}
+});
+
+test('live, offline, merged and delayed incoming reads preserve the approved message id and account',{timeout:10000},async t=>{
+    const {write,until,simulate,packets,identity}=await run(t,'private');
+    const send=async event=>{simulate(event);await until('flushed');};
+    const read=id=>({...privateRow(id),status:4});
+    const ack=(id,peer=directPeer)=>({key:privateRow(id,peer).key,update:{status:4}});
+    await send({ack:[ack('before')]});
+    write(allPrivate);write(readBook);await until('desktop-book');
+    await send({type:'append',upsert:[read('first'),privateRow('not-read'),{...read('unknown'),status:'4'}]});
+    await send({syncType:3,messages:[read('earlier'),{...read('image'),message:{imageMessage:{fileLength:32}}}]});
+    await send({syncType:3,peerDataRequestSessionId:'stale',messages:[read('stale')]});
+    await send({ack:[ack('standard'),ack('late','38@lid'),ack('self','12025550199@s.whatsapp.net'),ack('group',jid)]});
+    await send({alias:{lid:'38@lid',pn:'12025550102@s.whatsapp.net'}});
+    const reads=packets.filter(p=>p.state==='desktop-self-read');
+    assert.deepEqual(reads.map(p=>p.id).sort(),['earlier','first','late','standard']);
+    for(const {id,...row} of reads)assert.deepEqual(row,{state:'desktop-self-read',phone:id==='late'?'+12025550102':'+12025550101',outgoing:false,
+        sourceIdentity:identity.sourceIdentity,connectionId:identity.connectionId});
+    for(const id of ['first','earlier'])assert(archiveRows(packets).some(row=>row.key===id && row.outgoing===false));
+    assert(!packets.some(p=>p.state==='desktop-ack' || p.state==='private-read'));
+});
+
+test('group read requires our receipt identity and never discloses the reader or changes the author',{timeout:10000},async t=>{
+    const {until,packets,watch,simulate,identity}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    const member='4242@lid',other=directPeer,read=userJid=>({userJid,readTimestamp:1730000001});
+    const item=(id,userJid,participant=other)=>({...privateRow(id),key:{remoteJid:jid,id,participant,fromMe:false},
+        userReceipt:userJid?[read(userJid)]:[],status:4});
+    const raw=(id,type='read')=>({id,from:jid,recipient:other,participant:member,t:'1730000001',type});
+    simulate({rawReceipts:[raw('ours'),raw('receipt','read-self'),raw('bad-source'),raw('sender','sender'),raw('different-actor')],
+        upsert:[item('ours',member),item('other',other),item('status'),item('bad-source',member,member),
+            item('no-frame',member),item('sender',member)],
+        membersRead:[{key:item('receipt',null,member).key,receipt:read(member)},
+            {key:item('different-actor').key,receipt:read(member)}]});
+    await until('flushed');
+    const reads=packets.filter(p=>p.state==='desktop-self-read');
+    assert.deepEqual(reads.map(p=>p.id).sort(),['ours','receipt']);
+    for(const {id,...row} of reads)assert.deepEqual(row,{state:'desktop-self-read',jid,token,outgoing:false,
+        sourceIdentity:identity.sourceIdentity,connectionId:identity.connectionId});
+    assert.equal(packets.find(p=>p.state==='group-text' && p.id==='ours').author,other);
+    assert(!packets.some(p=>p.state==='desktop-ack'));
 });
 
 test('a pending archive snapshot does not block an approved all-private history request or live messages',{timeout:5000},async t=>{
@@ -1110,9 +1297,10 @@ for(const scope of ['known','customers','single','all'])test('private reconnect 
         simulate({from:remoteJid,type,upsert:[{key:{remoteJid,id:type,fromMe:false},messageTimestamp:1730000000,message:{conversation:type}}]});
         await until('flushed');
     }
-    simulate({from,upsert:[],receipt:'early'});
+    simulate({from,upsert:[],receipt:'early',ack:[{key:{remoteJid:from,id:'notify',fromMe:false},update:{status:4}}]});
     await until('flushed');
     assert(!packets.some(p=>p.state==='desktop-ack'));
+    assert(!packets.some(p=>p.state==='desktop-self-read'));
     assert.deepEqual(archiveRows(packets),[]);
     simulate('proceed');await until('archive-ready');
     write(settings);
@@ -1121,6 +1309,7 @@ for(const scope of ['known','customers','single','all'])test('private reconnect 
     simulate({upsert:[]});await until('flushed');
     assert.deepEqual(packets.filter(p=>p.state==='desktop-ack').map(p=>p.id),['early']);
     assert.deepEqual(archiveRows(packets).map(r=>r.key).sort(),['append','notify']);
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-self-read').map(p=>[p.id,p.phone]),[['notify',phone]]);
 });
 
 test('desktop portrait capture works for approved known numbers without an all-private grant',{timeout:10000},async t=>{
@@ -1690,6 +1879,99 @@ test('desktop read requires one incoming key from this socket and the current cu
     assert.deepEqual(packets.filter(p=>p.state==='private-read').map(p=>p.originalId),['pn','lid']);
 });
 
+test('desktop read batches require one exact conversation and a fresh privacy decision before dispatch',{timeout:10000},async t=>{
+    const {until,write,simulate,calls}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    let seq=0;
+    const phone='+12025550101',read=(originalId,additionalIds)=>{
+        const id=(++seq).toString(16).toUpperCase().padStart(32,'0');
+        write({action:'desktop-read',phone,id,originalId,additionalIds});return id;
+    };
+    const rejected=async (originalId,additionalIds)=>{
+        const id=read(originalId,additionalIds),result=await until('private-command-error','private-read');
+        assert.deepEqual([result.state,result.id,result.dispatched],['private-command-error',id,false]);
+    };
+    const send=async(event,state='flushed')=>{simulate(event);await until(state);};
+    const sent=()=>calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5)));
+    const rows=[privateRow('first'),privateRow('second'),privateRow('lid','33@lid'),privateRow('other','12025550102@s.whatsapp.net')];
+    const out=privateRow('out');out.key.fromMe=true;
+    await send({upsert:[...rows,out]});
+    for(const ids of ['second',null,{},[null],[''],['first'],['second','second'],['missing'],['out'],['lid'],
+        ['other'],['bad id'],Array.from({length:50},(_,i)=>String(i))])await rejected('first',ids);
+    await rejected(undefined,['first']);
+    assert.deepEqual(sent(),[]);
+    assert(!calls.includes('privacy-refresh'));
+    for(const privacy of ['failure','unknown']){
+        await send({privacy},'privacy-set');await rejected('first',['second']);
+    }
+    await send({privacy:'none'},'privacy-set');
+    const id=read('first',['second']);
+    await until('privacy-refresh');
+    const result=await until('private-read');
+    assert.deepEqual([result.id,result.phone,result.originalId],[id,phone,'first']);
+    const expected=ids=>ids.map(id=>({remoteJid:directPeer,id,fromMe:false}));
+    assert.deepEqual(sent(),[expected(['first','second'])]);
+    const ids=Array.from({length:50},(_,i)=>'id'+i);
+    await send({upsert:ids.map((id,i)=>({...privateRow(id),messageTimestamp:1730000100+i}))});
+    await send({privacy:'all'},'privacy-set');
+    read(ids[0],ids.slice(1));await until('private-read');
+    assert.deepEqual(sent(),[expected(['first','second']),expected(ids)]);
+    await send({privacy:'pending'},'privacy-set');
+    const pending=read(ids[0],ids.slice(1));await until('privacy-refresh');
+    write({action:'sync-settings',discover:false,directory:false});write(readBook);await until('desktop-book');
+    simulate('proceed');
+    const aborted=await until('private-command-error','private-read');
+    assert.deepEqual([aborted.id,aborted.dispatched],[pending,false]);
+    assert.equal(sent().length,2);
+});
+
+test('canceling a read during privacy lookup stops only that command and leaves the socket receiving',{timeout:6000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    simulate({upsert:[privateRow('one'),privateRow('two')]});await until('flushed');
+    simulate({privacy:'pending'});await until('privacy-set');
+    const read={action:'desktop-read',phone:'+12025550101',id:'A'.repeat(32),originalId:'one',additionalIds:['two']};
+    const cancel={action:'desktop-cancel-read',id:read.id};
+    write(read);await until('privacy-refresh');
+    write({...cancel,id:'B'.repeat(32)});write({...cancel,connectionId:'old'});write(readBook);await until('desktop-book');
+    assert(!packets.some(p=>p.state==='private-command-error'));
+    write(cancel);
+    const canceled=await until('private-command-error','private-read');
+    assert.deepEqual([canceled.id,canceled.dispatched],[read.id,false]);
+    simulate('proceed');
+    simulate({upsert:[privateRow('after')]});await until('flushed');
+    assert(archiveRows(packets).some(r=>r.key==='after'));
+    assert(!calls.some(s=>s.startsWith('read ')));
+    simulate({privacy:'none'});await until('privacy-set');
+    write({...read,id:'C'.repeat(32)});
+    const done=await until('private-read','private-command-error');
+    assert.deepEqual([done.id,done.originalId],['C'.repeat(32),'one']);
+    assert.equal(calls.filter(s=>s.startsWith('read ')).length,1);
+});
+
+test('a disappeared, reassigned or disputed LID cannot receive manual reads even during a privacy refresh',{timeout:10000},async t=>{
+    const {until,write,simulate,calls}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    let seq=0;
+    const send=async(event,state='flushed')=>{simulate(event);await until(state);};
+    const read=()=>write({action:'desktop-read',phone:'+12025550101',id:(++seq).toString(16).padStart(32,'0'),
+        originalId:'first',additionalIds:['second']});
+    const rejected=async()=>assert.equal((await until('private-command-error','private-read')).dispatched,false);
+    await send({upsert:['first','second'].map(id=>privateRow(id,'33@lid',directPeer))});
+    for(const mappedPeer of [null,'12025550102@s.whatsapp.net']){
+        await send({mappedPeer},'mapping-set');read();await rejected();
+    }
+    await send({mappedPeer:directPeer},'mapping-set');await send({privacy:'pending'},'privacy-set');
+    read();await until('privacy-refresh');
+    await send({mappedPeer:null},'mapping-set');simulate('proceed');await rejected();
+    await send({mappedPeer:directPeer},'mapping-set');
+    read();await until('privacy-refresh');
+    await send({upsert:[privateRow('a','33@lid',directPeer),privateRow('b','33@lid','12025550102@s.whatsapp.net')]});
+    simulate('proceed');await rejected();
+    await send({privacy:'all'},'privacy-set');read();await rejected();
+    assert(!calls.some(s=>s.startsWith('read ')));
+});
+
 test('only delivered private texts and files authorize reads, including permitted history and archives',{timeout:10000},async t=>{
     const {until,write,simulate,calls}=await run(t,'private');
     const phone='+12025550101',peer=anchor.author;
@@ -1712,8 +1994,9 @@ test('only delivered private texts and files authorize reads, including permitte
     write({action:'media-setting',enabled:true});write(readBook);await until('desktop-book');
     const {createHash}=await import('node:crypto'),sample=Buffer.from('photo');
     const imageMessage={sample:[...sample],fileLength:sample.length,fileSha256:[...createHash('sha256').update(sample).digest()]};
-    simulate({upsert:[{key:{id:'photo',fromMe:false,remoteJid:peer},messageTimestamp:1730000000,message:{imageMessage}}]});
+    simulate({upsert:[{key:{id:'photo',fromMe:false,remoteJid:peer},status:4,messageTimestamp:1730000000,message:{imageMessage}}]});
     const {token}=await until('private-media-offer');
+    assert.equal((await until('desktop-self-read')).id,'photo');
     await read('photo',false);
     write({action:'media-fetch',token,allow:true});await until('private-media');await read('photo');
     simulate({syncType:3,messages:Array.from({length:55},(_,i)=>({key:{id:'old'+i,remoteJid:peer,fromMe:false},

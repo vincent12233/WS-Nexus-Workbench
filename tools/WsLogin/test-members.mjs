@@ -39,6 +39,18 @@ test('membership types and stable source, ignores admin promotions',()=>{
     assert.deepEqual(membershipNotice(notice,jid),membershipNotice(notice,jid));
 });
 
+test('a removal requires a distinct actor on a verified address, including the LID alternate',()=>{
+    const actor='12025550102@s.whatsapp.net',other='12025550103@s.whatsapp.net';
+    const removed=(attrs,target=linked)=>membershipNotice({...notice,attrs:{...notice.attrs,...attrs},
+        content:[{tag:'remove',content:[target]}]},jid)[0]?.removed;
+    assert.equal(removed({participant:actor,participant_pn:other}),undefined);
+    assert.equal(removed({participant:actor,participant_lid:linked.attrs.jid}),undefined);
+    assert.equal(removed({participant:actor},lid),undefined);
+    assert.equal(removed({participant:actor,participant_lid:'999@lid'},lid),true);
+    assert.equal(removed({participant:'999@lid',participant_pn:linked.attrs.phone_number}),undefined);
+    assert.equal(removed({participant:actor}),true);
+});
+
 test('malformed roster cannot authorize mass departures; partial counts remain non-authoritative',async()=>{
     const roster=(size,content)=>readRoster(async()=>({content:[{tag:'group',attrs:{id:jid,size},content}]}),jid);
     for(const size of ['', ' ',false,'0e0','0x0']){
@@ -119,4 +131,55 @@ test('a late sender name requires consistent participant, phone and LID for the 
         }else assert.deepEqual(packets.splice(0),[{state:'group-profile-name',jid,token,identity,phone,name:'公开昵称'}]);
     }
     profiles.close();
+});
+
+test('a delayed join or roster cannot revive a departed member across phone and LID addresses',async()=>{
+    const phone='+12025550101',pn=linked.attrs.phone_number,identity=linked.attrs.jid,token='d'.repeat(32);
+    const peer={identity,phone},byNumber={identity:pn,phone},byAlias={identity,phone:''};
+    for(const leave of [peer,byNumber,byAlias]){
+        const socket={ev:new EventEmitter(),ws:new EventEmitter()},packets=[];
+        const profiles=monitorProfiles(socket,{selected:()=>true,own:()=>false,emit:(state,data)=>packets.push({state,...data})});
+        profiles.prune(new Map([[jid,token]]),true);
+        const join=(at,name)=>profiles.observe(jid,token,{...peer,kind:'进群',at,name});
+        const departed=at=>profiles.observe(jid,token,{...leave,kind:'退群',at});
+        const ask=async()=>{
+            await profiles.lookup({request:'a'.repeat(32),jid,token,...peer,photo:false,name:true});
+            return packets.pop();
+        };
+        join(100,'先前姓名');departed(200);
+        profiles.observe(jid,token,peer,true);
+        assert.equal((await ask()).result,'unavailable');
+        join(100,'过时姓名');join(200,'时间不明');
+        assert.equal((await ask()).result,'unavailable');
+        join(300,'新姓名');departed(200);
+        assert.equal((await ask()).name,'新姓名');
+        departed(300);
+        assert.equal((await ask()).result,'unavailable');
+        profiles.close();
+    }
+});
+
+test('all contact cards in a batch must agree before supplementing a group member name or portrait',async()=>{
+    const pn=linked.attrs.phone_number,identity=linked.attrs.jid,phone='+12025550101',token='e'.repeat(32);
+    const matching={id:identity,phoneNumber:pn,notify:'姓名'};
+    for(const wrong of [
+        {id:identity,phoneNumber:'12025550102@s.whatsapp.net'},
+        {id:pn,lid:'999@lid'},
+        {id:'999@lid',phoneNumber:pn},
+        {id:'12025550102@s.whatsapp.net',lid:identity},
+        {id:pn,isBlocked:true}
+    ])for(const rows of [[wrong,matching],[matching,wrong]]){
+        const socket={ev:new EventEmitter(),ws:new EventEmitter()},packets=[];
+        const profiles=monitorProfiles(socket,{selected:()=>true,own:()=>false,emit:(state,data)=>packets.push({state,...data})});
+        profiles.prune(new Map([[jid,token]]),true);
+        const command={request:'a'.repeat(32),jid,token,identity,phone,photo:false,name:true};
+        profiles.observe(jid,token,{identity,phone},true);
+        await profiles.lookup(command);
+        assert.equal(packets.pop().name,'');
+        socket.ev.emit('contacts.update',rows);
+        assert.deepEqual(packets,[]);
+        await profiles.lookup(command);
+        assert.equal(packets.pop().result,'unavailable');
+        profiles.close();
+    }
 });

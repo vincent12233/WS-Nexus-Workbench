@@ -168,6 +168,7 @@ def desktop(context, home, ws, zhike, digest):
             assert not profiles["知客样本乙"]["investor"] and not call("business.tasks")["total"]
             batches = call("customers.audit", tab="批次")["rows"]
             assert len(batches) == 2
+            page.locator(".crm-more").click()
             click("资料治理", page)
             click("批次", page)
             table = page.locator(".crm:visible tbody")

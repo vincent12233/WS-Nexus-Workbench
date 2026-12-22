@@ -17,7 +17,7 @@ export async function portraitThumbnail(photo) {
 
 async function readPhoto(device,contact,thumbnail,signal) {
   const {account,phone:peer,id:customerId,threadId,version}=contact
-  let result=await call('device.contact',{account,peer,customerId,threadId,version,
+  let result=await call('device.contact',{account,role:device.role,peer,customerId,threadId,version,
     connection:device.ticket,approval:device.approval,confirm:true,photo:true,thumbnail})
   const wahaList=thumbnail&&device.transport==='waha'
   while(result.ticket) {
@@ -117,7 +117,7 @@ function PortraitRow({contact,identity,store,notify,children}) {
       if(!signal.aborted){close();notify(e.message)}
     }
   }
-  const title=contact.name+' · 助理 '+contact.account+' · 设备头像'
+  const title=contact.name+(store.device.role==='third'?' · 三方 ':' · 助理 ')+contact.account+' · 设备头像'
   return <div class="device-person" ref={host}>
     {children}
     {src&&<button class="chat-portrait" aria-label={'查看设备头像 · '+contact.name} title="查看设备头像" onClick={enlarge}>
@@ -129,7 +129,7 @@ function PortraitRow({contact,identity,store,notify,children}) {
 }
 
 export function useDevicePortraits(account,rows,notify) {
-  const device=!trial&&account&&rows&&rows.find(r=>r.role==='assistant'&&r.account===account&&r.background&&r.media&&!r.portraits&&!r.knownOnly&&!r.archiveWaiting&&!r.archiveLimited&&
+  const device=!trial&&account&&rows&&rows.find(r=>['assistant','third'].includes(r.role)&&r.account===account&&r.background&&r.media&&!r.portraits&&!r.knownOnly&&!r.archiveWaiting&&!r.archiveLimited&&
     (r.transport==='device'&&r.phase==='online'||r.transport==='waha'&&['syncing','waiting'].includes(r.phase)))
   const scope=device&&[account,device.ticket,device.approval,device.phone,device.peer].join('/')
   const [approval,approve]=useState('')

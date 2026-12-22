@@ -211,7 +211,7 @@ public static partial class Workspace
     private static InvalidOperationException Missing() => new("找不到该会话，请刷新。");
 
     static (bool readOnly,bool deleted,long generation) ThreadAccess(ModuleDb sql,int threadId)=>sql.Rows("""
-        SELECT a.enabled=0 OR a.binding='' OR a.role<>'assistant',a.transport='deleted',a.generation
+        SELECT a.enabled=0 OR a.binding='' OR a.role NOT IN ('assistant','third'),a.transport='deleted',a.generation
         FROM ws_thread t JOIN maintenance_account a ON a.code=t.account WHERE t.id=$p0
         """,r=>(r.GetBoolean(0),r.GetBoolean(1),r.GetInt64(2)),threadId).SingleOrDefault();
 
@@ -253,6 +253,10 @@ public static partial class Workspace
         public static DraftScope Check(ModuleDb sql,JsonElement args)
         {
             string account=Text(args,"account",30), kind=Text(args,"role",20,"assistant");
+            // Recovered private drafts use the thread namespace even for a third-party
+            // account. Local third-party notes use the separate room namespace.
+            if(kind=="third" && args.Int("threadId")>0 && Maintenance.PrivateRole(sql,account)=="third")
+                kind="assistant";
             int target=Number(args,kind=="assistant"?"threadId":"id");
             int customer=Number(args,"customerId");
             long generation=Maintenance.Generation(sql,account);
@@ -358,25 +362,43 @@ public static partial class Workspace
 
         // Message badges span the whole inbox, independently of the selected account,
         // visible page and legacy unread conversation counts. Retired accounts are history only.
-        public object ChatUnread()
+        sealed record PrivateCount(string account,string role,int unread,int waiting,int directory);
+        List<PrivateCount> PrivateCounts(bool includeQueue)
         {
-            var assistant=Int("""
-                SELECT coalesce(sum(max(coalesce(s.unread_count,0),t.unread)),0)
-                    + (SELECT count(*) FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
-                        WHERE p.message IS NULL AND p.outgoing=0
-                          AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=p.account AND transport='deleted'))
-                FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c ON c.id=t.customer
-                LEFT JOIN as_pref s ON s.thread=t.id
-                WHERE t.unread=1 AND c.archived=0
-                  AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')
-                """);
+            // Sum once per account, then derive the role totals from the same rows.
+            // A background badge update need not enumerate the pending directory.
+            var queue=includeQueue?$"""
+                UNION ALL SELECT account,0,count(*),0 FROM as_pending WHERE message IS NULL GROUP BY account
+                UNION ALL SELECT w.account,0,0,count(*) {DirectoryRows} GROUP BY w.account
+                """:"";
+            return Rows($"""
+                WITH counts(account,unread,waiting,directory) AS (
+                    SELECT t.account,sum(max(coalesce(s.unread_count,0),t.unread)),0,0
+                    FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c ON c.id=t.customer
+                    LEFT JOIN as_pref s ON s.thread=t.id
+                    WHERE t.unread=1 AND c.archived=0 GROUP BY t.account
+                    UNION ALL SELECT p.account,count(*),0,0
+                    FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
+                    WHERE p.message IS NULL AND p.outgoing=0 GROUP BY p.account
+                    {queue}
+                )
+                SELECT q.account,coalesce(a.role,'assistant'),
+                    CASE WHEN a.transport='deleted' THEN 0 ELSE sum(q.unread) END,sum(q.waiting),sum(q.directory)
+                FROM counts q LEFT JOIN maintenance_account a ON a.code=q.account GROUP BY q.account ORDER BY q.account
+                """,r=>new PrivateCount(r.GetString(0),r.GetString(1),r.GetInt32(2),r.GetInt32(3),r.GetInt32(4)));
+        }
+        public object ChatUnread()=>ChannelCounts(PrivateCounts(false));
+        object ChannelCounts(List<PrivateCount> counts)
+        {
+            int PrivateUnread(string role)=>counts.Where(c=>c.role==role).Sum(c=>c.unread);
+            var assistant=PrivateUnread("assistant");
             var rooms=Rows($"""
                 SELECT a.role,sum({SeatOnline.Unread})
                 FROM as_room r JOIN maintenance_account a ON a.code=r.account
                 WHERE a.transport<>'deleted' GROUP BY a.role
                 """,r=>(role:r.GetString(0),count:r.GetInt32(1))).ToDictionary(x=>x.role,x=>x.count);
             return new {assistant,support=rooms.GetValueOrDefault("support"),vip=rooms.GetValueOrDefault("vip"),
-                third=rooms.GetValueOrDefault("third")};
+                third=rooms.GetValueOrDefault("third")+PrivateUnread("third")};
         }
 
         public object Snapshot(JsonElement args)
@@ -395,6 +417,8 @@ public static partial class Workspace
                 values.Add(value);
             }
             if (threadId > 0) Add("t.id=?", threadId);
+            if(args.Text("role") is "assistant" or "third")
+                Add("coalesce((SELECT role FROM maintenance_account WHERE code=t.account),'assistant')=?",args.Text("role"));
             if (query != "") Add("instr(lower(c.name||' '||c.phone||' '||c.group_name||' 助理 '||t.account),lower(?))>0", query);
             if (group != "") Add("c.group_name=?", group);
             if (args.Text("account",30) is { Length: > 0 } account) Add("t.account=?",account);
@@ -432,11 +456,20 @@ public static partial class Workspace
             string where = " WHERE "+string.Join(" AND ",filters);
             bool inboxPage=Flag(args,"inboxPage");
             string take="$p"+values.Count, skip="$p"+(values.Count+1);
-            const string order = " ORDER BY coalesce(s.pinned,0) DESC,x.stamp DESC,x.message DESC,x.thread DESC";
+            bool recentFirst=inboxPage && Flag(args,"recentFirst");
+            var order = recentFirst?" ORDER BY x.stamp DESC,x.message DESC,x.thread DESC":
+                " ORDER BY coalesce(s.pinned,0) DESC,x.stamp DESC,x.message DESC,x.thread DESC";
             string page = $"SELECT t.id{from} JOIN ws_recency x ON x.thread=t.id LEFT JOIN as_pref s ON s.thread=t.id{where}{order} LIMIT {take} OFFSET {skip}";
             // Use the selective indexes for IDs, drafts, unread and reviews. Other inbox
             // filters can stop as soon as a page is full, even with many matching rows.
-            if(filters.Count==1 || inboxPage && threadId==0 && listId==0 && !Flag(args,"draftOnly")
+            if(recentFirst && !Flag(args,"unreadOnly"))
+                page=$"""
+                    SELECT t.id FROM ws_recency x INDEXED BY ws_chronology
+                    CROSS JOIN ws_thread t ON t.id=x.thread
+                    CROSS JOIN ws_customer c ON c.id=t.customer
+                    {where}{order} LIMIT {take} OFFSET {skip}
+                    """;
+            else if(filters.Count==1 || inboxPage && threadId==0 && listId==0 && !Flag(args,"draftOnly")
                 && !Flag(args,"unreadOnly") && !Flag(args,"pending"))
                 page = $"""
                     SELECT id FROM (
@@ -463,7 +496,8 @@ public static partial class Workspace
                     EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                     coalesce(substr(m.translation,1,160),''),x.stamp,d.phase,d.ack,coalesce(ch.kind,''),coalesce(ch.preserved,0),
                     CASE WHEN r.answer IS NOT NULL THEN (SELECT v.kind FROM as_pending x JOIN wa_change v ON v.pending=x.id
-                        WHERE x.message=r.answer AND v.preserved=1) END
+                        WHERE x.message=r.answer AND v.preserved=1) END,
+                    coalesce((SELECT role FROM maintenance_account WHERE code=t.account),'assistant'),coalesce(p.id,0)
                 FROM page JOIN ws_thread t ON t.id=page.id JOIN ws_customer c ON c.id=t.customer
                 LEFT JOIN maintenance_account retired ON retired.code=t.account AND retired.transport='deleted'
                 JOIN ws_recency x ON x.thread=t.id
@@ -490,7 +524,7 @@ public static partial class Workspace
                     evidenceTime = r.IsDBNull(22) ? "" : r.GetString(22), outgoing = !r.IsDBNull(23) && r.GetBoolean(23),
                     canUndo = r.GetBoolean(24), pinned = r.GetBoolean(25), lastId = r.GetInt32(26), unreadMessages = r.GetInt32(27),
                     hasPhoto=r.GetBoolean(28), previewTranslation=r.GetString(29), last=r.GetString(30),
-                    change=r.GetString(33), preserved=r.GetBoolean(34), evidenceChange=r.IsDBNull(35)?"":r.GetString(35),
+                    change=r.GetString(33), preserved=r.GetBoolean(34), evidenceChange=r.IsDBNull(35)?"":r.GetString(35),role=r.GetString(36),sourceId=r.GetInt64(37),
                     delivery=r.IsDBNull(31)?null:DeliveryLabel(r.GetString(31),r.IsDBNull(32)?null:r.GetInt32(32))
                 }, [..values, inboxPage?limit+1:limit, offset]);
 
@@ -519,6 +553,7 @@ public static partial class Workspace
             var created = Rows("SELECT created_day,count(*) FROM ws_customer INDEXED BY ws_active_day WHERE archived=0 AND created_day >= $p0 GROUP BY created_day",
                 r => (day:r.GetString(0), count:r.GetInt32(1)), since).ToDictionary(x => x.day, x => x.count);
             // The day buckets already include every recent active customer. Count only the older range.
+            var privateCounts=PrivateCounts(true);
             int customerCount = created.Values.Sum() + Int(
                 "SELECT count(*) FROM ws_customer INDEXED BY ws_active_day WHERE archived=0 AND created_day<$p0",since);
             var enriched = Rows("SELECT substr(stamp,1,10),count(*) FROM ws_activity WHERE category='enriched' AND stamp >= $p0 GROUP BY 1",
@@ -528,8 +563,10 @@ public static partial class Workspace
             return new
             {
                 contacts, total, accounts, groups, groupCount = groups.Count, activity, trend,
-                customerCount, waitingCount = Int("SELECT count(*) FROM as_pending WHERE message IS NULL"),
-                directoryOnlyCount = Int("SELECT count(*) "+DirectoryRows), chatUnread = ChatUnread(),
+                thirdAccounts=Rows("SELECT code,nickname,EXISTS(SELECT 1 FROM as_auth WHERE account=code AND archive=1) FROM maintenance_account WHERE role='third' AND transport<>'deleted' ORDER BY code",
+                    r=>new {code=r.GetString(0),nickname=r.GetString(1),authorized=r.GetBoolean(2)}),
+                customerCount, privateCounts, waitingCount = privateCounts.Sum(c=>c.waiting),
+                directoryOnlyCount = privateCounts.Sum(c=>c.directory), chatUnread = ChannelCounts(privateCounts),
                 // Counts cover the whole inbox, including unlinked chats beyond the first page.
                 unreadByAssistant = Rows("""
                     SELECT account,count(*) FROM (
@@ -728,6 +765,15 @@ public static partial class Workspace
             return (start>0?"…":"")+text.Substring(start,Math.Min(text.Length-start,180))+(text.Length>start+180?"…":"");
         }
 
+        // The aggregate unread count cannot tell whether a delayed live file
+        // landed behind the first transcript page. Keep its original pending
+        // marker through linking, then retire it only when this thread is read.
+        int OldestUnread(int threadId) => Int("""
+            SELECT coalesce((SELECT m.id FROM wa_waiting_unread u
+                CROSS JOIN as_pending p ON p.id=u.pending CROSS JOIN ws_message m ON m.id=p.message
+                WHERE m.thread=$p0 ORDER BY m.stamp,m.id LIMIT 1),0)
+            """,threadId);
+
         public object Thread(JsonElement args)
         {
             int threadId = Number(args, "threadId"), before = Number(args, "before");
@@ -788,7 +834,7 @@ public static partial class Workspace
             var (deliveryWarning,pendingReply)=DeliveryStatus(threadId);
             var (readOnly,deleted,generation)=ThreadAccess(data,threadId);
             return new { threadId, messages, anchor, draft, lastId, latestInsert=LatestInsert(threadId), draftFile=FileFor(threadId), hasMore, hasNext, evidence,
-                generation,readOnly,deleted,
+                generation,readOnly,deleted,unreadAnchor=hasMore?OldestUnread(threadId):0,
                 deliveryWarning,pendingReply };
         }
 
@@ -897,16 +943,23 @@ public static partial class Workspace
             return new { threadId };
         }
 
-        public object Read(JsonElement args)
+        public object Read(JsonElement args,Action? capture=null)
         {
             int threadId = Number(args, "threadId");
             int last=Number(args,"lastId");
             // A delayed live file may leave the chronological last message unchanged.
             int seen=Number(args,"latestInsert");
-            if (seen>0 && LatestInsert(threadId)>seen) return new { threadId, stale=true };
+            if (capture!=null ? seen<=0 || last<=0 || LatestInsert(threadId)!=seen : seen>0 && LatestInsert(threadId)>seen)
+                return new { threadId, stale=true };
             if (RunSql("UPDATE ws_thread SET unread=0 WHERE id=$p0 AND ($p1=0 OR last_message=$p1)", threadId,last) != 1)
                 throw new InvalidOperationException("收到新消息，请重新打开会话。");
-            RunSql("UPDATE as_pref SET unread_count=0 WHERE thread=$p0",threadId);
+            if(seen>0 && last>0)capture?.Invoke();
+            RunSql("""
+                DELETE FROM wa_waiting_unread WHERE pending IN (
+                    SELECT u.pending FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
+                    CROSS JOIN ws_message m ON m.id=p.message WHERE m.thread=$p0);
+                UPDATE as_pref SET unread_count=0 WHERE thread=$p0
+                """,threadId);
             return new { threadId };
         }
 

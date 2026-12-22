@@ -20,7 +20,7 @@ internal sealed partial class DirectClient
         bool group=token!="";
         if(!active || connectionId=="" || Connection!=connectionId || ArchiveWaiting ||
             (group ? role is not ("support" or "vip") || !Selected(connectionId,target,token)
-                   : role!="assistant" || !Includes(target)))
+                   : !PrivateSocket || !Includes(target)))
             throw new InvalidOperationException("请重新核对设备和接收范围。");
         var item=new HistoryRequest(connectionId,target,token);
         historyRequest=item;
@@ -44,7 +44,7 @@ internal sealed partial class DirectClient
             data.Text("request")!=item.Id || data.Text("token")!=item.Grant || ArchiveWaiting)return;
         if(item.Grant=="")
         {
-            if(role!="assistant" || data.Text("phone")!=item.Target || data.Text("jid")!="")return;
+            if(!PrivateSocket || data.Text("phone")!=item.Target || data.Text("jid")!="")return;
             // A later snapshot must not retroactively authorize an already received page.
             if(data.Flag("archived") && !ArchiveVerified){item.Reply.TrySetResult(default);return;}
         }

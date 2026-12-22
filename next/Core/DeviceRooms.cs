@@ -75,10 +75,20 @@ internal sealed partial class DeviceImport
             public long Deadline;
             public long RefreshAt;
             public bool Ready;
-            public string Approval="",Notice="";
+            public string Approval="",CatalogNotice="";
+            public bool ConflictingReplay;
+            public string Notice=>CatalogNotice+(ConflictingReplay?"群消息编号冲突，已保留原记录并跳过冲突内容，请在手机核对。":"");
             public int ApprovedVersion;
         }
         RoomState? rooms;
+
+        void NoteRoomConflicts(RoomState state,int count)
+        {
+            if(count==0)return;
+            invalid+=count;
+            state.ConflictingReplay=true;
+            Committed=true;
+        }
 
         bool Ready(RoomState state)=>state.Ready && (direct==null || state.Connection!="" && state.Connection==direct.Connection);
 
@@ -258,12 +268,12 @@ internal sealed partial class DeviceImport
         {
             state.Ready=true;
             state.RefreshAt=Environment.TickCount64+300_000;
-            state.Notice="";
+            state.CatalogNotice="";
             foreach(var grant in state.Watching.Values.ToArray())
             {
                 if(state.Catalog.GetValueOrDefault(grant.Group.group)==grant.Group)continue;
                 state.Watching.Remove(grant.Id);
-                state.Notice="部分群已改名或不在最新目录中，已暂停这些群，请重新核对。";
+                state.CatalogNotice="部分群已改名或不在最新目录中，已暂停这些群，请重新核对。";
                 Committed=true;
             }
         }
@@ -332,9 +342,11 @@ internal sealed partial class DeviceImport
                 Validate(sql);
                 long before=sql.Id("SELECT total_changes()");
                 using var commands=page.Rows.Length>1?sql.ReuseCommands():null;
-                var count=SeatOnline.Save(sql,state.Seat,link,page.Rows,grant.Since,move?head:null,stamp);
+                int conflicts=0;
+                var count=SeatOnline.Save(sql,state.Seat,link,page.Rows,grant.Since,move?head:null,stamp,onConflict:_=>conflicts++);
                 bool changed=sql.Id("SELECT total_changes()")!=before;
                 tx.Commit();
+                NoteRoomConflicts(state,conflicts);
                 Committed|=changed;
                 linked+=count.added;
                 duplicate+=count.duplicate;

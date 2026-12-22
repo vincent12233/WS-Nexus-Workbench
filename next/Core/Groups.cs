@@ -8,6 +8,8 @@ namespace Nexus;
 // A monitor binding has its own directory. A group name or a missing observation is never an identity or a departure.
 public static partial class Groups
 {
+    internal sealed class SourceConflict() : ArgumentException("同一来源编号对应的成员或事件不一致，请核对原记录。");
+
     public const string Schema = """
         CREATE TABLE IF NOT EXISTS ws_group(
             id INTEGER PRIMARY KEY,account TEXT NOT NULL DEFAULT '',generation INTEGER NOT NULL,
@@ -85,7 +87,7 @@ public static partial class Groups
 
     public static object Run(SqliteConnection db, string action, JsonElement args)
     {
-        using var tx = db.BeginTransaction(deferred: action is "groups.directory" or "groups.list" or "groups.portrait" or "groups.coverage");
+        using var tx = db.BeginTransaction(deferred: action is "groups.directory" or "groups.list" or "groups.portrait" or "groups.member" or "groups.coverage");
         var result = InTransaction(db,tx,action,args);
         if (action is "groups.preview" or "groups.trackPreview" or "groups.previewExclusions" or "groups.importPreview") tx.Rollback();
         else tx.Commit();
@@ -110,6 +112,7 @@ public static partial class Groups
             "groups.receiveDirectory" => store.ReceiveDirectory(args),
             "groups.list" => store.List(args),
             "groups.portrait" => store.Portrait(args),
+            "groups.member" => store.Member(args),
             "groups.save" => store.Save(args),
             "groups.importPreview" or "groups.import" => store.Import(args,action=="groups.import"),
             "groups.roster" or "groups.preview" => store.Receive(args,true),
@@ -271,7 +274,7 @@ public static partial class Groups
         // the whole group, including customers filed before a channel was configured.
         int SyncProfiles(int groupId,string previousChannel="",long memberId=0,string photo="")
         {
-            var scope=memberId==0?"m.group_id=$p0 AND "+Readable:"m.id=$p0";
+            var scope=memberId==0?"m.group_id=$p0 AND "+ProfileReadable:"m.id=$p0 AND "+Assistant.UniqueProfile;
             var profiles=sql.Rows($"""
                 SELECT c.id,c.phone,c.name,c.group_name,m.name,g.name,g.external_id,g.channel,
                     coalesce(p.group_code,''),coalesce(p.channel,''),c.avatar IS NULL AND coalesce(p.avatar_data,'')='',
@@ -290,7 +293,13 @@ public static partial class Groups
                     "SELECT 1 FROM crm_history WHERE customer=$p0 AND verb='更换头像' LIMIT 1",p.customer)==0
                     ?InlinePhoto(photo):"";
                 // A different group or a manually corrected channel wins over later observations.
-                bool source=p.code==p.key || p.code=="" && (p.source=="" || p.source==p.group);
+                // A stored title without a stable ID cannot distinguish two same-named groups.
+                bool source=p.key!="" && (p.code==p.key || p.code=="" && (p.source=="" || p.source==p.group &&
+                    sql.Id("""
+                        SELECT 1 FROM ws_group g WHERE g.account='' AND g.generation=$p0 AND g.id<>$p1 AND
+                          (g.name=$p2 OR g.observed_name=$p2 OR EXISTS(
+                            SELECT 1 FROM ws_group_name h WHERE h.group_id=g.id AND h.name=$p2)) LIMIT 1
+                        """,generation,groupId,p.source)==0));
                 var code=source?p.key:p.code;
                 var group=source && p.source==""?p.group:p.source;
                 var channel=p.current;
@@ -306,7 +315,8 @@ public static partial class Groups
                     ON CONFLICT(customer) DO UPDATE SET group_code=excluded.group_code,channel=excluded.channel,
                         avatar_data=coalesce(nullif(excluded.avatar_data,''),avatar_data)
                     """,p.customer,p.phone,code,channel,image);
-                sql.Exec("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'群组同步',$p1)",p.customer,p.group+" · "+p.key);
+                var fields=(name!=p.name?" · 补齐姓名":"")+(image!=""?" · 补齐头像":"");
+                sql.Exec("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'群组同步',$p1)",p.customer,p.group+" · "+p.key+fields);
                 changed++;
             }
             return changed;
@@ -427,7 +437,7 @@ public static partial class Groups
                     AND ($p9 OR stamp=$p10)
                     """,group.Id,key,phone,identity,kind,name,role,roster,evidence,
                     roster?undated:row.Text("stamp")=="",stamp)==0)
-                    throw new ArgumentException("同一来源编号对应的成员或事件不一致，请核对原记录。");
+                    throw new SourceConflict();
                 total.duplicates++;
                 return 0;
             }
@@ -611,8 +621,35 @@ public static partial class Groups
                 sql.Id("SELECT 1 FROM ws_group_identity WHERE generation=$p0 AND phone=$p1",generation,phone)>0))
             { Hold("来源标识与已核对的号码冲突"); return; }
 
+            // Neither a phone-only nor an identity-only follow-up resolves an
+            // outstanding reassignment. Either could update the wrong owner.
+            if(verified==null && (known!="" || e.Identity=="") && sql.Id("""
+                SELECT 1 FROM ws_group_identity i JOIN ws_group_event conflict ON conflict.identity=i.identity
+                JOIN ws_group d ON d.id=conflict.group_id AND d.generation=i.generation
+                WHERE i.generation=$p0 AND i.phone=$p2 AND d.account='' AND conflict.status='pending'
+                  AND conflict.id<>$p1 AND conflict.phone NOT IN ('',i.phone) LIMIT 1
+                """,generation,e.Id,phone)>0)
+            { Hold("来源标识有待核对的号码冲突"); return; }
+
             bool active=e.Kind is "baseline" or "join";
+            // A leave can arrive first, before this member or customer exists.
+            // Do not use an earlier observation to create a customer and link
+            // waiting conversations while the later departure needs review.
+            if(active && verified==null && sql.Id("""
+                SELECT 1 FROM ws_group_event
+                WHERE group_id=$p0 AND status='pending' AND kind IN ('leave','remove')
+                  AND (stamp>=$p1 OR $p4)
+                  AND ((phone=$p2 AND (identity='' OR $p3='' OR identity=$p3))
+                    OR (phone='' AND identity<>'' AND identity=$p3)) LIMIT 1
+                """,group.Id,e.Stamp,phone,e.Identity,e.Undated)!=0)
+            { Hold("已有同刻或更新的离群记录待核对","stale"); return; }
             int customer=(int)sql.Id("SELECT id FROM ws_customer WHERE phone=$p0 AND phone<>'' AND archived=0",phone);
+            if(verified==null && sql.Id("""
+                SELECT 1 FROM ws_customer other LEFT JOIN crm_profile p ON p.customer=other.id
+                WHERE other.phone IN (ltrim($p0,'+'),'+'||ltrim($p0,'+')) AND other.id<>$p1
+                    AND (other.archived=0 OR p.merged_into IS NULL) LIMIT 1
+                """,phone,customer)>0)
+            { Hold("存在同号或不同写法的档案，请核对号码归属"); return; }
             if (verified!=null && known!="" && known!=phone && sql.Id("""
                 SELECT 1 FROM ws_member m JOIN ws_group g ON g.id=m.group_id
                 WHERE m.identity=$p0 AND m.identity<>'' AND m.active=1 AND m.phone<>$p1 AND g.generation=$p2
@@ -899,7 +936,13 @@ public static partial class Groups
                     SELECT 1 FROM ws_entry b WHERE b.customer=m.customer AND b.kind='入金' AND b.status='已核实' AND b.removed=0)) AS converted
                 """;
             const string scope = " FROM ws_group g WHERE g.account='' AND g.generation=$p0";
-            var filter = scope + """
+            var scopeFilter=a.Text("scope") switch
+            {
+                "watching"=>" AND g.watched=1 AND g.external_id<>''",
+                "issues"=>" AND "+DirectoryIssue,
+                _=>""
+            };
+            var filter = scope + scopeFilter + """
                  AND ($p1='' OR instr(lower(g.name||' '||g.alias||' '||g.external_id||' '||g.channel),lower($p1)))
                  AND ($p2=0 OR g.external_id='' OR EXISTS(
                     SELECT 1 FROM ws_group_event e WHERE e.group_id=g.id AND (e.notice=1 OR e.status='pending')))
@@ -912,6 +955,7 @@ public static partial class Groups
             bool pendingOnly=a.Flag("pendingOnly");
             int offset=Math.Max(0,a.Int("offset")),limit=Math.Clamp(a.Int("limit",50),1,500);
             long total=sql.Id("SELECT count(*)"+filter,generation,query,pendingOnly);
+            if(offset>=total)offset=0;
             var rows=sql.Rows($"SELECT {fields}{filter} ORDER BY {order},g.id DESC LIMIT $p3 OFFSET $p4",Row,
                 generation,query,pendingOnly,limit,offset);
             var selected=a.Int("groupId")==0 ? rows.FirstOrDefault() :
@@ -927,10 +971,19 @@ public static partial class Groups
                         AND stamp<date('now','localtime','+1 day')
                     """,Row,selected["id"]).Single();
                 foreach (var field in totals) selected[field.Key]=field.Value;
+                var coverage=sql.Rows($"""
+                    SELECT count(*) FILTER(WHERE {HasName}) AS named,
+                           count(*) FILTER(WHERE {HasPhoto}) AS pictured
+                    FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
+                    LEFT JOIN crm_profile p ON p.customer=c.id
+                    WHERE m.group_id=$p0 AND m.active=1 AND {ProfileReadable}
+                    """,Row,selected["id"]).Single();
+                foreach(var field in coverage)selected[field.Key]=field.Value;
             }
             var monitor=GroupsCatalog.Current(sql);
             long failed=sql.Id("SELECT count(*) FROM auto_batch WHERE account='' AND generation=$p0 AND state='失败'",generation);
-            return new {rows,total,selected,generation,monitor,failed};
+            var issues=sql.Id("SELECT count(*)"+scope+" AND "+DirectoryIssue,generation);
+            return new {rows,total,selected,generation,monitor,failed,issues,offset};
         }
 
         public object List(JsonElement a)
@@ -960,14 +1013,24 @@ public static partial class Groups
                         m.id AS id,m.customer,c.name,coalesce(nullif(m.name,''),c.name) AS observedName,
                         g.external_id AS groupKey,g.name AS title,m.phone,m.identity,m.active,m.role,m.kind,m.stamp AS stamp,
                         coalesce(p.vip,0) AS vip,coalesce(p.hot,0) AS hot,c.archived,c.version,c.avatar,
-                        coalesce(p.channel,'') AS channel,
+                        coalesce(p.channel,'') AS channel,m.name AS nickname,
+                        ({ProfileReadable}) AS linked,({HasName}) AS named,coalesce(p.locked,0) AS locked,
+                        (SELECT max(e.stamp) FROM ws_group_event e WHERE e.customer=m.customer AND e.group_id=m.group_id
+                             AND e.member=m.id AND e.resolved=m.phone AND e.status='applied' AND e.kind IN ('join','rejoin')) AS joined,
                         CASE WHEN p.avatar_data<>'' THEN ({PortraitAllowed}) ELSE 0 END AS hasAvatar
                         """;
                     from="""
                         ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
                         LEFT JOIN crm_profile p ON p.customer=m.customer
                         """;
-                    search="c.name||' '||m.name||' '||m.phone||' '||m.identity||' '||coalesce(p.channel,'')";
+                    search=$"m.name||' '||m.phone||' '||m.identity||CASE WHEN ({ProfileReadable}) THEN ' '||c.name||' '||coalesce(p.channel,'') ELSE '' END";
+                    switch(a.Text("profile"))
+                    {
+                        case "complete": filters.Add($"({ProfileReadable}) AND ({HasName}) AND ({HasPhoto})");break;
+                        case "name": filters.Add($"({ProfileReadable}) AND NOT ({HasName})");break;
+                        case "photo": filters.Add($"({ProfileReadable}) AND NOT ({HasPhoto})");break;
+                        case "review": filters.Add($"NOT ({ProfileReadable})");break;
+                    }
                     if (status=="active") filters.Add("m.active=1");
                     if (status=="left") filters.Add("m.active=0");
                     if (status=="earlier")
@@ -978,13 +1041,13 @@ public static partial class Groups
                             """,group,generation) as string ?? "";
                         Filter("m.active=1 AND m.stamp<?",compareAt);
                     }
-                    if (a.Flag("vip")) filters.Add("p.vip=1");
-                    else if (a.Flag("nonVip")) filters.Add("coalesce(p.vip,0)=0");
+                    if (a.Flag("vip")) filters.Add($"({ProfileReadable}) AND p.vip=1");
+                    else if (a.Flag("nonVip")) filters.Add($"({ProfileReadable}) AND coalesce(p.vip,0)=0");
                     if (a.Text("role")!="") Filter("m.role=?",a.Text("role"));
-                    if (a.Text("sort")=="name") order="c.name,m.id";
+                    if (a.Text("sort")=="name") order=$"CASE WHEN ({ProfileReadable}) THEN c.name ELSE m.name END,m.id";
                     if (a.Int("customerId")>0) Filter("m.customer=?",a.Int("customerId"));
                     break;
-                case "events": case "identity":
+                case "events": case "identity": case "syncLog":
                     columns="""
                         e.id AS id,g.external_id AS groupKey,g.name AS title,e.customer,e.stamp AS stamp,e.source,e.name,
                         e.identity,e.phone,e.resolved,e.kind,e.status,e.reason,
@@ -997,6 +1060,7 @@ public static partial class Groups
                     search="e.name||' '||e.phone||' '||e.resolved||' '||e.identity||' '||e.source||' '||coalesce(c.name,'')";
                     stamp="e.stamp";
                     if (tab=="identity") filters.Add("e.status='pending'");
+                    if (tab=="syncLog") filters.Add("e.kind='baseline'");
                     if (status=="notice") filters.Add("e.notice=1");
                     else if (status=="ack") filters.Add("e.notice=2");
                     else if (status!="") Filter("e.status=?",status);
@@ -1061,6 +1125,19 @@ public static partial class Groups
             if (offset>=total) offset=0;
             var rows=sql.Rows($"SELECT {columns}{where} ORDER BY {order} LIMIT $p{values.Count} OFFSET $p{values.Count+1}",
                 Row,[..values,limit,offset]);
+            if (tab=="members")
+            {
+                // Keep the historical membership keys for review. Never attribute CRM
+                // fields to an unresolved member, including in paginated exports.
+                foreach (var member in rows)
+                {
+                    if (Convert.ToInt64(member["linked"])!=0) continue;
+                    member["observedName"]=member["nickname"];
+                    member["name"]=member["channel"]="";
+                    member["named"]=member["vip"]=member["hot"]=member["locked"]=member["hasAvatar"]=0;
+                    member["avatar"]=null;
+                }
+            }
             if(tab=="targets")
             {
                 var receipt=sql.Rows($"""

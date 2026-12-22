@@ -126,6 +126,7 @@ def check(ctx, home):
         click("预览迁移")
         expect(dialog).to_contain_text("旧表姓名与同号客户不符")
         click("关闭")
+        page.locator(".crm-more").click()
         click("资料治理",page)
         click("批次",page)
         click("撤销",page.locator(".crm:visible tbody"))

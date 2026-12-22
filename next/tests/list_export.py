@@ -32,6 +32,7 @@ def check(ctx, home):
         }""")
         page.locator('[data-page="customers"]').click()
         crm.get_by_label("查找客户").fill("样本")
+        crm.get_by_label("每页客户数").select_option("50")
         expect(crm.locator("tbody tr")).to_have_count(50)
 
         def interrupt(action, scope, label):
@@ -49,7 +50,8 @@ def check(ctx, home):
             return read(saved.value.path().read_text(encoding="utf-8-sig"))
 
         for mode, writer, city, size in [("current",other,"筛选复核",1001),("all",page,"全量复核",1002)]:
-            click(crm,"文件")
+            click(crm,"更多")
+            click(dialog,"文件")
             dialog.get_by_label("导出范围").select_option(mode)
             dialog.get_by_label("文件类型").select_option("csv")
             interrupt('customers.list',dialog,'保存文件')
@@ -63,6 +65,7 @@ def check(ctx, home):
             expect(page.locator("dialog[open]")).to_have_count(0)
 
         page.locator('nav [data-page=groups]').click()
+        group.get_by_label("每页条数").select_option("50")
         expect(group.locator(".grp-main tbody tr")).to_have_count(50)
         interrupt('groups.list',group,'导出筛选结果')
         other.evaluate("""() => local('groups.save',{

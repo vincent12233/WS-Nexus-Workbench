@@ -84,7 +84,8 @@ def check(context, home, server):
             expect(member.locator("img.avatar")).to_be_visible()
             expect(groups.locator(".grp-channel")).to_have_text(channel)
             if group == FIRST:
-                expect(member).to_contain_text("群内昵称")
+                expect(groups.locator(".grp-side")).to_contain_text("群内昵称")
+                expect(groups.locator(".grp-side dd")).to_contain_text(["群内昵称"])
             if shots:
                 page.screenshot(path=shots / ("group-profile-" + group + ".png"))
             with page.expect_download() as export:

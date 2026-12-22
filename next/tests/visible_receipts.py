@@ -1,0 +1,160 @@
+"""Synthetic device only: local read is independent of opt-in, scoped, visible WhatsApp receipts."""
+from tempfile import TemporaryDirectory
+from time import time
+
+from capture import group_customer, workspace
+from device import CONTACT, OTHER, SELF, grant, poll
+from device_direct import temporary_device, until
+from device_history import HistoryDevice
+from device_self_read import badge
+from direct_groups import FAKE, bind
+from seat_online import wait
+
+
+# The real helper validates the inbound key cache. This fixture records which exact keys
+# the desktop authorized, and never sends anything to WhatsApp.
+SCRIPT = FAKE.replace("    if(assistant && ['send'", """
+    if(assistant && q.action==='desktop-cancel-read')continue
+    if(assistant && q.action==='desktop-read'){
+        if(['PAUSE','SLOW'].includes(q.originalId))continue
+        assert.equal(q.connectionId,connectionId)
+        emit('private-read',{id:q.id,phone:q.phone,originalId:q.originalId})
+        continue
+    }
+    if(assistant && ['send'""")
+
+
+def check(call, runtime, role, enable):
+    account = "T" if role == "third" else "A"
+    scope = dict(account=account, role=role)
+    bind(call, account, role)
+    call("assistant.authorize", **scope, archive=True)
+    device = HistoryDevice(runtime).profile(SELF)
+    ticket = call("device.probe", **grant(call, account), role=role, scope="all", me=SELF, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", ticket=ticket, scope="all", role=role, background=True, confirm=True,
+         send=True, autoRead=enable)
+    until(lambda: device.commands("sync-settings"))
+    device.emit("archive-ready")
+    info = lambda: call("device.list")["rows"][0]
+    row = wait(info, lambda d: not d["archiveWaiting"])
+    assert row["autoRead"] == enable
+    peer = dict(scope, phone=CONTACT)
+    opt = dict(readTicket=ticket, readApproval=row["approval"])
+    commands = lambda: device.commands("desktop-read")
+    device.private("not visible", key="HIDDEN")
+    device.private("visible", key="VISIBLE")
+    device.private("withdrawn", key="REVOKED")
+    badge(call, role, 3)
+    device.emit("desktop-change", id="REVOKED", phone=CONTACT, outgoing=False, body="", at=int(time()), change="revoke")
+    wait(lambda: call("assistant.pending", **peer), lambda p: any(m["body"] == "[消息已撤回]" for m in p["rows"]))
+    pending = call("assistant.pending", **peer)
+    visible = [m["id"] for m in pending["rows"] if m["body"] != "not visible"]
+    selection = dict(peer, **opt, latestPendingId=pending["latestPendingId"], generation=row["generation"],
+                     visible=visible, readIds=visible)
+    call("assistant.waitingRead", **selection)
+    call("assistant.waitingRead", **selection)
+    badge(call, role, 1)
+    if enable:
+        cmd = until(commands)[0]
+        assert cmd["originalId"] == "VISIBLE" and not cmd["additionalIds"]
+    group_customer(call, "客户", CONTACT)
+    device.private("online", key="ONE")
+    device.private("online too", key="TWO")
+    device.private("my phone", key="OWN", outgoing=True)
+    badge(call, role, 3)
+    contact = call("workspace.snapshot", **scope)["contacts"][0]
+    thread = dict(peer, threadId=contact["threadId"], customerId=contact["id"])
+
+    def selection():
+        page = call("workspace.thread", **thread)
+        ids = [m["id"] for m in page["messages"] if m["text"] != "not visible"]
+        return dict(thread, **opt, lastId=page["lastId"], latestInsert=page["latestInsert"], readIds=ids)
+
+    old = selection()
+    device.private("late file", key="LATE", at=int(time()) - 500)
+    badge(call, role, 4)
+    assert call("workspace.read", **old)["stale"]
+    current = selection()
+    call("workspace.read", **current)
+    call("workspace.read", **current)
+    badge(call, role, 0)
+    if enable:
+        result = wait(commands, lambda r: len(r) == 2, timeout=6)[1]
+        assert result["phone"] == CONTACT
+        assert sorted([result["originalId"], *result["additionalIds"]]) == ["LATE", "ONE", "TWO"]
+        assert not wait(info, lambda r: r["readSubmitted"] == 4)["readIssue"]
+    else:
+        assert info()["readSubmitted"] == 0
+    device.private("expired approval", key="BAD")
+    badge(call, role, 1)
+    call("workspace.read", **(selection() | dict(readApproval=-10)))
+    badge(call, role, 0)
+    device.private("previous account", key="OTHER")
+    badge(call, role, 1)
+    call("workspace.read", **(selection() | dict(readTicket="0"*32)))
+    badge(call, role, 0)
+    if enable and role == "third":
+        device.private("awaiting privacy check", key="PAUSE")
+        badge(call, role, 1)
+        call("workspace.read", **selection())
+        pending = wait(commands, lambda c: len(c) == 3)[-1]
+        call("session.lock")
+        cancelled = until(lambda: device.commands("desktop-cancel-read"))[0]
+        assert pending["id"] == cancelled["id"] and pending["connectionId"] == cancelled["connectionId"]
+        return
+    if enable:
+        # The helper handles only one privacy check at a time. Switching peers
+        # during that check must not drop the next receipt or stall local reads.
+        device.private("still checking", key="SLOW")
+        badge(call, role, 1)
+        call("workspace.read", **selection())
+        slow = wait(commands, lambda r: len(r) == 3)[-1]
+        assert slow["originalId"] == "SLOW"
+        device.private("second chat", key="SECOND", phone=OTHER)
+        badge(call, role, 1)
+        other = call("assistant.pending", **scope, phone=OTHER)
+        ids = [m["id"] for m in other["rows"]]
+        call("assistant.waitingRead", **scope, **opt, phone=OTHER, generation=row["generation"],
+             latestPendingId=other["latestPendingId"], visible=ids, readIds=ids)
+        badge(call, role, 0)
+        assert len(commands()) == 3, commands()
+        device.emit("private-read", id=slow["id"], phone=CONTACT, originalId="SLOW")
+        result = wait(commands, lambda r: len(r) == 4)[-1]
+        assert result["originalId"] == "SECOND" and result["phone"] == OTHER
+        # Browsing an older unmatched page can mark it locally. Never transmit
+        # its IDs as if they were visible at the bottom of the latest page.
+        for i in range(51):
+            device.private("pending "+str(i), key="OLD-"+str(i), phone=OTHER)
+        badge(call, role, 51)
+        page = call("assistant.pending", **scope, phone=OTHER, offset=50)
+        before = [m["id"] for m in page["rows"] if m["unread"]]
+        assert len(before) == 1
+        call("assistant.waitingRead", **scope, **opt, phone=OTHER, generation=row["generation"],
+             latestPendingId=page["latestPendingId"], visible=before, readIds=before)
+        badge(call, role, 50)
+        page = call("assistant.pending", **scope, phone=OTHER)
+        latest = [m["id"] for m in page["rows"]]
+        call("assistant.waitingRead", **scope, **opt, phone=OTHER, generation=row["generation"],
+             latestPendingId=page["latestPendingId"], visible=latest)
+        badge(call, role, 0)
+        assert len(commands()) == 4, commands()
+    device.emit("reconnecting")
+    device.emit("online")
+    wait(info, lambda d: d["approval"] != row["approval"])
+    assert not info()["autoRead"]
+    device.private("reconnected", key="NEW")
+    badge(call, role, 1)
+    call("workspace.read", **(selection() | dict(readApproval=info()["approval"])))
+    badge(call, role, 0)
+    assert len(commands()) == (4 if enable else 0), commands()
+    assert not device.commands("send")
+    call("device.stop", **scope, ticket=ticket)
+
+
+if __name__ == "__main__":
+    with temporary_device(SCRIPT) as runtime:
+        for role, enable in [("assistant", False), ("assistant", True), ("third", True)]:
+            with TemporaryDirectory() as home, workspace(home, create=True) as call:
+                check(call, runtime, role, enable)
+    print("PASS auto-read opt-in, exact visible inbound IDs, pending, duplicate, stale, reconnected and disabled")

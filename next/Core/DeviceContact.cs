@@ -30,7 +30,7 @@ internal sealed partial class DeviceImport
                     SELECT 1 FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
                     WHERE t.account=$p0 AND t.id=$p1 AND c.id=$p2 AND c.phone=$p3 AND c.version=$p4 AND c.archived=0
                     """,account,thread,customer,peer,version)!=1)
-                throw new InvalidOperationException("请核对助理、客户及带国家区号的完整号码。");
+                throw new InvalidOperationException("请核对账号、客户及带国家区号的完整号码。");
             if(photo && !Assistant.CanReceiveMedia(sql,account,peer))
                 throw new InvalidOperationException("请先核对媒体接收权限，或取消查询头像。");
         }
@@ -42,7 +42,7 @@ internal sealed partial class DeviceImport
             int customer=args.Int("customerId"),thread=args.Int("threadId"),version=args.Int("version");
             bool photo=args.Flag("photo");
             Check(account,peer,customer,thread,version,photo);
-            var owner=Online(db,account,peer,false);
+            var owner=Online(db,account,args.Text("role",20,"assistant"),peer,false);
             if(thumbnail && !photo ||
                 (thumbnail || args.TryGetProperty("connection",out _)) &&
                 (owner.Ticket!=args.Text("connection",32) || owner.ApprovalVersion!=args.Int("approval",-1)))throw Changed();
@@ -61,7 +61,7 @@ internal sealed partial class DeviceImport
         if(action!="device.contactPoll")throw new ArgumentException("未知联系人操作。");
         try
         {
-            var owner=Online(db,job.Account,job.Peer,false);
+            var owner=Online(db,job.Account,job.Owner.Role,job.Peer,false);
             if(owner!=job.Owner || owner.ApprovalVersion!=job.Approval)throw Changed();
             Check(job.Account,job.Peer,job.Customer,job.Thread,job.Version,job.Photo);
         }

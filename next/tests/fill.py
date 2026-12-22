@@ -153,7 +153,19 @@ def stale(call, peer, ids, ready, other):
     fact, = call("assistant.facts", threadId=same["threadId"])["rows"]
     approved = selected(call, [fact["id"]])
     assert len(approved) == 1
-    customer(peer, "带加号壬", "+0810000123")
+    # The roster must hold the second spelling for review. A manually created
+    # second profile must still invalidate the earlier filing approval.
+    alias = dict(name="带加号壬", phone="+0810000123")
+    group = peer("groups.save", name="异写号码群", externalId="fill-alias")["id"]
+    before = peer("workspace.snapshot")["customerCount"]
+    held = peer("groups.roster", groupId=group, batch="异写号码名单", rows=[alias])
+    assert held["pending"] == 1 and held["created"] == held["count"] == 0, held
+    assert peer("workspace.snapshot")["customerCount"] == before
+    assert peer("groups.list", groupId=group, tab="members")["total"] == 0
+    assert peer("groups.list", groupId=group, tab="identity")["total"] == 1
+    second = peer("customers.save", **alias)["id"]
+    assert second != same["id"]
+    peer("workspace.start", customerId=second, account="A")
     apply(call, approved, "重新预览")
     assert "归属" in preview(call, [fact["id"]])[0]["blocked"]
     late_evidence(call, peer, chosen[0])

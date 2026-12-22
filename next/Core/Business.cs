@@ -203,9 +203,12 @@ public static class Business
         public object List(JsonElement args,string mode)
         {
             string select=mode switch {
-                "visit"=>"""
+                "visit"=>$"""
                     x.*,coalesce(a.role,'assistant') role,coalesce(a.nickname,'') nickname,
-                    x.account<>'' AND coalesce(a.enabled,1)=1 AND coalesce(a.role,'assistant') IN ('assistant','third') can_chat
+                    x.account<>'' AND coalesce(a.enabled,1)=1 AND coalesce(a.role,'assistant') IN ('assistant','third') can_chat,
+                    CASE WHEN a.role='third' AND a.enabled=1 AND {Assistant.EligiblePhone}
+                      THEN (SELECT t.id FROM ws_thread t WHERE t.account=x.account AND t.customer=x.customer)
+                    END online_thread
                     """,
                 "task"=>"""
                     x.*,(SELECT v.details FROM ws_visit v WHERE v.customer=x.customer AND v.task=x.id

@@ -75,6 +75,7 @@ def check(ctx, home, server):
         root.get_by_role("button", name=name, exact=True).click()
 
     def submit(name, text=""):
+        click("群组操作", groups)
         click("批量操作", groups)
         click(name)
         if text:
@@ -103,6 +104,7 @@ def check(ctx, home, server):
         batch("暂停监测")
         for key in (FIRST, SECOND):
             expect(groups.locator(".grp-links")).to_contain_text(key)
+        click("群组操作", groups)
         click("批量操作", groups)
         click("恢复监测")
         search = dialog.get_by_label("筛选可操作群")
@@ -226,6 +228,7 @@ def check(ctx, home, server):
         click("解锁并进入", page)
         page.locator("nav [data-page=groups]").click()
         expect(groups.locator(".module-subtitle")).to_contain_text("后台同步")
+        click("群组操作", groups)
         click("批量操作", groups)
         click("批量群发")
         expect(dialog).to_contain_text("已有连接需先停止")

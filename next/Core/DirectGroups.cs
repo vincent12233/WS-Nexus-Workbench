@@ -4,14 +4,14 @@ namespace Nexus;
 
 internal sealed partial class DirectClient
 {
-    // Each watch replaces the whole selection. Rechecking on dequeue also
-    // discards buffered packets after unwatch or a connection change.
+    // Each watch replaces the whole selection. The monitor requires a live
+    // selection. Seat messages are also checked against their original grant at commit.
     sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles,bool Profiles);
     volatile Selection? selection;
 
     // A disconnect can race a scheduled refresh. Each new connection
     // requests its own directory and never inherits an earlier watch.
-    bool GroupConnection(string id)=>role!="assistant" && active && id!="" && Connection==id;
+    bool GroupConnection(string id)=>!PrivateSocket && active && id!="" && Connection==id;
 
     async Task WriteGroups(object command,string connectionId)
     {
@@ -128,7 +128,7 @@ internal sealed partial class DirectClient
     bool Accepts(string kind,JsonElement data)
     {
         if(kind=="directory")return true;
-        if(!Selected(Connection,data.Text("jid"),data.Text("token")))return false;
+        if(!Selected(Connection,WireText(data,"jid"),WireText(data,"token")))return false;
         if(role!="monitor")return kind is "group-text" or "group-media-offer" or "group-media" or "group-media-error";
         return kind switch {
             "roster"=>selection?.Members==true,
@@ -142,7 +142,7 @@ internal sealed partial class DirectClient
 
     bool GroupPacket(string kind,JsonElement data)
     {
-        if(data.Text("connectionId")!=Connection)return false;
+        if(WireText(data,"connectionId")!=Connection)return false;
         if(kind=="group-profile")
         {
             var pending=Volatile.Read(ref groupProfile);
@@ -159,22 +159,49 @@ internal sealed partial class DirectClient
             else action.Result.TrySetException(new WahaClient.Uncertain("设备未确认结果，请在手机中核对。"));
             return false;
         }
-        if(kind!="group-send-error" && !(kind=="group-text" && data.Flag("submitted")))return Accepts(kind,data);
-        if(sending is not {} item || data.Text("id")!=item.Id)return false;
-        bool matches=data.Text("jid")==item.Target && data.Text("token")==item.Grant;
-        if(matches && kind=="group-send-error" && !data.Flag("dispatched",true))
+        if(kind!="group-send-error")
+        {
+            if(kind!="group-text")return Accepts(kind,data);
+            if(!OptionalFlag(data,"submitted",out var submitted))return false;
+            if(!submitted)return Accepts(kind,data);
+        }
+        if(sending is not {} item || PacketKey(data,"id")!=item.Id)return false;
+        bool matches=WireText(data,"jid")==item.Target && WireText(data,"token")==item.Grant;
+        if(matches && kind=="group-send-error" && TryFlag(data,"dispatched",out var dispatched) && !dispatched)
             item.Result.TrySetException(new InvalidOperationException("设备未发出群消息，请核对连接、群聊和归档状态。"));
         else if(matches && kind=="group-text" && Selected(Connection,item.Target,item.Grant) &&
-            data.Flag("outgoing") && data.GetProperty("body").GetString()==item.Text &&
-            data.GetProperty("at").TryGetInt64(out long at) && at>=1_230_768_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400)
+            TryFlag(data,"outgoing",out var mine) && mine && WireText(data,"author")=="我" &&
+            WireText(data,"body",16000)==item.Text &&
+            data.TryGetProperty("at",out var stamp) && stamp.ValueKind==JsonValueKind.Number &&
+            stamp.TryGetInt64(out long at) && at>=1_230_768_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400)
             item.Result.TrySetResult(new("true_"+item.Target+"_"+item.Id,at,null));
         else item.Result.TrySetException(Unknown());
         return false;
     }
 
+    // GroupPacket verified the socket, identity and token before enqueue. A
+    // transient outage may clear selection before the database tick. The seat
+    // must drain completed messages against the old grant before rotating it.
+    internal bool CanSaveSeat=>active && role is "support" or "vip" &&
+        Status is "WORKING" or "RECONNECTING" or "STARTING" && !stop.IsCancellationRequested;
+
+    internal bool TrySeatPacket(string connection,out JsonElement packet)
+    {
+        if(connection!="" && CanSaveSeat)
+            while(inbox.Reader.TryRead(out var next))
+            {
+                packet=next.Data;
+                if(packet.Text("connectionId")!=connection)continue;
+                if(packet.Text("state") is "group-text" or "group-media" or "group-media-error" ||
+                    connection==Connection && Accepts(packet.Text("state"),packet))return true;
+            }
+        packet=default;
+        return false;
+    }
+
     internal bool TryPacket(out JsonElement packet)
     {
-        if(role!="assistant" && active && Status=="WORKING")
+        if(!PrivateSocket && active && Status=="WORKING")
             while(inbox.Reader.TryRead(out var next))
             {
                 packet=next.Data;

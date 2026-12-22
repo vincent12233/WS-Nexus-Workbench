@@ -57,7 +57,8 @@ def check(context, home, create):
             click(dialog, "返回来源")
             expect(chat.locator(".identity h2")).to_have_text("发起会话")
             click(chat, "所有客户")
-            click(find("[data-screen=customers]"), "文件")
+            click(find("[data-screen=customers]"), "更多")
+            click(dialog, "文件")
             expect(dialog).to_contain_text("客户文件")
             if shots:
                 page.screenshot(path=shots / "customer-files.png")

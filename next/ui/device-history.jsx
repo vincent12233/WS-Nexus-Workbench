@@ -96,7 +96,7 @@ function HistoryDialog({target,name,current,remember,view,me,close}) {
   return <Modal title="从手机补收" close={close}>
     <div class="as-form chat-handoff">
       <dl class="chat-routing">
-        <dt>账号</dt><dd>{{assistant:'助理',support:'客服',vip:'VIP'}[role]} {account}{current&&<bdi>{me}</bdi>}</dd>
+        <dt>账号</dt><dd>{{assistant:'助理',third:'三方',support:'客服',vip:'VIP'}[role]} {account}{current&&<bdi>{me}</bdi>}</dd>
         <dt>{jid?'群聊':'联系人'}</dt><dd><strong>{name}</strong><bdi>{jid||phone}</bdi></dd>
         {anchorAt&&<><dt>补收范围</dt><dd>{anchorAt} 以前</dd></>}
       </dl>

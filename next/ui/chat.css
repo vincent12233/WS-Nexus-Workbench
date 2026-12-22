@@ -439,8 +439,9 @@ dialog:has(.chat-actions) header { cursor:move; touch-action:none; user-select:n
 .chat-private .people:has(.chat-sync) { scroll-padding-top:236px }
 .chat-receipt { display:inline-flex; align-items:center; gap:3px; vertical-align:middle; color:var(--quiet); margin-right:3px }
 .message time .chat-receipt { margin-left:6px; vertical-align:bottom }
-.chat-receipt svg { width:16px; height:16px }
-.chat-receipt[data-state=read] { color:var(--accent) }
+.chat-receipt svg { width:16px; height:16px; flex:none }
+.chat-receipt:is([data-state=read],[data-state=played],[data-state=member-read]) { color:#1265be }
+.dark .chat-receipt:is([data-state=read],[data-state=played],[data-state=member-read]) { color:#79c4ff }
 .chat-receipt[data-state=failed] { color:var(--alert) }
 
 /* Keep the latest bubble and the reply action in view on scaled laptop displays. */

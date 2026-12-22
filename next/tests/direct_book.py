@@ -118,7 +118,7 @@ def check(call, runtime):
     assert not device.commands("desktop-book")
     call("device.stop", ticket=single["ticket"])
     device, target = connect_device(call, runtime)
-    for change in [dict(confirm=False), dict(account="B"), dict(approval=target["approval"]+1)]:
+    for change in [dict(confirm=False), dict(account="B"), dict(role="third"), dict(approval=target["approval"]+1)]:
         rejected(lambda: start(call, target | change), "确认|助理|授权|核对")
     assert not device.commands("desktop-book")
 
