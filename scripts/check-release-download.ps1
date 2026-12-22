@@ -12,6 +12,15 @@
             throw 'Unexpected request'
         }
         $response = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::OK)
+        if ($probe.Mode -eq 'unauthorized') {
+            $response.StatusCode = [Net.HttpStatusCode]::Unauthorized
+            return $response
+        }
+        if ($probe.Mode -in 'missing','missing-asset' -or
+            ($probe.Mode -eq 'pending' -and $probe.Offsets.Count -lt 3)) {
+            $response.StatusCode = [Net.HttpStatusCode]::NotFound
+            return $response
+        }
         $bytes = $probe.Payload
         $last = $bytes.Length - 1
         if ($probe.Mode -in 'resume','restart','bad-range' -and $probe.Offsets.Count -eq 1) {
@@ -46,7 +55,9 @@
             $target = Join-Path $scratch.FullName 'package.zip'
             $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($probe.Payload)).ToLowerInvariant()
             $request = @{Uri=$probe.Url; File=$target; Size=$probe.Payload.Length; Digest="sha256:$hash"}
-            if ($Mode -ne 'success') {
+            if ($Mode -eq 'missing-asset') {
+                $request.Uri = $probe.Url = 'https://github.com/example/sample/releases/download/v1.0.0/sample.zip'
+            } elseif ($Mode -ne 'success') {
                 $probe.Authorization = 'Bearer sample'
                 $request.Headers = @{Authorization=$probe.Authorization}
             }
@@ -79,6 +90,10 @@
     }
 
     Test-Download 'success' '^0$'
+    Test-Download 'pending' '^0,0,0$'
+    Test-Download 'missing' '^0,0,0,0,0$' -Reject
+    Test-Download 'missing-asset' '^0$' -Reject
+    Test-Download 'unauthorized' '^0$' -Reject
     Test-Download 'resume' '^0,6$'
     Test-Download 'restart' '^0,6$'
     Test-Download 'bad-range' '^0,6(,6)*$' -Reject

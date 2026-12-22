@@ -70,9 +70,20 @@ function Save-ReleaseDownload {
             } catch {
                 # Never echo signed redirect URLs, HTTP headers or credential errors.
                 $reason = if ($status) { "HTTP $status" } else { '连接或响应超时' }
-                if ($attempt -eq 5 -or $status -in 401,404) { throw "$name 下载失败（$reason），已收到 $($stream.Position) / $Size 字节。" }
-                Write-Warning "$name 传输中断（$reason），将重新连接并核对下载范围。"
-                Start-Sleep -Seconds $attempt
+                # GitHub can expose the artifact metadata before its ZIP is available.
+                # Retry only the same Actions artifact ID, for up to 30 seconds of backoff.
+                $pending = $status -eq 404 -and $Uri.Host -ceq 'api.github.com' -and
+                    $Uri.AbsolutePath -cmatch '\A/repos/[^/]+/[^/]+/actions/artifacts/[1-9][0-9]*/zip\z'
+                if ($attempt -eq 5 -or $status -eq 401 -or ($status -eq 404 -and !$pending)) {
+                    throw "$name 下载失败（$reason），已收到 $($stream.Position) / $Size 字节。"
+                }
+                if ($pending) {
+                    Write-Warning "$name 的构建归档暂时无法下载（HTTP 404），稍后重试。"
+                    Start-Sleep -Seconds (1 -shl $attempt)
+                } else {
+                    Write-Warning "$name 传输中断（$reason），将重新连接并核对下载范围。"
+                    Start-Sleep -Seconds $attempt
+                }
             } finally { if ($response) { $response.Dispose() } }
         }
         $stream.Position = 0
