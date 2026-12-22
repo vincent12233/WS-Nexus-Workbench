@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
         wait(follow)
         wait(rendered)
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         composer = page.locator('.compose textarea')
         composer.fill("合成退出草稿")
         page.evaluate(flush)

@@ -37,6 +37,7 @@ def check(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入", exact=True).click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         expect(rows).to_have_count(2)
         expect(rows.first).to_contain_text("对方：请问何时开课")
         expect(rows.last).to_contain_text("我：明天见")

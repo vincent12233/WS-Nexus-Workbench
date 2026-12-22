@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 from capture import PASSWORD, workspace, group_chat
-from desktop import connect
+from desktop import connect, reject_stale_quote
 from device import CONTACT, SELF, account, jid, message, server
 from send_live import Replies, online
 
@@ -52,7 +52,9 @@ def check(context, home, mock):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         ticket = online(api, mock)
+        page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
         record()
         click("确认保存录音")
         expect(chat.locator(".message").last).to_contain_text("voice-")
@@ -63,20 +65,13 @@ def check(context, home, mock):
         draft = chat.get_by_label("回复草稿", exact=True)
         draft.fill("sample")
         expect(chat.locator(".chat-draft-attachment")).to_contain_text("按文档发送")
-        draft.press("Control+Enter")
-        expect(dialog.get_by_label("待发送内容")).to_have_value("sample")
-        expect(dialog.get_by_role("button", name="确认发送这一条")).to_be_disabled()
-        click("保留草稿")
+        draft.press("Shift+Enter")
+        expect(draft).to_have_value("sample\n")
         assert not mock.posts
         draft.fill("")
+        expect(chat.locator(".chat-connection")).to_contain_text("可发送")
         click("在线发送")
-        expect(dialog).to_contain_text("voice-")
-        expect(dialog).to_contain_text(CONTACT)
-        expect(dialog).to_contain_text(SELF)
-        expect(dialog.get_by_role("button", name="确认发送这一条")).to_be_disabled()
-        assert not mock.posts
-        dialog.get_by_role("checkbox").check()
-        click("确认发送这一条")
+        expect(dialog).not_to_be_visible()
         expect(chat.locator(".message").last).to_contain_text("服务器已接收")
         expect(chat.locator(".message").last.locator(".chat-receipt svg")).to_have_count(1)
         expect(chat.locator(".person .chat-receipt")).to_have_attribute("aria-label", "服务器已接收")
@@ -92,12 +87,10 @@ def check(context, home, mock):
         click("在线引用回复")
         expect(chat.locator(".chat-quote")).to_contain_text("Earlier text")
         draft.fill("My reply")
-        draft.press("Enter")
-        expect(dialog.get_by_label("引用原消息")).to_contain_text("Earlier text")
-        expect(dialog.get_by_label("待发送内容")).to_have_value("My reply")
+        reject_stale_quote(page, draft, text="Edited after selection")
         assert len(mock.posts) == 1
-        dialog.get_by_role("checkbox").check()
-        click("确认发送这一条")
+        draft.press("Enter")
+        expect(dialog).not_to_be_visible()
         expect(chat.locator(".message").last).to_contain_text("My reply")
         expect(chat.locator(".chat-quote")).to_have_count(0)
         assert len(mock.posts) == 2
@@ -122,4 +115,4 @@ if __name__ == "__main__":
         check(browser.new_context(offline=True, permissions=["microphone"], viewport={"width": 1366, "height": 824}),
               home, mock)
         browser.close()
-    print("PASS synthetic microphone, WAV preview, offline record and one confirmed voice reply over loopback")
+    print("PASS synthetic microphone, WAV preview, offline record and one-click voice reply over loopback")

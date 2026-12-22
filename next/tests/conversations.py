@@ -40,6 +40,7 @@ def check(context, home, create):
         expect(find(".demo-label")).to_have_text("本机加密")
         if create:
             find(".page-switch select").select_option("chat")
+            find(".live-focus").click()
             for index, name in enumerate(contacts, 1):
                 customer(name, index)
             expect(chat.get_by_role("button", name="新建客户")).to_have_count(0)
@@ -84,7 +85,7 @@ def check(context, home, create):
                 click(dialog, "导出本机附件")
             assert transfer.value.path().read_bytes() == b"offline only"
             page.keyboard.press("Escape")
-            click(chat, "核对回复")
+            click(chat, "复制或导出")
             expect(dialog).to_contain_text("0962000002")
             expect(dialog.get_by_role("button", name="导出附件", exact=True)).to_be_disabled()
             dialog.get_by_label("我已核对助理账号和收件号码").check()
@@ -137,6 +138,7 @@ def check(context, home, create):
             expect(find("input[name=password]")).to_be_visible()
         else:
             find(".page-switch select").select_option("chat")
+            find(".live-focus").click()
             expect(current).to_have_value("T2")
             chat.locator(".person").click()
             expect(chat.locator(".compose textarea")).to_have_value("三方草稿")

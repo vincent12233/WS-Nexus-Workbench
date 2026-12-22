@@ -306,6 +306,7 @@ public sealed class DesktopSession : IDisposable
                 var saved=Groups.Run(db,action,args);
                 groups.Changed();
                 return saved;
+            case "chat.unread": return Workspace.Run(db,action,args);
             case "workbook.export": return Workbook.Export(args);
             case "registry.spreadsheet": return Spreadsheets.Read(args);
         }

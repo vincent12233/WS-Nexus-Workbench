@@ -309,6 +309,7 @@ def check_chat_login(context, home, mock):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         chat = page.locator(".chat-private")
         expect(chat.get_by_label("搜索会话")).to_be_visible()
         chat.get_by_label("搜索会话").fill("先前筛选")

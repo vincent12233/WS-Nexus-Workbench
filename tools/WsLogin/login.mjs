@@ -299,18 +299,23 @@ function connect(restore){
         if(key?.fromMe!==true || !selfAddress(key.remoteJidAlt))return item;
         return {...item,key:{...key,remoteJidAlt:undefined}};
     }
+    const lookup=jid=>current.signalRepository.lidMapping.getPNForLID(jid);
+    // Live optional metadata may use a local cache hit. A stuck SDK read
+    // must not block a message or retain its body in a pending lookup.
+    const quickLookup=lid=>Promise.race([lookup(lid),new Promise(resolve=>setImmediate(resolve))]);
     // Baileys can merge either participant's reaction into the original during history replay.
-    async function withReactions(item,peer){
+    async function withReactions(item,peer,resolve=lookup){
         if(!desktopPrivate || !Array.isArray(item.reactions))return item;
         const latest=new Map(),key=item.key;
         const original={...key,remoteJid:peer,remoteJidAlt:isLid(key.remoteJid)?key.remoteJid:undefined};
         for(const reaction of item.reactions){
             const address=reaction?.key?.remoteJid;
             if(isLid(address) && !original.remoteJidAlt){
-                const lid=address.replace(/:\d+(?=@)/,'');
+                const lid=aliasId(address);
+                if(disputed.has(lid))continue;
                 try{
-                    const mapped=await current.signalRepository.lidMapping.getPNForLID(lid);
-                    if(privateNumber(mapped)!==privateNumber(peer))continue;
+                    const mapped=await resolve(lid);
+                    if(disputed.has(lid) || privateNumber(mapped)!==privateNumber(peer))continue;
                 }catch{continue;}
                 original.remoteJidAlt=lid;
             }
@@ -492,7 +497,6 @@ function connect(restore){
         const media=mediaInbox(emit,downloadContentFromMessage,()=>mediaEnabled && transportLive(),
             row=>includes(row.phone) && (!row.history || historyMedia && canSync() && active()) &&
                 (row.archived?archiveGrant?.(row.phone):archive.permits(row.phone.slice(1)+'@s.whatsapp.net',null,row.at)),remember);
-        const lookup=jid=>current.signalRepository.lidMapping.getPNForLID(jid);
         if(desktopPrivate)conversationList=conversationDirectory({
             lookup,active:()=>active() && !restore && canSync() && inboxReady(),ready:()=>archive.ready,
             allowed,permits:archive.permits,archived:includeArchived,emit,contacts:contacts.directory,selfAddress,
@@ -504,30 +508,60 @@ function connect(restore){
         let outstanding=0,blocked;
         // Messages and receipts may precede the SDK's mapping. Only the approved
         // all-conversations scope may hold a message body while waiting.
-        const waiting=new Set();
+        const waiting=new Set(),maxWaiting=64;
+        let scopeVersion=0;
         clearPrivate=(historyOnly=false)=>{
             if(!historyOnly){
                 checking?.resolve(false);
                 conversationList?.reset();
                 blocked?.resolve();
             }
-            for(const job of waiting)clearTimeout(job.timer);
+            for(const job of waiting){clearTimeout(job.timer);clearTimeout(job.recheck);}
             waiting.clear();
             media.clear(historyOnly);
         };
         waitForNumber=(address,run,archived=archiveGrant,historyRow=false)=>{
             if(!desktopPrivate || !active() || archived!==archiveGrant)return;
-            if(waiting.size>=64)return false;
+            if(waiting.size>=maxWaiting)return false;
             const job={historyRow,lid:address.replace(/:\d+(?=@)/,''),retry(pn){
                 if(!waiting.delete(job))return;
-                clearTimeout(job.timer);
+                clearTimeout(job.timer);clearTimeout(job.recheck);
                 if(job.conflict || disputed.has(job.lid))return;
                 if(active() && archived===archiveGrant)run(pn??'');
             }};
             job.timer=setTimeout(job.retry,5000);job.timer.unref();
             waiting.add(job);
-            return true;
+            return job;
         };
+        function startProbe(job){
+            if(job.probe || job.conflict || disputed.has(job.lid))return;
+            const token=Symbol();
+            for(const pending of waiting){
+                if(pending.recheck && pending.lid===job.lid){
+                    if(pending.probe){job.probe=pending.probe;return;}
+                    pending.probe=token;
+                }
+            }
+            void probeLive(job.lid,token);
+        }
+        // A slow Signal lookup must not stall the rest of an append/notify
+        // batch. Keep only an opaque token in the async lookup: the message
+        // itself lives exclusively in the bounded, grant-scoped wait list.
+        async function probeLive(lid,token){
+            let pn;
+            try{pn=await lookup(lid);}catch{/* A later mapping may still arrive. */}
+            if(!active() || !canSync() || disputed.has(lid))return;
+            const pending=[...waiting].filter(job=>job.probe===token);
+            if(!pending.length)return; // expired, resolved, revoked or disconnected
+            if(!pn){
+                const matches=[...chats].filter(([,chat])=>chat.matches(lid));
+                if(matches.length===1)pn=matches[0][0].slice(1)+'@s.whatsapp.net';
+            }
+            for(const job of pending){
+                job.probe=undefined;
+                if(privateNumber(pn))job.retry(pn);
+            }
+        }
         function missedLive(archived,numberConflict=false){
             // Never request broader history for a scoped listener, a manual
             // request, a refused sync or a session that has since been closed.
@@ -586,9 +620,17 @@ function connect(restore){
                     owner.resolvedNumber();
                     if(owner.result)finishSync(owner.result);
                 }).catch(()=>{if(active())emit('private-sync',{result:'error'});});
-                else void receive({messages:[item],type},pn);
+                else if(pn)void receive({messages:[item],type},pn);
+                else missedLive(archived);
             },archived,type==='history');
-            if(queued===false && type!=='history')missedLive(archived);
+            if(type==='history')return;
+            if(queued===false)missedLive(archived);
+            else if(queued){
+                // Signal may populate its cache without a mapping event. Retry
+                // shortly before the same 5s deadline; never extend retention.
+                queued.recheck=setTimeout(startProbe,4500,queued);queued.recheck.unref();
+                startProbe(queued);
+            }
         }
         function mapped({lid,pn}){
             if(!transportLive() || !isLid(lid) || !privateNumber(pn) || disputed.has(aliasId(lid)))return;
@@ -607,7 +649,9 @@ function connect(restore){
             const received=type==='notify' || type==='append';
             if(renewed && restore && received && !await checkPrivate())return;
             if(stopped || socket!==current)return;
-            const archived=archiveGrant;
+            const archived=archiveGrant,version=scopeVersion;
+            const granted=()=>!desktopPrivate || active() && !restore && !awaitingGrant &&
+                archived===archiveGrant && version===scopeVersion;
             // Check the entire upsert before linking the first row. An alias may
             // be identified by a later row, or contradicted by another device.
             const rows=desktopPrivate ? messages.map(privateEcho) : messages;
@@ -616,8 +660,9 @@ function connect(restore){
                 reportConflict(archived,numbers);
             }
             for(let item of rows){
+                if(!granted())return;
                 const alias=[item.key?.remoteJid,item.key?.remoteJidAlt].find(isLid);
-                const resolved=alias && numbers?.get(alias.replace(/:\d+(?=@)/,''));
+                const resolved=alias && numbers?.get(aliasId(alias));
                 if(resolved===null || alias && disputed.has(aliasId(alias)))continue;
                 const response=item.key?.fromMe && item.message?.protocolMessage?.peerDataOperationRequestResponseMessage;
                 for(const result of response?.peerDataOperationResult??[]){
@@ -647,6 +692,20 @@ function connect(restore){
                 let pn=address;
                 if(lid){
                     pn=item.key.remoteJidAlt??retry??(resolved && canSync()?resolved+'@s.whatsapp.net':'');
+                    if(desktopPrivate && received && canSync() && !pn && retry===undefined){
+                        if(waiting.size<maxWaiting){
+                            defer(item,type,archived);
+                            // Give a cache hit a chance to release its slot in a burst.
+                            await Promise.resolve();
+                            continue;
+                        }
+                        // A full wait list may still see a cache hit. Permit
+                        // one event-loop turn without retaining a 65th job.
+                        try{pn=await quickLookup(lid);}
+                        catch{pn='';}
+                        if(!canSync() || archived!==archiveGrant || !active() || disputed.has(lid))continue;
+                        if(!privateNumber(pn)){missedLive(archived);continue;}
+                    }
                     const scoped=known || desktopPrivate && !discover && chats.size;
                     if(scoped || !pn && (discover || chats.size)){
                         try{
@@ -675,8 +734,12 @@ function connect(restore){
                     });
                     continue;
                 }
-                if(item.reactions?.length)item=await withReactions(item,peer);
+                if(item.reactions?.length)item=await withReactions(item,peer,received?quickLookup:lookup);
                 const regular=await allowed(address,lid?pn:alt,item.messageTimestamp);
+                // While either lookup was pending, this alias may have been
+                // disputed or its scope revoked, even after leaving waiting.
+                if(!granted())return;
+                if(alias && disputed.has(aliasId(alias)))continue;
                 if(regular ? !includes(phone) || !archive.permits(address,pn,item.messageTimestamp) : !archived?.(phone,item.key))continue;
                 // The SDK may supply the pair on a later message without a
                 // mapping event. Only a permitted, unambiguous pair can wake
@@ -925,6 +988,9 @@ function connect(restore){
                     }
                 }
                 if(canSync() && !restore || !cmd.directory || !cmd.discover)conversationList?.reset();
+                // Archive consent can be absent on both sides of a revoke
+                // and regrant. Never revive the earlier in-flight messages.
+                if(discover!==(cmd.discover===true) || accountHistory!==(cmd.directory===true))scopeVersion++;
                 grantArchived(cmd);
                 inbound.clear();
                 discover=cmd.discover===true;

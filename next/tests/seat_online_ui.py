@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, workspace
 from chat_composer import transfer
-from desktop import connect, shots
+from desktop import connect, reject_stale_quote, shots
 from device import solid_png
 from seat_media import Files, add
 from seat_online import FIRST, SECOND, SELF, TITLE, VIP, Server
@@ -74,16 +74,9 @@ def check(context, home, server):
         expect(chat.locator(".seat-status")).to_contain_text(FIRST)
 
     def send(label, text):
-        before = len(server.posts)
+        expect(draft).to_have_value(text)
         button(label).click()
-        expect(dialog).to_contain_text(SELF)
-        expect(dialog).to_contain_text(FIRST)
-        expect(dialog.get_by_label("群消息内容")).to_have_value(text)
-        confirm = button("确认发送这一条")
-        expect(confirm).to_be_disabled()
-        dialog.get_by_role("checkbox").check()
-        assert len(server.posts) == before
-        confirm.click()
+        expect(button("确认发送这一条")).to_have_count(0)
 
     def files():
         source = "周五测试班 · 文件样本".encode()
@@ -94,15 +87,9 @@ def check(context, home, server):
             with page.expect_file_chooser() as chooser:
                 button(label).click()
             chooser.value.set_files(dict(name=filename, mimeType="text/plain", buffer=source))
-            expect(button("核对附件")).to_be_enabled()
+            expect(button("发送附件")).to_be_enabled()
             expect(button("在线发送")).to_have_count(0)
-            button("核对附件").click()
-            expect(dialog).to_contain_text(filename)
-            expect(dialog).to_contain_text(FIRST)
-            expect(dialog).to_contain_text(SELF)
-            expect(dialog).not_to_contain_text("请人工确认")
-            expect(dialog.locator(".chat-file-preview")).to_have_text(source.decode())
-            expect(dialog.locator("code")).to_have_text(sha256(source).hexdigest().upper())
+            expect(chat.locator(".seat-file")).to_contain_text(filename)
 
         for event, filename in (("paste", "粘贴.png"), ("drop", "拖入.txt")):
             assert not transfer(draft, event, [filename])
@@ -110,28 +97,24 @@ def check(context, home, server):
             expect(draft).to_have_value("请人工确认")
             button("移除群附件").click()
         stage(name)
-        expect(confirm).to_be_disabled()
+        expect(confirm).to_have_count(0)
         if shots:
             for width in (390, 1280):
                 page.set_viewport_size(dict(width=width, height=800))
-                assert dialog.evaluate("d=>d.clientWidth>=d.scrollWidth")
+                assert chat.locator(".seat-file").evaluate("d=>d.clientWidth>=d.scrollWidth")
                 page.screenshot(path=shots / f"seat-file-{width}.png")
-        button("保留附件").click()
         expect(draft).to_have_value("请人工确认")
         button("移除群附件").click()
         expect(button("在线发送")).to_be_enabled()
         assert len(server.posts) == 3
         stage(name)
         server.mode = "reject"
-        dialog.get_by_role("checkbox").check()
-        confirm.click()
+        button("发送附件").click()
         expect(dialog.get_by_role("alert")).to_contain_text("未发出")
         button("返回会话").click()
         server.mode = "ok"
-        button("核对附件").click()
-        expect(confirm).to_be_disabled()
-        dialog.get_by_role("checkbox").check()
-        confirm.click()
+        button("发送附件").click()
+        expect(confirm).to_have_count(0)
         expect(messages).to_contain_text("[附件] " + name)
         expect(draft).to_have_value("请人工确认")
         expect(chat.locator(".compose .seat-file")).to_have_count(0)
@@ -141,14 +124,18 @@ def check(context, home, server):
 
         server.mode = "unknown"
         stage(name)
-        dialog.get_by_role("checkbox").check()
-        confirm.click()
+        draft.press("Enter")
         expect(dialog.get_by_role("alert")).to_contain_text("发送结果未知")
         submitted = server.posts.copy()
         assert len(submitted) == 6 and submitted[-1] == submitted[4], (len(submitted), server.errors)
         button("返回会话").click()
         button("移除群附件").click()
         stage("同一文件改名.txt", "核对上次附件")
+        button("发送附件").click()
+        expect(dialog).to_contain_text(FIRST)
+        expect(dialog).to_contain_text(SELF)
+        expect(dialog.locator(".chat-file-preview")).to_have_text(source.decode())
+        expect(dialog.locator("code")).to_have_text(sha256(source).hexdigest().upper())
         expect(confirm).to_have_count(0)
         dialog.get_by_label("手机显示已发出").check()
         dialog.get_by_role("checkbox").check()
@@ -165,27 +152,21 @@ def check(context, home, server):
         expect(include).not_to_be_checked()
         include.check()
         draft.fill("字" * 1025)
-        expect(button("核对附件")).to_be_disabled()
+        expect(button("发送附件")).to_be_disabled()
         include.uncheck()
-        expect(button("核对附件")).to_be_enabled()
+        expect(button("发送附件")).to_be_enabled()
         include.check()
         draft.fill("")
-        expect(button("核对附件")).to_be_disabled()
+        expect(button("发送附件")).to_be_disabled()
         caption = "请阅读课件\n下周五前完成"
         draft.fill(caption)
         page.set_viewport_size(dict(width=390, height=800))
         assert chat.locator(".compose .seat-file").evaluate("el=>el.clientWidth>=el.scrollWidth")
         if shots:
             page.screenshot(path=shots / "seat-caption-390.png")
-        button("核对附件").click()
-        expect(dialog.get_by_label("群附件说明")).to_have_value(caption)
-        assert dialog.evaluate("el=>el.clientWidth>=el.scrollWidth")
-        if shots:
-            page.screenshot(path=shots / "seat-caption-review-390.png")
-        expect(confirm).to_be_disabled()
-        dialog.get_by_role("checkbox").check()
         assert server.posts == submitted
-        confirm.click()
+        button("发送附件").click()
+        expect(confirm).to_have_count(0)
         expect(draft).to_have_value("")
         expect(messages.locator(".message.outgoing").last).to_contain_text("[附件] " + name + "\n" + caption)
         assert len(server.posts) == len(submitted) + 1 and server.posts[-1]["caption"] == caption
@@ -197,6 +178,7 @@ def check(context, home, server):
         page.locator("input[name=password]").fill(PASSWORD)
         button("解锁并进入").click()
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         server.incoming("support", FIRST, "\n".join(f"课表第 {i} 行" for i in range(32)), stamp=1730000001)
         server.RequestHandlerClass = Files
         server.files, server.fetches = {}, []
@@ -256,9 +238,12 @@ def check(context, home, server):
         expect(draft).to_be_focused()
         expect(button("群附件")).to_have_count(0)
         expect(button("记录回复")).to_have_count(0)
-        draft.press("Control+Enter")
-        expect(dialog.locator(".chat-quote")).to_contain_text("刚收到的群消息")
-        button("保留草稿").click()
+        draft.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+        draft.dispatch_event("keydown", {"key": "Enter", "repeat": True})
+        draft.press("Shift+Enter")
+        expect(draft).to_have_value("正在编辑的回复\n")
+        draft.fill("正在编辑的回复")
+        reject_stale_quote(page, draft, sender="+12025550199")
         assert not server.posts
         server.mode = "reject"
         send("在线发送", "正在编辑的回复")

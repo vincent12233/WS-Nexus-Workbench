@@ -7,7 +7,7 @@ from time import time
 from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, group_customer, workspace
-from desktop import connect, shots
+from desktop import connect, reject_stale_quote, shots
 from device import CONTACT, OTHER, SELF, grant, poll, rejected
 from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private, request, finish
@@ -171,6 +171,7 @@ def opened_device(context, home, runtime, from_chat=False, existing_customer=Tru
         click("解锁并进入", page)
         if from_chat:
             page.locator(".page-switch select").select_option("chat")
+            page.locator(".live-focus").click()
             click("登录 WhatsApp 并同步私聊", page)
             expect(dialog.get_by_label("接收范围")).to_have_value("all")
         else:
@@ -267,18 +268,16 @@ def check_waiting_reply(context, home, runtime):
         grant.get_by_label("允许本次连接逐条发送").check()
         click("开启在线回复", grant)
         expect(grant).not_to_be_visible()
-        expect(chat.locator(".compose")).to_contain_text("回车核对发送")
+        expect(chat.locator(".compose")).to_contain_text("回车发送")
         expect(editor).to_have_value("Which city?")
         click("引用回复", messages.locator(".message").filter(has_text="Hi there"))
-        click("在线发送", chat)
         send = page.get_by_role("dialog", name="在线发送一条回复")
-        expect(send).to_contain_text(CONTACT)
-        expect(send).to_contain_text(SELF)
-        expect(send.locator(".chat-quote")).to_contain_text("Hi there")
-        expect(send.get_by_label("待发送内容")).to_have_value("Which city?")
-        send.get_by_label("我已核对发件账号、收件号码和内容").check()
+        expect(chat.locator(".chat-quote")).to_contain_text("Hi there")
+        reject_stale_quote(page, editor, outgoing=True)
         assert not device.commands("send")
-        click("确认发送这一条", send)
+        # A second click in the same task must not submit another operation.
+        chat.get_by_role("button", name="在线发送", exact=True).evaluate("el=>{el.click(); el.click()}")
+        expect(send).not_to_be_visible()
         command, = until(lambda: device.commands("send") or page.wait_for_timeout(50))
         assert command["phone"] == CONTACT and command["text"] == "Which city?"
         assert command["quote"] == dict(id="PEER01", outgoing=False, text="Hi there")
@@ -303,12 +302,9 @@ def check_waiting_reply(context, home, runtime):
         chat.locator(".compose input[type=file]").set_input_files(
             dict(name="receipt.txt", mimeType="text/plain", buffer=b"hi"))
         expect(chat.locator(".chat-pending-file")).to_contain_text("receipt.txt")
-        click("在线发送", chat)
-        expect(send).to_contain_text("receipt.txt")
-        expect(send).to_contain_text(CONTACT)
-        send.get_by_label("我已核对发件账号、收件号码和内容").check()
         assert not device.commands("media-send")
-        click("确认发送这一条", send)
+        editor.press("Enter")
+        expect(send).not_to_be_visible()
         upload, = until(lambda: device.commands("media-send") or page.wait_for_timeout(50))
         assert (upload["phone"], upload["name"], upload["data"]) == (CONTACT, "receipt.txt", "aGk=")
         device.emit("private-uploaded", id=upload["id"], at=now-20)
@@ -420,13 +416,14 @@ def check_chat_sync(context, home, runtime):
         expect(enable.get_by_role("button", name="开启在线回复")).to_be_disabled()
         enable.get_by_label("允许本次连接逐条发送").check()
         click("开启在线回复", enable)
-        expect(chat).to_contain_text("已连接 · 可核对发送")
+        expect(chat).to_contain_text("已连接 · 可发送")
         expect(editor).to_have_value("Thank you")
-        editor.press("Enter")
         send = page.get_by_role("dialog", name="在线发送一条回复")
-        send.get_by_label("我已核对发件账号、收件号码和内容").check()
+        editor.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+        editor.dispatch_event("keydown", {"key": "Enter", "repeat": True})
+        expect(editor).to_have_value("Thank you")
         assert not device.commands("send")
-        click("确认发送这一条", send)
+        editor.press("Enter")
         command, = until(lambda: device.commands("send") or page.wait_for_timeout(50))
         assert command["phone"] == OTHER and command["text"] == "Thank you"
         # No acknowledgement yet. The user must be able to read new messages
@@ -451,8 +448,7 @@ def check_chat_sync(context, home, runtime):
         # A lost submission result never triggers a retry or clears the draft.
         editor.fill("Check on phone")
         click("在线发送", chat)
-        send.get_by_label("我已核对发件账号、收件号码和内容").check()
-        click("确认发送这一条", send)
+        expect(send).not_to_be_visible()
         pending, = until(lambda: device.commands("send")[1:] or page.wait_for_timeout(50))
         device.emit("private-command-error", id=pending["id"], dispatched=True)
         expect(editor).to_be_editable()

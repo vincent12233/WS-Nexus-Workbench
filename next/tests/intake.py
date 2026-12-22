@@ -129,6 +129,7 @@ def profile(ctx, home):
     try:
         click(page, "打开示例工作区")
         page.locator("nav button[data-page=chat]").click()
+        page.locator(".live-focus").click()
         links=page.locator(".chat-summary")
         expect(links).to_contain_text("最近群关系")
         expect(links).to_contain_text("业务记录")

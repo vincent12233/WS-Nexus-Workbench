@@ -153,6 +153,7 @@ def check_ui(context, home, runtime):
         click("开始接收")
         expect(dialog).to_have_count(0)
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         chat = page.locator("[data-screen=chat]")
         chat.locator(".person").filter(has_text="档案姓名甲").first.click()
         click("会话工具", chat)

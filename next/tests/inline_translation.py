@@ -80,6 +80,7 @@ def check(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         chat.get_by_title("双语客户 · 助理 A", exact=True).click()
         expect(messages).to_have_count(4)
         click("翻译最新消息 · 双语客户 · 助理 A", chat)

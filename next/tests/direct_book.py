@@ -198,6 +198,7 @@ def check_ui(context, home, runtime):
         click("开始接收")
         expect(dialog).to_have_count(0)
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         click("助理通讯录", chat)
         click("核对名片")
         click("同步通讯录")

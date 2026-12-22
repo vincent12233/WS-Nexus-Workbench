@@ -46,6 +46,7 @@ def check(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         draft.fill("sample")
         with page.expect_file_chooser() as chooser:
             button("添加草稿附件").click()
@@ -95,6 +96,10 @@ def check(context, home):
         if shots:
             page.screenshot(path=shots / "private-composer.png")
         draft.press("Enter")
+        expect(draft).to_have_value("sample")
+        expect(attachment).to_have_count(1)
+        assert page.evaluate("calls") == ["send.available"]
+        button("记录回复").click()
         expect(chat.locator(".message")).to_contain_text("sample")
         expect(attachment).to_have_count(0)
         expect(chat.locator(".chat-connection")).to_have_text("未连接")

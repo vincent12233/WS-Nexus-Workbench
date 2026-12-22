@@ -85,6 +85,7 @@ def check(context, home, device=None, mock=None):
         click("开始接收", dialog)
         expect(dialog).to_have_count(0)
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         if device:
             until(lambda: device.commands("sync-settings"))
             device.emit("archive-ready")

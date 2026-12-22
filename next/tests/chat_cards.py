@@ -47,6 +47,7 @@ def run(context, root):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         click("助理通讯录", chat)
         click("核对名片")
         upload("BEGIN:VCARD\nTEL:12345")
@@ -128,6 +129,9 @@ def run(context, root):
         click("返回会话")
         expect(composer).to_have_value("local only")
         composer.press("Enter")
+        expect(composer).to_have_value("local only")
+        expect(chat.locator(".messages")).not_to_contain_text("local only")
+        click("记录回复", chat)
         expect(chat.locator(".messages")).to_contain_text("local only")
         assert not errors, errors
     except Exception:

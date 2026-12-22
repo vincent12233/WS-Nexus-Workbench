@@ -85,7 +85,7 @@ function Account({accounts, account, contacts, openChat, go, connections}) {
   return <>
     <h3>{account} · {connection?(connection.phase==='reconnecting'?'正在重连':connection.archiveWaiting?'正在核对归档':'后台接收中'):state.online?'示例在线':'未连接'}</h3>
     {notice&&<p>{notice}</p>}
-    {!connection?.archiveWaiting&&<p>{connection?(connection.send?'可逐条确认发送。':'本次仅接收。'):state.online?'演示连接，未登录真实账号。':'请在账号管理开启在线连接。'}</p>}
+    {!connection?.archiveWaiting&&<p>{connection?(connection.send?'已授权直接发送。':'本次仅接收。'):state.online?'演示连接，未登录真实账号。':'请在账号管理开启在线连接。'}</p>}
     {state.gapMinutes>0 && <div class="issue">
       <strong>{state.gapStart} – {state.gapEnd}　有 {state.gapMinutes} 分钟记录待补回</strong>
       <p>中断期间的消息尚未取回，无法判断是否有新消息。</p>
@@ -112,7 +112,7 @@ async function snapshot(selected) {
 
 function canSynchronize(){
   return !document.hidden && !requestsInFlight() &&
-    !document.activeElement?.matches('input:not([data-screen=chat] input[type=search],.chat-suggest input), textarea:not([data-chat-draft]), select, [contenteditable=true]') &&
+    !document.activeElement?.matches('input:not([data-screen=chat] input[type=search],.chat-suggest input), textarea:not([data-chat-draft]), select:not([data-screen=chat] select), [contenteditable=true]') &&
     !document.querySelector('dialog[open], .screen:not([hidden]) :is([aria-busy=true],[data-hold-refresh],.chat-write)')
 }
 
@@ -274,14 +274,18 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     return ()=>window.removeEventListener('keydown',keydown)
   },[])
   useEffect(()=>{
-    const watch=setInterval(()=>pollNow.current(),page==='chat'?1000:5000)
+    const watch=setInterval(()=>pollNow.current(),page==='chat'?500:2000)
     return ()=>clearInterval(watch)
   },[page])
   useEffect(()=>{
     let version=dataVersion,live=true,idle=Date.now(),working=false
-    let background=false,checking=false,interaction=0
+    let background=false,checking=false,interaction=0,automationRevision=0,again=false
     let watchDevices=!demo&&!trial,deviceVersion='0/0',sweepRevision=0
-    const devicesChanged=()=>{watchDevices=true;poll(true)}
+    const devicesChanged=()=>{
+      watchDevices=true
+      if(checking)again=true
+      else poll(true)
+    }
     const touch=event=>{
       idle=Date.now()
       // Activity in the isolated browser resets idle time but never edits the local snapshot.
@@ -298,8 +302,24 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         if(!live)return
         const backup=await call('maintenance.tick')
         if(!live)return
-        if(auto.created||auto.received||auto.failed||backup.created) background=true
+        if(auto.created||auto.received||auto.failed||backup.created){
+          automationRevision++
+          background=true
+          if(checking)again=true
+        }
       } catch(e) {if(live)fail(e)} finally {working=false;if(live&&background)poll()}
+    }
+    // A modal or another editor may hold the full snapshot. Keep the counters
+    // current without replacing that editor's data or overwriting a newer read.
+    let counted=''
+    async function counts(stamp){
+      if(counted===stamp)return
+      const index=sequence.current
+      const chatUnread=await call('chat.unread')
+      if(live&&sequence.current===index){
+        counted=stamp
+        setData(old=>({...old,chatUnread}))
+      }
     }
     const poll=async(initial=false)=>{
       const {options,lock}=actions.current
@@ -311,6 +331,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       if(!live||checking||initial!==true&&(document.hidden||working||(demo&&!background)))return
       checking=true
       try {
+        const tickAtStart=automationRevision
         // data_version only changes for commits from a different connection.
         const state=demo&&initial!==true?{version,sweepRevision}:await call('desk.version')
         const current=state.version
@@ -335,13 +356,17 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           } catch(e){watchDevices=true;throw e}
         }
         if(!live||(!background&&version===current))return
-        if(!canSynchronize()){setChanged(true);return}
+        const stamp=[current,sweepRevision,deviceVersion,tickAtStart].join('/')
+        if(!canSynchronize()){setChanged(true);await counts(stamp);return}
         const start=interaction
         const ready=()=>live&&start===interaction&&canSynchronize()
         const other=version!==current
         const settings=other?await call('desk.options'):null
         const theme=other?await call('appearance.load'):null
-        if(!ready()||!await actions.current.refresh(ready)){if(live)setChanged(true);return}
+        if(!ready()||!await actions.current.refresh(ready)){
+          if(live){setChanged(true);await counts(stamp)}
+          return
+        }
         if(other){
           if(settings.revision!==optionsRef.current.revision){
             const next={...defaults,...settings.options}
@@ -353,10 +378,13 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           peerChanged(i=>i+1)
         }
         version=current
-        background=false
+        background=tickAtStart!==automationRevision
         setChanged(false)
       }catch(e){if(live)fail(e)}
-      finally {checking=false}
+      finally {
+        checking=false
+        if(live&&again){again=false;queueMicrotask(()=>poll(true))}
+      }
     }
     pollNow.current=poll
     const schedule=setInterval(tick,60000)
@@ -401,8 +429,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const pinned=options.pins.filter(k=>Object.hasOwn(pages,k)&&!navigation.some(group=>group.includes(k)))
   const item=key=>{
     const [Icon,label]=routes[key]
-    const count=key==='chat'?unreadCount:key==='review'?pendingCount+factCount:0
-    const status=count>0?(key==='chat'?count+' 个未读会话':count+' 项待核对'):undefined
+    const count=key==='chat'?(data.chatUnread?Object.values(data.chatUnread).reduce((a,b)=>a+b,0):unreadCount):key==='review'?pendingCount+factCount:0
+    const status=count>0?(key==='chat'?count+' 条未读消息':count+' 项待核对'):undefined
     return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':null}
       title={status?label+' · '+status:label} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
       <Icon/><span class="full-label">{label}</span><span class="compact-label">{short[key]||label.slice(0,2)}</span>

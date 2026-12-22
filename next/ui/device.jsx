@@ -136,7 +136,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
       if(action==='start'&&data.background){
         op.current=null
         changed()
-        const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可逐条确认回复。':'可在会话中授权回复。'
+        const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可直接回复。':'可在会话中授权回复。'
         notify(seat?'正在读取群目录，请选择要接收的群聊':'助理 '+account+' 已开启后台接收。'+hint)
         if(seat||fromChat)leave('chat',{role:row.role,synced:fromChat})
         else leave()
@@ -300,7 +300,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
-        {!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 每条回复都要确认</label>}
+        {!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 点击发送或回车直接发出</label>}
         {seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
         {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）</label>}
         {!seat&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
@@ -396,7 +396,7 @@ export function archiveNotice(row){
 
 function privateSyncHint(row) {
   if(row.archiveWaiting||row.phase!=='online')return ''
-  if(row.directoryCount||row.added)return row.send?'可打开会话逐条确认回复。':'可在会话中点击「在线发送」授权回复。'
+  if(row.directoryCount||row.added)return row.send?'可打开会话直接回复。':'可在会话中点击「在线发送」授权回复。'
   if(row.historyQueued||['requested','accepted','receiving'].includes(row.historySync))return '会话和新消息会陆续显示，无需等待历史同步完成。'
   return ''
 }
@@ -467,7 +467,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         <div class="device-id">
           <strong>{label(r)}</strong>　<span class="sync-status" data-live={!retry&&!r.archiveWaiting&&(push||r.phase==='online')}>{state}</span>
           {r.liveStatus&&!push&&<small>{r.liveStatus==='unavailable'?'实时通知不可用':r.liveStatus==='retrying'?'通知重连中':'正在连接通知'}，每 {r.interval} 秒检查一次</small>}
-          <small>{direct?'设备直连':'WAHA'} · {r.account?scope+(r.sendFiles?' · 文字和附件均须确认':r.send?' · 逐条确认发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
+          <small>{direct?'设备直连':'WAHA'} · {r.account?scope+(r.sendFiles?' · 可发送文字和附件':r.send?' · 可直接发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
           {personal&&!r.archiveWaiting&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}

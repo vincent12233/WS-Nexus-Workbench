@@ -56,6 +56,7 @@ def check(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         expect(rows).to_have_count(3)
         expect(rows).to_contain_text(["当前会话", "尚未建档", "补收会话"])
         expect(messages).to_contain_text("最新来信")
@@ -158,6 +159,8 @@ def check(context, home):
             expect(draft).to_have_value("还没写完")
             # Replacing the history after recording a local reply must drop off-page selections.
             draft.press("Enter")
+            expect(draft).to_have_value("还没写完")
+            chat.get_by_role("button", name="记录回复", exact=True).click()
             expect(messages).to_contain_text("还没写完")
             expect(messages).not_to_contain_text("历史 007")
             chat.get_by_role("button", name="更早的消息", exact=True).click()

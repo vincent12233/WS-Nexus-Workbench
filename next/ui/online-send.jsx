@@ -4,7 +4,7 @@ import { Modal } from './modules.jsx'
 import { call } from './api.js'
 
 // Only offer shortcuts on an empty draft. A selection still goes through
-// the regular editor, draft conflict handling and explicit review.
+// the regular editor, draft conflict handling and send action.
 export function ReplyShortcuts({phrases,editor,insert}){
   if(!phrases?.length)return null
   return <aside class="reply-shortcuts" aria-label="快捷回复">
@@ -13,16 +13,27 @@ export function ReplyShortcuts({phrases,editor,insert}){
   </aside>
 }
 
-export async function prepareReply(proof,sender){
+// A platform edit can keep the same message ID. Bind the original shown in
+// the composer to the preview, before the bridge seals it for submission.
+export function checkPreparedQuote(preview,quoted){
+  if(preview.unconfirmedAt)return // Reconciling an earlier send never sends a quote.
+  const quote=preview.quote
+  if(!quote&&!quoted)return
+  if(!quote||!quoted||quote.text!==(quoted.text??quoted.body)||quote.outgoing!==quoted.outgoing||quote.sender!==quoted.sender)
+    throw Error('引用原文已变化，未发送。请重新选择引用。')
+}
+
+export async function prepareReply(proof,sender,quoted){
   if(!sender)throw Error('请重新核对发件账号。')
   const preview=await call('send.prepare',{...proof,expectedSender:sender,allowReview:true})
   if(preview.sender!==sender||preview.account!==proof.account||preview.generation!==proof.generation||
     preview.phone!==proof.phone||preview.threadId!==(proof.threadId||0))
     throw Error('发件账号或收件人已变化，请重新核对。')
+  checkPreparedQuote(preview,quoted)
   return preview
 }
 
-// Only the explicit confirmation issues send.start. A poll can never submit another message.
+// Only a send action issues send.start. A poll can never submit another message.
 async function begin({proof,preview},verified,confirmRepeat=false) {
   const args={...proof,operation:preview.operation,confirm:true}
   if(!preview.change)args.expectedSender=preview.sender
@@ -76,7 +87,7 @@ export function EnableReplies({connection,busy,close,submit}) {
   return <Modal title="开启在线回复" close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       <p>助理 {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。授权适用于本次连接范围内的私聊，包括待关联号码，锁定或断开后失效。</p>
-      <p>草稿会保留，每条消息发送前仍需确认。</p>
+      <p>授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。</p>
       <label><input type="checkbox" checked={checked} disabled={busy}
         onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>
       <div class="form-actions">

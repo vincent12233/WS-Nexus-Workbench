@@ -95,6 +95,9 @@ def exercise(context, tmp):
             if key == "chat":
                 expect(find(".inbox-bar button[aria-pressed]")).to_have_count(4)
                 expect(find(".inbox-bar")).to_be_visible()
+                expect(find(".live-column")).to_have_count(4)
+                find(".live-focus").click()
+                expect(find(".decision")).to_be_visible()
                 assert find(".decision").bounding_box()["y"] < find(".details dl").bounding_box()["y"]
             shot("dark-"+key)
         page.keyboard.press("Control+k")

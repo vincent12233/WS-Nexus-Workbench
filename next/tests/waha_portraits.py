@@ -86,6 +86,7 @@ def check(context, home, mock):
         click("开始接收")
         expect(dialog).to_have_count(0)
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         click("筛选会话", chat)
         select = chat.get_by_label("助理账号", exact=True)
         select.select_option("A")

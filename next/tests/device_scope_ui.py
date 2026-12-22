@@ -36,6 +36,7 @@ def check(context, home, runtime):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         click("登录 WhatsApp 并同步私聊", chat)
         click("助理 A · 测试设备-A", page.get_by_role("dialog", name="登录 WhatsApp"))
         dialog.get_by_label("本人登录号码").fill(SELF)

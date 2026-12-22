@@ -18,7 +18,9 @@ def open_window(ctx,home,create=False):
     expect(d(".demo-label")).to_have_text("本机加密")
     if create:
         group_chat_ui(p,"客户甲","0980023456")
-    else:d(".page-switch select").select_option("chat")
+    else:
+        d(".page-switch select").select_option("chat")
+        d(".live-focus").click()
     expect(d(".identity h2")).to_have_text("客户甲")
     expect(d(".compose textarea")).to_be_enabled()
     p.evaluate("""() => {

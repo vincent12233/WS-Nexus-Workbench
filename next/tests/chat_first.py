@@ -20,6 +20,7 @@ def check(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         expect(page.locator(".empty-chat")).to_be_visible()
         chat = page.locator(".chat-private")
         expect(chat.get_by_label("搜索会话")).to_be_visible()

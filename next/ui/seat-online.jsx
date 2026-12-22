@@ -204,7 +204,7 @@ export function SeatStatus({row,page,id,watching,directory,manage,notify,backfil
   </>
 }
 
-// Freeze the exact thread and draft reviewed here. Only this explicit click can submit a message.
+// Submit the prepared room and draft once. Unknown deliveries can only be reconciled.
 export async function submitSeat({proof,preview},verified) {
   const {operation}=preview
   const args={...proof,operation,confirm:true}

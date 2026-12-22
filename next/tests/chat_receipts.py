@@ -31,6 +31,7 @@ def check(context, home, mock):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         chat = page.locator(".chat-private")
         latest = chat.locator(".message").filter(has_text="最近回复").locator(".chat-receipt")
         expect(latest).to_have_text("服务器已接收")

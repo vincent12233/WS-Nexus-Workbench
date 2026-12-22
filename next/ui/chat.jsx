@@ -11,7 +11,7 @@ import { Photo } from './customers.jsx'
 import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
-import { EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, useReplyTransfers } from './online-send.jsx'
+import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, useReplyTransfers } from './online-send.jsx'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/lucide/check'
@@ -31,6 +31,8 @@ import { InlineTranslation, copyTranslation, useTranslationTasks } from './inlin
 import { WebSwitch, WebWorkbench } from './web-workbench.jsx'
 import './chat.css'
 import './web-workbench.css'
+import {InboxBar,LiveBoard,SendingBubble,useReadingPosition,useInboxKeys} from './live-inbox.jsx'
+import './live-inbox.css'
 
 const fields = {job:[Briefcase,'职业'],city:[MapPin,'所在城市'],years:[TrendUp,'投资年限']}
 
@@ -346,7 +348,7 @@ function Directory({accounts,seat,close,go,enter,connections,activeDraft}) {
           <div class="chat-book-title"><span>助理 {recipient.account}</span><ArrowRight/><strong>{recipient.name}</strong></div>
           <bdi>{recipient.phone} · #{recipient.customerId}</bdi>
           <div class="book-confirm"><FileUp/><div>{file.name}<small>{Math.ceil(file.size/1024)} KiB</small></div></div>
-          <small>{trial?'仅使用合成资料，云端暂存草稿。':'只加入这个会话的空白草稿。发送前还需在私聊中确认。'}</small>
+          <small>{trial?'仅使用合成资料，云端暂存草稿。':'只加入这个会话的空白草稿。回到私聊后再点击发送。'}</small>
           {error&&<p role="alert">{error}</p>}
           <div class="form-actions">
             <button class="btn" disabled={busy} onClick={cancel}>重新选择</button>
@@ -508,35 +510,6 @@ async function inbox(params,base,[start,unlinked]) {
 
 const allChats={query:'',category:'',kind:'',listId:0,draftOnly:false,onlyUnread:false,offset:0}
 
-// Wait for the filtered page before acting on keys pressed during the debounce.
-function useInboxKeys(ready){
-  const input=useRef(),pending=useRef()
-  function navigate(key,from){
-    const rows=[...input.current.closest('.people').querySelectorAll('.person')]
-    if(!rows.length)return
-    const index=rows.indexOf(from)
-    if(key==='Enter'){rows[0].focus();rows[0].click();return}
-    if(key==='ArrowUp'&&index===0)return input.current.focus()
-    const next=key==='Home'?0:key==='End'?-1:key==='ArrowDown'?index+1:index<0?-1:index-1
-    rows.at(next)?.focus()
-  }
-  function move(e){
-    if(e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return
-    const field=e.target===input.current
-    if(!field&&!e.target.matches('.person'))return
-    if(!['ArrowDown','ArrowUp'].includes(e.key)&&!(field?e.key==='Enter':['Home','End'].includes(e.key)))return
-    e.preventDefault()
-    if(ready)navigate(e.key,e.target)
-    else pending.current=e.key
-  }
-  useLayoutEffect(()=>{
-    if(ready&&pending.current&&document.activeElement===input.current)navigate(pending.current,input.current)
-    pending.current=null
-  },[ready])
-  const clear=()=>{pending.current=null}
-  return {move,field:{ref:input,onBlur:clear,onInputCapture:clear,title:'↑ ↓ 选择会话，回车打开，Esc 清空'}}
-}
-
 function SyncSummary({account,connections,login,notify,go,expandScope}) {
   const [open,setOpen]=useState(false)
   const matches=r=>r.role==='assistant'&&(!account||r.account===account)
@@ -568,7 +541,7 @@ function SyncSummary({account,connections,login,notify,go,expandScope}) {
   </>
 }
 
-function People({firstPage,pendingReplies,login,expandScope,connections,demo,target,contacts,total,unreadCount,waitingCount,directoryOnlyCount=0,person,openChat,unlinked,openWaiting,notify,accounts,go,choose,account,setAccount,directory,translate,translation,listView,refresh}) {
+function People({firstPage,pendingReplies,login,expandScope,connections,demo,target,contacts,total,unreadCount,chatUnread,waitingCount,directoryOnlyCount=0,person,openChat,unlinked,openWaiting,notify,accounts,go,choose,account,setAccount,directory,translate,translation,listView,refresh}) {
   const pane = useRef()
   // Remember only view controls for this unlocked tab. Re-read messages on return.
   const saved=listView.current.account===account?listView.current:{}
@@ -641,12 +614,13 @@ function People({firstPage,pendingReplies,login,expandScope,connections,demo,tar
   },[result?.params])
   const {field,move}=useInboxKeys(!!result)
   const portraits=useDevicePortraits(account,!demo&&connections?.rows,notify)
+  const latestRows=useMemo(()=>new Map(contacts.map(c=>[c.threadId,c])),[contacts])
   return <aside class="people" ref={pane} onKeyDown={move} onScroll={e=>{listView.current.top=e.currentTarget.scrollTop}}>
     <div class="chat-filters-top">
     <header class="chat-bar"><button class="chat-switch" title="切换收件箱" onClick={choose}>会话<ChevronDown/></button>
       <button class="icon" title="助理通讯录 · 消息与附件" aria-label="助理通讯录" onClick={directory}><Users/></button>
       <button class="icon" title="筛选会话" aria-label="筛选会话" aria-pressed={!!account||!!kind||!!listId||draftOnly} onClick={()=>setFilter(!filter)}><Sliders/></button>
-      <button class="link" aria-pressed={onlyUnread} onClick={()=>change({category:waiting?'':category,onlyUnread:!onlyUnread})}>{onlyUnread?'查看全部':'未读 '+unreadCount}</button>
+      <button class="link" aria-pressed={onlyUnread} onClick={()=>change({category:waiting?'':category,onlyUnread:!onlyUnread})}>{onlyUnread?'查看全部':'未读 '+(chatUnread?.assistant??unreadCount)}</button>
     </header>
     {!trial&&!demo&&!!(contacts.length||waitingCount||directoryOnlyCount)&&<SyncSummary {...{account,connections,login,notify,go,expandScope}}/>}
     <label class="find"><Search/><input type="search" {...field} maxLength={240} aria-label="搜索会话"
@@ -675,7 +649,11 @@ function People({firstPage,pendingReplies,login,expandScope,connections,demo,tar
       </>}
       <button class="link" onClick={()=>{setView(allChats);setAccount('');setFilter(false)}}>清除筛选</button>
     </div>}
-    {result?.rows.map(c=>{
+    {result?.rows.map(saved=>{
+      // Read acknowledgements and receipts arrive in the workspace snapshot
+      // before the independent pending/filtered page has been merged.
+      const current=!saved.unlinked&&latestRows.get(saved.threadId)
+      const c=current&&current.account===saved.account&&current.id===saved.id?current:saved
       const translated=translation&&!c.hasDraft&&c.previewTranslation
       const selected=c.unlinked?unlinked?.phone===c.phone&&unlinked.account===c.account:c.threadId===person
       const button=<button class="person" title={c.name+' · 助理 '+c.account} aria-current={selected?'true':null}
@@ -695,7 +673,7 @@ function People({firstPage,pendingReplies,login,expandScope,connections,demo,tar
             <Preview row={c} translated={translated} peer={c.unlinked?'对方':'客户'}/>}
           {!!c.unlinked&&<small class="chat-unlinked">待关联{c.waiting>0&&` · ${c.waiting} 条`}<InboxTime stamp={c.last}/></small>}
         </span>
-        {c.unread && <i aria-label={'未读 '+(c.unreadMessages||1)}>{c.unreadMessages>1?(c.unreadMessages>99?'99+':c.unreadMessages):''}</i>}
+        {c.unread && <i aria-label={'未读 '+(c.unreadMessages||1)}>{c.unreadMessages>99?'99+':c.unreadMessages||1}</i>}
       </button>
       return <div class="chat-person" key={c.unlinked?c.account+'/'+c.phone:c.threadId}>
         {c.unlinked?button:portraits.row(c,button)}
@@ -764,7 +742,7 @@ function FileLabel({item:{filename,size},query}){
   </span>
 }
 
-function Message({message, keyword, translation, demo, suggest, menu,checked,multi,toggle,translate,task,notify,children}) {
+function Message({contact,message, keyword, translation, demo, suggest, menu,checked,multi,toggle,translate,task,notify,children}) {
   const {outgoing,time,change,preserved} = message
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
     <div><Undo/>消息已撤回</div><time>{time}</time>
@@ -774,6 +752,7 @@ function Message({message, keyword, translation, demo, suggest, menu,checked,mul
   return <div class={'message'+(outgoing?' outgoing':'')+(checked?' checked':'')} onContextMenu={e=>{e.preventDefault();menu()}}>
     {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:
       <button class="icon bubble-tools" aria-label="消息操作" onClick={menu}><Ellipsis/></button>}
+    <span class="live-author">{outgoing?'我 · 助理 '+contact.account:'对方 · '+contact.name}</span>
     <div>{start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
       {message.filename&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
@@ -1066,19 +1045,50 @@ function ReplyHandoff({item,request,save,saving,saveError,close}) {
   </Modal>
 }
 
+// A dialog can be unmounted before its native close event reaches the
+// document. Listen on that dialog itself and recheck visibility after close.
+function watchReading(read,pane){
+  const dialogs=new Set()
+  function check(){
+    const dialog=document.querySelector('dialog[open]')
+    if(!dialog)return read()
+    dialogs.add(dialog)
+    dialog.addEventListener('close',check)
+  }
+  window.addEventListener('focus',check)
+  document.addEventListener('visibilitychange',check)
+  pane?.addEventListener('scroll',check)
+  check()
+  return ()=>{
+    for(const dialog of dialogs)dialog.removeEventListener('close',check)
+    window.removeEventListener('focus',check)
+    document.removeEventListener('visibilitychange',check)
+    pane?.removeEventListener('scroll',check)
+  }
+}
+
 // Only follow pane resizes when the reader was already at the latest message.
 function usePinnedEnd(ref,enabled=true) {
   const bottom=useRef(true)
   useLayoutEffect(()=>{
     const pane=ref.current
+    let height=pane.clientHeight,top=pane.scrollTop
     const measure=()=>{
-      const distance=pane.scrollHeight-pane.scrollTop-pane.clientHeight
+      // The new-message bar shrinks the pane. Scroll anchoring can fire a
+      // scroll event before ResizeObserver and make a pinned reader look
+      // 48px away from the end. Never pull back a reader scrolling up.
+      if(enabled&&bottom.current&&pane.clientHeight<height&&pane.scrollTop>=top)
+        pane.scrollTop=pane.scrollHeight
+      height=pane.clientHeight
+      top=pane.scrollTop
+      const distance=pane.scrollHeight-top-height
       bottom.current=distance<=4
       pane.classList.toggle('scrolled-away',distance>64)
     }
     const observer=new ResizeObserver(()=>{
-      if(enabled&&bottom.current)pane.scrollTop=pane.scrollHeight
-      else if(enabled)measure()
+      if(!enabled)return
+      if(bottom.current&&pane.scrollTop>=top)pane.scrollTop=pane.scrollHeight
+      measure()
     })
     observer.observe(pane)
     pane.addEventListener('scroll',measure)
@@ -1101,6 +1111,12 @@ function useIncoming(notes,identity){
   return {note,incoming:note?.text??null,sender,setIncoming}
 }
 
+function SendRoute({from,to}){
+  return <small class="live-route" title={from+' → '+to}>
+    <bdi>{from}</bdi><ArrowRight/><bdi>{to}</bdi>
+  </small>
+}
+
 function ReplyBar({message,name,disabled,locate,cancel}) {
   return <div class="chat-draft-attachment chat-quote" role="status">
     <button type="button" class="chat-quote-link" title="定位引用原文" aria-label="定位引用原文" aria-description={message.text} disabled={disabled} onClick={locate}>
@@ -1111,7 +1127,7 @@ function ReplyBar({message,name,disabled,locate,cancel}) {
   </div>
 }
 
-function Thread({contact, transfers, demo, connections, refresh, notify, go, openChat, setDrawer, setCollapsed, options={}, configure, panel, drawer,revision,onChatCustomer,jump,consumed,translate,applied,translation,setTranslation,activeDraft,notes,quotes}) {
+function Thread({positions,contact, transfers, demo, connections, refresh, notify, go, openChat, setDrawer, setCollapsed, options={}, configure, panel, drawer,revision,onChatCustomer,jump,consumed,translate,applied,translation,setTranslation,activeDraft,notes,quotes}) {
   const {threadId, reviewId, version, unread} = contact
   const identity={threadId,account:contact.account,customerId:contact.id}
   const request=(action,args)=>call('workspace.'+action,{...identity,...args})
@@ -1196,7 +1212,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
     r.role==='assistant'&&r.account===contact.account&&r.phone!==contact.phone&&(!r.peer||r.peer===contact.phone))
   const backfill=useDeviceHistory(device,{...identity,phone:contact.phone,version},contact.name,load)
   const pause=device?.phase==='reconnecting'?'正在重连':device?.archiveWaiting?'核对接收范围':''
-  const connection=pause||(!device?'未连接':device.recovering?'正在补收':device.send?'已连接 · 可核对发送':'已连接 · 仅接收')
+  const connection=pause||(!device?'未连接':device.recovering?'正在补收':device.send?'已连接 · 可发送':'已连接 · 仅接收')
   const sendTicket=device?.send&&!pause?device.ticket+'/'+device.approval:''
   // The open thread can refresh before its inbox row. Require both to show the same recipient context.
   const canReview=!waiting&&!drafts.notice&&!failure&&!history.anchor&&!excerpt&&contact.lastId===last&&!unread&&!!contact.phone
@@ -1374,7 +1390,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
   function markRead() {
     const pane=scroller.current
     if(!last||busy||updated||!unread||!pane?.clientHeight||tool||backfill.active||drawer||panel||excerpt||history.anchor||document.hidden||!document.hasFocus()||
-        reading.current===history.latestInsert||pane.scrollTop+pane.clientHeight+4<pane.scrollHeight) return
+        document.querySelector('dialog[open]')||reading.current===history.latestInsert||pane.scrollTop+pane.clientHeight+4<pane.scrollHeight) return
     reading.current=history.latestInsert
     request('read',{lastId:last,latestInsert:history.latestInsert}).then(refresh).catch(e=>{reading.current=null;notify(e.message)})
   }
@@ -1398,24 +1414,25 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
     } else if (typeof scroll.current==='number') el.scrollTop=el.scrollHeight-scroll.current
     scroll.current=null
   },[history,excerpt])
+  useReadingPosition(positions,'assistant/'+contact.account+'/'+threadId+'/'+contact.id,scroller,!!history&&!history.anchor&&!excerpt,atBottom)
+  useLayoutEffect(()=>{
+    // Translation controls can change message heights when a write finishes.
+    if(atBottom.current&&!history?.anchor&&!excerpt)scroller.current.scrollTop=scroller.current.scrollHeight
+  },[sending,busy])
   useEffect(()=>{
     if(!unread){reading.current=null;return}
     if(newer||busy)return
-    markRead()
-    window.addEventListener('focus',markRead)
-    document.addEventListener('visibilitychange',markRead)
-    return ()=>{
-      window.removeEventListener('focus',markRead)
-      document.removeEventListener('visibilitychange',markRead)
-    }
+    return watchReading(markRead,scroller.current)
   },[unread,history,excerpt,newer,busy,tool,backfill.active,panel,drawer])
 
+  const acting=useRef(false)
   async function run(action) {
-    if (busy) return
+    if (busy||acting.current) return
+    acting.current=true
     setBusy(true)
     try { await action() }
     catch (error) { notify(error.message) }
-    finally { setBusy(false) }
+    finally { acting.current=false;setBusy(false) }
   }
   function moreHistory(forward) {
     run(async()=>{
@@ -1496,8 +1513,21 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
       setTool({handoff:{proof,name:contact.name,account:contact.account,filename:drafts.file?.filename}})
     })
   }
+  // Explicitly sending follows the conversation again. Subsequent manual
+  // scrolling while a receipt is in flight still takes precedence.
+  function submitReply(item,repeat){
+    const pane=scroller.current
+    pane.scrollTop=pane.scrollHeight
+    atBottom.current=true
+    return transfers.submit(item,repeat)
+  }
+  // Reject stale async previews even if a reconnect restores the same number.
+  const sendEpoch=useRef(0)
+  useLayoutEffect(()=>{sendEpoch.current++},[sendTicket,contact.phone,contact.account,contact.lastId,version,quoted?.id,
+    history?.generation,history?.readOnly,draft,drafts.file?.token,!!drafts.notice,replying,drawer,panel])
   function prepareOnline() {
-    if(!canPrepare)return
+    if(!canPrepare||tool)return
+    const epoch=sendEpoch.current
     if(device&&!device.send){
       const {ticket,approval,account,phone}=device
       setTool({enable:{ticket,approval,account,phone,peer:contact.phone}})
@@ -1507,10 +1537,14 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
       if(await flush()===false||!mounted.current)return
       const proof={...replyProof(),quoteId:quoted?.id}
       const {available,reason,phone:sender}=await call('send.available',{account:proof.account,peer:proof.phone})
-      const preview=available?await prepareReply(proof,device?.phone||sender):null
+      if(available&&(!device?.send||device.phone!==sender))throw Error('发件账号已变化，请刷新连接后重新发送。')
+      const preview=available?await prepareReply(proof,sender,quoted):null
       if(!mounted.current)return
+      if(epoch!==sendEpoch.current)throw Error('连接、会话或草稿已变化，未发送。')
       local.clear()
-      setTool({online:{proof,preview,reason,sendTicket}})
+      const item={proof,preview,reason,sendTicket}
+      if(!preview||preview.unconfirmedAt||preview.repeatAt)setTool({online:item})
+      else await submitReply(item)
     })
   }
   function submitOnline(verified,repeat) {
@@ -1518,7 +1552,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
       const item=tool.online
       if(!item.preview.unconfirmedAt){
         try{
-          await transfers.submit(item,repeat)
+          await submitReply(item,repeat)
           if(mounted.current)setTool(null)
         }catch(e){
           if(mounted.current)setTool({online:{...item,outcome:e.message}})
@@ -1626,7 +1660,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
       {!!multi.length&&<div class="chat-selection"><span>已选 {multi.length} 条</span>
         <button class="link" onClick={()=>setTool({items:multi})}>批量操作</button>
         <button class="link" onClick={()=>setMulti([])}>取消</button></div>}
-      <div class="messages" ref={scroller} onScroll={markRead}>
+      <div class="messages" ref={scroller}>
         {failure && <button class="btn" onClick={()=>load()}>{failure} 查看最新消息</button>}
         {excerpt ? <button class="link older" onClick={()=>{scroll.current='bottom';setExcerpt(false)}}>返回最新消息</button> :
           history?.hasMore ? <button class="link older" disabled={busy} onClick={()=>moreHistory(false)}>更早的消息</button>:
@@ -1635,10 +1669,10 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
           const evidence = message.evidence && !message.outgoing
           const located=!excerpt&&history.anchor===message.id
           const source=message.id===quoted?.id
-          return <div key={message.id} ref={located?anchor:source?quoteSource:null} class={located?'chat-anchor':source?'chat-source':null} tabIndex={located||source?-1:null}>
+          return <div key={message.id} data-live-id={message.id} ref={located?anchor:source?quoteSource:null} class={located?'chat-anchor':source?'chat-source':null} tabIndex={located||source?-1:null}>
             {message.day!==messages[i-1]?.day && <div class="date-rule">{dayLabel(message.day)}</div>}
             <div ref={evidence?proof:null} class={evidence?'evidence':''} tabIndex={evidence?-1:null}>
-              <Message message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
+              <Message contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
                 notify={notify} task={tasks[message.id]} translate={!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
                 toggle={()=>setMulti(selectedIds.includes(message.id)?selectedIds.filter(id=>id!==message.id):[...selectedIds,message.id])}
@@ -1656,6 +1690,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
               onSave={suggest} busy={busy} cancel={()=>setSelected(null)}/>}
           </div>
         })}
+        {sending&&!excerpt&&!history?.anchor&&<SendingBubble account={'助理 '+contact.account} body={draft} file={drafts.file?.filename}/>}
         {!excerpt&&history?.hasNext&&<button class="link older" disabled={busy} onClick={()=>moreHistory(true)}>较新的消息</button>}
         {messages?.length===0 && <p class="empty">{device?'此会话暂未收到消息记录，可以先发送消息。':'还没有消息。可记录客户来信或助理回复。'}</p>}
         {!canSuggest && <button class="link review-mobile" onClick={showProfile}><CircleAlert/>{contact.label}待核对<ArrowRight/></button>}
@@ -1680,6 +1715,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
           {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
       </div>}
       {history?.readOnly ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history.deleted}/> : <form class="compose" onSubmit={send}>
+        {online&&device?.send&&<SendRoute from={'助理 '+contact.account} to={contact.name+' · '+contact.phone}/>}
         {local.statusLine(send)}
         {replying&&!busy&&history?.deliveryWarning&&<div class="seat-warning" role="status">{history.deliveryWarning}</div>}
         {history&&replying&&drafts.copies()}
@@ -1698,8 +1734,9 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
             if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
               e.preventDefault()
               if(e.repeat)return
-              if(e.ctrlKey||e.metaKey||device&&replying)prepareOnline()
-              else send(e)
+              if(!online)send(e)
+              else if(device||e.ctrlKey||e.metaKey)prepareOnline()
+              else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
             }
             if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
               e.preventDefault()
@@ -1730,19 +1767,19 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
             {replying?<><Notebook/>记录来信</>:<><X/>取消来信</>}
           </button>
           {hasReply&&!quoted&&<button class="link" type="button"
-            disabled={!canReview} title={contact.phone?'阅读最新消息后，可逐条核对并复制文字或导出附件':'请先补充客户号码'} onClick={handoff}>核对回复</button>}
+            disabled={!canReview} title={contact.phone?'阅读最新消息后，可复制文字或导出附件':'请先补充客户号码'} onClick={handoff}>复制或导出</button>}
         </div>
         <footer class="chat-reply-actions">
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此助理正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
-          <small>{replying&&extra.block&&'拦截中文 · '}{trial?'云端临时记录，不外发':demo?'仅本地模拟':!replying?'来信暂存于本页 · 仅本机，不外发':quoted?'回车核对引用回复':device?'回车核对发送':'回车仅记录'}
-            {online&&!device&&!quoted&&<span> · Ctrl / ⌘ + 回车核对发送</span>}
+          <small>{replying&&extra.block&&'拦截中文 · '}{trial?'云端临时记录，不外发':demo?'仅本地模拟':!replying?'仅本机记录来信，不外发':
+            device?.send?'回车发送 · Shift + 回车换行':device?'仅接收 · 可开启发送':'未连接 · 回车不发送'}
           </small>}
           {(!quoted||!replying)&&<button class="btn" type="submit" title="仅保存记录，不会发给对方" disabled={waiting||!(hasReply||incoming?.trim())}>
             <Check/>{!replying?'保存来信':demo?'模拟发送':'记录回复'}</button>}
-          {online&&hasReply&&<button class="btn primary" type="button" aria-keyshortcuts="Control+Enter Meta+Enter"
-            disabled={!canPrepare} title={pause?'恢复后请重新核对发送':'核对账号、收件号码及内容后发送（Ctrl / ⌘ + 回车）'} onClick={prepareOnline}><Send/>在线发送</button>}
+          {online&&hasReply&&<button class="btn primary" type="button" aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送"
+            disabled={!canPrepare} title={pause?'恢复连接后请重新发送':device?.send?'以助理 '+contact.account+' 发送至 '+contact.phone:'核对发送权限'} onClick={prepareOnline}><Send/>{device?.send?'发送':'在线发送'}</button>}
         </footer>
       </form>}
     </section>
@@ -1764,7 +1801,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
         await call('device.enableSend',{...tool.enable,confirm:true})
         window.dispatchEvent(new Event('nexus-devices'))
         setTool(null)
-        notify('已开启回复，草稿未发送。请点击「在线发送」核对内容。')
+        notify('已开启回复，草稿未发送。点击发送或按回车直接发送。')
       })}/>:
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>setTool(null)}
       manage={()=>{setTool(null);go('accounts',{role:'assistant',tab:'accounts',code:contact.account})}}/>:
@@ -1841,17 +1878,22 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
       setTool(null);notify('连接或会话已变化，请重新核对。')
     }
   },[connection,page.replyHead,tool,busy])
+  const acting=useRef(false),sendEpoch=useRef(0)
+  useLayoutEffect(()=>{sendEpoch.current++},[connection,device?.send,account,phone,page.replyHead,
+    latest,canSend,restricted,draft,file?.token,quoted?.id,!!drafts.notice])
   async function run(action){
-    if(locked)return
+    if(locked||acting.current)return
+    acting.current=true
     setBusy(true)
     try{
       if(await flush()!==false&&alive.current)await action()
     }catch(e){
       if(alive.current){setTool(null);notify(e.message)}
-    }finally{if(alive.current)setBusy(false)}
+    }finally{acting.current=false;if(alive.current)setBusy(false)}
   }
   function prepare(){
-    if(!enabled)return
+    if(!enabled||tool)return
+    const epoch=sendEpoch.current
     run(async()=>{
       const review={connection,latest:page.replyHead}
       if(!device.send){
@@ -1859,8 +1901,12 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
         setTool({...review,enable:{ticket,approval,account,phone:sender,peer:phone}})
         return
       }
-      const preview=await prepareReply(proof,device.phone)
-      if(alive.current)setTool({...review,online:{proof,preview}})
+      const preview=await prepareReply(proof,device.phone,quoted)
+      if(!alive.current)return
+      if(epoch!==sendEpoch.current)throw Error('连接、会话或草稿已变化，未发送。')
+      const online={proof,preview}
+      if(preview.unconfirmedAt||preview.repeatAt)setTool({...review,online})
+      else await transfers.submit(online)
     })
   }
   function submit(verified,repeat){
@@ -1892,6 +1938,7 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
         <button class="link" onClick={()=>go('customers',{q:phone,tab:'主档'})}>核对客户<ArrowRight/></button>}
     </div>
     <form class="compose" onSubmit={e=>{e.preventDefault();prepare()}} {...fileDrop(!locked&&!file&&device?.media,changeFile)}>
+      {device?.send&&<SendRoute from={'助理 '+account} to={phone}/>}
       {deliveryWarning&&!locked&&<div class="seat-warning" role="status">{deliveryWarning}</div>}
       {quoted&&<div class="chat-draft-attachment chat-quote"><span>{quoted.body}</span>
         <button class="icon" type="button" disabled={locked} aria-label="取消在线引用" onClick={()=>setQuoted(null)}><X/></button>
@@ -1906,7 +1953,7 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
         placeholder={'以助理 '+account+' 回复 '+phone+'…'} readOnly={locked} value={draft}
         onInput={e=>drafts.type(e.currentTarget.value)} onBlur={flush} onPaste={pasteFiles(changeFile)}
         onKeyDown={e=>{
-          if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
+          if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
             e.preventDefault()
             if(!e.repeat)prepare()
           }
@@ -1919,8 +1966,9 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
         <button type="button" class="icon" aria-label="添加附件" title={device?.media?'添加附件':'请先授权媒体附件'}
           disabled={locked||!!file||!!quoted||!device?.media} onClick={()=>picker.current.click()}><Paperclip/></button>
         {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
-          <small>{issue||(device?.send?'回车核对发送':'仅接收 · 点击在线发送可授权')}</small>}
-        <button class="btn primary" disabled={!enabled}><Send/>在线发送</button>
+          <small>{issue||(device?.send?'回车发送 · Shift + 回车换行':'仅接收 · 点击在线发送可授权')}</small>}
+        <button class="btn primary" type="button" aria-label="在线发送" aria-keyshortcuts="Enter Control+Enter Meta+Enter"
+          disabled={!enabled} onClick={prepare}><Send/>{device?.send?'发送':'在线发送'}</button>
       </footer>
     </form>
     {tool?.file?<Modal title={tool.file.filename} close={()=>setTool(null)}>
@@ -1935,7 +1983,7 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
   </>
 }
 
-function WaitingThread({item:{account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo}) {
+function WaitingThread({positions,item:{account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo}) {
   const online=!demo&&!trial&&connections.rows.find(r=>r.role==='assistant'&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
   const device=!restricted&&online
@@ -1976,6 +2024,14 @@ function WaitingThread({item:{account,phone,lastPendingId,directoryGeneration},r
   const linked=page?.linkedThread
   const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction
   const compose=page?.composer&&!page.deleted&&!demo&&!trial
+  const sending=transfers.pending.some(t=>t.account===account&&t.phone===phone&&!t.threadId)
+  useReadingPosition(positions,'waiting/'+account+'/'+phone,scroller,!!page?.rows&&latest,bottom)
+  useLayoutEffect(()=>{
+    if(sending&&latest){
+      bottom.current=true
+      scroller.current.scrollTop=scroller.current.scrollHeight
+    }
+  },[sending])
   useEffect(()=>{
     const pane=scroller.current
     if(!active||!latest||!page?.unread||!compose||preview||!pane)return
@@ -1987,15 +2043,7 @@ function WaitingThread({item:{account,phone,lastPendingId,directoryGeneration},r
       call('assistant.waitingRead',{account,phone,generation:page.composer.generation,latestPendingId:page.latestPendingId})
         .then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
-    read()
-    pane.addEventListener('scroll',read)
-    window.addEventListener('focus',read)
-    document.addEventListener('visibilitychange',read)
-    return ()=>{
-      pane.removeEventListener('scroll',read)
-      window.removeEventListener('focus',read)
-      document.removeEventListener('visibilitychange',read)
-    }
+    return watchReading(read,pane)
   },[active,latest,page?.unread,page?.latestPendingId,preview,compose])
   useEffect(()=>{
     if(quoted&&page?.rows?.some(m=>m.id===quoted.id&&(!m.canQuote||m.body!==quoted.body))){
@@ -2034,12 +2082,14 @@ function WaitingThread({item:{account,phone,lastPendingId,directoryGeneration},r
     </div>}
     <div class="messages" ref={scroller}>
       {page?.total>offset+pendingSize&&<button class="link older" onClick={()=>move(pendingSize)}>更早的消息</button>}
-      {page?.rows?.map(row=><div key={row.id} class={'message'+(row.outgoing?' outgoing':'')}>
+      {page?.rows?.map(row=><div key={row.id} data-live-id={row.id} class={'message'+(row.outgoing?' outgoing':'')}>
+        <span class="live-author">{row.outgoing?'我 · 助理 '+account:'对方 · '+phone}</span>
         <div>{row.filename&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
           {row.body!=='[附件]'||!row.filename?row.body:null}</div><time>{row.outgoing?'我':'对方'} · {row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
           {compose&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');move(0)}}}>引用回复</button>}</time>
       </div>)}
+      {sending&&latest&&<SendingBubble account={'助理 '+account} body={page?.composer?.draft} file={page?.composer?.draftFile?.filename}/>}
       {linked?<p class="empty" role="status">此会话已关联客户中心的同号档案。</p>:
         !page?.rows?.length&&<p class="empty" role="status">{page?.error||(!page?'正在读取消息…':
           text||direction?'没有匹配的消息':page.directoryOnly?
@@ -2116,10 +2166,9 @@ function InboxStatus({account,connections,go,notify,demo,login,expandScope,showL
 }
 
 export function Chat(props) {
-  const plain=!Object.keys(props.target||{}).length
-  const [web,setWeb]=useState(plain)
+  const [web,setWeb]=useState(false)
   const lastWeb=useRef('')
-  useLayoutEffect(()=>{setWeb(plain)},[props.target])
+  useLayoutEffect(()=>{setWeb(false)},[props.target])
   if(!window.nexusWhatsAppWeb || props.demo || trial)return <ChatInbox {...props}/>
   const enabled=web&&props.active
   function enter(){
@@ -2131,14 +2180,18 @@ export function Chat(props) {
     if(account)props.go('chat',{role:'assistant',account,synced:true})
   }
   return <div class="wa-shell" data-web={web}>
-    {props.active&&!web&&<WebSwitch open={enter} webSessions={props.webSessions}/>}
     {enabled&&<WebWorkbench {...props} initial={lastWeb.current} remember={code=>lastWeb.current=code} back={back}/>}
-    <ChatInbox {...props} active={props.active&&!web}/>
+    <ChatInbox {...props} active={props.active&&!web} webSwitch={<WebSwitch open={enter} webSessions={props.webSessions}/>}/>
   </div>
 }
 
 function ChatInbox(props) {
   const {contacts,person,active,openChat,target} = props
+  const [overview,setOverview]=useState(()=>!Object.keys(target||{}).length)
+  const roomsSeen=useRef(new Map())
+  const thirdLink=useRef(null)
+  const memory=useRef({})
+  const positions=useRef(new Map())
   const [unlinked,setUnlinked]=useState(null)
   const [drawer,setDrawer] = useState('')
   const panels=useRef()
@@ -2179,7 +2232,9 @@ function ChatInbox(props) {
   const selected=person==null?contacts[0]:contacts.find(c=>c.threadId===person)
   const current=!unlinked&&(!seats.assistant||selected?.account===seats.assistant)?selected:null
   function switchTo(next,account) {
-    setChoose(false);setRole(next);setPaused(false);setUnlinked(null)
+    setOverview(false)
+    setChoose(false);setRole(next);setPaused(false)
+    if(next==='assistant'&&account!=null)setUnlinked(null)
     const patch={chatInbox:next}
     if(account!=null){
       setSeats(old=>({...old,[next]:account}))
@@ -2190,10 +2245,12 @@ function ChatInbox(props) {
   const seat={account:seats[role],setAccount:code=>switchTo(role,code)}
   useLayoutEffect(()=>{
     if(target?.threadId) {
+      setOverview(false)
       // A link to a specific thread takes precedence over the saved account filter.
       setRole('assistant');setChoose(false);setUnlinked(null);setPaused(false);setDrawer('')
       requested.current=target.threadId
     } else if(Object.hasOwn(boxNames,target?.role)){
+      if(target.role==='third'&&target.customerId)thirdLink.current=target
       switchTo(target.role,target.account)
       if(target.role==='assistant'&&target.waitingReply&&target.waitingReply.account===target.account){
         setUnlinked(target.waitingReply);setDrawer('')
@@ -2210,6 +2267,12 @@ function ChatInbox(props) {
     function switchBox(e) {
       if(e.isComposing||e.keyCode===229||e.defaultPrevented)return
       if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='f'){
+        const column=document.activeElement?.closest('.live-column')||document.querySelector('.live-column')
+        if(column&&!document.querySelector('dialog[open]')){
+          e.preventDefault()
+          const input=column.querySelector('input');input.focus();input.select()
+          return
+        }
         const find=panels.current?.querySelector('.chat-find:enabled')||document.querySelector('.chat-seats .room-find:enabled')
         if(!find||find.closest('[inert]')||document.querySelector('dialog[open]'))return
         e.preventDefault()
@@ -2273,17 +2336,22 @@ function ChatInbox(props) {
     {role==='assistant'&&<button class="row" onClick={directory}>助理通讯录<Users/></button>}
     <button class="row" onClick={()=>{setChoose(false);props.go('accounts',{role,tab:'accounts'})}}>管理账号<Settings/></button>
   </Modal>
-  const inboxBar=<div class="inbox-bar" role="group" aria-label="收件箱快捷切换">
-    {Object.entries(boxNames).map(([key,name],i)=>{
-      const Icon=[MessageIcon,Users,Star,Contacts][i]
-      return <button key={key} aria-label={'切换到'+name} aria-pressed={role===key}
-        title={name+' · Alt + '+(i+1)} onClick={()=>{if(role!==key)switchTo(key)}}>
-        <Icon/>{name}
-      </button>
-    })}
-    <button class="link" onClick={()=>props.go('accounts',{role,tab:'accounts'})}><Settings/>管理账号</button>
+  const inboxBar=<InboxBar {...{role,overview,switchTo}} connections={props.connections} toggle={setOverview} chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch}/>
+  if(overview)return <div class="chat-workspace live-overview">{inboxBar}
+    <LiveBoard {...props} {...{Preview,InboxTime,memory}} loadPrivate={inbox} onSelect={(key,row,account)=>{
+      setDrawer('');setJump(null)
+      if(key==='assistant'){
+        switchTo(key,account)
+        if(row?.unlinked)setUnlinked(row)
+        else if(row)openChat(row.threadId)
+      }else{
+        if(key==='third')thirdLink.current=null
+        if(row)roomsSeen.current.set(key+'/'+row.account,row.id)
+        switchTo(key,row?.account||account)
+      }
+    }}/>
   </div>
-  if(role!=='assistant')return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk {...{notes,quotes,panels,drawer,setDrawer,role}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
+  if(role!=='assistant')return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk positions={positions} thirdLink={thirdLink} {...{notes,quotes,panels,drawer,setDrawer,role,roomsSeen,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class="chat-workspace">{inboxBar}
   <div ref={panels} class={'chat chat-private '+drawer+(collapsed||unlinked||paused||!current?' collapsed':'')} style={{
     '--people-size':options.peopleWidth?options.peopleWidth+'px':null,
@@ -2297,9 +2365,9 @@ function ChatInbox(props) {
     {picker}{bookModal}<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>
-    {unlinked&&!paused?<WaitingThread active={active&&!drawer&&!login&&!choose&&!book} key={unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&!paused?<WaitingThread positions={positions} active={active&&!drawer&&!login&&!choose&&!book} key={unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
-      current&&!paused ? <Thread {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={current.threadId+'/'+current.id} contact={current}
+      current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
       <InboxStatus {...props} account={seat.account} hasChats={!!(contacts.length||props.waitingCount||props.directoryOnlyCount)}
         login={()=>setLogin(true)} expandScope={setLogin} showList={showList} choose={()=>setChoose(true)}/>}
@@ -2855,8 +2923,9 @@ function ChatTools({tool,generation,sendTicket,contactsPaused,quote,demo,go,open
   </Modal>
 }
 
-function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
-  const [id,setId]=useState(0)
+function RoomDesk({thirdLink,positions,roomsSeen,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
+  const remembered=()=>role==='third'&&target?.customerId&&target.account===selected&&target===thirdLink.current?0:roomsSeen.current.get(role+'/'+selected)||0
+  const [id,setId]=useState(remembered)
   const [name,setName]=useState(null)
   const [query,setQuery]=useState('')
   const [data,setData]=useState(null)
@@ -2866,7 +2935,10 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
   const [offset,setOffset]=useState(0)
   const [reload,setReload]=useState(0)
   const [error,setError]=useState('')
-  const refresh=()=>setVersion(v=>v+1)
+  const refresh=()=>{
+    setVersion(v=>v+1)
+    refreshAll().catch(e=>notify(e.message))
+  }
   const privateChat=role==='third'
   const [catalog,setCatalog]=useState(null)
   const online=!privateChat&&!demo&&!trial
@@ -2874,15 +2946,15 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
   const pending=row&&seatPending(row)
   const manage=()=>go('accounts',{role,code:account,tab:'accounts',connect:true})
   const directory=initial=>setCatalog({ticket:row.ticket,initial})
-  function pick(id){setId(id);setDrawer('')}
+  function pick(id){if(privateChat)thirdLink.current=null;roomsSeen.current.set(role+'/'+selected,id);setId(id);setDrawer('')}
   function open(next){
     pick(next);setQuery('');setFilter('');setOffset(0);setCatalog(null)
     setReload(x=>x+1);refresh()
   }
   useEffect(()=>{
     let live=true
-    setId(0);setName(null);setCatalog(null);setQuery('');setOffset(0);setFilter('')
-    if(privateChat&&target?.customerId&&target.account===selected) call('desk.people',{id:target.customerId}).then(rows=>{
+    setId(remembered());setName(null);setCatalog(null);setQuery('');setOffset(0);setFilter('')
+    if(privateChat&&target?.customerId&&target.account===selected&&target===thirdLink.current) call('desk.people',{id:target.customerId}).then(rows=>{
       if(live)setQuery(rows[0]?.phone||'')
     }).catch(e=>notify(e.message))
     return ()=>{live=false}
@@ -2898,6 +2970,7 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
   },[selected,query,filter,offset,version,revision])
   const seat=data?.accounts.find(x=>x.code===account)
   const rooms=data?.query===query&&data.filter===filter&&data.offset===offset?data.rooms:null
+  const room=data?.rooms.find(r=>r.id===id)
   const roomType=privateChat?'联系人':'群聊'
   const {field,move}=useInboxKeys(!!rooms)
   return <div ref={panels} class={'chat chat-seats '+drawer} data-room={id&&seat?'open':null}>
@@ -2930,7 +3003,7 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
               row?.watching.includes(r.id)&&<b class="seat-watching">{pending||'接收中'}</b>}
             {r.name!==r.title&&r.name!==r.jid?r.name+' · ':''}<bdi>{r.jid}</bdi>
           </small>}
-          <Preview row={r} draft={r.draft} peer={privateChat?'对方':'群成员'}/>
+          <Preview row={r} draft={r.draft} peer={privateChat?'对方':r.sender||'群成员'}/>
         </span>
         {r.unread>0&&<i aria-label={'未读 '+r.unread}>{r.unread>99?'99+':r.unread}</i>}
       </button>)}
@@ -2957,16 +3030,27 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
       </Modal>}
     </aside>
     {catalog&&active&&seat?.enabled&&row?.ticket===catalog.ticket&&<SeatDirectory row={row} initial={catalog.initial} open={open} close={()=>setCatalog(null)}/>}
-    {id&&seat?<RoomThread notes={notes} quotes={quotes} key={role+account+'-'+id} {...{role,account,id,notify,refresh,reload,setDrawer,row,directory,manage,revision}}
+    {id&&seat?<RoomThread positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id} {...{role,account,id,notify,refresh,reload,setDrawer,row,directory,manage,revision}}
       liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled} deleted={seat.deleted}/>:
       <div class="empty-chat"><h2>{boxNames[role]}</h2>
         <p>{row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
         <button class="btn" onClick={()=>go('accounts',{role,tab:'accounts'})}>管理{boxNames[role]}账号</button>
       </div>}
+    {!!id&&seat&&<aside class="live-info">
+      <header>{privateChat?'会话资料':'群聊资料'}</header>
+      <div class="live-identity">{privateChat?<User/>:<Users/>}<strong>{room?.title||room?.name||'#'+id}</strong>
+        <small>{boxNames[role]} · {account}</small></div>
+      <dl>
+        <dt>接收状态</dt><dd>{!seat.enabled?'已停用':row?.watching.includes(id)?pending||'接收中':'仅本机'}</dd>
+        <dt>发送权限</dt><dd>{seat.enabled&&row?.watching.includes(id)&&row.send&&!pending?'已授权':'仅本地记录'}</dd>
+      </dl>
+      <header>各渠道未读</header>
+      {Object.entries(boxNames).map(([key,label])=><button key={key} onClick={()=>switchTo(key)}>{label}<b>{chatUnread?.[key]||0}</b></button>)}
+    </aside>}
   </div>
 }
 
-function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread}) {
+function RoomThread({positions,notes,quotes,role,account,id,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread}) {
   const [view,setView]=useState({query:'',offset:0})
   const [preview,setPreview]=useState(0)
   useEffect(()=>setPreview(0),[view])
@@ -3052,7 +3136,7 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
     }
   }
   const hiddenUnread=latest&&page.unread>pending.length
-  const canSend=latest&&!hiddenUnread&&watching&&row.send&&page.jid&&!seatPending(row)&&['online','syncing','waiting'].includes(row.phase)
+  const canSend=active&&enabled&&page?.enabled&&latest&&!hiddenUnread&&!deferred&&watching&&row.send&&page.jid&&!seatPending(row)&&['online','syncing','waiting'].includes(row.phase)
   useEffect(()=>{
     if(review&&!review.outcome&&!busy&&!canSend)
       setReview({...review,outcome:'本次确认已失效，草稿已保留。恢复接收后请重新核对。'})
@@ -3102,27 +3186,20 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
     if(!latest){box.current.scrollTop=0;return}
     if(!page.keepScroll)box.current.scrollTop=box.current.scrollHeight
   },[page,current])
+  useReadingPosition(positions,role+'/'+account+'/'+id,box,latest,atBottom)
   useLayoutEffect(()=>{
     if(!active||preview||!latest||backfill.active)return
     if(!deferred&&(!enabled||!page.enabled||!pending.length||hiddenUnread))return
     const el=box.current
-    const stop=()=>{
-      window.removeEventListener('focus',read)
-      document.removeEventListener('visibilitychange',read)
-      el.removeEventListener('scroll',read)
-    }
+    let reading=false
     const read=()=>{
-      if(document.hidden||!document.hasFocus()||!el.clientHeight||el.scrollTop+el.clientHeight+4<el.scrollHeight)return
-      stop()
+      if(reading||document.hidden||!document.hasFocus()||!el.clientHeight||el.scrollTop+el.clientHeight+4<el.scrollHeight)return
+      reading=true
       if(deferred)return show()
       const last=Math.max(...pending.map(m=>m.id))
-      request({op:'read',last}).then(refresh).catch(e=>notify(e.message))
+      request({op:'read',last}).then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
-    window.addEventListener('focus',read)
-    document.addEventListener('visibilitychange',read)
-    el.addEventListener('scroll',read)
-    read()
-    return stop
+    return watchReading(read,el)
   },[page,current,enabled,backfill.active,deferred,active,preview])
   async function readPending() {
     setBusy(true)
@@ -3149,23 +3226,46 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
     }catch(e){notify(e.message)}
     finally{setBusy(false)}
   }
+  const sending=useRef(false),sendEpoch=useRef(0)
+  useLayoutEffect(()=>{sendEpoch.current++},[ticket,canSend,page?.jid,page?.through,text,attachment,caption,quoted?.id,!!drafts.notice])
   async function prepare(){
-    if(busy||!canSend||invalidCaption||incoming!==null||(!attachment&&!text.trim()))return
+    if(sending.current||busy||review||!canSend||invalidCaption||incoming!==null||(!attachment&&!text.trim()))return
+    const epoch=sendEpoch.current
+    sending.current=true
     setBusy(true)
     try{
       if(await drafts.flush()===false||!mounted.current)return
       const proof={role,account,ticket:row.ticket,id,jid:page.jid,expectedDraft:text,through:page.through,quoteId:quoted?.id}
       if(attachment)proof.file={...attachment,caption}
       const preview=await call('seat.prepare',proof)
-      if(mounted.current)setReview({proof,row,preview,other:page.needsReview&&!preview.unconfirmedAt})
+      if(!mounted.current)return
+      if(epoch!==sendEpoch.current||preview.id!==id||preview.jid!==proof.jid)
+        throw Error('连接、群聊或草稿已变化，未发送。')
+      checkPreparedQuote(preview,quoted)
+      const item={proof,row,preview,other:page.needsReview&&!preview.unconfirmedAt}
+      if(preview.unconfirmedAt||item.other)setReview(item)
+      else await deliver(item)
     }catch(e){notify(e.message);sync(x=>x+1)}
-    finally{setBusy(false)}
+    finally{sending.current=false;setBusy(false)}
   }
   async function submit(verified){
-    if(busy||!canSend)return
+    if(sending.current||busy||!canSend||review.row.ticket!==ticket)return
+    sending.current=true
     setBusy(true)
+    try{await deliver(review,verified)}
+    finally{sending.current=false;setBusy(false)}
+  }
+  const [submitting,setSubmitting]=useState(false)
+  useLayoutEffect(()=>{
+    if(submitting){
+      atBottom.current=true
+      box.current.scrollTop=box.current.scrollHeight
+    }
+  },[submitting])
+  async function deliver(item,verified){
     try{
-      const result=await submitSeat(review,verified).catch(e=>({error:e.message}))
+      if(!item.preview.unconfirmedAt)setSubmitting(true)
+      const result=await submitSeat(item,verified).catch(e=>({error:e.message}))
       refresh()
       if(!mounted.current)return
       if(['sent','checked_sent','checked_failed'].includes(result.phase)){
@@ -3175,15 +3275,15 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
         const data=await request({})
         if(mounted.current){
           drafts.load(data.draft);setPage({...data,view})
-          if(review.preview.unconfirmedAt)updateCopies(x=>x+1)
+          if(item.preview.unconfirmedAt)updateCopies(x=>x+1)
         }
       }else{
         sync(x=>x+1)
-        const note=result.phase==='failed'?(review.proof.file?'未发出，附件仍在当前会话中。':'未发出，草稿已保留。'):review.preview.unconfirmedAt?'未能登记核对结果。':'请先在手机核对，不会自动重发。'
-        setReview({...review,outcome:note+(result.error||'')})
+        const note=result.phase==='failed'?(item.proof.file?'未发出，附件仍在当前会话中。':'未发出，草稿已保留。'):item.preview.unconfirmedAt?'未能登记核对结果。':'请先在手机核对，不会自动重发。'
+        setReview({...item,outcome:note+(result.error||'')})
       }
     }catch(e){notify('操作已完成，暂时无法刷新会话。'+e.message)}
-    finally{setBusy(false)}
+    finally{if(mounted.current)setSubmitting(false)}
   }
   async function record(e) {
     e.preventDefault()
@@ -3223,8 +3323,9 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
     </div>}
     <div class="messages" ref={box} aria-busy={!current}>
       {latest&&older}
-      {current&&page.messages.map(m=><div key={m.id} class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
+      {current&&page.messages.map(m=><div key={m.id} data-live-id={m.id} class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
+        <span class="live-author">{m.outgoing?'我 · '+account:'对方 · '+(m.sender||page.title||page.name)}</span>
         <div>
           {m.filename&&<button class="chat-attachment" aria-expanded={preview===m.id}
             onClick={()=>setPreview(preview===m.id?0:m.id)}>
@@ -3238,6 +3339,7 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
         <time>{highlight(m.sender,query)} · {m.time}{m.outgoing&&m.delivery&&<strong class="seat-delivery"><Receipt delivery={m.delivery}/></strong>}
           {query&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}</time>
       </div>)}
+      {submitting&&latest&&<SendingBubble account={account} body={attachment?caption:text} file={attachment?.filename}/>}
       {current&&unreadOnly&&enabled&&page.enabled&&pending.length>0&&<button class="link older" disabled={busy} onClick={readPending}>
         标记本页 {pending.length} 条已读{page.more?'，继续阅读':''}
       </button>}
@@ -3251,6 +3353,7 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
       locate={()=>setView({query:'',anchor:quoted.id,pinned:true})}
       cancel={()=>{setQuoted(null);editor.current.focus()}}/>}
     {page && (page.enabled && enabled ? <form class="compose" onSubmit={record}>
+      {ticket&&incoming===null&&<SendRoute from={account} to={(page.title||page.name)+' · #'+id}/>}
       {local.statusLine(record)}
       {page.deliveryWarning&&<div class="seat-warning" role="status">{page.deliveryWarning}</div>}
       {incoming===null&&drafts.copies()}
@@ -3259,9 +3362,12 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
       <textarea ref={editor} data-chat-draft={incoming===null?'':null} aria-label={incoming===null?'回复草稿':'来信原文'}
         placeholder={incoming===null?'输入回复草稿':'录入来信原文'} rows={3} value={text} maxLength={16000} readOnly={busy} aria-invalid={invalidCaption}
         onKeyDown={e=>{
-          if(e.key!=='Enter'||!(e.ctrlKey||e.metaKey)||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return
+          if(e.key!=='Enter'||e.defaultPrevented||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return
+          if(incoming!==null||role==='third'||!page.jid)return
           e.preventDefault()
-          if(!e.repeat)prepare()
+          if(e.repeat)return
+          if(!canSend)return notify('当前群聊暂不可发送，草稿已保留。')
+          prepare()
         }}
         onInput={e=>type(e.currentTarget.value)} onBlur={drafts.flush} onPaste={fileGrant&&incoming===null?pasteFiles(stageFiles):null}/>
       {fileGrant&&!quoted&&incoming===null&&<input type="file" hidden ref={picker} accept={fileTypes} aria-label="选择群附件"
@@ -3275,7 +3381,7 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
             !caption?'请在上方输入说明。':caption.length+' / 1024 字'+(caption.length>1024?'，请缩短说明。':/\.(mp3|wav)$/i.test(attachment.filename)?' · 音频将作为文件发送':'')}</small>
         </div>
         <button type="button" class="icon" aria-label="移除群附件" disabled={busy} onClick={()=>select(null)}><X/></button>
-        <button type="button" class="btn chat-send" disabled={busy||!canSend||invalidCaption} title={latest?'核对群编号和文件':'请先返回最新记录'} onClick={prepare}>核对附件</button>
+        <button type="button" class="btn chat-send" disabled={busy||!canSend||invalidCaption} aria-label="发送附件" title={latest?'发送附件至 '+page.title:'请先返回最新记录'} onClick={prepare}>{page.needsFileReview?'核对上次附件':'发送附件'}</button>
       </div>:<div class="chat-reply-actions">
         {fileGrant&&!quoted&&incoming===null&&<button type="button" class="link" title="选择、粘贴或拖入附件，可附说明，最多 8 MiB。切换会话后需重选。" disabled={busy||!canSend} onClick={()=>picker.current.click()}>
           <FileUp/>{page.needsFileReview?'核对上次附件':'群附件'}
@@ -3283,11 +3389,12 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted
         {!quoted&&<button type="button" class="link" disabled={busy} onClick={()=>{local.clear();setIncoming(incoming===null?'':null)}}>
           {incoming===null?<><Notebook/>记录来信</>:<><X/>取消来信</>}
         </button>}
-        <small>{quoted?'Ctrl + Enter 核对引用和回复':trial?'云端临时记录，不外发':watching?'记录仅保存在本机':'仅本机，不外发'}</small>
-        {!quoted&&<button class="btn primary" disabled={busy||!text.trim()}>{incoming===null?'记录回复':'保存来信'}</button>}
+        <small>{trial?'云端临时记录，不外发':incoming!==null?'仅本机记录来信':canSend?'回车发送 · Shift + 回车换行':page.jid?'暂停发送 · 记录仅保存在本机':'仅本机，不外发'}</small>
+        {!quoted&&<button class={canSend&&incoming===null?'btn':'btn primary'} title="仅保存记录，不会发给对方" disabled={busy||!text.trim()}>{incoming===null?'记录回复':'保存来信'}</button>}
         {watching&&row.send&&incoming===null&&<button class="btn chat-send" type="button"
-          aria-keyshortcuts="Control+Enter Meta+Enter" title={latest?'核对账号、群编号和内容 · Ctrl + Enter':'请先返回最新记录'} disabled={busy||!text.trim()||!canSend} onClick={prepare}>
-          <Send/>{page.needsFileReview?'在线发送':page.needsReview?'核对上次发送':page.deliveryWarning?'重新发送':'在线发送'}
+          aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label={page.needsFileReview||!page.deliveryWarning?'在线发送':undefined}
+          title={latest?'以 '+account+' 发送至 '+page.title:'请先返回最新记录'} disabled={busy||!text.trim()||!canSend} onClick={prepare}>
+          <Send/>{page.needsFileReview?'发送':page.needsReview?'核对上次发送':page.deliveryWarning?'重新发送':'发送'}
         </button>}
       </div>}
     </form>:<ReadOnlyDraft draft={drafts.draft} incoming={incoming} deleted={deleted}/>)}

@@ -72,6 +72,7 @@ def exercise(context, home, runtime):
         click("设备登录", page.locator("[data-screen=accounts] tbody tr").filter(has_text="测试设备-A"))
         login(MOBILE)
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         page.locator("[data-screen=chat] .person").filter(has_text="测试联系人").first.click()
         draft.fill("私聊草稿")
         click("从手机补收", chat)

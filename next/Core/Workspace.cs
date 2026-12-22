@@ -101,7 +101,7 @@ public static partial class Workspace
     {
         if (args.ValueKind != JsonValueKind.Object)
             throw new ArgumentException("需要提供工作区参数。");
-        using var tx = db.BeginTransaction(deferred: action is "workspace.snapshot" or "workspace.thread" or "workspace.receipts" or "workspace.summary" or "workspace.directory" or "workspace.cards" or "workspace.portrait" or "workspace.waitingPortrait" or "workspace.handoff");
+        using var tx = db.BeginTransaction(deferred: action is "chat.unread" or "workspace.snapshot" or "workspace.thread" or "workspace.receipts" or "workspace.summary" or "workspace.directory" or "workspace.cards" or "workspace.portrait" or "workspace.waitingPortrait" or "workspace.handoff");
         var sql=new ModuleDb(db,tx);
         RequireIdentity(sql,args);
         if (action is "workspace.draft" or "workspace.record" or "workspace.suggest" or "workspace.decide")
@@ -109,6 +109,7 @@ public static partial class Workspace
         var work = new Session(db, tx);
         object response = action switch
         {
+            "chat.unread" => work.ChatUnread(),
             "workspace.snapshot" => work.Snapshot(args),
             "workspace.directory" => work.Directory(args),
             "workspace.cards" => work.Cards(args),
@@ -355,6 +356,29 @@ public static partial class Workspace
             RunSql("INSERT INTO ws_activity(stamp,verb,detail,thread,category) VALUES($p0,$p1,$p2,$p3,$p4)",
                 at ?? Stamp(), verb, detail, thread, type);
 
+        // Message badges span the whole inbox, independently of the selected account,
+        // visible page and legacy unread conversation counts. Retired accounts are history only.
+        public object ChatUnread()
+        {
+            var assistant=Int("""
+                SELECT coalesce(sum(max(coalesce(s.unread_count,0),t.unread)),0)
+                    + (SELECT count(*) FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
+                        WHERE p.message IS NULL AND p.outgoing=0
+                          AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=p.account AND transport='deleted'))
+                FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c ON c.id=t.customer
+                LEFT JOIN as_pref s ON s.thread=t.id
+                WHERE t.unread=1 AND c.archived=0
+                  AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')
+                """);
+            var rooms=Rows($"""
+                SELECT a.role,sum({SeatOnline.Unread})
+                FROM as_room r JOIN maintenance_account a ON a.code=r.account
+                WHERE a.transport<>'deleted' GROUP BY a.role
+                """,r=>(role:r.GetString(0),count:r.GetInt32(1))).ToDictionary(x=>x.role,x=>x.count);
+            return new {assistant,support=rooms.GetValueOrDefault("support"),vip=rooms.GetValueOrDefault("vip"),
+                third=rooms.GetValueOrDefault("third")};
+        }
+
         public object Snapshot(JsonElement args)
         {
             int limit = Math.Clamp(Number(args, "limit", 200), 1, 500);
@@ -400,7 +424,9 @@ public static partial class Workspace
                           WHERE p.message=m.id AND ch.kind='revoke')
                     ORDER BY m.stamp DESC,m.id DESC LIMIT 1)=0
                 """);
-            if (Flag(args, "unreadOnly")) filters.Add("t.unread=1");
+            if (Flag(args, "unreadOnly")) filters.Add("""
+                t.unread=1 AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')
+                """);
             if (Flag(args, "pending")) filters.Add("t.id IN(SELECT thread FROM ws_review WHERE result IS NULL)");
             const string from = " FROM ws_thread t JOIN ws_customer c ON c.id=t.customer";
             string where = " WHERE "+string.Join(" AND ",filters);
@@ -429,15 +455,17 @@ public static partial class Workspace
             var contacts = Rows($"""
                 WITH page AS MATERIALIZED ({page})
                 SELECT c.id,t.id,c.version,c.name,c.phone,c.job,c.city,c.years,c.group_name,t.account,c.avatar,
-                    substr(x.stamp,12),coalesce(substr(m.body,1,160),''),t.unread,
+                    substr(x.stamp,12),coalesce(substr(m.body,1,160),''),CASE WHEN retired.code IS NULL THEN t.unread ELSE 0 END,
                     t.draft<>'' OR EXISTS(SELECT 1 FROM as_draft_file WHERE thread=t.id),
                     r.id,r.field,r.suggestion,r.keyword,r.result,substr(a.body,1,240),substr(a.translation,1,240),
-                    substr(a.stamp,12),m.outgoing,coalesce(r.decision_version=c.version,0),coalesce(s.pinned,0),coalesce(t.last_message,0),max(coalesce(s.unread_count,0),t.unread),
+                    substr(a.stamp,12),m.outgoing,coalesce(r.decision_version=c.version,0),coalesce(s.pinned,0),coalesce(t.last_message,0),
+                    CASE WHEN retired.code IS NULL THEN max(coalesce(s.unread_count,0),t.unread) ELSE 0 END,
                     EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                     coalesce(substr(m.translation,1,160),''),x.stamp,d.phase,d.ack,coalesce(ch.kind,''),coalesce(ch.preserved,0),
                     CASE WHEN r.answer IS NOT NULL THEN (SELECT v.kind FROM as_pending x JOIN wa_change v ON v.pending=x.id
                         WHERE x.message=r.answer AND v.preserved=1) END
                 FROM page JOIN ws_thread t ON t.id=page.id JOIN ws_customer c ON c.id=t.customer
+                LEFT JOIN maintenance_account retired ON retired.code=t.account AND retired.transport='deleted'
                 JOIN ws_recency x ON x.thread=t.id
                 LEFT JOIN as_pref s ON s.thread=t.id
                 LEFT JOIN ws_message m ON m.id=t.last_message AND m.thread=t.id
@@ -501,14 +529,14 @@ public static partial class Workspace
             {
                 contacts, total, accounts, groups, groupCount = groups.Count, activity, trend,
                 customerCount, waitingCount = Int("SELECT count(*) FROM as_pending WHERE message IS NULL"),
-                directoryOnlyCount = Int("SELECT count(*) "+DirectoryRows),
+                directoryOnlyCount = Int("SELECT count(*) "+DirectoryRows), chatUnread = ChatUnread(),
                 // Counts cover the whole inbox, including unlinked chats beyond the first page.
                 unreadByAssistant = Rows("""
                     SELECT account,count(*) FROM (
-                        SELECT t.account FROM ws_thread t INDEXED BY ws_unread JOIN ws_customer c
+                        SELECT t.account FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c
                             ON c.id=t.customer WHERE t.unread=1 AND c.archived=0
                         UNION ALL
-                        SELECT p.account FROM wa_waiting_unread u JOIN as_pending p ON p.id=u.pending
+                        SELECT p.account FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
                             WHERE p.message IS NULL GROUP BY p.account,p.phone
                     ) GROUP BY account
                     """,r=>new {account=r.GetString(0),count=r.GetInt32(1)}),

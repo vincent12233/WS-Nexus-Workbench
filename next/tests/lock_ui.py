@@ -78,7 +78,7 @@ def check(context, home, mock):
         mock.pause_on = CHATS + "/" + jid(CONTACT) + "/messages"
         click("开始接收")
         wait_blocked(page, mock)
-        expect(connection).to_contain_text("逐条确认发送")
+        expect(connection).to_contain_text("可直接发送")
         click("工作区设置")
         layout(dialog, "options")
         # Delay the first lock until we have checked the entire workbench is gone.
@@ -138,7 +138,7 @@ def check(context, home, mock):
         # A second window can revoke the last connection while the first stays locked.
         prepare()
         click("开始接收")
-        expect(connection).to_contain_text("逐条确认发送")
+        expect(connection).to_contain_text("可直接发送")
         page.keyboard.press("Control+l")
         locked()
         with workspace(home) as second:

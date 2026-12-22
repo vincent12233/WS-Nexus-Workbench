@@ -64,7 +64,7 @@ public static partial class Assistant
 
     public static object Run(SqliteConnection db,string action,JsonElement args)
     {
-        using var tx=db.BeginTransaction(deferred:action is "assistant.replyQueue" or "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists");
+        using var tx=db.BeginTransaction(deferred:action is "assistant.rooms" or "assistant.replyQueue" or "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists");
         var sql = new ModuleDb(db,tx);
         var thread = args.Int("threadId");
         if(action is "assistant.file" or "assistant.message") Workspace.RequireIdentity(sql,args);
@@ -130,21 +130,29 @@ public static partial class Assistant
     static object Rooms(ModuleDb sql,JsonElement args)
     {
         string role=SeatRole(args);
+        bool allAccounts=args.Flag("allAccounts");
         var accounts=sql.Rows("""
             SELECT code,enabled AND scope='all' AND binding<>'',nickname,transport='deleted' AS deleted
             FROM maintenance_account a WHERE role=$p0 AND (transport<>'deleted' OR
                 ($p1 AND EXISTS(SELECT 1 FROM as_room r WHERE r.account=a.code)))
             ORDER BY deleted,code
             """,r=>new {code=r.GetString(0),enabled=r.GetBoolean(1),nickname=r.GetString(2),deleted=r.GetBoolean(3)},
-            role,args.Flag("includeDeleted"));
-        var account=args.Text("account");
-        if(account=="") account=accounts.FirstOrDefault()?.code??"";
+            role,!allAccounts && args.Flag("includeDeleted"));
+        var account=allAccounts?"":args.Text("account");
+        if(!allAccounts && account=="") account=accounts.FirstOrDefault()?.code??"";
         var filter=args.Text("filter");
         var offset=Math.Max(0,args.Int("offset"));
+        // Keep the indexed single-account path. Merged rows retain their owning account,
+        // even when two seats share a display name or monitor the same group.
+        string scope=allAccounts?"a.transport<>'deleted'":"r.account=$p1";
         var rooms=sql.Rows($"""
             SELECT r.id,r.name,r.draft<>'',coalesce(substr(m.body,1,120),''),coalesce(substr(m.stamp,12),''),
                 {SeatOnline.Unread} AS unread,coalesce(l.jid,''),coalesce(l.title,''),coalesce(d.phase,''),coalesce(d.stamp,''),coalesce(substr(d.digest,1,5)='file:',0),
-                coalesce(substr(d.operation,34),''),coalesce(m.outgoing,0),s.external,s.ack,coalesce(sent.phase,''),coalesce(m.stamp,'')
+                coalesce(substr(d.operation,34),''),coalesce(m.outgoing,0),s.external,s.ack,coalesce(sent.phase,''),coalesce(m.stamp,''),
+                r.account,CASE WHEN m.outgoing=0 THEN m.sender ELSE coalesce((
+                    SELECT i.sender FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id
+                    WHERE i.room=r.id AND i.outgoing=0
+                    ORDER BY i.stamp DESC,si.quiet IS {SeatOnline.Backfill},i.id DESC LIMIT 1),'') END
             FROM as_room r JOIN maintenance_account a ON r.account=a.code
             {SeatOnline.Join}
             LEFT JOIN as_room_message m ON m.id=(
@@ -154,7 +162,7 @@ public static partial class Assistant
             )
             LEFT JOIN seat_seen s ON s.message=m.id
             LEFT JOIN seat_delivery sent ON sent.message=m.id
-            WHERE a.role=$p0 AND r.account=$p1 AND (instr(lower(r.name),lower($p2)) OR '#'||r.id=$p2
+            WHERE a.role=$p0 AND {scope} AND (instr(lower(r.name),lower($p2)) OR '#'||r.id=$p2
                 OR instr(lower(l.title),lower($p2)) OR instr(l.jid,$p2))
                 AND ($p3='' OR ($p3='draft' AND r.draft<>'') OR ($p3='unread' AND unread>0)
                     OR ($p3='unlinked' AND l.room IS NULL AND r.generation=a.generation))
@@ -162,6 +170,7 @@ public static partial class Assistant
             """,r=>new {id=r.GetInt32(0),name=r.GetString(1),draft=r.GetBoolean(2),preview=r.GetString(3),
                 time=r.GetString(4),unread=r.GetInt32(5),jid=r.GetString(6),title=r.GetString(7),
                 outgoing=r.GetBoolean(12),delivery=r.GetBoolean(12)?RoomDelivery(r,13):"",last=r.GetString(16),
+                account=r.GetString(17),sender=r.GetString(18),
                 deliveryWarning=SeatOnline.Warning(r.GetString(8),r.GetString(9),r.GetBoolean(10),r.GetString(11)),needsReview=r.GetString(8) is "sending" or "unknown"},
                 role,account,args.Text("query"),filter,offset);
         bool more=rooms.Count>200;
@@ -683,7 +692,9 @@ public static partial class Assistant
     {
         var rows=sql.Rows($"""
             WITH chats AS (
-                SELECT p.account,p.phone,count(*) waiting,max(p.stamp) last,count(u.pending) unread,
+                SELECT p.account,p.phone,count(*) waiting,max(p.stamp) last,
+                    CASE WHEN EXISTS(SELECT 1 FROM maintenance_account WHERE code=p.account AND transport='deleted')
+                        THEN 0 ELSE count(u.pending) END unread,
                     EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=p.account AND d.peer=p.phone
                         AND d.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=p.account),0)) draft
                 FROM as_pending p INDEXED BY as_waiting LEFT JOIN wa_waiting_unread u ON u.pending=p.id
@@ -718,7 +729,7 @@ public static partial class Assistant
             ORDER BY c.last DESC,c.account,c.phone
             """,r=>new {
                 account=r.GetString(0),phone=r.GetString(1),waiting=r.GetInt32(2),last=r.GetString(3),
-                total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),preview=r.GetString(6),
+                total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),outgoing=r.GetBoolean(5),preview=r.GetString(6),
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
                 unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
                 directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11),portraitId=r.GetInt64(12)

@@ -46,6 +46,28 @@ def connect(context, tmp, secure=False):
     page.set_content(html)
     return page, process, errors
 
+def reject_stale_quote(page, editor, **change):
+    """Simulate a changed original after selection but before send preparation."""
+    draft = editor.input_value()
+    page.evaluate("""change => {
+        const dispatch = window.dispatch
+        window.dispatch = async request => {
+            const reply = await dispatch(request)
+            if (['send.prepare','seat.prepare'].includes(request.action)) {
+                window.dispatch = dispatch
+                if (reply.result?.quote) Object.assign(reply.result.quote, change)
+            }
+            return reply
+        }
+    }""", change)
+    editor.press("Enter")
+    notice = page.get_by_text("引用原文已变化，未发送。请重新选择引用。", exact=True)
+    expect(notice).to_be_visible(timeout=6000)
+    expect(editor).to_be_editable()
+    expect(editor).to_have_value(draft)
+    notice.click()
+
+
 def check(context, tmp, first):
     page, process, errors = connect(context, tmp)
     find = page.locator
@@ -71,6 +93,8 @@ def check(context, tmp, first):
                     for i, view in enumerate(("home","chat","phone")):
                         tab(i)
                         if i==1:
+                            if palette=="indigo" and mode=="light":
+                                find(".live-focus").click()
                             expect(find(".messages")).to_contain_text("Mumbai")
                         if i==2:
                             expect(find(".flag")).to_have_count(6)
@@ -128,6 +152,7 @@ def check(context, tmp, first):
         else:
             expect(find(".shell.berry")).to_be_visible()
             tab(1)
+            find(".live-focus").click()
             expect(find(".compose textarea")).to_have_value("保留这份草稿")
             expect(find(".details dl")).to_contain_text("上海")
             click("查看主档")

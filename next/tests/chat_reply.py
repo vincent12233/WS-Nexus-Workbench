@@ -22,6 +22,7 @@ def check(context, home, model, peer):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-focus").click()
         chat.locator(".person").filter(has_text="明天几点见").click()
         draft = chat.get_by_label("回复草稿", exact=True)
         draft.fill("原有草稿")

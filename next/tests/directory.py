@@ -150,6 +150,7 @@ def check(context, root, create):
                 assert records(content)==1
         else:
             page.locator(".page-switch select").select_option("chat")
+            page.locator(".live-focus").click()
             click("助理通讯录")
             click("消息", dialog)
             query.fill("演练第")

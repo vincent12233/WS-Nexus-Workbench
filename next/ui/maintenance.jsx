@@ -605,7 +605,7 @@ function AccountRows(props) {
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
       <button class="btn primary" disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
     </div>
-    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。发送须逐条确认。锁定后仅保留已开启的后台接收，助理可在客户会话内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
+    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收，助理可在客户会话内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
     {!props.demo&&!trial&&<ActiveConnections {...props}/>}
     {pendingPairings.length>0&&<div class="mt-error" role="alert">
       账号 {pendingPairings.join('、')} 在当前工作区已失效，但本机仍留有配对资料。请在手机 WhatsApp 的「已关联设备」中退出这台电脑。

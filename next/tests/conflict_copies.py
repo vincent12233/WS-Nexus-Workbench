@@ -38,6 +38,7 @@ def open_window(context, home, create=False):
             expect(p.locator(".identity h2")).to_have_text("独立会话"+n)
     else:
         p.locator(".page-switch select").select_option("chat")
+        p.locator(".live-focus").click()
     switch(p, "甲")
     return p, proc, errors
 

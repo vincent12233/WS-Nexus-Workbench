@@ -72,6 +72,7 @@ def check(context, home, runtime):
         # Keep the thread mounted while deleting the account in another tab.
         chat = page.locator(".chat-private")
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         chat.locator(".person").filter(has_text="测试联系人").click()
         expect(chat.get_by_label("回复草稿", exact=True)).to_be_editable()
         page.locator(".page-switch select").select_option("accounts")

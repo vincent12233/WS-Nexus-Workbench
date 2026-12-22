@@ -15,6 +15,7 @@ def check(page, device, button, snap, read):
     device.private("好的，到时见。", key="PLAN", outgoing=True, ack=1, at=stamp)
     page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
     page.locator("nav [data-page=chat]").click()
+    page.locator(".live-focus").click()
     chat = page.locator(".chat-private")
     messages = chat.locator(".message")
     connection = chat.locator(".chat-connection")
@@ -42,7 +43,7 @@ def check(page, device, button, snap, read):
         resume()
         expect(confirm).to_be_disabled()
         device.emit("archive-ready")
-        expect(connection).to_contain_text("可核对发送", timeout=10000)
+        expect(connection).to_contain_text("可发送", timeout=10000)
         expect(confirm).to_be_disabled()
         expect(dialog).to_contain_text("连接已变化")
         snap(shot)
@@ -72,11 +73,25 @@ def check(page, device, button, snap, read):
     button("在线引用回复", dialog).click()
     expect(quote).to_contain_text(question)
     snap("online")
+    # A reconnect during asynchronous preparation invalidates the one-click send.
+    page.evaluate("""() => {
+        const dispatch = window.dispatch;
+        window.dispatch = async req => {
+            const reply = await dispatch(req);
+            if (req.action === 'send.prepare') {
+                window.dispatch = dispatch;
+                await new Promise(done => {window.finishPreview = done});
+            }
+            return reply;
+        };
+    }""")
     send.click()
-    dialog.get_by_role("checkbox").check()
-    expect(button("确认发送这一条", dialog)).to_be_enabled()
+    page.wait_for_function("typeof window.finishPreview === 'function'")
     device.emit("reconnecting")
     expect(connection).to_contain_text("正在重连", timeout=10000)
+    page.evaluate("window.finishPreview()")
+    expect(draft).to_be_editable()
+    assert not device.commands("send")
     expect(dialog).not_to_be_visible()
     expect(send).to_be_disabled()
     expect(hint).to_contain_text("正在重连")
@@ -93,10 +108,8 @@ def check(page, device, button, snap, read):
     snap("recover")
     device.emit("archive-ready")
     expect(send).to_be_enabled(timeout=10000)
-    send.click()
-    expect(dialog.get_by_role("checkbox")).not_to_be_checked()
-    expect(dialog.locator(".chat-quote")).to_contain_text(question)
-    button("保留草稿", dialog).click()
+    expect(quote).to_contain_text(question)
+    assert not device.commands("send")
 
     messages.first.click(button="right")
     seen.click()

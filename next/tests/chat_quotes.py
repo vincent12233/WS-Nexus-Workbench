@@ -48,6 +48,7 @@ def check(context, home, mock):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         switch("A")
 
     try:

@@ -84,9 +84,13 @@ def unlock(page):
     page.locator("input[name=password]").fill(PASSWORD)
     click("解锁并进入", page)
     if page.evaluate("!!window.nexusWhatsAppWeb"):
+        expect(page.locator(".live-column")).to_have_count(4)
+        expect(page.locator(".wa-accounts")).to_have_count(0)
+        page.locator(".wa-switch button").click()
         expect(page.locator(".wa-accounts")).to_be_visible()
     else:
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-focus").click()
         expect(page.locator(".chat-private")).to_be_visible()
 
 
@@ -222,6 +226,7 @@ def check(context, home, runtime):
         page.locator(".page-switch select").select_option("home")
         expect(pane).to_have_count(0)
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".wa-switch button").click()
         selected("B")
         page.evaluate("view => webStatus(view,'signed-23')", first)
         expect(accounts.locator(".wa-unread")).to_have_text("23")
@@ -505,6 +510,7 @@ def check(context, home, runtime):
         page.wait_for_function("webPages.size===2")
         assert not page.evaluate("placed")
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".wa-switch button").click()
         layout(reopened)
         other = opened(6, "B")
         live(reopened,other)

@@ -50,7 +50,7 @@ export default function makeSocket(config){
         ev.emit('messages.upsert',{type:offline?'append':'notify',messages:[{
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
-    let release,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
+    let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
     globalThis.fetch=async(url,options)=>{
         if(url.href!=='https://pps.whatsapp.net/synthetic' || options.redirect!=='error')throw Error('unexpected address');
         mark('profile-download');
@@ -90,6 +90,7 @@ export default function makeSocket(config){
             setImmediate(()=>mark('advanced'));
             return;
         }
+        if(event==='cache-number'){cachedAlias=true;mark(event);return;}
         if(event==='advance-clock'){
             const next=Date.now()+16000;
             Date.now=()=>next;
@@ -225,10 +226,11 @@ export default function makeSocket(config){
     return {ev,ws,end(){},signalRepository:{lidMapping:{getLIDForPN:async()=>'33@lid',
         getPNForLID:async jid=>{
             if(jid==='33@lid')return peer;
-            if(jid==='38@lid')return null;
+            if(jid==='38@lid')return cachedAlias?peer:null;
             if(jid==='39@lid')return '12025550199@s.whatsapp.net';
             if(jid==='34@lid')return '12025550102@s.whatsapp.net';
             mark('waiting-lid');await new Promise(r=>{release=r});
+            if(jid==='67@lid')return peer;
         }}},
     async executeUSyncQuery(query){
         if(query.user?.id!==peer || query.protocol!=='username' || query.context!=='background')
@@ -363,7 +365,7 @@ const timerHook=`
     Date.now=()=>now;
     const timers=new Map();
     globalThis.setTimeout=(fn,ms,...args)=>{
-        if(ms<30000 && ms!==5000)return schedule(fn,ms,...args);
+        if(ms<30000 && ms!==5000 && ms!==4500)return schedule(fn,ms,...args);
         const timer={unref(){return this}};
         timers.set(timer,{at:now+ms,run:()=>fn(...args)});
         return timer;
@@ -2292,4 +2294,94 @@ test('same identity reconnect keeps alias conflicts through renewed consent',{ti
     assert.deepEqual(archiveRows(packets).map(r=>r.key),['safe']);
     simulate({advance:30000});await until('advanced');
     assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).numberConflict,true);
+});
+
+for(const scenario of ['mapping','expired','withdrawn'])
+test('a stalled live Signal lookup does not block the batch or lose its pending alias: '+scenario,{timeout:6000},async t=>{
+    const {until,simulate,write,packets}=await run(t,'private',false,{clock:true});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const seen=()=>archiveRows(packets).map(r=>[r.key,r.phone,r.outgoing]);
+    const lid='67@lid',pn='12025550102@s.whatsapp.net';
+    const pending=privateRow('pending',lid);
+    pending.key.fromMe=true;
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[privateRow('initial')]});
+    simulate({type:'append',upsert:[pending,privateRow('live')]});
+    await until('waiting-lid');await until('flushed');
+    const expected=[['initial','+12025550101',false],['live','+12025550101',false]];
+    assert.deepEqual(seen(),expected);
+    if(scenario==='expired'){
+        simulate({advance:5000});await until('advanced');
+        assert.equal(packets.filter(p=>p.state==='private-sync' && p.result==='scheduled').length,1);
+    }else if(scenario==='withdrawn'){
+        write({action:'sync-settings'});write(allPrivate);write(readBook);await until('desktop-book');
+    }else expected.push(['pending','+12025550102',true]);
+    await send({alias:{lid,pn}});
+    assert.deepEqual(seen(),expected);
+    simulate('proceed');await send({alias:{lid,pn}});
+    assert.deepEqual(seen(),expected);
+});
+
+test('a full alias queue still delivers immediately resolvable Signal addresses',{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{clock:true});
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    simulate({upsert:[...Array.from({length:64},(_,i)=>privateRow('hold'+i,'38@lid')),
+        privateRow('cached','33@lid'),privateRow('plain')]});
+    await until('flushed');
+    simulate({upsert:[]});await until('flushed');
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['cached','plain']);
+    assert(!packets.some(p=>p.state==='private-sync' && p.gap));
+});
+
+test('a silent Signal cache update during the existing grant can still fill a gap',{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{clock:true});
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    simulate({upsert:[privateRow('late-cache','38@lid')]});await until('flushed');
+    simulate('cache-number');await until('cache-number');
+    simulate({advance:4500});await until('advanced');
+    simulate({advance:500});await until('advanced');
+    assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.phone]),[['late-cache','+12025550101']]);
+    assert(!packets.some(p=>p.state==='private-sync' && p.gap));
+});
+
+for(const decision of ['approved','disputed','revoked'])
+test('live alias delivery rechecks the grant and conflicts after archive verification: '+decision,{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{archive:'pending'});
+    const send=async event=>{simulate(event);await until('flushed');};
+    const lid='38@lid',alias='38:4@lid',pn=directPeer;
+    write(allPrivate);write({action:'media-setting',enabled:true});write(readBook);await until('desktop-book');
+    const photo={...privateRow('photo',alias),message:{imageMessage:{fileLength:12}}};
+    await send({upsert:[privateRow('pending',alias),photo]});
+    // Both rows have left the wait list but still need the archive decision.
+    await send({alias:{lid,pn}});
+    assert.equal(archiveRows(packets).length,0);
+    if(decision==='disputed'){
+        await send({upsert:[privateRow('one',lid,pn),privateRow('two',lid,'12025550102@s.whatsapp.net')]});
+        assert.ok(packets.some(p=>p.state==='private-sync' && p.numberConflict));
+    }
+    if(decision==='revoked'){
+        write({action:'sync-settings'});write(allPrivate);write(readBook);await until('desktop-book');
+    }
+    simulate('proceed');await until('archive-ready');
+    await send({upsert:[privateRow('fresh','12025550103@s.whatsapp.net')]});
+    const keys=archiveRows(packets).map(r=>r.key);
+    const media=packets.filter(p=>p.state==='private-media-offer').map(p=>p.key);
+    assert.deepEqual({keys,media},decision==='approved'?{keys:['pending','fresh'],media:['photo']}:{keys:['fresh'],media:[]});
+});
+
+for(const type of ['notify','append'])
+test('a stalled folded reaction cannot hold up a private '+type+' batch',{timeout:6000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const original=privateRow('first'),at=1730000002012;
+    const reaction=(remoteJid,fromMe)=>({key:{remoteJid,id:'control',fromMe},text:'🙏',senderTimestampMs:at});
+    original.reactions=[reaction('67@lid',false),reaction(directPeer,true)];
+    simulate({type,upsert:[original,privateRow('next')]});
+    await until('waiting-lid');await until('flushed');
+    simulate({upsert:[]});await until('flushed');
+    const rows=()=>archiveRows(packets).map(row=>[row.key,row.reactions]);
+    const expected=[['first',[{mine:true,emoji:'🙏',at}]],['next',undefined]];
+    assert.deepEqual(rows(),expected);
+    simulate('proceed');simulate({upsert:[]});await until('flushed');
+    assert.deepEqual(rows(),expected);
 });
