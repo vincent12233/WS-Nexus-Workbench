@@ -474,7 +474,8 @@ export function Enrich(props) {
         <label class="find"><Search/><SearchInput type="search" placeholder={archive?'搜索号码':'客户姓名或号码'} value={query} onInput={e=>{setQuery(value(e));setOffset(0)}}/></label>
         {!!threadId&&<button class="link" onClick={()=>{setThread(0);setOffset(0)}}>取消会话限定</button>}
         {tab==='facts'&&<button class="btn primary" onClick={scanning?()=>{stop.current=true}:scan}>{scanning?'停止扫描':'检查私聊问答'}</button>}
-        {active&&!archive&&<FillReview rows={data?.rows} done={tab==='done'} names={fieldNames} busy={scanning||loading} refresh={refresh} notify={notify}/>}
+        {active&&!archive&&<FillReview rows={data?.rows} done={tab==='done'} names={fieldNames}
+          busy={scanning||(tab!=='done'&&loading)} refresh={refresh} notify={notify}/>}
       </div>
       {!!data?.rows.length?<div class="module-table" inert={loading} aria-busy={loading}><table><thead><tr>
         {['助理',archive?'号码':'客户',archive?'方向 · 编号':'资料项',archive?'原文':'核对建议','时间','操作'].map(x=><th key={x}>{x}</th>)}

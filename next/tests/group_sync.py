@@ -187,6 +187,7 @@ def check(home, server):
         before = groups()
         assert before[FIRST]["name"] == "改名班" and before[FIRST]["members"] == 2
         assert before[SECOND]["members"] == 1
+        assert result["absentGroups"] == [before[SECOND]["id"]], result
         server.repeat = True
         server.directory[0]["subject"] = "重复页"
         rejected(lambda: sync(), "分页")

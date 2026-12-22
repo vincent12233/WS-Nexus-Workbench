@@ -70,7 +70,8 @@ internal sealed partial class DeviceImport
         public object Progress(string? image=null)=>new {
             ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,
-            watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),notice=rooms?.Notice,
+            watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),groupGap=direct?.GroupGap??false,
+            notice=direct?.GroupGap==true?"部分群消息未确认写入，请对照手机。"+rooms?.Notice:rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
             excluded,rounds,lastComplete,added,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
@@ -722,6 +723,43 @@ internal sealed partial class DeviceImport
             client?.RememberMedia(page.Rows);
         }
 
+        readonly string receiverId=Guid.NewGuid().ToString("N");
+
+        // A silent history page and a live event can arrive in either order.
+        // Only a new incoming row from this receiver can be promoted once.
+        void ReconcileLive(ModuleDb sql,string phone,string external,WahaClient.Message message,int result)
+        {
+            if(direct==null || message.FromMe || message.Change!="" || external!="wa:"+message.Id)return;
+            if(result!=0 && !message.Notify)
+            {
+                sql.Exec("""
+                    INSERT OR REPLACE INTO temp.wa_overlap(pending,receiver)
+                    SELECT id,$p3 FROM as_pending WHERE account=$p0 AND phone=$p1 AND external=$p2 AND outgoing=0
+                    """,Account,phone,external,receiverId);
+                return;
+            }
+            if(result!=0 || !message.Notify)return;
+            var row=sql.Rows("""
+                SELECT p.id,coalesce(m.thread,0) FROM as_pending p
+                JOIN temp.wa_overlap o ON o.pending=p.id AND o.receiver=$p3
+                LEFT JOIN ws_message m ON p.message=m.id AND m.outgoing=0
+                LEFT JOIN ws_thread t ON m.thread=t.id AND t.account=p.account
+                LEFT JOIN ws_customer c ON c.id=t.customer AND c.archived=0
+                WHERE p.account=$p0 AND p.phone=$p1 AND p.external=$p2 AND p.outgoing=0
+                  AND (p.message IS NULL OR c.phone=p.phone)
+                  AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=p.message)
+                  AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND kind='revoke')
+                """,r=>(id:r.GetInt64(0),thread:r.GetInt64(1)),Account,phone,external,receiverId).SingleOrDefault();
+            if(row.id==0)return;
+            sql.Exec("DELETE FROM temp.wa_overlap WHERE pending=$p0",row.id);
+            if(sql.Exec("INSERT OR IGNORE INTO wa_waiting_unread(pending) VALUES($p0)",row.id)==0)return;
+            if(row.thread!=0)
+            {
+                Workspace.CountIncoming(sql,row.thread);
+                sql.Exec("UPDATE ws_thread SET unread=1 WHERE id=$p0",row.thread);
+            }
+        }
+
         void SavePage(ModuleDb sql,WahaClient.Chat chat,WahaClient.Page<WahaClient.Message> page)
         {
             long before=sql.Id("SELECT total_changes()");
@@ -832,6 +870,7 @@ internal sealed partial class DeviceImport
                     invalid++;
                     continue;
                 }
+                ReconcileLive(sql,chat.Phone,external,message,result);
                 if(message.Change=="edit")ApplyChange(sql,chat.Phone,external,message);
                 ObserveOriginal(sql,chat.Phone,external,message);
                 if(result!=0)

@@ -26,7 +26,7 @@ internal sealed partial class DirectClient
     }
 
     internal bool WatchGroups(string connectionId,IEnumerable<(string jid,string token)> groups,bool members=false,bool events=false,bool sendFiles=false,
-        Func<string,bool>? receiveFiles=null,bool profiles=false)
+        Func<string,bool>? receiveFiles=null,bool profiles=false,Func<string,string>? queueId=null)
     {
         if(!GroupConnection(connectionId))return false;
         if(role!="monitor" && (members || events) || profiles && !(members || events))
@@ -34,8 +34,16 @@ internal sealed partial class DirectClient
         if(role=="monitor" && sendFiles)throw new InvalidOperationException("专用监控号不允许发送附件。");
         var rows=groups.Select(x=>new {x.jid,x.token,media=receiveFiles?.Invoke(x.jid)==true}).ToArray();
         selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles);
-        _=WriteGroups(new {action="watch-groups",connectionId,groups=rows,members,events,sendFiles,profiles},connectionId);
+        object selectionRows=Engine==Native && queueId!=null
+            ? rows.Select(x=>new {x.jid,x.token,x.media,queueId=queueId(x.jid)}).ToArray() : rows;
+        _=WriteGroups(new {action="watch-groups",connectionId,groups=selectionRows,members,events,sendFiles,profiles},connectionId);
         return true;
+    }
+
+    internal void CommitGroup(string connectionId,string[] ids)
+    {
+        if(Engine==Native && ids.Length>0 && GroupConnection(connectionId))
+            _=WriteGroups(new {action="group-committed",connectionId,ids},connectionId);
     }
 
     bool Selected(string connectionId,string jid,string token)=>selection is {} current &&

@@ -27,13 +27,23 @@ type groupArchiveState struct {
 }
 
 func (g *groupReceiver) seatWatch() {
+	if !g.firstWatch {
+		g.pruneQueue()
+	}
 	g.firstWatch = true
 	// Attach early live messages to the first explicit allowlist only.
 	// A subsequent unwatch or token change discards every held row.
 	keep := g.pending[:0]
 	for _, p := range g.pending {
 		w := g.watches[p.jid]
-		if w != nil && (p.grant == nil || p.grant == w) && time.Now().Before(p.expires) {
+		if w != nil && (p.grant == nil || p.grant == w) {
+			if p.grant == nil && !time.Now().Before(p.expires) {
+				g.warnGap()
+				continue
+			}
+			if p.kind == "group-text" && !g.archiveReady && g.stage(w, p.fields, p.at) {
+				continue
+			}
 			p.grant = w
 			keep = append(keep, p)
 		}
@@ -125,10 +135,16 @@ func (g *groupReceiver) permits(w *groupWatch, at int64) bool {
 	if g.s.client != nil {
 		store := g.s.client.Store
 		if store == nil || store.ChatSettings == nil {
+			g.archiveDone(groupArchive{false})
 			return false
 		}
 		setting, err := store.ChatSettings.GetChatSettings(g.ctx, groupJID(w.jid))
-		if err != nil || setting.Archived {
+		if err != nil {
+			// A failed lookup is not evidence that this room is archived.
+			g.archiveDone(groupArchive{false})
+			return false
+		}
+		if setting.Archived {
 			return false
 		}
 	}
@@ -136,13 +152,14 @@ func (g *groupReceiver) permits(w *groupWatch, at int64) bool {
 }
 
 func (g *groupReceiver) flush() {
-	for _, p := range g.pending {
-		if time.Now().Before(p.expires) && g.permits(p.grant, p.at) {
-			p.fields["token"] = p.grant.token
-			g.s.emit(p.kind, p.fields)
+	g.replay()
+	pending := g.pending
+	g.pending = nil
+	for _, p := range pending {
+		if p.grant != nil && g.watches[p.jid] == p.grant {
+			g.deliver(p.kind, p.fields, p.at)
 		}
 	}
-	g.pending = nil
 }
 
 func (g *groupReceiver) deliver(kind string, fields Object, at int64) {
@@ -151,13 +168,25 @@ func (g *groupReceiver) deliver(kind string, fields Object, at int64) {
 	if g.firstWatch && w == nil {
 		return
 	}
+	if g.archiveReady && g.firstWatch {
+		allowed := g.permits(w, at)
+		if !allowed && g.archiveReady {
+			return
+		}
+	}
+	if w != nil && kind == "group-text" && g.stage(w, fields, at) {
+		return
+	}
 	if !g.firstWatch || !g.archiveReady {
-		if len(g.pending) == 128 {
+		// Before a grant, keep only a short in-memory window. Once granted,
+		// text goes to the sealed queue. Bound receipts and storage failures.
+		if (w == nil && len(g.pending) >= 128) || len(g.pending) >= 4096 {
+			g.warnGap()
 			g.pending[0] = groupPacket{}
 			g.pending = g.pending[1:]
 		}
 		g.pending = append(g.pending, groupPacket{kind, id, w, fields, at, time.Now().Add(90 * time.Second)})
-	} else if g.permits(w, at) {
+	} else {
 		fields["token"] = w.token
 		g.s.emit(kind, fields)
 	}

@@ -322,3 +322,29 @@ func TestPrivateHistoryAwaitingArchive(t *testing.T) {
 		t.Fatal("lost archive tag")
 	}
 }
+
+func TestHistoryDownloadGapSurvivesFinalPage(t *testing.T) {
+	f := privateFixture(t)
+	f.allow()
+	f.history.request = "match"
+	send := func(progress uint32, failed bool) {
+		jid := phoneJID(privatePeer).String()
+		page := privatePage(&waHistorySync.Conversation{ID: &jid, Messages: []*waHistorySync.HistorySyncMsg{privateHistorical(jid, fmt.Sprint(progress), false)}})
+		page.Data.SyncType = waHistorySync.HistorySync_ON_DEMAND.Enum()
+		note := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), Progress: &progress, FullHistorySyncOnDemandRequestMetadata: &waE2E.FullHistorySyncOnDemandRequestMetadata{RequestID: new("match")}}
+		if failed {
+			page.Data = nil
+		}
+		f.history.downloading = true
+		f.historyEvent(privateHistoryResult{generation: f.generation, note: note, data: page.Data})
+	}
+	send(25, false)
+	send(50, true)
+	send(100, false)
+	f.count(t, "private-batch", 2)
+	results := f.packets["private-sync"]
+	last := results[len(results)-1]
+	if !flag(last, "gap") || flag(last, "missingNumbers") || text(last, "result") != "partial" {
+		t.Fatal(results)
+	}
+}

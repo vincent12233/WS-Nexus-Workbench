@@ -80,6 +80,17 @@ def check(context, home, peer):
         expect(dialog).to_contain_text("补档批次")
         expect(dialog.get_by_role("button", name="撤销核对")).to_have_count(0)
         click("关闭")
+        # Batch history has its own query. Refreshing the filtered fact list
+        # between pointer down and up must not disable its button.
+        history = screen.get_by_role("button", name="补档批次", exact=True)
+        expect(history).to_be_enabled()
+        assert history.evaluate("""async button=>{
+            const input=button.closest('.toolbar').querySelector('input[type=search]')
+            input.value='待补甲'
+            input.dispatchEvent(new Event('input',{bubbles:true}))
+            await new Promise(requestAnimationFrame)
+            return !button.disabled
+        }"""), "fact list refresh blocked independent batch history"
         click("补档批次", screen)
         click("整批撤销")
         expect(dialog).to_contain_text("待补甲更新")
@@ -93,6 +104,7 @@ def check(context, home, peer):
         click("补档批次", screen)
         expect(dialog).to_contain_text("已撤销")
         click("关闭")
+        screen.locator(".toolbar input[type=search]").fill("")
         page.set_viewport_size(dict(width=1280, height=844))
         row = profile(peer, ready)
         assert not row["age"] and not row["years"] and row["name"] == "待补甲更新"

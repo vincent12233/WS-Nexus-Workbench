@@ -77,12 +77,18 @@ public static partial class Workspace
         {
             capture?.Invoke();
             sql.Exec("""
+                DELETE FROM temp.wa_overlap WHERE pending IN (
+                    SELECT id FROM as_pending WHERE id IN (SELECT value FROM json_each($p2))
+                    AND account=$p0 AND phone=$p1 AND message IS NULL);
                 DELETE FROM wa_waiting_unread WHERE pending IN (
                     SELECT id FROM as_pending WHERE id IN (SELECT value FROM json_each($p2))
                     AND account=$p0 AND phone=$p1 AND message IS NULL)
                 """,account,phone,ids);
         }
         else sql.Exec("""
+            DELETE FROM temp.wa_overlap WHERE pending IN (
+                SELECT id FROM as_pending INDEXED BY as_waiting WHERE account=$p0 AND phone=$p1 AND message IS NULL
+                ORDER BY stamp DESC,id DESC LIMIT 50);
             DELETE FROM wa_waiting_unread WHERE pending IN (
                 SELECT id FROM as_pending INDEXED BY as_waiting WHERE account=$p0 AND phone=$p1 AND message IS NULL
                 ORDER BY stamp DESC,id DESC LIMIT 50)

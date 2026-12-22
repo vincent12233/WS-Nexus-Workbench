@@ -955,6 +955,8 @@ public static partial class Workspace
                 throw new InvalidOperationException("收到新消息，请重新打开会话。");
             if(seen>0 && last>0)capture?.Invoke();
             RunSql("""
+                DELETE FROM temp.wa_overlap WHERE pending IN (
+                    SELECT p.id FROM ws_message m JOIN as_pending p ON p.message=m.id WHERE m.thread=$p0);
                 DELETE FROM wa_waiting_unread WHERE pending IN (
                     SELECT u.pending FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
                     CROSS JOIN ws_message m ON m.id=p.message WHERE m.thread=$p0);

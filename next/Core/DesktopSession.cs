@@ -358,6 +358,9 @@ public sealed class DesktopSession : IDisposable
                 throw new InvalidOperationException("未加载本机加密组件，无法打开资料库。");
             cmd.CommandText = "PRAGMA temp_store=MEMORY; PRAGMA cache_size=-32768; PRAGMA user_version";
             var version = Convert.ToInt32(cmd.ExecuteScalar());
+            // Session-only eligibility, never restored from a backup or another process.
+            cmd.CommandText = "CREATE TEMP TABLE wa_overlap(pending INTEGER PRIMARY KEY, receiver TEXT NOT NULL)";
+            cmd.ExecuteNonQuery();
             if (resume!=null && version!=SchemaVersion)
                 throw new InvalidOperationException("资料库版本已改变，请完全退出后重新打开。");
             if (version==SchemaVersion && !create)

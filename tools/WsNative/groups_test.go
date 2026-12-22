@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -356,5 +357,30 @@ func TestGroupMonitorPermissions(t *testing.T) {
 	h.event(groupSubmission{job: o, ok: true})
 	if len(h.out) != 5 || !flag(h.out[4], "ok") || h.out[4]["operation"] != "admins" || h.out[4]["jid"] != groupA {
 		t.Fatal(h.out)
+	}
+}
+
+func TestGroupArchiveBurst(t *testing.T) {
+	h := groupTest(t, true)
+	h.archiveReady = true
+	h.selectGroup(groupA, groupGrantA, false, false, false)
+	h.event(&events.AppStateSyncError{Name: appstate.WAPatchRegularLow})
+	for i := 0; i < 150; i++ {
+		m := groupSample(groupA)
+		m.Info.ID = fmt.Sprintf("MSG%04d", i)
+		h.event(m)
+	}
+	h.event(&events.AppStateSyncComplete{Name: appstate.WAPatchRegularLow})
+	n := 0
+	for _, row := range h.out {
+		if row["state"] == "group-text" {
+			if row["id"] != fmt.Sprintf("MSG%04d", n) || row["token"] != groupGrantA {
+				t.Fatalf("wrong delivery at %d", n)
+			}
+			n++
+		}
+	}
+	if n != 150 {
+		t.Fatalf("delivered %d", n)
 	}
 }

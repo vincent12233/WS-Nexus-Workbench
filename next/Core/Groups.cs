@@ -8,6 +8,32 @@ namespace Nexus;
 // A monitor binding has its own directory. A group name or a missing observation is never an identity or a departure.
 public static partial class Groups
 {
+    // A missing roster entry is not proof of departure. Only retire an existing
+    // membership on a newer explicit, identity-consistent departure. No filing,
+    // relinking, alerts or replay of excluded messages on restoration.
+    internal static void RestoreMemberships(ModuleDb sql,string phone,long? generation=null)
+    {
+        var departures=sql.Rows("""
+            SELECT m.id,e.stamp,e.kind FROM ws_member m JOIN ws_group g ON g.id=m.group_id
+            JOIN ws_customer c ON c.id=m.customer AND c.phone=m.phone AND c.archived=0
+            JOIN ws_group_event e ON e.group_id=m.group_id AND e.status='excluded'
+            WHERE m.phone IN ($p0,'+'||$p0) AND m.active=1 AND g.account=''
+              AND ($p1 IS NULL OR g.generation=$p1)
+              AND e.kind IN ('leave','remove') AND e.stamp>m.stamp
+              AND (e.phone=m.phone OR (e.phone='' AND e.identity<>'' AND e.identity=m.identity))
+              AND (e.identity='' OR (e.identity=m.identity AND NOT EXISTS(
+                SELECT 1 FROM ws_group_identity i WHERE i.generation=g.generation
+                  AND i.identity=e.identity AND i.phone<>m.phone)))
+              AND NOT EXISTS(SELECT 1 FROM ws_group_event later WHERE later.group_id=e.group_id
+                AND later.status='excluded' AND later.stamp>=e.stamp AND later.kind IN ('join','baseline')
+                AND (later.phone=m.phone OR (later.identity<>'' AND later.identity=m.identity)))
+            ORDER BY e.stamp DESC,e.id DESC
+            """,r=>(id:r.GetInt64(0),stamp:r.GetString(1),kind:r.GetString(2)),phone.TrimStart('+'),generation);
+        foreach(var row in departures)
+            sql.Exec("UPDATE ws_member SET active=0,stamp=$p1,kind=$p2 WHERE id=$p0 AND active=1",
+                row.id,row.stamp,row.kind);
+    }
+
     internal sealed class SourceConflict() : ArgumentException("同一来源编号对应的成员或事件不一致，请核对原记录。");
 
     public const string Schema = """
@@ -797,6 +823,7 @@ public static partial class Groups
                         WHERE NOT EXISTS(SELECT 1 FROM ws_group_exclusion WHERE generation=$p0 AND phone IN ($p4,'+'||$p4))
                         """,generation,phone,Now(),note,phone.TrimStart('+'));
                 if (changed==0) { duplicates++; continue; }
+                if(remove)RestoreMemberships(sql,phone,generation);
                 sql.Exec("""
                     INSERT INTO ws_group_exclusion_log(generation,phone,stamp,action,note) VALUES($p0,$p1,$p2,$p3,$p4)
                     """,generation,phone,Now(),remove?"解除":"排除",note);

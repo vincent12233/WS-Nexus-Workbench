@@ -175,6 +175,10 @@ internal sealed partial class DeviceImport
             var matches=ExternalIds(sql,read.Peer,key);
             if(matches.Count==0)return null;
             if(matches.Count!=1 || matches[0]!="wa:"+key)return 0;
+            sql.Exec("""
+                DELETE FROM temp.wa_overlap WHERE pending IN (
+                    SELECT id FROM as_pending WHERE account=$p0 AND phone=$p1 AND external=$p2 AND outgoing=0)
+                """,Account,read.Peer,matches[0]);
             var row=sql.Rows("""
                 SELECT p.id,coalesce(m.thread,0) FROM as_pending p
                 JOIN wa_incoming i ON i.pending=p.id JOIN wa_waiting_unread u ON u.pending=p.id

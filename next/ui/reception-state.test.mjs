@@ -44,3 +44,13 @@ test('private history delay and failure stay visible without marking live recept
   assert.equal(receptionState(state,'assistant').label,'同步历史中')
   assert.equal(receptionState(state,'vip').description,'')
 })
+
+test('group alerts follow their seat and distinguish an empty selection from a delivery gap',()=>{
+  const connections={rows:[{role:'support',catalogReady:true,watching:[]},
+    {role:'vip',groupGap:true,notice:'private room name'}]}
+  assert.equal(receptionState(connections,'support').label,'未选群')
+  assert.equal(receptionState(connections,'vip').description,'群消息待核对')
+  assert.equal(receptionState(connections,'assistant').alert,false)
+  connections.rows[1].groupGap=false
+  assert.equal(receptionState(connections,'vip').description,'群接收待核对')
+})

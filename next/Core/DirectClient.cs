@@ -79,6 +79,7 @@ internal sealed partial class DirectClient : IDisposable
     internal bool CanDrain=>Status=="WORKING" || (PrivateSocket && known==null && active && Status=="RECONNECTING");
     internal string CheckedStatus(string expected)=>expected==self ? state.Status :
         throw new InvalidOperationException("设备本人号码已变化，请重新核对。");
+    internal volatile bool GroupGap;
     volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
     volatile string verifiedArchive="";
     sealed record HistoryState(string Result="",int Attempt=0,int Progress=-1,bool Gap=false,long Due=0,bool MissingNumbers=false,bool NumberConflict=false);
@@ -458,6 +459,11 @@ internal sealed partial class DirectClient : IDisposable
                         archiveLimited=false;
                         if(archiveWaiting)approvalVersion++;
                     }
+                    continue;
+                }
+                if(kind=="group-gap" && role is ("support" or "vip") && packetConnection!="" && packetConnection==Connection)
+                {
+                    GroupGap=true;
                     continue;
                 }
                 if(!active || Status!="WORKING")continue;

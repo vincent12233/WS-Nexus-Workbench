@@ -38,11 +38,13 @@ func groupLabel(title string) bool {
 // A watch belongs to a single connection. Its address is also the epoch of
 // any pending work, even if the desktop later reuses the same token.
 type groupWatch struct {
-	jid, token string
-	people     map[string]*groupPeer
+	jid, token, queueID string
+	people              map[string]*groupPeer
 }
 
 type groupReceiver struct {
+	issued                                    int64
+	gapReported                               bool
 	s                                         *session
 	ctx                                       context.Context
 	directory                                 string
@@ -73,7 +75,7 @@ func newGroups(s *session) *groupReceiver {
 func (g *groupReceiver) command(cmd Object) bool {
 	action := text(cmd, "action")
 	switch action {
-	case "groups-refresh", "watch-groups", "group-profile", "monitor-action", "group-send":
+	case "groups-refresh", "watch-groups", "group-committed", "group-profile", "monitor-action", "group-send":
 	default:
 		return false
 	}
@@ -87,6 +89,8 @@ func (g *groupReceiver) command(cmd Object) bool {
 			g.directory = request
 			go g.refresh(request)
 		}
+	case "group-committed":
+		g.committed(cmd)
 	case "watch-groups":
 		g.watch(cmd)
 	case "group-profile":
@@ -212,6 +216,7 @@ func (g *groupReceiver) acceptDirectory(e groupDirectory) {
 
 func (g *groupReceiver) revoke(w *groupWatch) {
 	delete(g.watches, w.jid)
+	g.discard(w.jid, w.queueID)
 	for id, p := range w.people {
 		if id == p.id {
 			g.profileCount--
@@ -244,7 +249,11 @@ func (g *groupReceiver) selection(cmd Object) ([]*groupWatch, error) {
 			return nil, bad
 		}
 		seen[id], seen[token] = true, true
-		list = append(list, &groupWatch{jid: id, token: token})
+		scope := text(row, "queueId")
+		if g.s.queueDB != nil && !groupToken.MatchString(scope) {
+			return nil, bad
+		}
+		list = append(list, &groupWatch{jid: id, token: token, queueID: scope})
 	}
 	return list, nil
 }
@@ -265,7 +274,7 @@ func (g *groupReceiver) watch(cmd Object) {
 			}
 			continue
 		}
-		if old := g.watches[w.jid]; same && old != nil && old.token == w.token {
+		if old := g.watches[w.jid]; same && old != nil && old.token == w.token && old.queueID == w.queueID {
 			next[w.jid] = old
 			continue
 		}

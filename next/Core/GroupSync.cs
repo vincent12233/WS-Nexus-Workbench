@@ -158,7 +158,8 @@ internal sealed partial class GroupSync
         public bool Committed {get;set;}
         public string Ticket {get;private set;}=Guid.NewGuid().ToString("N");
         public bool Finished=>phase is "done" or "offline";
-        public object Progress(string? image=null,bool details=false)=>new {phase,ticket=Ticket,status,phone,engine=direct?.Engine??inspected?.Engine,image,rounds,lastComplete,changed,
+        int[] absentGroups=[];
+        public object Progress(string? image=null,bool details=false)=>new {phase,absentGroups,ticket=Ticket,status,phone,engine=direct?.Engine??inspected?.Engine,image,rounds,lastComplete,changed,
             account="",generation,members,interval,monitorActions,background=Background,started=stamp!="",transport=direct==null?"waha":"device",
             profiles,defaultChannel,profilePending=ProfilePending,profileChecked,profileSkipped,profileNames,profilePhotos,profileRetries,
             discovered=directory.Count,received,created,pending,skipped,unchanged,checkedGroups,
@@ -595,8 +596,8 @@ internal sealed partial class GroupSync
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
-            var known=sql.Rows("SELECT external_id,name,watched FROM ws_group WHERE account='' AND generation=$p0",
-                r=>(key:r.GetString(0),title:r.GetString(1),watched:r.GetBoolean(2)),generation);
+            var known=sql.Rows("SELECT external_id,name,watched,id FROM ws_group WHERE account='' AND generation=$p0",
+                r=>(key:r.GetString(0),title:r.GetString(1),watched:r.GetBoolean(2),id:r.GetInt32(3)),generation);
             var blocked=known.Where(r=>r.key=="").Select(r=>GroupsCatalog.Title(r.title)).ToHashSet();
             var existing=known.Where(r=>r.key!="").ToDictionary(r=>r.key);
             var rows=new List<WahaClient.GroupHeader>();
@@ -631,6 +632,7 @@ internal sealed partial class GroupSync
             }
             if(direct!=null && direct.Connection!=connection)return;
             tx.Commit();
+            absentGroups=known.Where(r=>r.key!=""&&!directory.ContainsKey(r.key)).Select(r=>r.id).ToArray();
             Committed|=changed>0 || channels>0;
         }
 

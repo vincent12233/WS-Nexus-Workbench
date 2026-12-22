@@ -12,7 +12,7 @@ internal sealed partial class DeviceImport
         {
             if(state.Connection!="")
                 foreach(var grant in state.Watching.Values.ToArray())
-                    state.Watching[grant.Id]=new(grant.Id,grant.Group,grant.Since,grant.Media);
+                    state.Watching[grant.Id]=new(grant.Id,grant.Group,grant.Since,grant.Media){QueueId=grant.QueueId};
             state.Ready=false;
             state.Connection=state.Request=state.Approval="";
             state.ByGroup.Clear();
@@ -39,7 +39,7 @@ internal sealed partial class DeviceImport
             foreach(var grant in state.Watching.Values)state.ByGroup.Add(grant.Group.group,grant);
             if(state.Connection=="" || state.Connection!=direct!.Connection)return;
             direct.WatchGroups(state.Connection,state.ByGroup.Select(p=>(p.Key,p.Value.Token)),sendFiles:sendFiles,
-                receiveFiles:jid=>state.ByGroup[jid].Media);
+                receiveFiles:jid=>state.ByGroup[jid].Media,queueId:jid=>state.ByGroup[jid].QueueId);
         }
 
         void PollDeviceRooms(SqliteConnection db,RoomState state)
@@ -74,6 +74,7 @@ internal sealed partial class DeviceImport
         {
             var device=direct!;
             if(!device.PacketsReady)return;
+            var received=new List<(Subscription Grant,string Id)>();
             var batch=new List<(Subscription Grant,WahaClient.RoomMessage Message,bool Live)>();
             for(int i=0;i<Limit && device.TrySeatPacket(state.Connection,out var packet);i++)
             {
@@ -109,6 +110,8 @@ internal sealed partial class DeviceImport
                     break; // Keep at most one decoded attachment in a transaction.
                 }
                 if(row==null){invalid++;continue;}
+                if(Guid.TryParseExact(packet.Text("receipt"),"D",out var receipt))
+                    received.Add((grant,receipt.ToString("D")));
                 batch.Add((grant,row,notify));
             }
             if(batch.Count==0 || !device.CanSaveSeat)return;
@@ -136,6 +139,8 @@ internal sealed partial class DeviceImport
             if(!device.CanSaveSeat)return;
             bool changed=sql.Id("SELECT total_changes()")!=before;
             tx.Commit();
+            if(received.Count>0)
+                device.CommitGroup(state.Connection,received.Where(x=>Current(state,x.Grant)).Select(x=>x.Id).ToArray());
             if(earlyReads.Count>0)
                 foreach(var (grant,message,_) in batch)
                     if(!message.FromMe)NoteArrival(grant.Group.group,message.Id,grant.Token);

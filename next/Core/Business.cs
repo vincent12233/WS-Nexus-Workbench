@@ -606,13 +606,14 @@ public static class Business
             // One snapshot prevents repeated scans when many rows share a customer, day or product.
             var index=new ImportIndex();
             sql.Rows($"""
-                SELECT id,name,phone FROM ws_customer c WHERE archived=0
-                AND NOT {Maintenance.ExcludedCustomer}
+                SELECT id,name,phone,{Maintenance.ExcludedCustomer} FROM ws_customer c WHERE archived=0
                 """,r=>{
                     int id=r.GetInt32(0);
                     string name=r.GetString(1),phone=r.GetString(2);
-                    if(phone!="")index.Phones[phone]=(id,name);
-                    if(!index.Names.TryAdd(name,id))index.Names[name]=0;
+                    // An excluded namesake still makes a name-only import ambiguous.
+                    bool excluded=r.GetBoolean(3);
+                    if(!excluded && phone!="")index.Phones[phone]=(id,name);
+                    if(!index.Names.TryAdd(name,excluded?-1:id))index.Names[name]=0;
                     return 0;
                 });
             sql.Rows($"""
@@ -656,8 +657,8 @@ public static class Business
             else
             {
                 var hits=sql.Rows($"""
-                    SELECT id,name FROM ws_customer c WHERE archived=0
-                    AND NOT {Maintenance.ExcludedCustomer} AND
+                    SELECT CASE WHEN {Maintenance.ExcludedCustomer} THEN -1 ELSE id END,name
+                    FROM ws_customer c WHERE archived=0 AND
                     """+" "+(phone!=""?"phone":"name")+"=$p0 LIMIT 2",
                     r=>(id:r.GetInt32(0),name:r.GetString(1)),phone!=""?phone:name);
                 id=hits.Count==0?-1:hits.Count==1?hits[0].id:0;

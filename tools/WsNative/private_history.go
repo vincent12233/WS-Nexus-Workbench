@@ -20,15 +20,15 @@ var privateLastSync time.Time
 var privateHistoryStop string
 
 type privateHistory struct {
-	held                                               []*waHistorySync.Conversation
-	heldCount                                          int
-	notes                                              []*waE2E.HistorySyncNotification
-	pages                                              []*waHistorySync.HistorySync
-	room, index, outstanding                           int
-	downloading, draining, received, missing, conflict bool
-	request, session                                   string
-	lastRequest                                        time.Time
-	waiting                                            bool
+	held                                                           []*waHistorySync.Conversation
+	heldCount                                                      int
+	notes                                                          []*waE2E.HistorySyncNotification
+	pages                                                          []*waHistorySync.HistorySync
+	room, index, outstanding                                       int
+	downloading, draining, received, missing, conflict, incomplete bool
+	request, session                                               string
+	lastRequest                                                    time.Time
+	waiting                                                        bool
 }
 type privateHistoryResult struct {
 	generation               uint64
@@ -39,7 +39,15 @@ type privateHistoryResult struct {
 }
 
 func (p *privateReceiver) syncState(result string) {
-	p.s.emit("private-sync", Object{"result": result})
+	h := &p.history
+	if result == "partial" || result == "error" || result == "timeout" {
+		h.incomplete = true
+	}
+	// A successful last page can't fill an earlier hole in this request.
+	if (h.incomplete || h.missing) && (result == "received" || result == "empty") {
+		result = "partial"
+	}
+	p.s.emit("private-sync", Object{"result": result, "gap": h.incomplete || h.missing, "missingNumbers": h.missing, "numberConflict": h.conflict})
 }
 func (p *privateReceiver) gap(conflict bool) {
 	h := &p.history
@@ -87,10 +95,11 @@ func (p *privateReceiver) requestHistory(automatic bool) {
 		return
 	}
 	if remaining := 15*time.Minute - time.Since(privateLastSync); automatic && remaining > 0 {
-		p.s.emit("private-sync", Object{"result": "scheduled", "attempt": 1, "delaySeconds": int((remaining + time.Second - 1) / time.Second)})
+		p.s.emit("private-sync", Object{"result": "scheduled", "gap": h.incomplete || h.missing, "missingNumbers": h.missing, "numberConflict": h.conflict, "attempt": 1, "delaySeconds": int((remaining + time.Second - 1) / time.Second)})
 		p.later(p.grant, remaining, privateHistoryResult{generation: p.generation, fallback: true})
 		return
 	}
+	h.incomplete = false
 	h.request = uuid.NewString()
 	h.session = ""
 	h.lastRequest = time.Now()
@@ -156,6 +165,7 @@ func (p *privateReceiver) historyControl(e *events.Message) bool {
 		// Keep only SDK notifications before the desktop grant, never
 		// download, decode or emit their histories during identity probing.
 		if len(p.history.notes) >= 64 {
+			p.history.incomplete = true
 			if p.all {
 				p.syncState("partial")
 			}
@@ -200,7 +210,7 @@ func (p *privateReceiver) historyEvent(ev any) {
 		h.draining = false
 		p.drainHistory()
 	case e.fallback:
-		if (!h.received || h.missing) && h.request == "" && !h.downloading && len(h.pages) == 0 {
+		if (!h.received || h.missing || h.incomplete) && h.request == "" && !h.downloading && len(h.pages) == 0 {
 			p.requestHistory(true)
 		}
 	case e.note != nil:
@@ -454,7 +464,7 @@ func (p *privateReceiver) drainHistory() {
 				}
 			}
 		} else {
-			p.s.emit("private-sync", Object{"result": "receiving", "progress": page.GetProgress(), "gap": h.missing, "missingNumbers": h.missing, "numberConflict": h.conflict})
+			p.s.emit("private-sync", Object{"result": "receiving", "progress": page.GetProgress(), "gap": h.missing || h.incomplete, "missingNumbers": h.missing, "numberConflict": h.conflict})
 		}
 	}
 	if (len(h.pages) > 0 || len(h.notes) > 0) && (window <= 0 || h.outstanding < window) {

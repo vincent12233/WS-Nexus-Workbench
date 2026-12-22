@@ -37,6 +37,7 @@ type config struct {
 }
 
 type session struct {
+	queueDB *sql.DB
 	ctx     context.Context
 	client  *whatsmeow.Client
 	cfg     config
@@ -157,7 +158,12 @@ func (s *session) phone(jid, alt types.JID) string {
 
 const pairedFile = "whatsmeow.paired"
 
-func openStore(ctx context.Context, key []byte) (*sqlstore.Container, error) {
+type deviceStore struct {
+	*sqlstore.Container
+	db *sql.DB
+}
+
+func openStore(ctx context.Context, key []byte) (*deviceStore, error) {
 	if len(key) != 32 {
 		return nil, errors.New("invalid key length")
 	}
@@ -174,7 +180,7 @@ func openStore(ctx context.Context, key []byte) (*sqlstore.Container, error) {
 		db.Close()
 		return nil, err
 	}
-	return c, nil
+	return &deviceStore{c, db}, nil
 }
 
 type packet struct {
@@ -286,6 +292,14 @@ func run(input io.Reader, writer io.Writer) {
 			return
 		}
 	}
+	var abandoned bool
+	if cfg.GroupChat {
+		abandoned, err = prepareQueue(ctx, container.db)
+		if err != nil {
+			fail("store-error")
+			return
+		}
+	}
 	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
 	store.DeviceProps.RequireFullSync = &cfg.RequestHistory
 	c := whatsmeow.NewClient(device, nil)
@@ -379,6 +393,13 @@ func run(input io.Reader, writer io.Writer) {
 				}
 				next := socket.begin(ctx)
 				active = out.online(next, c, cfg, queue)
+				if cfg.GroupChat {
+					active.queueDB = container.db
+					if abandoned {
+						active.emit("group-gap", Object{})
+						abandoned = false
+					}
+				}
 				if cfg.DesktopPrivate {
 					r = newPrivate(active)
 				} else {

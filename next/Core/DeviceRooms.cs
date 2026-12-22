@@ -49,6 +49,8 @@ internal sealed partial class DeviceImport
         sealed record Subscription(int Id,WahaClient.GroupHeader Group,long Since,bool Media)
         {
             public Func<WahaClient.RoomMessage,bool>? AllowMedia;
+            // Stable across socket rotation only. A new authorization gets a new queue.
+            public string QueueId {get;init;}=Guid.NewGuid().ToString("N");
             public readonly string Token=Guid.NewGuid().ToString("N");
             public SeatOnline.Link? Link;
             public readonly PageScan Pages=new();

@@ -390,6 +390,7 @@ public static partial class Maintenance
         if (count!=1) throw new InvalidOperationException("排除范围已变化或记录重复，请刷新。");
         if(remove)
         {
+            Groups.RestoreMemberships(sql,phone);
             Assistant.LinkPending(sql,phone);
             Assistant.LinkPending(sql,phone.StartsWith('+')?phone[1..]:"+"+phone);
         }

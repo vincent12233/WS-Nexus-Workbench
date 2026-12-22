@@ -27,7 +27,7 @@ const labels={members:'成员名册',events:'进退动态',identity:'身份核�
 const titles={save:'群组设置',roster:'录入名册',event:'人工登记',resolve:'核实成员身份',track:'指定消息',speech:'登记发言',receipt:'登记回执',exclude:'批量排除',detail:'事件详情'}
 const en={
   范围:'Scope',全局:'Global',当前监控号:'Current monitor',管理全局排除:'Manage global exclusion',全局排除设置:'Global exclusions',
-  同步记录:'Sync log',已启用:'Enabled',监控中:'Monitored',异常:'Issues',全部:'All',成员详情:'Member details',成员角色:'Role',成员操作:'Member actions',
+  同步记录:'Sync log',已启用:'Enabled',监控中:'Monitored',本轮未发现:'Missing from latest directory',异常:'Issues',全部:'All',成员详情:'Member details',成员角色:'Role',成员操作:'Member actions',
   关闭成员详情:'Close member details',在群成员:'Current members','今日进群 / 退群':'Joined / left today',姓名覆盖率:'Name coverage',头像覆盖率:'Photo coverage',
   同步名册:'Sync roster',补查资料:'Fill gaps',补查:'Retry',重新查询姓名和头像:'Check name and photo again',群组操作:'Group actions',
   身份关联:'Identity',姓名与头像:'Profile',进群日期:'Joined',资料状态:'Profile status',筛选:'Filters',导出:'Export',已补齐:'Complete',
@@ -914,7 +914,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const live=canSync(monitor)
   const phase=sync?.phase==='reconnecting'?'重连中':sync?'在线':demo||!live?'本机':'未连接'
   const status=g=>!g.externalId?'待核实':!g.watched?'已暂停':catalog.monitor?.enabled===false?'未获得授权':
-    reviewFeed?'有待核对':sync?.phase==='reconnecting'?'重连中':sync?.members||sync?.events?'监控中':'已启用'
+    sync?.phase==='reconnecting'?'重连中':sync?.absentGroups?.includes(g.id)?'本轮未发现':reviewFeed?'有待核对':sync?.members||sync?.events?'监控中':'已启用'
   const description=group&&[group.externalId||t('未登记标识'),group.channel||t('未填渠道'),t(policies[group.policy])].join(' · ')
   const manage=<div class="grp-more" ref={popup}>
     <button class="btn" aria-label={t('群组操作')} aria-expanded={tools} onClick={()=>setTools(!tools)}><Ellipsis/></button>
@@ -993,7 +993,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
               <div class="module-subtitle">{[sync?syncLabel:demo?'演示名册 · 未连接真实平台':group.observed?groupTime(group.observed)+' '+t('同步'):'',description].filter(Boolean).join(' · ')}</div>
             </div>
             {!group.externalId&&<button class="btn" onClick={()=>edit('import',group)}><FileUp/>{t('从旧目录核实编号')}</button>}
-            {enabled&&(sync?.members?<RosterCheck key={sync.ticket+'/'+groupId} {...{sync,group,english}} disabled={busy||!!checked.length}
+            {enabled&&(sync?.members?<RosterCheck key={sync.ticket+'/'+groupId} {...{sync,group,english}} disabled={busy||!!checked.length||sync.absentGroups?.includes(groupId)}
               pin={()=>{if(!criteria.groupId)setCriteria(c=>({...c,groupId}))}}/>:
               <button class="btn" aria-label={t(live?'同步名册':'录入名册')} onClick={()=>edit(live?'sync':'roster')}><RotateCcw/>{t(live?'同步名册':'录入名册')}</button>)}
             {enabled&&<button class="btn primary" disabled={busy} onClick={()=>retry()}><Scan/>{t('补查资料')}</button>}
