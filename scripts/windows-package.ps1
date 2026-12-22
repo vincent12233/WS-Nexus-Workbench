@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (-not $IsWindows) { throw 'Use a Windows x64 runner with .NET 10, Windows SDK, Node.js 24 and Python 3.9+.' }
+if (-not $IsWindows) { throw 'Use a Windows x64 runner with .NET 10, Windows SDK, Node.js 24, Python 3.9+ and Go 1.27.5 (or Go 1.21+ with toolchain downloads).' }
 if ($NodeArchive) { $NodeArchive = (Resolve-Path -LiteralPath $NodeArchive).Path }
 
 $root = Split-Path -Parent $PSScriptRoot

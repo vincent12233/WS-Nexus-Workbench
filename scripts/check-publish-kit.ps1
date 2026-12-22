@@ -35,7 +35,7 @@
     Verify
     # Parse the actual launcher without executing any of its commands.
     $fields = @{
-        VERSION = '0.2.37'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
+        VERSION = '0.2.38'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
         EXPIRES = '2030-01-01 00:00:00'; THUMBPRINT = $pin.Thumbprint
         CERTSHA = $pin.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
     }
