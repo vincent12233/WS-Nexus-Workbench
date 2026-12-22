@@ -4,11 +4,21 @@
 param(
     [Parameter(Mandatory)][ValidateRange(1,[long]::MaxValue)][long]$ArtifactId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
+    [string]$ToolDirectory,
+    [long]$BuildRunId,
+    [string]$ArtifactDigest,
     [switch]$PublishOnly
 )
 
 . "$PSScriptRoot/stable-release.ps1"
 . "$PSScriptRoot/windows-release-tools.ps1"
+if ($ToolDirectory) {
+    . "$PSScriptRoot/windows-installer.ps1"
+    $ToolDirectory = (Get-Item -LiteralPath $ToolDirectory -ErrorAction Stop).FullName
+    if (!$PublishOnly -or $BuildRunId -lt 1 -or $ArtifactDigest -cnotmatch '\Asha256:[0-9a-f]{64}\z') {
+        throw '一键发布需要完整的构建编号和归档摘要，且只允许发布。'
+    }
+}
 if (!$PublishOnly) { . "$PSScriptRoot/install-verified.ps1" }
 
 if (!$IsWindows -or ![Environment]::UserInteractive -or [Environment]::OSVersion.Version.Build -lt 22621 -or
@@ -21,8 +31,7 @@ $temp = $null
 Push-Location -LiteralPath "$PSScriptRoot/.."
 try {
     $version = Get-StableVersion
-    if ($version -cnotin '0.2.32','0.2.33','0.2.35') { throw '当前版本不支持此发布入口。' }
-    if ($version -cne '0.2.32' -and !$PublishOnly) { throw '请指定 -PublishOnly，仅发布并校验，不覆盖安装。' }
+    Assert-PublishMode $version -PublishOnly:$PublishOnly
     $tag = "v$version"
     $stem = "WS-Nexus-$version-Windows-x64"
     $lock = [Threading.Mutex]::new($false, "Local\WSNexus-Release-$version")
@@ -51,11 +60,15 @@ try {
         if (!$cert.HasPrivateKey -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -lt (Get-Date)) {
             throw '当前用户没有可用的原项目私钥，请换回上次签名的 Windows 用户。不要导出私钥。'
         }
-        Write-Host '正在校验签名和打包工具。缺少的工具将下载到临时目录。'
+        Write-Host '正在校验签名和打包工具。'
         $temp = [IO.Directory]::CreateTempSubdirectory('ws-nexus-release-').FullName
-        $tools = Get-PublishTools $temp
+        $tools = Get-PublishTools $temp $ToolDirectory
+        if ($ToolDirectory) {
+            $tools.MakeNsis = Get-ReleaseNSIS '' $temp $ToolDirectory
+            if ((& $tools.MakeNsis /VERSION) -notmatch '^v?3[.]13($|\D)') { throw 'NSIS 版本不符。' }
+        }
         Write-Host '将下载构建包，校验通过后签名、打包和验收。通过后将提交正式发布请求。'
-        & "$PSScriptRoot/release-windows.ps1" -ArtifactId $ArtifactId @tools -Publish -Result $result
+        & "$PSScriptRoot/release-windows.ps1" -ArtifactId $ArtifactId -BuildRunId $BuildRunId -ArtifactDigest $ArtifactDigest @tools -Publish -Result $result
         if (!$result.DraftId -or !$result.Assets) { throw '未确认发布请求。请核对 GitHub 草稿与工作流。' }
         for ($attempt=0; $attempt -lt 40; $attempt++) {
             Start-Sleep -Seconds 15

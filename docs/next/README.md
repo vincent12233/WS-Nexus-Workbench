@@ -1,5 +1,15 @@
 # WS Nexus Next 开发记录
 
+## 0.2.36 消息工作台源码
+
+「四栏总览」将助理私聊、客服群聊、VIP 群聊和三方私聊并排显示。各栏独立搜索和筛选。未读按来信条数统计，会话、渠道和工作台总数同步更新。查看历史时保留阅读位置，回到最新后再清本机未读。
+
+本次连接已授权时，核对发件账号和接收方后，点「发送」或按 Enter 直接提交普通回复，Shift + Enter 换行。遇到疑似重复的私聊消息或上次发送结果不明时，仍需核对，三方私聊仅在本机记录。已有 v13 资料库无需迁移。
+
+参见[操作手册](../../next/README.md#消息工作台操作说明)、[未读计数测试](../../next/tests/live_counts.py)、[四栏交互测试](../../next/tests/live_inbox.py)和 [Windows 签名与安装说明](../../next/Windows/README.md#检查下载包)。可下载版本以 [GitHub 正式发布页](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)为准。
+
+## 历史开发记录
+
 [0.2.17 开发记录](online-0.2.17.md)涵盖无人值守多语言补档、Windows 隔离安装验收和独立签名工具。两个开发包均未签名，尚待 Windows 实机和真实服务验证。
 
 [0.2.16 开发记录](online-0.2.16.md)覆盖两套旧库的私聊与名册迁移、锁定后接收、群聊和模型调用等。[63 项逐条对照](parity-0.2.16.md)列出当前入口、开发差异和待验收内容。详见[工作台与升级说明](../../next/README.md)和[功能合并与验收表](FEATURE-PARITY.md)。
@@ -51,7 +61,7 @@
 
 第七轮纯交互稿保留在提交 `6a21b1a` 的 `docs/next/prototype`。桌面工程接入本地数据后，示例工作区保留原有展示，另提供独立空库入口。
 
-0.2.35 构建附带 Preact、Geist、D3、Lucide 和 shadcn/ui 的许可。示例头像来自 [Unsplash](https://unsplash.com/license)，原图地址为 `https://images.unsplash.com/photo-` 加 [portraits](../../next/ui/portraits/) 中去掉扩展名的文件名。头像仅作示例，姓名、职业和对话均为虚构。排版检查参考 Damir Sokolovsky 的 Unslop（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。
+0.2.35 和 0.2.36 的构建配置包含 Preact、Geist、D3、Lucide 和 shadcn/ui 的许可。示例头像来自 [Unsplash](https://unsplash.com/license)，原图地址为 `https://images.unsplash.com/photo-` 加 [portraits](../../next/ui/portraits/) 中去掉扩展名的文件名。头像仅作示例，姓名、职业和对话均为虚构。排版检查参考 Damir Sokolovsky 的 Unslop（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。
 
 ## 第四轮存档 · 石墨黑与雾银白
 

@@ -35,14 +35,39 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
+}
+
+# Check the same provenance when generating the launcher and again before signing.
+function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit, [string]$ExpectedName,
+    [long]$BuildRunId, [string]$ArtifactDigest) {
+    if ($Commit -cnotmatch '\A[0-9a-f]{40}\z' -or $Artifact.id -ne $ArtifactId -or
+        $Artifact.name -cne $ExpectedName -or $Artifact.expired -or
+        [DateTimeOffset]$Artifact.expires_at -le [DateTimeOffset]::UtcNow -or
+        $Artifact.digest -cnotmatch '\Asha256:[0-9a-f]{64}\z' -or
+        ($ArtifactDigest -and $Artifact.digest -cne $ArtifactDigest) -or
+        $Artifact.workflow_run.head_sha -cne $Commit -or $Artifact.workflow_run.id -ne $Run.id -or
+        $Run.id -lt 1 -or ($BuildRunId -and $Run.id -ne $BuildRunId) -or
+        $Run.head_repository.full_name -cne $repo -or $Run.path -cne '.github/workflows/packages.yml' -or
+        $Run.head_sha -cne $Commit -or $Run.head_branch -cne 'main' -or
+        $Run.event -cne 'workflow_dispatch' -or $Run.conclusion -cne 'success') {
+        throw '请核对 main 提交、成功构建的工作流编号、归档、有效期和 SHA-256。'
+    }
 }
 
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.35') {
+        if ($version -ceq '0.2.36') {
+            $changes = @(
+                '消息工作台新增「四栏总览」，并排显示助理私聊、客服群聊、VIP 群聊和三方私聊。每栏可按账号筛选、搜索会话和查看未读消息。助理栏也计入待关联号码的未读来信。按 Alt + 1 至 Alt + 4 可切换到对应渠道。'
+                '请留意发送快捷键的变化。连接时开启「允许逐条发送」后，在可发送的助理私聊或已授权群聊中，按回车发送，按 Shift + 回车换行。请先核对发件账号和接收对象。三方私聊仅在本机记录。'
+                '发送前会重新核对引用原文。若原文已变化，请重新选择引用。上次发送结果未确认时，请先在手机核对，避免重复发送。断线后可按授权补收，能补回的内容取决于手机提供的历史记录。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+                '如需回退，请再次备份并完全退出，双击完整解压包内的 Rollback.cmd。仅在上一次安装有记录且资料库结构相同时可切回旧程序。回退不会降级资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.35') {
             $changes = @(
                 '工作区顶部只显示当前页面，切换模块时自动更新。运行总览并排展示客户趋势与账号同步，桌面和手机工作台采用离线图标。'
                 '优化 WhatsApp 多账号断线恢复。号码稍后确认时，可按授权补收仍在等待的私聊。同批号码映射冲突时暂停关联相关消息并提示核对，其他会话继续接收。同步期间号码等待超时或队列已满时提示缺口，手动翻页也会拦截争议消息。手机未回传的消息仍需人工核对。'

@@ -3547,7 +3547,7 @@ function Voice({save,stage,busy,online}) {
   return <>
     <h3>录制本机语音</h3>
     <p>点「开始录音」才会请求麦克风。每段最多 4 分钟、8 MiB。「确认保存录音」只记录在本机。</p>
-    {stage&&online&&<small>要发语音，请将录音加入回复草稿，保留空白正文，再点「在线发送」核对。需开启媒体权限。</small>}
+    {stage&&online&&<small>要发语音，请将录音加入回复草稿并留空正文。开启媒体和发送权限后，先核对收件人，再点「发送」直接发出。</small>}
     {!state?<button class="btn primary" data-nexus-record="true" onClick={start}>开始录音</button>:<>
       <p role="status">{state} · {seconds} 秒</p>
       {state==='试听'&&<audio controls src={active.current.url}/>}

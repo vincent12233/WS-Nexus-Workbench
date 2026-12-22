@@ -10,18 +10,24 @@ function Resolve-ReleaseTool([string]$Path, [string]$Name, [string[]]$Locations)
     return $command.Source
 }
 
-function Get-ReleaseNSIS([string]$Path, [string]$Work) {
+function Get-ReleaseNSISHash { return 'BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8' }
+
+function Get-ReleaseNSIS([string]$Path, [string]$Work, [string]$ToolDirectory) {
     if ($Path) { return Resolve-ReleaseTool $Path 'makensis.exe' }
-    foreach ($base in ${env:ProgramFiles(x86)},$env:ProgramFiles) {
-        $installed = "$base/NSIS/makensis.exe"
-        if (Test-Path -LiteralPath $installed -PathType Leaf) {
-            if ((& $installed /VERSION) -match '^v?3[.]13($|\D)') { return $installed }
-        }
-    }
-    # Same version and archive digest as the SignPath build. Never use an unverified download.
     $archive = Join-Path $Work 'nsis.zip'
-    Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -UserAgent 'curl/8.10.1' -OutFile $archive -MaximumRetryCount 2
-    if ((Get-FileHash -LiteralPath $archive).Hash -cne 'BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8') {
+    if ($ToolDirectory) {
+        [IO.File]::Copy((Join-Path $ToolDirectory 'nsis.zip'), $archive)
+    } else {
+        foreach ($base in ${env:ProgramFiles(x86)},$env:ProgramFiles) {
+            $installed = "$base/NSIS/makensis.exe"
+            if (Test-Path -LiteralPath $installed -PathType Leaf) {
+                if ((& $installed /VERSION) -match '^v?3[.]13($|\D)') { return $installed }
+            }
+        }
+        # Same version and archive digest as the SignPath build. Never use an unverified download.
+        Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -UserAgent 'curl/8.10.1' -OutFile $archive -MaximumRetryCount 2
+    }
+    if ((Get-FileHash -LiteralPath $archive).Hash -cne (Get-ReleaseNSISHash)) {
         throw 'NSIS 3.13 checksum mismatch.'
     }
     Expand-Archive -LiteralPath $archive -DestinationPath "$Work/nsis"

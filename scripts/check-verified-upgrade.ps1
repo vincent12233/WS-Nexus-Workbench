@@ -87,7 +87,17 @@
         $release = @{ tag_name='v0.2.32'; draft=$false; prerelease=$false; assets=$assets }
         $hash = Get-VerifiedReleaseFiles $release '' $output -Cache @($base) 6>$null
         if ($hash -cne $setupHash) { throw 'Unexpected setup hash' }
-        foreach ($targetVersion in '0.2.33','0.2.35') {
+        Assert-PublishMode '0.2.32'
+        Assert-PublishMode '0.2.32' -PublishOnly
+        foreach ($unsupported in '0.2.34','0.2.37','0.2.036','0.2.360','v0.2.36','0.2.36-rc','0.2.36+build',"0.2.36`n") {
+            Reject { Assert-PublishMode $unsupported -PublishOnly } '不支持此发布入口'
+            try { Get-VerifiedReleaseFiles $release '' $output -Version $unsupported }
+            catch [System.Management.Automation.ParameterBindingException] { continue }
+            throw "Unexpectedly accepted download version $unsupported"
+        }
+        foreach ($targetVersion in '0.2.33','0.2.35','0.2.36') {
+            Assert-PublishMode $targetVersion -PublishOnly
+            Reject { Assert-PublishMode $targetVersion } '请指定 -PublishOnly'
             Reject { Get-VerifiedReleaseFiles $release '' $output -Version $targetVersion } '正式版类型'
             $releaseForVersion = @{ tag_name="v$targetVersion"; draft=$false; prerelease=$false; assets=$assets }
             Reject { Get-VerifiedReleaseFiles $releaseForVersion '' $output -Version $targetVersion } '公开附件元数据'
@@ -131,6 +141,6 @@
         if ($backups.Count -ne 1) { throw 'Expected one backup' }
         Assert-UpgradeHash $backups[0].FullName $original
         Assert-UpgradeHash $paths.Database $original
-        Write-Host 'Offline v13 installation, manifest, backup, upgrade and idempotency checks passed.'
+        Write-Host 'Offline publish-only, release asset, v13 installation, manifest, backup, upgrade and idempotency checks passed.'
     } finally { $tmp.Delete($true) }
 }

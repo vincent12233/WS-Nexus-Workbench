@@ -8,6 +8,13 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 
 上图与[运行总览](docs/guide/overview-0.2.27.png)均为 0.2.27 桌面前端的示例工作区，使用虚构资料在 Chromium 中截取。
 
+## 0.2.36 源码变更
+
+- 消息工作台默认打开「四栏总览」。助理私聊、客服群聊、VIP 群聊和三方私聊并排显示，每栏可独立搜索、选账号和筛选未读。点一条会话即可查看原文。
+- 未读按消息条数统计，会话、渠道和工作台总数同步更新。上翻查看历史时保留阅读位置，在前台读到最新消息后清除该会话的本机未读。
+- **已授权在线发送时，点「发送」或按 Enter 直接提交，Shift + Enter 换行。** 先看清输入框上方的发件账号和接收方。疑似重复或上次发送结果不明时仍需核对。三方私聊只在本机记录。
+- 继续使用 v13 加密资料库。详见[消息工作台操作说明](next/README.md#消息工作台操作说明)。可下载版本以 GitHub 正式发布页为准。
+
 ## 0.2.35 源码变更
 
 - 首次在宽度达到 1280 像素的窗口打开工作区时，默认展开分组导航。已有侧栏和首页排序设置继续生效。
@@ -65,15 +72,15 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 Get-ChildItem -File | Where-Object Name -Match '^WS-Nexus-[0-9]+[.][0-9]+[.][0-9]+-Windows-x64-Setup[.]exe$' | Get-FileHash -Algorithm SHA256
 ```
 
-v0.2.29、v0.2.30、v0.2.32、v0.2.33 和 v0.2.35 沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
+v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 的 Windows 签名策略沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
 
-v0.2.29、v0.2.30、v0.2.32、v0.2.33 和 v0.2.35 的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
+v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
 
 ## Code signing policy
 
 [Windows 代码签名政策](docs/CODE_SIGNING.md) · [隐私政策 / Privacy policy](docs/PRIVACY.md)
 
-v0.2.29、v0.2.30、v0.2.32、v0.2.33 和 v0.2.35 沿用原发布机的本机签名流程。此后的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
+v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35 和 v0.2.36 沿用原发布机的本机签名流程。此后的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
 
 ## 许可证
 

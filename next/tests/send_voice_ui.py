@@ -33,7 +33,7 @@ def check(context, home, mock):
     def record():
         click("插入常用语或附件")
         click("录制语音")
-        expect(dialog).to_contain_text("要发语音")
+        expect(dialog).to_contain_text("先核对收件人，再点「发送」直接发出")
         click("开始录音")
         expect(dialog.get_by_role("button", name="停止录音")).to_be_visible()
         page.wait_for_timeout(850)  # Record a short clip from Chromium's fake audio device.

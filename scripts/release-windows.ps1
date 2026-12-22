@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][long]$ArtifactId,
+    [long]$BuildRunId,
+    [string]$ArtifactDigest,
     [string]$SignTool,
     [string]$MakeNsis,
     [string]$SevenZip,
@@ -57,12 +59,7 @@ try {
 
     $artifact = Invoke-RestMethod "$api/actions/artifacts/$ArtifactId" -Headers $headers
     $run = Invoke-RestMethod "$api/actions/runs/$($artifact.workflow_run.id)" -Headers $headers
-    if ($artifact.expired -or $artifact.name -cne $expectedArtifact -or
-        $run.head_repository.full_name -cne $repo -or $run.path -cne '.github/workflows/packages.yml' -or
-        $run.head_sha -cne $commit -or $run.head_branch -cne 'main' -or
-        $run.event -cne 'workflow_dispatch' -or $run.conclusion -cne 'success') {
-        throw '只接受当前 main 成功构建的 Windows x64 归档。'
-    }
+    Assert-ReleaseBuild $artifact $run $ArtifactId $commit $expectedArtifact $BuildRunId $ArtifactDigest
     $work = (New-Item -Type Directory "build/release-$version-$([guid]::NewGuid().ToString('N'))" -Force).FullName
     $app = "$work/expanded"
     $output = (New-Item -Type Directory "$work/assets").FullName
