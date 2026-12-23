@@ -581,6 +581,8 @@ function AccountRows(props) {
   const {filters,filter,log,selected,refresh,notify,setDevice}=props
   const accounts=useQuery(props,'accounts',{},true)
   const [pendingPairings,setPendingPairings]=useState([])
+  const [checked,setChecked]=useState(null)
+  useEffect(()=>{if(!props.active)setChecked(null)},[props.active])
   const opened=useRef(null)
   useEffect(()=>{
     const target=props.target
@@ -597,9 +599,16 @@ function AccountRows(props) {
   const filtered=accounts.rows.filter(row=>
     (!filters.role || row.role===filters.role) && (!filters.state || status(row)===filters.state)
     && (accountName(row)+' '+(row.phoneTail||'')).toLowerCase().includes(filters.search.trim().toLowerCase()))
+  const monitor=props.connections.rows.find(r=>r.account==='')
+  const canConnect=row=>!props.demo&&!trial&&!!row.binding&&row.enabled&&row.scope==='all'
+  const connectionLabel=row=>row.role==='monitor'?'同步群组':seatRole(row.role)?'连接群聊':
+    row.transport==='device'?'设备登录':'接收私聊'
   const update=(row,operation,message)=>run(async()=>{
-    await api('account',{code:row.code,role:row.role,revision:row.revision,operation})
-    notify(message)
+    setChecked(null)
+    const result=await api('account',{code:row.code,role:row.role,revision:row.revision,operation})
+    // The legacy reconnect operation checks local permissions only.
+    if(operation==='reconnect')setChecked(result)
+    else notify(message)
     await refresh()
   })
   return <>
@@ -633,7 +642,10 @@ function AccountRows(props) {
         <td>{row.nickname && <strong>{row.nickname} · </strong>}{who(row.code)}<small>{row.binding || (row.revision?'历史记录':'本机记录')} · 第 {row.generation} 代</small></td>
         <td>{roles[row.role]}<small>{(seatRole(row.role)||row.role==='monitor'?'偏好 ':'')+(row.transport==='device'?'内置扫码':'本机 WAHA')} · {row.threads} 会话</small>
           {row.phoneTail&&<small title={'上次核对 · '+row.identifiedAt}>已核对尾号 {row.phoneTail}</small>}</td>
-        <td><span class={'status'+(status(row)==='已启用'?'':' attention')}>{status(row)}</span><small>{row.stamp}</small></td>
+        <td><span class={'status'+(status(row)==='已启用'?'':' attention')}>{status(row)}</span>
+          {row.role==='monitor'&&canConnect(row)&&<small>{monitor?.generation!==row.generation?'未启动后台同步':
+            monitor.phase==='reconnecting'?'正在重连':'后台同步中'}</small>}
+          <small>{row.stamp}</small></td>
         <td>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled && <small>当前已停止</small>}</td>
         <td><div class="mt-actions">
           {(!row.revision || (row.role==='monitor' && !row.binding)) &&
@@ -646,13 +658,15 @@ function AccountRows(props) {
               <button class="link" disabled={busy} onClick={()=>update(row,'resume','已启用本机账号，请核对接收授权')}>启用</button>}
             {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
               <button class="link" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
-            {!props.demo&&!trial&&row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)&&<>
-              {['assistant','third'].includes(row.role)&&<button class="link" disabled={busy} onClick={()=>setDevice(row)}>{row.transport==='device'?'设备登录':'接收私聊'}</button>}
-              {seatRole(row.role)&&<button class="link" disabled={busy} onClick={()=>setDevice(row)}>连接群聊</button>}
-              {row.role==='monitor'&&<button class="link" disabled={busy} onClick={()=>props.go('groups',{sync:true})}>同步群组</button>}
+            {!!row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)&&<>
+              {canConnect(row)&&<button class="link" disabled={busy}
+                onClick={()=>row.role==='monitor'?props.go('groups',{sync:true}):setDevice(row)}>{connectionLabel(row)}</button>}
+              {canConnect(row)&&row.phoneTail&&(row.transport==='device'||seatRole(row.role)||row.role==='monitor')&&
+                <button class="link" disabled={busy} onClick={()=>row.role==='monitor'?
+                  props.go('groups',{sync:true,reconnect:true}):setDevice({...row,reconnect:true})}>重新连接</button>}
+              <button class="link" disabled={busy} title="只检查本机绑定和接收权限，不检测网络"
+                onClick={()=>update(row,'reconnect')}>检查本机配置</button>
             </>}
-            {row.enabled && row.scope==='all' && !props.connections.rows.some(r=>r.account===row.code) && <button class="link" disabled={busy}
-              onClick={()=>update(row,'reconnect','本机配置通过检查，未连接外网')}>重连检查</button>}
             <button class="link" disabled={busy} onClick={()=>show({row,operation:'revoke'})}>撤权</button>
           </>}
           {['monitor','assistant'].includes(row.role) && <button class="link" onClick={()=>props.go('automation',{tab:'sync',account:row.code})}>接收核对</button>}
@@ -663,7 +677,12 @@ function AccountRows(props) {
           <button class="link" onClick={()=>log(row.code)}><History/>日志</button>
           <button class="link mt-delete" disabled={busy} title={'删除账号 · '+who(row.code)}
             onClick={()=>show({row,operation:'delete'})}>删除</button>
-        </div></td>
+        </div>
+          {checked?.code===row.code&&checked.generation===row.generation&&checked.revision===row.revision&&
+            !props.connections.rows.some(r=>r.account===row.code)&&<small role="status" class="mt-config-result">
+              本机配置正常。{canConnect(row)&&<>点击「{connectionLabel(row)}」连接账号。</>}
+            </small>}
+        </td>
       </tr>}/>
     {modal && <AccountForm {...props} {...modal} close={()=>show(null)}
       pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}

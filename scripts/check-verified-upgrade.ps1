@@ -89,7 +89,8 @@
         if ($hash -cne $setupHash) { throw 'Unexpected setup hash' }
         Assert-PublishMode '0.2.32'
         Assert-PublishMode '0.2.32' -PublishOnly
-        foreach ($unsupported in '0.2.34','0.2.39','0.2.038','0.2.380','v0.2.38','0.2.38-rc','0.2.38+build',"0.2.38`n",
+        foreach ($unsupported in '0.2.34','0.2.40','0.2.039','0.2.390','v0.2.39','0.2.39-rc','0.2.39+build',"0.2.39`n",
+                                '0.2.038','0.2.380','v0.2.38','0.2.38-rc','0.2.38+build',"0.2.38`n",
                                 '0.2.037','0.2.370','v0.2.37','0.2.37-rc','0.2.37+build',"0.2.37`n",
                                 '0.2.036','0.2.360','v0.2.36','0.2.36-rc','0.2.36+build',"0.2.36`n") {
             Reject { Assert-PublishMode $unsupported -PublishOnly } '不支持此发布入口'
@@ -97,7 +98,7 @@
             catch [System.Management.Automation.ParameterBindingException] { continue }
             throw "Unexpectedly accepted download version $unsupported"
         }
-        foreach ($targetVersion in '0.2.33','0.2.35','0.2.36','0.2.37','0.2.38') {
+        foreach ($targetVersion in '0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39') {
             Assert-PublishMode $targetVersion -PublishOnly
             Reject { Assert-PublishMode $targetVersion } '请指定 -PublishOnly'
             Reject { Get-VerifiedReleaseFiles $release '' $output -Version $targetVersion } '正式版类型'

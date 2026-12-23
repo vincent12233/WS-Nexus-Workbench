@@ -51,6 +51,14 @@ def check(call, runtime):
         dict(state="desktop-ack", **receipt, ack=3),
         dict(state="reconnecting")])
     wait(lambda: call("device.poll", ticket=ticket), lambda row: row["phase"] == "reconnecting")
+    # The pipe reader can yield between lines of the same burst. A message
+    # already committed before exclusion is legitimate history. Once offline
+    # this scoped receiver cannot drain until it has revalidated the scope.
+    def other_rows():
+        return [(r["id"], r["body"]) for r in call("assistant.pending", account="A", phone=OTHER, all=True)["rows"]]
+
+    prior = other_rows()
+    assert [body for _, body in prior] in ([], ["excluded"]), prior
     call("maintenance.exclude", phone=OTHER[1:], reason="移出范围")
     device.emit("online")
     renewed = until(lambda: device.commands("sync-settings")[1:])[0]
@@ -59,11 +67,13 @@ def check(call, runtime):
     device.emit("archive-ready")
     device.private("stale", connectionId=old)
     device.emit("desktop-ack", **receipt, ack=4, connectionId=old)
-    device.emit("private-batch", texts=[text("resumed", -4)])
+    device.emit("private-batch", texts=[text("after-exclusion", -3, phone=OTHER), text("resumed", -4)])
     rows = wait(messages, lambda values: "resumed" in values)
     assert set(rows) == {"reply", "live", "history", "resumed"}, rows
     wait(messages, lambda values: values["reply"] == "已读")
-    assert call("assistant.pending", account="A", all=True)["total"] == 4
+    assert other_rows() == prior
+    assert call("assistant.pending", account="A", phone=CONTACT, all=True)["total"] == 4
+    assert call("assistant.pending", account="A", all=True)["total"] == 4 + len(prior)
 
     # chat-history.mjs emits tied messages oldest first. Only a truly newer tail may move the preview.
     earlier = text("earlier")

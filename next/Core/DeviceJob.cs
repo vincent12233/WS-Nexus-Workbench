@@ -178,7 +178,8 @@ internal sealed partial class DeviceImport
                     if(!access.IsSeat && args.Text("scope")=="known")known=Known(new ModuleDb(db));
                     source="device";
                     receiveMedia=args.Flag("media")&&access.Media;
-                    direct=new DirectClient(db,Account,access.Generation,phone,receiveMedia,contact?.Phone??"",role:Role,requestHistory:requestHistory,engine:engine);
+                    direct=new DirectClient(db,Account,access.Generation,phone,receiveMedia,contact?.Phone??"",role:Role,requestHistory:requestHistory,engine:engine,
+                        verifyUnconfirmed:args.Flag("verifyUnconfirmed") && args.Flag("consent") && !requestHistory);
                 }
                 else
                 {
@@ -264,6 +265,14 @@ internal sealed partial class DeviceImport
                 var sql=new ModuleDb(db,tx);
                 Validate(sql);
                 if(existing || followCustomers)known=Known(sql);
+                if(existing && plan?.Threads is {} frozen)
+                {
+                    // Intersect the original identities with today's eligible contacts
+                    // before activating the receiver. Never add a newly filed thread.
+                    known=frozen.Where(t=>known!.TryGetValue(t.Phone,out var owner) && owner==(t.Thread,t.Customer))
+                        .ToDictionary(t=>t.Phone,t=>(t.Thread,t.Customer));
+                    if(known.Count==0)throw new InvalidOperationException("上次授权的私聊已不在接收范围，请重新选择。");
+                }
                 if(autoRead)readAfter=sql.Id("SELECT coalesce(max(id),0) FROM as_pending");
                 sql.Exec("""
                     INSERT INTO wa_identity(account,generation,phone,session,port,stamp) VALUES($p0,$p1,$p2,$p3,$p4,$p5)

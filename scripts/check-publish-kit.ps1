@@ -1,5 +1,5 @@
 #requires -Version 7.4
-# Offline fixtures. Never run the launcher, call GitHub or sign a file.
+# Offline fixtures. Run only the isolated process check, never the launcher, GitHub or signing.
 & {
     . "$PSScriptRoot/stable-release.ps1"
     . "$PSScriptRoot/windows-release-tools.ps1"
@@ -33,9 +33,9 @@
     Reject { Verify }
     $job.id = $item.workflow_run.id = 51000000001L
     Verify
-    # Parse the actual launcher without executing any of its commands.
+    # Inspect the generated launcher including the exact PowerShell command boundaries.
     $fields = @{
-        VERSION = '0.2.38'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
+        VERSION = '0.2.39'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
         EXPIRES = '2030-01-01 00:00:00'; THUMBPRINT = $pin.Thumbprint
         CERTSHA = $pin.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
     }
@@ -44,14 +44,14 @@
     if ($cmd -cmatch '(?<!\r)\n|\r(?!\n)|[^\x00-\x7f]|@[A-Z]+@' -or $cmd -match 'Stop-Process|taskkill|if errorlevel' -or
         $lines -cnotcontains 'set "ERRORLEVEL="' -or $lines -cnotcontains ('set "EXPECTED=' + $sha + '"') -or
         $lines -cnotcontains 'if not "%ACTUAL%"=="%EXPECTED%" goto changed' -or
-        $cmd -notmatch 'Get-Process -Name Nexus.Windows' -or $cmd -notmatch 'Elapsed.TotalSeconds -ge 300' -or
+        !$cmd.Contains("[Diagnostics.Process]::GetProcessesByName('Nexus.Windows')") -or $cmd -notmatch 'Elapsed.TotalSeconds -ge 300' -or
         $cmd -notmatch 'Start-Sleep -Seconds 2' -or !$cmd.Contains($fields.CERTSHA) -or !$cmd.Contains($fields.THUMBPRINT)) {
         throw 'Invalid launcher encoding, identity, tray wait or error handling'
     }
     $publish = 0
     for ($i = 0; $i -lt $lines.Length; $i++) {
         if (!$lines[$i].StartsWith('"%PWSH%" ')) { continue }
-        if ($lines[$i+1] -cnotmatch '^if not "%ERRORLEVEL%"=="0" goto (stopped|nopwsh|failed)$') {
+        if ($lines[$i+1] -cnotmatch '^if not "%ERRORLEVEL%"=="0" goto (trayerror|certerror|nopwsh|failed)$') {
             throw 'Launcher must reject every nonzero PowerShell exit code'
         }
         if ($lines[$i] -cmatch ' -Command "(.*)"$') {
@@ -64,6 +64,16 @@
         } else { throw 'Unexpected launcher entry point' }
     }
     if ($publish -ne 1) { throw 'Expected exactly one publish-only entry point' }
+    # An in-process script block cannot reproduce pwsh -Command returning 1
+    # when the last command failed silently. Run the probe in a child process.
+    $probe = @($lines | Where-Object { $_.StartsWith('"%PWSH%" ') -and $_.Contains('$apps=') })
+    if ($probe.Count -ne 1 -or $probe[0] -cnotmatch ' -Command "(.*)"$') { throw 'Missing tray probe' }
+    $source = $Matches[1].Replace('Nexus.Windows', 'ws' + [guid]::NewGuid().ToString('N'))
+    $shell = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+    $result = & $shell -NoLogo -NoProfile -Command $source
+    if ($LASTEXITCODE -ne 0 -or $result -cnotcontains 'WS Nexus is closed. Continuing checks.') {
+        throw 'Tray probe rejected an already closed application'
+    }
     $fields.Remove('COMMIT')
     Reject { Get-PublishLauncher $fields }
     $temp = [IO.Directory]::CreateTempSubdirectory('ws-tool-')

@@ -1,3 +1,4 @@
+import { resumeReceiver } from './web-sessions.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Modal, Pager } from './modules.jsx'
@@ -65,7 +66,7 @@ function RosterIssues({data,direct,open}){
   </section>
 }
 
-export function GroupSync({monitor,generation,close,refresh,notify,go}) {
+export function GroupSync({monitor,generation,close,refresh,notify,go,reconnect=false}) {
   const grant={generation,monitorRevision:monitor.revision,feedVersion:monitor.feedVersion}
   const [config,setConfig]=useState(null)
   const [data,show]=useState({phase:'loading'})
@@ -73,6 +74,8 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
   const [members,include]=useState(false)
   const [interval,frequency]=useState(0)
   const [background,delegate]=useState(false)
+  const [resume,setResume]=useState(true)
+  const reconnectOnce=useRef(reconnect)
   const [events,monitorEvents]=useState(false)
   const [profiles,setProfiles]=useState(true)
   const [channel,setChannel]=useState('')
@@ -180,7 +183,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
     event.preventDefault()
     if(!allow||direct&&(!config.installed||!/^\+[1-9][0-9]{6,14}$/.test(me)))return
     const secret=event.currentTarget.elements.namedItem('secret')
-    const credentials=direct?{me,engine:deviceEngine(config)}:{port:Number(config.port),source:config.source,secret:secret.value}
+    const credentials=direct?{me,engine:deviceEngine(config),verifyUnconfirmed:!!config.remembered&&!config.phone}:{port:Number(config.port),source:config.source,secret:secret.value}
     const args={...grant,transport:config.transport,consent:allow,monitorActions:!!config.monitorActions,...credentials}
     if(secret)secret.value=''
     // Direct pairing keeps the directory connected by default. The separate
@@ -205,6 +208,26 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
       show({phase:'setup'})
     }catch(e){if(lookup.current===request)fail(e)}
   }
+  const paired=direct&&config?.installed&&config.remembered&&config.phone
+  async function reconnectMonitor(){
+    const task=job.current={version:0,background:false}
+    warn('');show({phase:'checking'})
+    try {
+      if(await resumeReceiver(call,{code:'',role:'monitor',generation},deviceEngine(config))){
+        announce()
+        if(job.current===task){job.current=null;close()}
+        return
+      }
+      if(job.current!==task)return
+      frequency(15);delegate(true);confirm(false);permit(false)
+      step(task,'probe',{...grant,transport:'device',engine:deviceEngine(config),me:config.phone,consent:true})
+    }catch(e){if(job.current===task)fail(e)}
+  }
+  useEffect(()=>{
+    if(phase!=='setup'||!reconnectOnce.current)return
+    reconnectOnce.current=false
+    if(paired)reconnectMonitor()
+  },[phase])
   async function forget(){
     show({phase:'loading'})
     try {
@@ -223,7 +246,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
     // QR approval never grants access to a roster or to background sync.
     const scope=method==='start'?{phone:data.phone,members,confirmMembers:authorized,interval,
       ...(filing?{profiles,defaultChannel}:{}),
-      background,confirmBackground:background&&allow,events,confirmEvents:events&&allow}:method==='control'?{operation}:{}
+      background,resume:direct&&background&&resume,confirmBackground:background&&allow,events,confirmEvents:events&&allow}:method==='control'?{operation}:{}
     step(task,method,{ticket:task.ticket,confirm:allow,...scope})
     confirm(false);permit(false)
   }
@@ -251,6 +274,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
             disabled={!!config.phone} placeholder="带 + 和国家区号" onInput={e=>{setConfig({...config,me:e.currentTarget.value.replace(/[ ()-]/g,'')});confirm(false)}}/></label>:
             <p role="alert" class="mt-error">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'本机缺少设备组件或运行环境。请使用包含设备组件的完整版，或选择内置备用。'}</p>}
           {config.installed&&!config.remembered&&<small class="mt-hint">两种接入方式分别配对，首次使用此方式需单独扫码。</small>}
+          {paired&&<button type="button" class="btn" onClick={reconnectMonitor}>重新连接</button>}
           {config.remembered&&<small class="mt-hint">{config.phone?'本机有已保存的配对。直接核对身份即可恢复连接，手机授权有效时无需再次扫码。':'本机有已保存的配对。请输入上次扫码的专用号并核对身份。'}</small>}
         </>:<>
         <p>普通 WhatsApp 账号也能扫码。请给监控号使用独立会话，不与助理或其他账号共用。</p>
@@ -310,6 +334,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
         <p class="mt-hint">按完整群编号更新目录，含新增群组。已暂停群不会更新。不读取群聊正文，不会因缺人判定退群。{background?'完全退出应用、手动停止或撤权后，后台同步停止。':interval?'关闭弹窗、离开页面或锁定工作区即停止。':'仅本次同步，完成后自动断开。'}</p>
         {interval>0&&<label><input type="checkbox" checked={background} onChange={e=>{delegate(e.currentTarget.checked);monitorEvents(false);confirm(false);permit(false)}}/> {direct?'离开页面或锁定工作区后继续同步':'我同意在工作区锁定或离开页面后继续后台同步'}</label>}
         {data.monitorActions&&<small class="mt-hint">{background?'同步完成后可在「批量操作」逐批确认。':'当前未开启后台同步，无法使用批量开关群和群发。'}</small>}
+        {direct&&background&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);confirm(false)}}/> 下次解锁自动恢复后台同步（沿用本次范围，不含群管理或发送权限）</label>}
         {members&&background&&<p class="mt-hint">开启后可在群目录中单独补核本群名册。重新连接后会再次核对目录和已授权名册。</p>}
         {background&&<>
           <label><input type="checkbox" checked={events} onChange={e=>{monitorEvents(e.currentTarget.checked);confirm(false);permit(false)}}/> 我同意实时监测进退群，按可靠号码匹配或新建客户，更新在群关系</label>

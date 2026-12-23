@@ -1,6 +1,15 @@
 export const eligible=r=>r.role==='assistant'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted
-// A third-party account can resume a sealed receiver but never a WebView.
-const thirdReceiver=r=>r.role==='third'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted&&r.transport==='device'&&r.phoneTail
+// These accounts restore direct receivers only, never a web page.
+const receiverOnly=r=>['third','support','vip','monitor'].includes(r.role)&&r.enabled&&r.binding&&
+  r.scope==='all'&&!r.deleted&&r.phoneTail&&(r.transport==='device'||r.role!=='third')
+export async function resumeReceiver(send,row,engine){
+  const monitor=row.role==='monitor'
+  const {started}=await send(monitor?'groupSync.resume':'device.resume',{
+    account:row.code,generation:row.generation,...(row.role==='assistant'?{}:{role:row.role}),
+    ...(engine?{engine}:{})
+  })
+  return started
+}
 const key=r=>JSON.stringify([r.code,r.generation])
 
 // Honor pinned and manually ordered accounts during startup as well as display.
@@ -51,7 +60,7 @@ export function createWebSessions(send,render,options) {
   const receivers=new Map(),resuming=new Set()
   let restoring,authorized,firstOpen
   const opened=new Promise(resolve=>{firstOpen=resolve})
-  const current=row=>!locked&&(!authorized||(thirdReceiver(row)?receivers:authorized).has(key(row)))
+  const current=row=>!locked&&(!authorized||(receiverOnly(row)?receivers:authorized).has(key(row)))
   const delays=[3000,10000,30000]
   let locked=false,disconnected=false
 
@@ -188,7 +197,7 @@ export function createWebSessions(send,render,options) {
     if(!current(row)||disconnected||resuming.has(id))return
     resuming.add(id)
     try{
-      const {started}=await send('device.resume',{account:row.code,generation:row.generation,...(row.role==='third'?{role:row.role}:{})})
+      const started=await resumeReceiver(send,row)
       if(started&&current(row))window.dispatchEvent(new Event('nexus-devices'))
     }finally{
       resuming.delete(id)
@@ -202,7 +211,7 @@ export function createWebSessions(send,render,options) {
   // can open and accept input while the rest of the profiles are being restored.
   async function discover(openWeb){
     const {rows}=await send('maintenance.accounts')
-    const queue=cards(rows.filter(r=>eligible(r)||thirdReceiver(r)),options)
+    const queue=cards(rows.filter(r=>eligible(r)||receiverOnly(r)),options)
     let index=0
     async function worker(){
       while(!locked&&index<queue.length){
@@ -212,7 +221,7 @@ export function createWebSessions(send,render,options) {
         const profile=openWeb&&eligible(row)&&send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
           if(saved)ensure(row)
         })
-        if(row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
+        if(receiverOnly(row)||row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
         const receiver=receivers.has(key(row))?resume(row):null
         await Promise.allSettled([profile,receiver])
       }
@@ -283,7 +292,7 @@ export function createWebSessions(send,render,options) {
   function reconcile(rows) {
     authorized=new Set(rows.filter(r=>!r.role||eligible(r)).map(key))
     receivers.clear()
-    for(const row of rows)if(thirdReceiver(row)||eligible(row)&&row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
+    for(const row of rows)if(receiverOnly(row)||eligible(row)&&row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
     for(const id of pendingReceivers)if(!receivers.has(id))pendingReceivers.delete(id)
     for(const entry of pages.values())if(!current(entry))drop(entry)
   }

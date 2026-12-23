@@ -87,7 +87,10 @@ def check(context, home, runtime, automatic=False):
         click("核对身份", setup)
         expect(setup.get_by_label("对照客户中心生成补档建议")).to_have_count(0)
         expect(setup.get_by_label("允许逐条发送")).not_to_be_checked()
-        expect(setup.get_by_label("下次解锁自动恢复接收")).not_to_be_checked()
+        restore = setup.get_by_label("下次解锁自动恢复接收")
+        expect(restore).to_be_checked()
+        if not automatic:
+            restore.uncheck()
         if automatic:
             setup.get_by_label("允许逐条发送").check()
             receipts = setup.get_by_label("本次连接自动回传私聊已读")

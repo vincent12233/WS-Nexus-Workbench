@@ -9,8 +9,10 @@ internal sealed partial class DeviceImport
     // This grant stays beside the local pairing, outside backups. Authenticate it
     // against the exact workspace, account, device identity and authorization revision.
     // Never serialize a session token, WAHA secret or permission to send.
+    sealed record SavedThread(string Phone,int Thread,int Customer);
+    sealed record SavedRoom(int Id,string Jid,string Title,bool Media,long Since);
     sealed record ReceivePlan(string Scope,string Peer,bool Media,bool Portraits,bool IncludeArchived,
-        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary)
+        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary,SavedRoom[]? Rooms=null,SavedThread[]? Threads=null)
     {
         internal JsonElement Args(string phone,string role)=>JsonSerializer.SerializeToElement(new {
             role,engine=Engine,scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
@@ -22,12 +24,12 @@ internal sealed partial class DeviceImport
         Path.Combine(DirectClient.Folder(db,a.Account,a.Generation),"receive.sealed");
 
     // Disconnect also cancels plans whose receiver failed or has not started yet.
-    // Walk only private accounts in this workspace, never unrelated directories.
+    // Only current device generations in this workspace, never unrelated directories.
     internal static void ForgetReceivePlans(SqliteConnection db)
     {
         var accounts=new ModuleDb(db).Rows("""
             SELECT code,generation FROM maintenance_account
-            WHERE role IN ('assistant','third') AND transport='device' AND generation>0
+            WHERE generation>0
             """,r=>(Code:r.GetString(0),Generation:r.GetInt64(1)));
         foreach(var account in accounts)
         {
@@ -36,7 +38,7 @@ internal sealed partial class DeviceImport
         }
     }
 
-    static AesGcm Cipher(SqliteConnection db,Access a)
+    static AesGcm Cipher(SqliteConnection db,object a)
     {
         var owner=(byte[])new ModuleDb(db).Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
         try
@@ -48,10 +50,10 @@ internal sealed partial class DeviceImport
         finally { CryptographicOperations.ZeroMemory(owner); }
     }
 
-    static void SavePlan(SqliteConnection db,Access a,ReceivePlan plan)
+    internal static void SavePlan<T>(SqliteConnection db,object a,string path,T plan)
     {
-        var path=PlanFile(db,a);
         var plain=JsonSerializer.SerializeToUtf8Bytes(plan);
+        if(plain.Length>8*1024*1024)throw new InvalidOperationException("自动恢复范围过大。");
         var bytes=new byte[28+plain.Length];
         RandomNumberGenerator.Fill(bytes.AsSpan(0,12));
         using var cipher=Cipher(db,a);
@@ -66,23 +68,31 @@ internal sealed partial class DeviceImport
         finally { File.Delete(temp); }
     }
 
-    object Resume(SqliteConnection db,JsonElement args)
+    internal static T? LoadPlan<T>(SqliteConnection db,object a,string path) where T:class
     {
-        var code=args.Text("account",30);
-        var a=Read(new ModuleDb(db),code);
-        if(a.IsSeat || a.Role!=args.Text("role",20,"assistant") || a.Generation!=args.Int("generation",-1) || a.Transport!="device" ||
-           !a.Archive || a.Paused || a.Phone=="" || jobs.Values.Any(j=>j.Account==code))return new {started=false};
-        var file=new FileInfo(PlanFile(db,a));
-        if(!file.Exists || file.LinkTarget!=null || file.Length is <29 or >2048)return new {started=false};
+        var file=new FileInfo(path);
+        if(!file.Exists || file.LinkTarget!=null || file.Length is <29 or >8*1024*1024+28)return null;
         var bytes=File.ReadAllBytes(file.FullName);
         var plain=new byte[bytes.Length-28];
         using var cipher=Cipher(db,a);
         try { cipher.Decrypt(bytes.AsSpan(0,12),bytes.AsSpan(28),bytes.AsSpan(12,16),plain); }
-        catch(CryptographicException) { return new {started=false}; }
-        var plan=JsonSerializer.Deserialize<ReceivePlan>(plain)??throw Changed();
-        if(plan.Engine!=DirectClient.Preferred(db,code,a.Generation) ||
+        catch(CryptographicException) { return null; }
+        return JsonSerializer.Deserialize<T>(plain);
+    }
+
+    object Resume(SqliteConnection db,JsonElement args)
+    {
+        var code=args.Text("account",30);
+        var a=Read(new ModuleDb(db),code);
+        if(a.Role!=args.Text("role",20,"assistant") || a.Generation!=args.Int("generation",-1) || (!a.IsSeat && a.Transport!="device") || a.Port!=0 ||
+           !a.IsSeat && !a.Archive || a.Paused || a.Phone=="" || jobs.Values.Any(j=>j.Account==code))return new {started=false};
+        var plan=LoadPlan<ReceivePlan>(db,a,PlanFile(db,a));
+        if(plan==null)return new {started=false};
+        if(plan.Engine!=DirectClient.Preferred(db,code,a.Generation) || args.Text("engine",24,plan.Engine)!=plan.Engine ||
            !DirectClient.HasSession(db,code,a.Generation,plan.Engine))return new {started=false};
-        if(plan.Scope is not ("all" or "customers" or "single"))throw Changed();
+        if(a.IsSeat ? plan.Scope!="rooms" || plan.Rooms==null :
+           plan.Scope is not ("all" or "customers" or "single" or "known") ||
+           plan.Scope=="known" && plan.Threads is not {Length:>0})throw Changed();
         var job=new Job(db,a,plan.Args(a.Phone,a.Role),true);
         job.BeginResume(plan);
         jobs.Add(job.Ticket,job);
@@ -105,26 +115,48 @@ internal sealed partial class DeviceImport
         }
         public void Restore(SqliteConnection db)
         {
-            if(Environment.TickCount64>=deadline)throw new InvalidOperationException("自动连接超时，请重新核对设备。");
+            // A paired engine owns its socket retry loop during a long outage.
+            if(direct!.Status=="RECONNECTING")deadline=Environment.TickCount64+60_000;
+            else if(Environment.TickCount64>=deadline)throw new InvalidOperationException("自动连接超时，请重新核对设备。");
             Poll(db);
             if(phase=="offline")throw new InvalidOperationException("请重新扫码连接设备。");
             if(phase!="ready")return;
             Start(db,plan!.Args(access.Phone,Role));
+            if(rooms!=null)
+            {
+                var sql=new ModuleDb(db);
+                foreach(var saved in plan.Rooms!)
+                {
+                    var link=SeatOnline.Read(sql,rooms.Seat,saved.Id);
+                    if(link.Jid!=saved.Jid || link.Title!=saved.Title || Native && saved.Media)throw Changed();
+                    // No token or prior socket grant is reused. The first directory
+                    // must match both the full JID and title before watch-groups.
+                    rooms.Watching.Add(saved.Id,new(saved.Id,new(saved.Jid,saved.Title),saved.Since,saved.Media));
+                }
+            }
             plan=null;
         }
         public void ClearPlan(SqliteConnection db)
         {
-            if(Direct && !access.IsSeat)File.Delete(PlanFile(db,access));
+            if(Direct)File.Delete(PlanFile(db,access));
         }
         public void Remember(SqliteConnection db,bool enabled)
         {
-            if(!Direct || access.IsSeat)return;
-            // "known" is a frozen set of threads. Rebuilding that set could broaden consent.
-            if(enabled && Background && (known==null||followCustomers))
+            if(!Direct)return;
+            if(enabled && Background && rooms!=null)
             {
-                var scope=followCustomers?"customers":contact==null?"all":"single";
-                SavePlan(db,access,new(scope,contact?.Phone??"",receiveMedia,portraits,
-                    includeArchived,suggestFill,FillWhenLinked,profileNames,direct!.Engine));
+                var selected=rooms.Watching.Values.Select(r=>new SavedRoom(r.Id,r.Group.group,r.Group.title,r.Media,r.Since)).ToArray();
+                SavePlan(db,access,PlanFile(db,access),new ReceivePlan("rooms","",false,false,false,false,false,
+                    Engine:direct!.Engine,Rooms:selected));
+                AutoResume=true;
+                return;
+            }
+            if(enabled && Background)
+            {
+                var scope=followCustomers?"customers":known!=null?"known":contact==null?"all":"single";
+                var frozen=scope=="known"?known!.Select(k=>new SavedThread(k.Key,k.Value.Thread,k.Value.Customer)).ToArray():null;
+                SavePlan(db,access,PlanFile(db,access),new ReceivePlan(scope,contact?.Phone??"",receiveMedia,portraits,
+                    includeArchived,suggestFill,FillWhenLinked,profileNames,direct!.Engine,Threads:frozen));
                 AutoResume=true;
             }
             else
@@ -135,7 +167,7 @@ internal sealed partial class DeviceImport
         }
         public void SetAutoResume(SqliteConnection db,JsonElement args)
         {
-            if(!Background || !Direct || access.IsSeat || (known!=null&&!followCustomers) ||
+            if(!Background || !Direct ||
                args.Text("account",30)!=Account || args.Text("role",20,"assistant")!=Role || args.Int("generation",-1)!=access.Generation ||
                !args.Flag("confirm"))throw Changed();
             CheckAccess(db);

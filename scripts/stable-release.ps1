@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,15 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.38') {
+        if ($version -ceq '0.2.39') {
+            $changes = @(
+                '消息工作台和群组监控可通过电脑网络重新连接 WhatsApp。设备直连和内置备用 Whatsmeow 均为非官方多设备连接，无需 Docker。请选用上次扫码的连接方式。配对有效时可免扫码恢复，手机解除关联后需重新扫码。'
+                '助理和三方私聊按账号恢复接收。客服和 VIP 群聊重新核对群编号和群名，只接收已授权的群。群组监控按原范围恢复目录、名册和进退群监测。排除号码继续生效。历史补收和回执取决于设备提供的信息，发现缺口请对照手机。'
+                '首次使用旧配对时请核对本人号码和接收范围。开启自动恢复后，下次解锁并联网时恢复后台同步，不恢复发送、自动已读回传或群管理权限。主动停止连接会取消自动恢复。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+                '如需回退，请再次备份并完全退出，双击完整解压包内的 Rollback.cmd。仅在上一次安装有记录且资料库结构相同时可切回旧程序。回退不会降级资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.38') {
             $changes = @(
                 '消息工作台和群组监控可选择设备直连或内置备用 Whatsmeow。两种方式都使用电脑网络，在应用内扫码，无需 Docker 或单独启动服务。首次切换连接方式需要重新扫码。两种方式均采用非官方 WhatsApp 多设备实现，备用方式主要用于文字收发，附件等功能请使用设备直连。'
                 '助理私聊和三方私聊可按授权接收多个账号的消息，回复使用原收信账号。客服群聊和 VIP 群聊按群选择接收范围。二维码轮换时自动更新。历史补收、未读状态和回执取决于设备提供的信息，发现缺口请对照手机。'

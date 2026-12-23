@@ -52,6 +52,7 @@ internal sealed partial class GroupSync
 
     public object Run(SqliteConnection db,string action,JsonElement args)
     {
+        if(action=="groupSync.resume")return Resume(db,args);
         if(action=="groupSync.list")return new {
             revision,rows=HasWork ? new[]{current!.Progress()} : [],
             errors=error=="" ? [] : new[]{new {account="",error}}
@@ -95,8 +96,14 @@ internal sealed partial class GroupSync
         if(job==null || job.Ticket!=args.Text("ticket",40))throw new InvalidOperationException("本次同步已结束。");
         try
         {
-            if(action=="groupSync.stop"){Stop();return new {phase="stopped"};}
+            if(action=="groupSync.stop"){job.ClearPlan(db);Stop();return new {phase="stopped"};}
             job.Validate(new ModuleDb(db));
+            if(action=="groupSync.autoResume")
+            {
+                job.SetResume(db,args);
+                revision++;
+                return job.Progress();
+            }
             if(action is "groupSync.actionTargets" or "groupSync.action" or "groupSync.actionPoll")
                 return job.Manage(db,action,args);
             var result=job.Step(db,action,args);
@@ -104,7 +111,7 @@ internal sealed partial class GroupSync
             return result;
         }
         // A stale click on one group must not stop the monitor for all the others.
-        catch(ArgumentException) when(action is "groupSync.refreshRoster" or "groupSync.retryProfiles" or "groupSync.actionTargets" or "groupSync.action" or "groupSync.actionPoll"){throw;}
+        catch(ArgumentException) when(action is "groupSync.autoResume" or "groupSync.refreshRoster" or "groupSync.retryProfiles" or "groupSync.actionTargets" or "groupSync.action" or "groupSync.actionPoll"){throw;}
         catch(Exception ex){Failed(ex);throw;}
     }
 
@@ -159,7 +166,7 @@ internal sealed partial class GroupSync
         public string Ticket {get;private set;}=Guid.NewGuid().ToString("N");
         public bool Finished=>phase is "done" or "offline";
         int[] absentGroups=[];
-        public object Progress(string? image=null,bool details=false)=>new {phase,absentGroups,ticket=Ticket,status,phone,engine=direct?.Engine??inspected?.Engine,image,rounds,lastComplete,changed,
+        public object Progress(string? image=null,bool details=false)=>new {phase=restoring!=null?"reconnecting":phase,autoResume,absentGroups,ticket=Ticket,status,phone,engine=direct?.Engine??inspected?.Engine,image,rounds,lastComplete,changed,
             account="",generation,members,interval,monitorActions,background=Background,started=stamp!="",transport=direct==null?"waha":"device",
             profiles,defaultChannel,profilePending=ProfilePending,profileChecked,profileSkipped,profileNames,profilePhotos,profileRetries,
             discovered=directory.Count,received,created,pending,skipped,unchanged,checkedGroups,
@@ -193,7 +200,8 @@ internal sealed partial class GroupSync
             {
                 if(!device)sessionLease=DeviceImport.Claim(db.DataSource,$"session/{port}/{source}");
                 Validate(new ModuleDb(db));
-                if(device)direct=new DirectClient(db,"",generation,phone,false,role:"monitor",monitorActions:monitorActions,engine:DirectClient.Choose(db,"",generation,args));
+                if(device)direct=new DirectClient(db,"",generation,phone,false,role:"monitor",monitorActions:monitorActions,engine:DirectClient.Choose(db,"",generation,args),
+                    verifyUnconfirmed:args.Flag("verifyUnconfirmed") && args.Flag("consent"));
                 else
                 {
                     client=new WahaClient(port,source,secret);
@@ -297,6 +305,7 @@ internal sealed partial class GroupSync
                         if(events)deviceEvents="connecting";
                     }
                     else if(events)stream=new(client!,phone,cancel.Token);
+                    Remember(db,args.Flag("resume"));
                     Begin();
                     break;
                 case "groupSync.now" when Background:
@@ -320,6 +329,7 @@ internal sealed partial class GroupSync
 
         public object Poll(SqliteConnection db)
         {
+            if(restoring!=null)return Restore(db,restoring);
             var result=PollGroups(db);
             if(!profiles || phase is not ("waiting" or "roster" or "profiles"))return result;
             PollProfiles(db);

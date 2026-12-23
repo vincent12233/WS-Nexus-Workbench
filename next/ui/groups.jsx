@@ -692,7 +692,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       if(result.selected&&!criteria.groupId)setCriteria(c=>c===criteria?{...c,groupId:result.selected.id}:c)
       if(target?.sync&&target!==syncTarget.current){
         syncTarget.current=target
-        if(canSync(result.monitor))setEditor({type:'sync',monitor:result.monitor,generation})
+        if(canSync(result.monitor))setEditor({type:'sync',monitor:result.monitor,generation,reconnect:target.reconnect})
         else notify('请先在桌面版核对专用号绑定、授权和接收范围。')
       }
     }).catch(e=>{if(current)setError(e.message)}),criteria.query?150:0)

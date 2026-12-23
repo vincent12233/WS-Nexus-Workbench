@@ -85,7 +85,13 @@ internal sealed partial class DeviceImport
                     state.Catalog.Clear();
                     foreach(var group in headers)state.Catalog.Add(group.group,group);
                     state.Request="";
+                    int previous=state.Watching.Count;
                     AcceptCatalog(state);
+                    if(AutoResume && previous!=state.Watching.Count)
+                    {
+                        ClearPlan(db);
+                        Remember(db,true);
+                    }
                     SetDeviceWatches(state);
                     lastComplete=Now;
                     rounds++;

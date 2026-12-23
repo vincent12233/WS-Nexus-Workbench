@@ -1,3 +1,4 @@
+import { resumeReceiver } from './web-sessions.js'
 import {syncingHistory} from './reception-state.mjs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
@@ -76,7 +77,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   const [pair,permitPair]=useState(false)
   const [me,setMe]=useState('')
   const [background,keep]=useState(false)
-  const [resume,setResume]=useState(!!quickGrant)
+  const [resume,setResume]=useState(true)
   const [liveEvents,setLiveEvents]=useState(false)
   const [send,setSend]=useState(false)
   const [sendFiles,setSendFiles]=useState(false)
@@ -93,7 +94,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   const canCollect=!backup&&!seat&&background&&media
   const names=!backup&&!seat&&background&&profileNames
   const simple=!!quickGrant&&direct&&!seat
-  const canResume=direct&&!seat&&background&&range!=='known'
+  const canResume=direct&&background
   const firstHistory=direct&&!seat&&range==='all'&&!config.remembered
   const single=range==='single',follow=range==='customers',known=range==='known'||follow
   const invalidPeer=phone=>!seat&&single&&(!valid(peer)||peer===phone)
@@ -212,7 +213,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     const input=event.currentTarget.elements.namedItem('secret')
     if(operation||!consent||webConflict||webLogin&&!valid(me)||direct&&(!config.installed||!valid(me)||invalidPeer(me)))return
     if(webLogin&&!webLogin.current(me))return fail(new Error('网页登录已变化，请重新核对本人号码。'))
-    const args={...connection,manage:true,consent,...(webLogin?{webPhone:me}:{}),...(direct?{me,...scope}:{port:Number(config.port),source:config.source,secret:input.value})}
+    const args={...connection,manage:true,consent,...(webLogin?{webPhone:me}:{}),...(direct?{me,...scope,verifyUnconfirmed:!!config.remembered&&!config.phone}:{port:Number(config.port),source:config.source,secret:input.value})}
     if(input)input.value=''
     const job=op.current={showPairing:direct&&requestPairing(event.currentTarget,simple&&consent)}
     show({phase:'checking'})
@@ -273,7 +274,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
       requestEngine(engine);allow(false);approve(false);ask('transport')
       return
     }
-    setResume(false);setProfileNames(false);setFillWhenLinked(false)
+    setResume(true);setProfileNames(false);setFillWhenLinked(false)
     reset(transport,engine)
   }
   function reset(transport=config.transport,engine=deviceEngine(config)){
@@ -306,6 +307,28 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     </label>}
   </>
   const blocked=!seat&&config&&(config.paused||!config.archive)
+  const reconnectOnce=useRef(!!row.reconnect)
+  const paired=direct&&config.installed&&config.remembered&&config.phone&&!webLogin&&!simple&&!blocked
+  async function reconnect(){
+    const job=op.current={showPairing:false}
+    warn('');show({phase:'checking'})
+    try{
+      if(await resumeReceiver(call,row,deviceEngine(config))){
+        changed()
+        if(op.current===job){op.current=null;close()}
+        return
+      }
+      if(op.current!==job)return
+      // Older pairings have no durable scope. Verify the saved identity now,
+      // then require the normal scope confirmation before reading anything.
+      step(job,'probe',{...connection,manage:true,consent:true,me:config.phone,...scope})
+    }catch(e){if(op.current===job)fail(e)}
+  }
+  useEffect(()=>{
+    if(phase!=='setup'||!reconnectOnce.current)return
+    reconnectOnce.current=false
+    if(paired)reconnect()
+  },[phase])
   const controls=phase==='setup' ? [...(direct&&config.remembered?['forget']:[]),...(!seat&&(blocked&&!direct||operation==='transport')?['transport']:[])] :
     direct?[]:
     phase==='ready'&&config.phone===progress.phone ? ['restart','stop','logout'] :
@@ -326,9 +349,10 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <button class="btn" onClick={authorize}>检查{label}授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
         <ConnectionPicker config={config} choose={chooseConnection}/>
+        {paired&&<button type="button" class="btn" onClick={reconnect}>重新连接</button>}
         {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>通过电脑网络连接 WhatsApp。请用手机的“已关联设备”扫码。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'设备直连暂不可用。请安装含设备组件的完整程序，或选择内置备用。'}</p>:<>
-            <small class="mt-hint">{backup?'内置备用仅收发文字。':''}{config.remembered?'本机已保存此方式的配对。核对身份后即可尝试恢复。':'两种接入方式分别配对，首次使用此方式需单独扫码。'}</small>
+            <small class="mt-hint">{backup?'内置备用仅收发文字。':''}{config.remembered?config.phone?'本机已保存此方式的配对。核对身份后即可尝试恢复。':'上次扫码后未完成确认。请填写原号码并核对本机配对，确认接收范围后再同步。':'两种接入方式分别配对，首次使用此方式需单独扫码。'}</small>
             {webInput}
             {simple?<details><summary>采集范围 · {single?'指定号码':follow?'跟随客户中心':known?'已有会话':'全部可用私聊'}{media?'和附件':''}</summary>{picker}</details>:!seat&&picker}
           </>}
@@ -387,7 +411,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <br/><span class="mt-hint">仅回传本次连接收到、前台读到底时可见的新来信。对方可能看到蓝钩。锁定、断线或停止后关闭。</span>
         </label>}
         {!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
-        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）</label>}
+        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）{seat?'，只恢复逐群授权且编号和名称未变的群':range==='known'?'，不增加新会话':''}</label>}
         {row.role==='assistant'&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
           <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
         </label>}
@@ -546,7 +570,8 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         (r.followCustomers?'跟随客户中心 · '+r.customerCount+' 位':r.knownOnly?'仅本机已有私聊':r.peer||(direct&&!r.includeArchived?'仅未归档私聊':'全部可用私聊'))+
         (r.includeArchived?'':direct&&(r.peer||r.knownOnly)?' · 仅未归档':'')+(r.media?' · 含附件':'')
       const personal=['assistant','third'].includes(r.role)&&direct
-      const canResume=personal&&!inChat&&!compact&&r.background&&r.phase==='online'&&(!r.knownOnly||r.followCustomers)
+      const canResume=direct&&!inChat&&!compact&&r.background&&
+        (r.account?r.phase==='online':r.started&&r.phase!=='reconnecting')
       const canRetry=r.canRetryArchive&&!r.knownOnly
       const canExpand=expandScope&&['assistant','third'].includes(r.role)&&(r.knownOnly||r.followCustomers||r.peer)
       const reviewed=pending&&pending.ticket===r.ticket&&pending.approval===r.approval
@@ -584,7 +609,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         </div>
         <div class="device-id">
           <strong>{r.account?'新增 '+(r.added+(direct||waiting?0:r.linked+r.pending))+' 条':'已核对 '+(r.members?r.checkedGroups:r.discovered)+' 个群'}</strong>
-          {personal&&r.autoResume&&!compact&&<small>已启用自动恢复</small>}
+          {(personal||seat)&&r.autoResume&&!compact&&<small>已启用自动恢复</small>}
           {r.namesSaved>0&&<small>已补齐 {r.namesSaved} 位客户的显示名</small>}
           {['assistant','third'].includes(r.role)&&r.portraits&&<small>自动采集会话头像 · 已保存 {r.portraitsSaved} 张</small>}
           {personal&&(r.lastLive||r.lastHistory)?<>

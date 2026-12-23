@@ -22,15 +22,18 @@ echo Publish only. The installed app will not be upgraded.
 echo Expected main: %EXPECTED%
 echo Artifact: %ARCHIVE%   Expires: @EXPIRES@ UTC
 echo [1/4] Checking tools and signing certificate...
-if not defined LOCALAPPDATA goto stopped
+if not defined LOCALAPPDATA goto noprofile
 for %%F in (sdk.nupkg python.nupkg 7zr.exe 7z2606-x64.exe nsis.zip) do if not exist "%~dp0tools\%%F" goto unpack
 git.exe --version || goto nogit
-"%PWSH%" -NoLogo -NoProfile -Command "if ($PSVersionTable.PSVersion -lt [version]'7.4' -or -not $IsWindows -or [Environment]::OSVersion.Version.Build -lt 22621 -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {exit 1}"
+echo [1a] Checking PowerShell and Windows version...
+"%PWSH%" -NoLogo -NoProfile -Command "if ($PSVersionTable.PSVersion -lt [version]'7.4' -or -not $IsWindows -or [Environment]::OSVersion.Version.Build -lt 22621 -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {exit 1}; exit 0"
 if not "%ERRORLEVEL%"=="0" goto nopwsh
-"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; $apps=@(Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue); if ($apps.Count) {Write-Host 'WS Nexus is running. PID:' ($apps.Id -join ', '); Write-Host 'Save your work and wait for sends to finish. Right-click WS Nexus in the system tray and exit completely.'; Write-Host 'Waiting up to 5 minutes. Signing and public release will continue automatically after exit. Ctrl+C cancels.'; $elapsed=[Diagnostics.Stopwatch]::StartNew(); while ($apps.Count) {if ($elapsed.Elapsed.TotalSeconds -ge 300) {throw 'WS Nexus is still running. Exit from the tray and retry.'}; Start-Sleep -Seconds 2; $apps=@(Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue)}; Write-Host 'WS Nexus exited. Continuing checks.'}"
-if not "%ERRORLEVEL%"=="0" goto stopped
-"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; $c=Get-Item -LiteralPath 'Cert:\CurrentUser\My\@THUMBPRINT@' -ErrorAction SilentlyContinue; if (!$c -or !$c.HasPrivateKey -or $c.NotBefore -gt (Get-Date) -or $c.NotAfter -le (Get-Date) -or $c.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne '@CERTSHA@') {throw 'Use the original signing account with the valid project certificate and its private key.'}"
-if not "%ERRORLEVEL%"=="0" goto stopped
+echo [1b] Checking whether WS Nexus is still running...
+"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; $apps=[Diagnostics.Process]::GetProcessesByName('Nexus.Windows'); if ($apps.Count) {Write-Host 'WS Nexus is running. PID:' ($apps.Id -join ', '); Write-Host 'Save your work and wait for sends to finish. Right-click WS Nexus in the system tray and exit completely.'; Write-Host 'Waiting up to 5 minutes. Signing and public release will continue automatically after exit. Ctrl+C cancels.'; $elapsed=[Diagnostics.Stopwatch]::StartNew(); while ($apps.Count) {if ($elapsed.Elapsed.TotalSeconds -ge 300) {throw 'WS Nexus is still running. Exit from the tray and retry.'}; Start-Sleep -Seconds 2; $apps=[Diagnostics.Process]::GetProcessesByName('Nexus.Windows')}}; Write-Host 'WS Nexus is closed. Continuing checks.'; exit 0"
+if not "%ERRORLEVEL%"=="0" goto trayerror
+echo [1c] Checking the original signing certificate and private key...
+"%PWSH%" -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; $c=Get-Item -LiteralPath 'Cert:\CurrentUser\My\@THUMBPRINT@' -ErrorAction SilentlyContinue; if (!$c -or !$c.HasPrivateKey -or $c.NotBefore -gt (Get-Date) -or $c.NotAfter -le (Get-Date) -or $c.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne '@CERTSHA@') {throw 'Use the original signing account with the valid project certificate and its private key.'}; Write-Host 'Signing certificate check passed.'; exit 0"
+if not "%ERRORLEVEL%"=="0" goto certerror
 echo [2/4] Downloading a clean main checkout from GitHub...
 set "STAGE=%LOCALAPPDATA%\WSNexus-Release\@VERSION@-%RANDOM%-%RANDOM%"
 mkdir "%STAGE%" || goto stopped
@@ -58,6 +61,16 @@ echo Extract the entire ZIP including the tools directory first.
 goto stopped
 :nogit
 echo Install Git for Windows with Git Credential Manager.
+goto stopped
+:noprofile
+echo LOCALAPPDATA is missing. Run from the original Windows user profile.
+goto stopped
+:trayerror
+echo WS Nexus process check failed. PowerShell exit code: %ERRORLEVEL%
+goto stopped
+:certerror
+echo Certificate check failed. PowerShell exit code: %ERRORLEVEL%
+echo Use the original Windows signing account with the project certificate and private key.
 goto stopped
 :nopwsh
 echo Windows 11 x64 build 22621 or newer and PowerShell 7.4+ x64 required.

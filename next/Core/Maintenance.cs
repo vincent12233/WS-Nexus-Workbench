@@ -315,8 +315,11 @@ public static partial class Maintenance
                 if (existing?.binding.Length==0) throw new InvalidOperationException("该绑定已撤权。");
                 enabled=true;verb="重新启用";break;
             case "reconnect":
+                // A local check must not rotate the revision held by a device or monitor.
+                if (existing==null) throw new InvalidOperationException("请先登记本机绑定。");
                 RequireReceiver(sql,code,role);
-                verb="复核本机接收配置（未联网）";break;
+                Log(sql,code,"本机接收配置检查通过",$"{(code==""?"监控号":code)} · 第 {generation} 代 · 仅检查绑定和接收权限");
+                return new {code,generation,revision};
             case "scope":
                 if (existing?.binding.Length==0) throw new InvalidOperationException("该绑定已撤权。");
                 scope=args.Text("scope",10);verb="变更接收范围";break;

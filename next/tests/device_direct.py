@@ -140,6 +140,18 @@ def check(call, mode):
     rejected(lambda: phase(start(OTHER), 'ready'), '身份')
     # A login with a mismatching number never becomes a remembered, verified identity.
     rejected(lambda: start(SELF), '旧配对')
+    # A manual recovery must verify the original phone on a fresh socket.
+    # A mismatched phone, an unattended resume or an unapproved scope cannot read.
+    def verify_saved(me):
+        return call('device.probe', **access, **scope, me=me, consent=True, verifyUnconfirmed=True)['ticket']
+
+    rejected(lambda: phase(verify_saved(OTHER), 'ready'), '身份')
+    assert not call('device.resume', account='A', generation=1)['started']
+    ticket = verify_saved(SELF)
+    phase(ticket, 'ready')
+    assert not call('assistant.pending', account='A', all=True)['rows']
+    assert not call('send.available', account='A', peer=CONTACT)['available']
+    call('device.stop', ticket=ticket)
     call('device.forget', **access, confirm=True)
     mode.write_text('wait')
     ticket = start(SELF)

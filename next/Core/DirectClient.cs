@@ -221,7 +221,7 @@ internal sealed partial class DirectClient : IDisposable
         }
     }
 
-    internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false,bool requestHistory=false,string engine=Primary)
+    internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false,bool requestHistory=false,string engine=Primary,bool verifyUnconfirmed=false)
     {
         if(role is not ("assistant" or "third" or "support" or "vip" or "monitor") || (role=="monitor")!=(account=="")
             || role is not ("assistant" or "third") && (media || peer!=""))
@@ -254,10 +254,16 @@ internal sealed partial class DirectClient : IDisposable
             // A phone-side unlink retires the pairing independently of this workspace.
             // Drop the old receive preference before a new QR can be issued, even
             // when the user cancels after pairing the same number but before Start.
-            if(PrivateSocket && !paired && native==File.Exists(preference))File.Delete(Path.Combine(folder,"receive.sealed"));
+            if(!paired && native==File.Exists(preference))File.Delete(Path.Combine(folder,"receive.sealed"));
+            // A scan can finish just before the approval dialog is closed. Only
+            // a manual identity probe can reopen that pairing without a binding.
+            // The helper must still prove the expected phone before "ready".
+            if(verifyUnconfirmed && !paired)
+                throw new InvalidOperationException("本机配对已变化，请重新核对身份。");
             if(paired && sql.Id("""
                 SELECT 1 FROM wa_identity WHERE account=$p0 AND generation=$p1 AND phone=$p2
-                """,account,generation,self)!=1)
+                """,account,generation,self)!=1 &&
+                (!verifyUnconfirmed || sql.Id("SELECT 1 FROM wa_identity WHERE account=$p0",account)!=0))
                 throw new InvalidOperationException("本机有未确认的旧配对，未读取。请核对本人号码，或清除本机配对后重新扫码。");
             var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
             var key=HMACSHA256.HashData(owner,JsonSerializer.SerializeToUtf8Bytes(new {purpose=native?"whatsmeow-v1":"direct-v1",account,generation}));

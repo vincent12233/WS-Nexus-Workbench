@@ -220,7 +220,10 @@ public static class MaintenanceChecks
             Reject(()=>Maintenance.RequireReceiver(sql,"A","assistant"),"未授权接收");
             Reject(()=>Change("A","assistant","scope",1),"旧版本设置");
             Change("A","assistant","scope",2);
+            Reject(()=>Change("A","assistant","reconnect",2),"检查本机配置仍需校验旧版本");
             Change("A","assistant","reconnect",3);
+            Ensure(sql.Id("SELECT revision FROM maintenance_account WHERE code='A'")==3,
+                "本机检查不改变接收授权版本");
             Api("exclude",new {phone="+12025550100",reason="测试"});
             Reject(()=>Maintenance.RequireReceiver(sql,"A","assistant","+1 202 555 0100"),"已排除号码接收");
             Ensure(Api("excluded").GetProperty("total").GetInt32()==1,"全局排除");
@@ -265,7 +268,7 @@ public static class MaintenanceChecks
             var id=Api("backup").GetProperty("id").GetString()!;
             sql.Exec("DELETE FROM wa_change WHERE pending=1");
             var stale=Preview(db,id);
-            Change("A","assistant","pause",4);
+            Change("A","assistant","pause",3);
             Ensure(sql.Id("SELECT archive+model+media FROM as_auth WHERE account='A'")==0 &&
                 Equals(sql.Scalar("SELECT status FROM as_request"),"已撤销"),"停用时撤权");
             Reject(()=>Api("restore",new{id,preview=stale,confirm=Confirm}),"陈旧备份预览");

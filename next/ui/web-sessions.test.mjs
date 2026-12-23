@@ -104,7 +104,7 @@ test('unlock restores saved assistants once and respects manual close during dis
   await Promise.all([pages.restore(),pages.restore()])
   const accounts=action=>sent.filter(r=>r.action===action).map(r=>r.account)
   assert.deepEqual(accounts('web.open'),['A'])
-  assert.deepEqual(accounts('device.resume'),['A','B','C','D'])
+  assert.deepEqual(accounts('device.resume'),['A','B','C','D','F'])
   assert.deepEqual(accounts('device.start'),[])
   pages.ensure(b)
   assert.equal(pages.get(b),null)
@@ -555,9 +555,9 @@ test('third accounts only restore their sealed device receiver, never an assista
   assert.equal(calls.length,2)
 })
 
-test('a desktop without the web pane can resume sealed assistant and third-party plans only',async()=>{
+test('unlock without a web pane restores private, seat and monitor receivers separately',async()=>{
   const calls=[]
-  const rows=[a,{...b,role:'third'},{code:'C',role:'support'},{code:'D',transport:'waha'},{code:'E',enabled:false}].map(row=>({
+  const rows=[a,{...b,role:'third'},{code:'C',role:'support'},{code:'V',role:'vip'},{code:'',role:'monitor'},{code:'D',transport:'waha'},{code:'E',enabled:false}].map(row=>({
     role:'assistant',enabled:true,scope:'all',binding:'bound',generation:1,transport:'device',phoneTail:'1234',...row
   }))
   const sessions=createWebSessions(async(action,args)=>{
@@ -566,6 +566,7 @@ test('a desktop without the web pane can resume sealed assistant and third-party
     return {started:false}
   },()=>{})
   await sessions.restore(false)
-  assert.deepEqual(calls,[['device.resume','A'],['device.resume','B']])
+  assert.deepEqual(calls,[['device.resume','A'],['device.resume','B'],['device.resume','C'],
+    ['device.resume','V'],['groupSync.resume','']])
   assert.equal(sessions.count,0)
 })

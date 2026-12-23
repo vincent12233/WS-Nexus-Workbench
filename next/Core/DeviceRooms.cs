@@ -137,7 +137,11 @@ internal sealed partial class DeviceImport
             if(!watch)
             {
                 if(Sending?.Room==id)throw new InvalidOperationException("此群正在发送消息，请等结果返回后再停止接收。");
-                if(!state.Watching.Remove(id))throw Changed();
+                if(!state.Watching.ContainsKey(id))throw Changed();
+                // Fail closed if saving the reduced allowlist fails.
+                if(AutoResume)ClearPlan(db);
+                state.Watching.Remove(id);
+                if(AutoResume)Remember(db,true);
                 if(history?.Scope.Id==id)CancelHistory();
                 state.Approval="";
                 if(direct!=null)SetDeviceWatches(state);
@@ -169,6 +173,11 @@ internal sealed partial class DeviceImport
                 }
             };
             state.Watching.Add(id,grant);
+            if(AutoResume)
+            {
+                try { Remember(db,true); }
+                catch { state.Watching.Remove(id); throw; }
+            }
             if(direct!=null)SetDeviceWatches(state);
             else if(phase=="waiting")resumeAt=nextCheck=0;
             else state.Queue.Enqueue(grant);
