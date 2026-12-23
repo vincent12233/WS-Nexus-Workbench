@@ -130,7 +130,14 @@ def check(ctx, home, call):
             expect(hits).to_contain_text("客户00")
             field.fill("无匹配号码")
             expect(hits).to_contain_text("没有匹配")
-            click("清空搜索")
+            # Holding the button must not blur the input between down and click.
+            page.get_by_role("button", name="清空搜索", exact=True).hover()
+            page.mouse.down()
+            try:
+                assert field.evaluate("el=>el===document.activeElement"), width
+            finally:
+                page.mouse.up()
+            expect(field).to_have_value("")
             expect(field).to_be_focused()
             verify_frames()
         page.set_viewport_size({"width": 1400, "height": 900})

@@ -126,7 +126,8 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
     <div class="find"><Search/><SearchInput inputRef={search} placeholder="搜索模块、功能、客户或号码" value={query} maxLength={120}
       aria-label="搜索模块或客户" autoFocus onCompositionStart={()=>pending.current=null} onBlur={()=>pending.current=null}
       onInput={e=>{pending.current=null;setQuery(e.currentTarget.value)}}/>
-      <button disabled={!query} onClick={()=>{pending.current=null;setQuery('');search.current.focus()}} aria-label="清空搜索"><X/></button>
+      <button disabled={!query} onMouseDown={e=>{if(e.button===0)e.preventDefault()}}
+        onClick={()=>{pending.current=null;setQuery('');search.current.focus()}} aria-label="清空搜索"><X/></button>
     </div>
     {q&&<>
       <header><h3>客户档案</h3><button class="link" onClick={allResults}>全部结果<ChevronRight/></button></header>

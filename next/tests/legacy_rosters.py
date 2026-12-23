@@ -53,7 +53,10 @@ def exclusions(path, binding, digest, phones):
         member, = call("groups.list", **target, tab="members")["rows"]
         assert member["phone"] == phones[0]
         identity = member["identity"] or "synthetic"
-        call("groups.event", **target, source="seen", kind="join", identity=identity, phone=phones[0])
+        # A tie is not evidence that a departure supersedes the observed join.
+        # Do not let the speed of the desktop or the wall clock decide this.
+        observed = "2026-02-05 10:00:00"
+        call("groups.event", **target, source="seen", kind="join", identity=identity, phone=phones[0], stamp=observed)
         track = call("groups.track", **target, message="known", own=True)
         call("groups.receipt", **target, trackId=track["trackId"], customerId=member["customer"], state="read")
         rule = call("automation.rule", title="已读跟进", segment="确认阅读")
@@ -64,11 +67,18 @@ def exclusions(path, binding, digest, phones):
         call("groups.trackPreview", **target, message="blocked", own=True, expect_error="排除")
         call("groups.speech", **target, source="blocked", body="合成数据", authorized=True,
              customerId=member["customer"], expect_error="排除")
-        event = call("groups.event", **target, kind="leave", source="by-id", identity=identity)
+        event = call("groups.event", **target, kind="leave", source="by-id", identity=identity, stamp=observed)
         assert event["excluded"] == 1 and not event["count"]
         assert call("groups.list", **target, tab="members", status="active")["total"] == 0
         call("groups.restore", generation=1, phones=[phones[0]])
         assert call("groups.list", **target, tab="members", status="active")["total"] == 1
+        # A later identity-only leave must retire the membership on restore.
+        call("groups.exclude", generation=1, phones=[first])
+        later = call("groups.event", **target, kind="leave", source="by-id-later",
+                     identity=identity, stamp="2026-02-05 10:00:01")
+        assert later["excluded"] == 1 and not later["count"]
+        call("groups.restore", generation=1, phones=[phones[0]])
+        assert call("groups.list", **target, tab="members", status="active")["total"] == 0
         assert call("customers.list")["total"] == 1 and call("registry.list") == registry
 
 
