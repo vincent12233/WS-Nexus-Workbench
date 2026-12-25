@@ -3381,7 +3381,9 @@ function RoomThread({go,positions,notes,quotes,role,account,id,notify,refresh,en
     }
     if(view.anchor||hit){
       located.current?.scrollIntoView({block:'center'})
-      located.current?.focus({preventScroll:true})
+      // This page can arrive after someone has moved on to another field.
+      const used=document.activeElement
+      if(used===search.current||!used?.matches('input,textarea,select'))located.current?.focus({preventScroll:true})
       return
     }
     if(!latest){box.current.scrollTop=0;return}
