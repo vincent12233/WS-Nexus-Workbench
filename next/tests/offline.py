@@ -142,6 +142,10 @@ def check(context, home):
         selected = save()
         upload({**selected, "answer": "合成译文"})
         expect(first).to_contain_text("待核对")
+        # The source line is numbered and this answer drops the number. A person must confirm it.
+        expect(first).to_contain_text("原文数字未在译文中找到 10")
+        expect(first.get_by_role("button", name="标记已核对", exact=True)).to_be_disabled()
+        first.get_by_label("我已对照原文核对以上差异").check()
         click("标记已核对", first)
         click("写入原消息译文", first)
         expect(first).to_contain_text("已写译文")

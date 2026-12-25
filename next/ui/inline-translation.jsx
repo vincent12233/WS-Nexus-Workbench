@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useMemo, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Modal } from './modules.jsx'
 import { Copy, Languages } from './icons.js'
+import { translationIssues } from './translation-check.js'
 
 const translate=args=>call('assistant.inlineTranslation',args)
 const scope=({threadId,id,account})=>({threadId,customerId:id,account})
@@ -9,6 +10,20 @@ const scope=({threadId,id,account})=>({threadId,customerId:id,account})
 export async function copyTranslation(value,notify) {
   try {await navigator.clipboard.writeText(value);notify('已复制译文')}
   catch {notify('无法访问剪贴板，请选中译文复制。')}
+}
+
+// A difference can be correct, for example after a unit or time conversion. The operator decides.
+// Any later edit changes the compared pair and asks again.
+export function useTranslationCheck(source,translation){
+  const issues=useMemo(()=>translationIssues(source,translation),[source,translation])
+  const key=JSON.stringify([source,translation])
+  const [confirmed,confirm]=useState('')
+  const checked=confirmed===key
+  return {pending:issues.length>0&&!checked,view:!!issues.length&&<section class="translation-check">
+    <strong>请核对数字和链接</strong>
+    <ul aria-live="polite">{issues.map(issue=><li key={issue}>{issue}</li>)}</ul>
+    <label><input type="checkbox" checked={checked} onChange={e=>confirm(e.currentTarget.checked?key:'')}/>我已对照原文核对以上差异</label>
+  </section>}
 }
 
 export function useTranslationTasks(contact,enabled,revision,notify){
@@ -38,6 +53,7 @@ export function InlineTranslation({item,close,saved,go,notify}) {
   const [job,setJob]=useState(task)
   const draft=!messageId
   const clear=!!source?.translation&&!text.trim()
+  const check=useTranslationCheck(source?.text,text)
   useEffect(()=>{
     let active=true
     setError('')
@@ -75,7 +91,7 @@ export function InlineTranslation({item,close,saved,go,notify}) {
   return <Modal title={draft?'翻译草稿':latest?'翻译最新消息':'翻译原文'} close={()=>!busy&&close()}>
     <div class="as-form chat-translation">
       <strong>{contact.name} · {label} {account}</strong>
-      {source?<><small>{draft?'当前回复草稿':source.outgoing?label+'回复':'客户来信'} · 默认译为{source.language}</small>
+      {source?<><small>{draft?'当前回复草稿':source.outgoing?label+'回复':'客户来信'} · {source.language?<>默认译为{source.language}{source.basis&&'（'+source.basis+'，可修改）'}</>:'客户语言未确定，请先核对来信'}</small>
         <div class="as-preview">{source.text}</div>
         {!third&&job&&<section class="chat-translation-task">
           <strong>#{job.id} · {job.model} · {job.status}</strong>
@@ -84,7 +100,8 @@ export function InlineTranslation({item,close,saved,go,notify}) {
         </section>}
         <label class="field">译文<textarea aria-label="译文" rows={4} maxLength={16000} value={text}
           placeholder={third?'手工填写译文':'手工填写译文，或选择模型与语言'} onInput={e=>setText(e.currentTarget.value)}/></label>
-        {source.suggestion&&text===source.suggestion&&!source.translation&&<small>已带入本会话相同方向、相同原文的唯一译文，请核对。</small>}
+        {source.suggestion&&text===source.suggestion&&!source.translation&&<small>{source.fromDraft?'已带入这条回复翻译前的原稿，请核对。':'已带入本会话相同方向、相同原文的唯一译文，请核对。'}</small>}
+        {check.view}
         <div class="toolbar">
           {!third&&<button class="link" onClick={()=>assistant()} disabled={busy}><Languages/>选择模型与语言</button>}
           <button class="link" disabled={!text.trim()} onClick={()=>copyTranslation(text,notify)}><Copy/>复制译文</button>
@@ -92,7 +109,7 @@ export function InlineTranslation({item,close,saved,go,notify}) {
         <small>{clear?'移除译文会保留原文。':draft?'仅替换草稿文字，保留附件。编辑前可恢复原稿。':'保存后在原文下显示译文。'}不会自动发送。</small>
         <div class="form-actions">
           <button class="btn" disabled={busy} onClick={close}>取消</button>
-          <button class={clear?'btn':'btn primary'} disabled={busy||!clear&&(!text.trim()||text.trim()===(draft?source.text:source.translation))}
+          <button class={clear?'btn':'btn primary'} disabled={busy||check.pending||!clear&&(!text.trim()||text.trim()===(draft?source.text:source.translation))}
             onClick={()=>act()}>{clear?'确认移除译文':draft?'替换草稿':source.translation?'保存修订':'保存译文'}</button>
         </div>
       </>:!error&&<p role="status">正在核对原文…</p>}

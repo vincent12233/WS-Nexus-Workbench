@@ -450,6 +450,8 @@ public static partial class Assistant
                         report==null?raw:status=="已汇总"?result.answer:report.Body,
                     scope=report?.Scope,customerId=report?.CustomerId,
                     messageId=source?.Kind=="指定消息"?source.Lines[0].Id:0,
+                    original=mode!="翻译" || source==null?null:source.Kind=="指定消息"?source.Lines[0].Text:
+                        source.Kind=="会话草稿"?source.Draft:r.GetString(2).Split('\n',2).ElementAtOrDefault(1),
                     planning,result.answer,fields,result.accepted,reviewed=source?.Reviewed,revision=ReviewKey(r.GetString(12),status),
                     status,model=r.GetString(6),stamp=r.GetString(7),threadId,
                     account=r.GetString(10),name=r.GetString(11),kind=source?.Kind,earlier=source?.Earlier,legacy=threadId!=0 && source==null};

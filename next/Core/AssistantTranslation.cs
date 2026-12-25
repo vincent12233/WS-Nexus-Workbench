@@ -46,6 +46,8 @@ public static partial class Assistant
                 mode=r.GetString(5),language=r.GetString(6),model=r.GetBoolean(7)},thread).Single();
         var op=args.Text("op");
         if(op=="states") return TranslationStates(sql,thread,account,current.draft);
+        var identity=Identity(thread,current.customer,current.phone,account,Maintenance.Generation(sql,account));
+        if(op=="language") return SuggestReplyLanguage(sql,thread,account,identity,current.language);
         int message=args.Int("messageId");
         bool latest=args.Flag("latest");
         if(latest && (message==0 || current.last!=message || current.draft!="" || current.file!=""))
@@ -56,7 +58,6 @@ public static partial class Assistant
         RequireDirection(current.mode,outgoing);
         string text=original?.Text??Required(current.draft);
         string translation=message==0?"":(string)sql.Scalar("SELECT translation FROM ws_message WHERE id=$p0",message)!;
-        var identity=Identity(thread,current.customer,current.phone,account,Maintenance.Generation(sql,account));
         var token=Digest(JsonSerializer.Serialize(new {identity,message,text,outgoing,translation,latest,current.mode,current.language,file=message==0?current.file:null}));
         if(op is "save" or "clear")
         {
@@ -69,6 +70,8 @@ public static partial class Assistant
             return new {value};
         }
         var suggestion=TranslationMemory(sql,thread,[text],message).GetValueOrDefault((outgoing,text));
-        return new {token,text,outgoing,translation,suggestion,current.language,current.model,file=message==0?current.file:null};
+        bool fromDraft=suggestion==null && outgoing && message>0 && SentDrafts(sql,thread,[text]).TryGetValue(text.Trim(),out suggestion);
+        var reply=message==0?SuggestReplyLanguage(sql,thread,account,identity,current.language):new(current.language,"");
+        return new {token,text,outgoing,translation,suggestion,fromDraft,reply.Language,reply.Basis,current.model,file=message==0?current.file:null};
     }
 }
