@@ -21,7 +21,9 @@ def more_action(scope, label, name="更多操作"):
     page = scope if isinstance(scope, Page) else scope.page
     expect(page.locator(".ant-dropdown:visible")).to_have_count(0)
     scope.get_by_role("button", name=name, exact=name != "更多操作").click()
-    page.get_by_role("menuitem", name=label, exact=True).click()
+    # A new menu is laid out at full size, collapses and then slides open, all still invisible.
+    # A script can press the item before the collapse and release behind it. A person cannot.
+    page.locator(".ant-dropdown:not([class*=ant-slide]):visible").get_by_role("menuitem", name=label, exact=True).click()
 
 
 def account_action(page, accounts, code, label):
