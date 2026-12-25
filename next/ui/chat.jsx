@@ -37,6 +37,7 @@ import { WebSwitch, WebWorkbench } from './web-workbench.jsx'
 import './chat.css'
 import './web-workbench.css'
 import {InboxBar,LiveBoard,SendingBubble,useReadingPosition,useInboxKeys,intakeStamp} from './live-inbox.jsx'
+import {useWaitingReplies} from './waiting-replies.jsx'
 import './live-inbox.css'
 import {receptionState,syncingHistory} from './reception-state.mjs'
 
@@ -2313,6 +2314,9 @@ export function Chat(props) {
 function ChatInbox(props) {
   const {contacts,person,active,openChat,target} = props
   const [overview,setOverview]=useState(()=>!Object.keys(target||{}).length)
+  const [board,redraw]=useState(0)
+  const waitingFirst=useRef(new Set())
+  const replies=useWaitingReplies(active&&!props.demo&&!trial,[props.revision,JSON.stringify(props.chatUnread)].join('/')+intakeStamp(props.connections,'assistant')+intakeStamp(props.connections,'third'))
   const roomsSeen=useRef(new Map())
   const thirdLink=useRef(null)
   const memory=useRef({})
@@ -2481,12 +2485,17 @@ function ChatInbox(props) {
     <button class="row" onClick={()=>{setChoose(false);props.go('accounts',{role,tab:'accounts'})}}>管理账号<Settings/></button>
   </Modal>
   const privateAccounts=role==='third'?(props.thirdAccounts||[]).map(a=>({name:'三方 '+a.code})):props.accounts
+  function showWaiting(){
+    waitingFirst.current=new Set(replies.roles)
+    requested.current=null
+    setOverview(true);redraw(n=>n+1)
+  }
   const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,switchTo}} connections={props.connections} toggle={value=>{requested.current=null;setOverview(value)}} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
-    chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch}/>
+    chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting}/>
     {connecting&&active&&<ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>}</>
   if(overview)return <div class="chat-workspace live-overview">{inboxBar}
-    <LiveBoard {...props} {...{Preview,InboxTime,memory}} loadPrivate={inbox} onSelect={(key,row,account)=>{
+    <LiveBoard key={board} {...props} {...{Preview,InboxTime,memory,waitingFirst}} loadPrivate={inbox} onSelect={(key,row,account)=>{
       setDrawer('');setJump(null)
       if(key==='assistant'||key==='third'&&!row?.local){
         if(key==='third'){setLocalThird(false);thirdLink.current=null}

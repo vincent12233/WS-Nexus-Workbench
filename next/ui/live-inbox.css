@@ -10,6 +10,10 @@
 .live-mode button[aria-pressed=true] { color:var(--accent); background:var(--paper); box-shadow:0 1px 4px #102f3726; font-weight:600 }
 .live-total { margin-right:auto; color:var(--quiet); padding-left:18px; border-left:1px solid var(--rule); white-space:nowrap }
 .live-total b { color:var(--accent); font-size:16px }
+.live-total:has(+.live-waiting) { margin-right:0 }
+.live-waiting { display:flex; gap:4px; margin-right:auto; padding:4px 0 4px 18px; border-left:1px solid var(--rule); border-radius:0; color:var(--quiet); font-weight:600; font-size:13px; white-space:nowrap }
+.live-waiting:hover { text-decoration:underline }
+.live-waiting[data-late=true] { color:var(--alert) }
 .live-board,.inbox-bar.live-channels { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; padding:0; background:var(--paper) }
 .live-board { min-height:0; flex:1 }
 .chat-workspace [data-role=assistant] { --tone:var(--accent); --wash:var(--selected) }
@@ -60,7 +64,10 @@
 .live-meta .live-count { margin-left:auto }
 .live-row[data-unread=true] time { color:var(--accent); font-weight:600 }
 .live-meta small { flex:1 }
-.live-meta>span:not(.live-count) { font-size:11px; color:var(--quiet) }
+.live-meta>span:not(.live-count,.live-wait) { font-size:11px; color:var(--quiet) }
+.live-wait { flex:none; margin-left:auto; padding:2px 8px; border-radius:10px; font-size:11px; font-variant-numeric:tabular-nums; color:var(--quiet); background:var(--rail) }
+.live-wait[data-late=true] { color:var(--alert); background:var(--tint); font-weight:600 }
+.live-behind { margin:4px 5% 6px; padding:6px 10px; font-size:12px; line-height:18px; color:var(--alert); background:var(--tint); border-radius:var(--radius) }
 .live-group-art { background-size:cover; border-radius:50% }
 .live-row .live-icon { border-radius:50%; font-size:16px; font-weight:600 }
 .live-row[data-unread=true] .live-meta small { color:var(--ink) }
@@ -128,7 +135,8 @@
   .live-overview .live-tools { position:sticky; left:0 }
   .inbox-bar.live-channels .live-icon { display:none }
   .chat-workspace .live-tools { gap:8px; padding-inline:8px }
-  .live-total { padding-left:8px }
+  .live-total,.live-waiting { padding-left:8px }
+  .live-waiting span { display:none }
 }
 @container chat-screen (width < 520px) {
   .live-tools .wa-switch button { font-size:0; gap:0 }
