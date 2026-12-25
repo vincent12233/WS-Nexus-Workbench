@@ -2352,7 +2352,9 @@ test('a silent desktop cannot release the previous private grant by timeout',{ti
     write({...allPrivate,initialSync:true});await until('sync-attempt');
     simulate('reconnect');await until('online');await until('archive-query');
     simulate('proceed');await until('archive-ready');
-    simulate({advance:45000});await until('session-error');
+    // The held batch stays unread and unacknowledged. A busy desktop gets
+    // another connection to renew its scope instead of losing the session.
+    simulate({advance:45000});await until('retry-unacked');await until('reconnecting');await until('online');
     assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
 });
 

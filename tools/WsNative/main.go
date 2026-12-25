@@ -15,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -157,6 +158,35 @@ func (s *session) phone(jid, alt types.JID) string {
 }
 
 const pairedFile = "whatsmeow.paired"
+
+// The SDK waits two seconds longer after every failed attempt, without a limit.
+// Stay at half a minute, so that a linked session is back soon after an outage.
+func keepRetrying(c *whatsmeow.Client) {
+	c.AutoReconnectHook = func(error) bool {
+		c.AutoReconnectErrors = min(c.AutoReconnectErrors, 15)
+		return true
+	}
+}
+
+// Compare the time of day, which goes on while the computer sleeps.
+func stalled(v *events.KeepAliveTimeout, now time.Time) bool {
+	return v.ErrorCount >= 3 || now.Round(0).Sub(v.LastSuccess.Round(0)) > 2*time.Minute
+}
+
+// Only "failed" may be temporary. The desktop does not retry the others.
+func ending(event events.PermanentDisconnect) string {
+	switch event.(type) {
+	case *events.LoggedOut:
+		return "revoked"
+	case *events.StreamReplaced:
+		return "replaced"
+	case *events.TemporaryBan:
+		return "banned"
+	case *events.ClientOutdated:
+		return "outdated"
+	}
+	return "failed"
+}
 
 type deviceStore struct {
 	*sqlstore.Container
@@ -307,6 +337,7 @@ func run(input io.Reader, writer io.Writer) {
 	c.SynchronousAck = true
 	c.EmitAppStateEventsOnFullSync = true
 	c.InitialAutoReconnect = device.ID != nil
+	keepRetrying(c)
 	c.PrePairCallback = func(j types.JID, _, _ string) bool {
 		if j.ToNonAD() == phoneJID(cfg.Me) {
 			return true
@@ -405,15 +436,12 @@ func run(input io.Reader, writer io.Writer) {
 				} else {
 					r = newGroups(active)
 				}
-			case *events.LoggedOut:
-				os.Remove(pairedFile)
-				fail("revoked")
-				return
-			case *events.StreamReplaced:
-				fail("replaced")
-				return
 			case events.PermanentDisconnect:
-				fail("failed")
+				kind := ending(v)
+				if kind == "revoked" {
+					os.Remove(pairedFile)
+				}
+				fail(kind)
 				return
 			case *events.Disconnected:
 				socket.close()
@@ -421,7 +449,7 @@ func run(input io.Reader, writer io.Writer) {
 				r = nil
 				fail("reconnecting")
 			case *events.KeepAliveTimeout:
-				if v.ErrorCount >= 3 && active != nil {
+				if active != nil && stalled(v, time.Now()) {
 					c.ResetConnection()
 				}
 			default:

@@ -1,0 +1,89 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using Microsoft.Data.Sqlite;
+
+namespace Nexus;
+
+// A helper process can end while its pairing and the person's approval stay valid:
+// a crash, a locked file, a network fault it could not name. Start it again, slower each time.
+internal sealed class RestartPlan
+{
+    internal const int Limit=6;
+    internal const long Settled=60_000,StuckStart=120_000;
+    static readonly int[] Seconds=[1,3,10,30,60];
+    int attempts,faults;
+
+    // Network trouble can last all night and never uses up the limit.
+    // Null means that the same fault keeps coming back and the person has to look.
+    internal long? Next(long onlineFor,bool network)
+    {
+        if(onlineFor>=Settled)attempts=faults=0;
+        if(!network && ++faults>Limit)return null;
+        return 1000L*Seconds[Math.Min(attempts++,Seconds.Length-1)];
+    }
+}
+
+internal sealed partial class DirectClient
+{
+    readonly RestartPlan restarts=new();
+    // Only a confirmed background receiver, or its sealed plan, sets this.
+    volatile bool keepRunning;
+    long restartAt,onlineAt,startedAt,routeAt;
+    string route="";
+    volatile bool network;
+    Task reader=Task.CompletedTask;
+
+    internal void KeepRunning()=>keepRunning=true;
+
+    // Only the reader calls this, after the last line of its process.
+    void Interrupted(string reason)
+    {
+        long now=Environment.TickCount64;
+        long online=onlineAt==0?0:now-onlineAt;
+        onlineAt=0;
+        if(!keepRunning || stop.IsCancellationRequested || restarts.Next(online,network) is not {} delay)
+        {
+            Fail(reason);
+            return;
+        }
+        Disconnected("RECONNECTING");
+        Volatile.Write(ref restartAt,now+delay);
+    }
+
+    // A command that cannot reach the helper ends that process. The reader first
+    // takes the lines already received and then decides what happens next.
+    void Abandon(string reason)
+    {
+        if(keepRunning)Terminate();
+        else Fail(reason);
+    }
+
+    // The job calls this on the desktop thread. The key is derived again each time and never kept.
+    internal void Revive(SqliteConnection db)
+    {
+        if(!keepRunning || stop.IsCancellationRequested)return;
+        long now=Environment.TickCount64,due=Volatile.Read(ref restartAt);
+        if(due!=0)
+        {
+            if(now<due || !reader.IsCompleted)return;
+            Volatile.Write(ref restartAt,0);
+            state=new("STARTING");
+            try { Launch(db,false); }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or Win32Exception)
+            {
+                Terminate();
+                Interrupted("设备进程无法启动，请重新连接。");
+            }
+            return;
+        }
+        var status=Status;
+        if(status is not ("STARTING" or "RECONNECTING"))return;
+        // The helper reads the proxy only at its start. After a VPN or proxy switch
+        // it would otherwise keep calling an address that no longer answers.
+        bool moved=now>=routeAt && DeviceNetwork.Current(Engine==Native)!=route;
+        if(now>=routeAt)routeAt=now+5000;
+        if(!moved && (status!="STARTING" || now-startedAt<RestartPlan.StuckStart))return;
+        network=true;
+        Terminate();
+    }
+}

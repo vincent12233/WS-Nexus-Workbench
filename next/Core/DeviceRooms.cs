@@ -76,6 +76,8 @@ internal sealed partial class DeviceImport
             public string Connection="",Request="";
             public long Deadline;
             public long RefreshAt;
+            public long RetryAt;
+            public int RetrySeconds=10;
             public bool Ready;
             public string Approval="",CatalogNotice="";
             public bool ConflictingReplay;
@@ -279,6 +281,8 @@ internal sealed partial class DeviceImport
         void AcceptCatalog(RoomState state)
         {
             state.Ready=true;
+            state.RetryAt=0;
+            state.RetrySeconds=10;
             state.RefreshAt=Environment.TickCount64+300_000;
             state.CatalogNotice="";
             foreach(var grant in state.Watching.Values.ToArray())

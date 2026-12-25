@@ -40,14 +40,13 @@ internal sealed partial class GroupSync
     sealed partial class Job
     {
         MonitorPlan? restoring;
-        long restoreDeadline;
         bool autoResume;
 
         public void BeginResume(MonitorPlan plan)
         {
             restoring=plan;
             autoResume=Background=true;
-            restoreDeadline=Environment.TickCount64+60_000;
+            direct!.KeepRunning();
         }
 
         public void SetResume(SqliteConnection db,JsonElement args)
@@ -80,8 +79,6 @@ internal sealed partial class GroupSync
 
         object Restore(SqliteConnection db,MonitorPlan plan)
         {
-            if(direct!.Status=="RECONNECTING")restoreDeadline=Environment.TickCount64+60_000;
-            else if(Environment.TickCount64>=restoreDeadline)throw new InvalidOperationException("监控号重连超时，请检查电脑网络后重试。");
             PollDevice(db,direct!);
             if(phase=="pair")throw new InvalidOperationException("监控号配对已失效，请重新扫码。");
             if(phase!="ready")return Progress();

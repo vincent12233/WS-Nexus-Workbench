@@ -1513,12 +1513,15 @@ function connect(restore){
                 if(finishMonitorPreview)offlineTimer=setTimeout(()=>finishMonitorPreview?.(true),45000).unref();
                 if(restore)offlineTimer=setTimeout(()=>{
                     if(!restore || !transportLive())return;
-                    if(desktopPrivate)fail('session-error');
+                    // A busy desktop can be late in renewing the private scope. The held
+                    // batch was never acknowledged, so WhatsApp sends it again next time.
+                    if(desktopPrivate)void current.end(new Error('scope was not renewed in time'));
                     else resumeOffline();
                 },45000).unref();
             }
             ++revision;openedAt=Date.now();
-            if(!desktopPrivate)retries=0;
+            // Come back quickly from one drop, but never hammer a server that closes at once.
+            if(!desktopPrivate)retries=Math.min(retries,2);
             emit('online',{connectionId});
             online=true;
             if(desktopGroups)return;
@@ -1531,8 +1534,8 @@ function connect(restore){
             finishMonitorPreview?.(false);
             pendingRead?.cancel();
             finishArchiveAttempt();
+            if(online && Date.now()-openedAt>=60000)retries=0;
             if(desktopPrivate && online){
-                if(Date.now()-openedAt>=60000)retries=0;
                 if(canSync() && !restore && !awaitingGrant && !historyStop){
                     if(requestPending)queueRecovery(transfer?.partial?'partial':'timeout');
                     else recoverHistory=true; // Catch up after a break even if the prior sync finished.
@@ -1554,7 +1557,9 @@ function connect(restore){
             const code=update.lastDisconnect?.error?.output?.statusCode;
             if(code===DisconnectReason.loggedOut){auth.revoke();fail('revoked');return;}
             if(code===DisconnectReason.connectionReplaced){fail('replaced');return;}
-            if([DisconnectReason.badSession,DisconnectReason.multideviceMismatch,DisconnectReason.forbidden].includes(code) && code!=null){fail('session-error');return;}
+            // 500 ("bad session" in the SDK) also stands for a server fault and for any stream
+            // error without a code. The pairing is still valid, so it reconnects like the rest.
+            if([DisconnectReason.multideviceMismatch,DisconnectReason.forbidden].includes(code) && code!=null){fail('session-error');return;}
             // Linked accounts outlive the window and transient network outages.
             if(!auth.state.creds.me?.id && !auth.state.creds.registered && retries>=3){fail('offline');return;}
             retries=Math.min(retries+1,7);

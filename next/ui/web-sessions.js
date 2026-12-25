@@ -100,6 +100,12 @@ export function createWebSessions(send,render,options) {
       queuePage(entry,entry.attempt+1)
       pump()
     },delay)
+    // A page that crashes after loading stops here. One that could not load at all
+    // waits for the network, which a VPN or proxy outage never reports as offline.
+    else if(retry&&!disconnected&&!entry.loaded)entry.timer=setTimeout(()=>{
+      queuePage(entry,entry.attempt)
+      pump()
+    },60000)
     render()
   }
   function start({code,generation},attempt=0) {
@@ -168,6 +174,7 @@ export function createWebSessions(send,render,options) {
       render()
     }
     if(state==='ready'&&entry.state!=='ready') {
+      entry.loaded=true
       clearTimeout(entry.timer)
       entry.state='ready'
       // A renderer can crash just after navigation. Only a sustained run earns

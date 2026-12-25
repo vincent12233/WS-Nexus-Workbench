@@ -14,6 +14,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 func TestEncryptedPairingAndIsolation(t *testing.T) {
@@ -125,5 +126,48 @@ func TestStdinCloseStopsWorker(t *testing.T) {
 	case <-stopped:
 	case <-time.After(4 * time.Second):
 		t.Fatal("worker outlived the host")
+	}
+}
+
+// The SDK adds two seconds per failed attempt without a limit. After a night
+// offline the next attempt would be minutes away when the network is back.
+func TestLongOutageKeepsRetryingSoon(t *testing.T) {
+	c := new(whatsmeow.Client)
+	keepRetrying(c)
+	for _, failures := range []int{1, 10, 500} {
+		c.AutoReconnectErrors = failures
+		if c.AutoReconnectHook == nil || !c.AutoReconnectHook(nil) {
+			t.Fatal("gave up on a linked session")
+		}
+		if want := min(failures, 15); c.AutoReconnectErrors != want {
+			t.Fatalf("%d failures wait for %d steps", failures, c.AutoReconnectErrors)
+		}
+	}
+}
+
+func TestSilentConnectionIsReplaced(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		errors int
+		silent time.Duration
+		want   bool
+	}{{1, 35 * time.Second, false}, {2, 75 * time.Second, false}, {3, 110 * time.Second, true},
+		{1, 8 * time.Hour, true}} { // The computer slept. The old connection cannot be alive.
+		if stalled(&events.KeepAliveTimeout{ErrorCount: c.errors, LastSuccess: now.Add(-c.silent)}, now) != c.want {
+			t.Fatal(c)
+		}
+	}
+}
+
+// The desktop may start this process again after "failed", but not after a final answer.
+func TestFinalAnswersAreNamed(t *testing.T) {
+	for want, event := range map[string]events.PermanentDisconnect{
+		"revoked": &events.LoggedOut{}, "replaced": &events.StreamReplaced{},
+		"banned": &events.TemporaryBan{}, "outdated": &events.ClientOutdated{},
+		"failed": &events.ConnectFailure{Reason: events.ConnectFailureGeneric},
+	} {
+		if got := ending(event); got != want {
+			t.Fatalf("%T: %s", event, got)
+		}
 	}
 }

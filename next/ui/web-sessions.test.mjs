@@ -58,9 +58,20 @@ test('only the failed browser retries, with bounded delays and no retries after 
     assert.notEqual(opened(b),stale)
     assert.equal(opened(a),first)
   }
+  // The browser stays "online" when only a VPN or proxy drops, so no event announces the
+  // return. A page that never loaded shows the problem and tries again every minute.
+  for(let i=0;i<3;i++){
+    const stale=opened(b)
+    status(b,'failed')
+    t.mock.timers.tick(59999)
+    assert.equal(pages.get(b).state,'failed')
+    assert.ok(pages.get(b).error)
+    t.mock.timers.tick(1)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.notEqual(opened(b),stale)
+    assert.equal(opened(a),first)
+  }
   status(b,'failed')
-  t.mock.timers.tick(60000)
-  assert.equal(pages.get(b).state,'failed')
   pages.open(b)
   status(b,'failed')
   pages.lock()
@@ -239,6 +250,19 @@ test('stable operation restores the budget even with repeated navigation events'
   status(a,'failed')
   t.mock.timers.tick(3000)
   assert.equal(pages.get(a).state,'loading')
+})
+
+test('a page that loaded earlier still waits for the network when it cannot open again',async t=>{
+  const {pages,opened,status}=fixture(t)
+  pages.open(a)
+  status(a,'ready')
+  for(const wait of [3000,10000,30000,60000,60000]){
+    const old=opened(a)
+    status(a,'failed')
+    t.mock.timers.tick(wait)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.notEqual(opened(a),old,wait)
+  }
 })
 
 test('hold retries during an outage and restore only eligible pages on reconnect',t=>{
