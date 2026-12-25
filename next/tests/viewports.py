@@ -155,7 +155,7 @@ def exercise(context, tmp):
                     assert dialog.locator(".desk-lock button").evaluate("b=>b.scrollWidth<=b.clientWidth")
             page.keyboard.press("Escape")
             expect(menu).to_be_focused()
-        page.wait_for_function("q.pending===0")
+        page.wait_for_function("() => q.pending===0")
         print("Bridge",page.evaluate("window.q"))
         assert not errors,errors
     except Exception:

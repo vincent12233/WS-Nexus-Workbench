@@ -10,6 +10,7 @@ import {boxNames} from './data.js'
 import {receptionState,syncingHistory} from './reception-state.mjs'
 import {Avatar} from './overview.jsx'
 import {portraitKey,RowPortrait,waitingInitials} from './chat-portrait.jsx'
+import {disconnected,loadWaiting,WaitingChip,WaitingTotal} from './waiting-replies.jsx'
 
 const channels=Object.entries(boxNames)
 const icons={assistant:Messages,support:Users,vip:Crown,third:Contacts}
@@ -19,7 +20,7 @@ function Count({n}){
   return n>0?<span class="live-count" title={n+' 条未读'} aria-label={'未读 '+n}>{n}</span>:null
 }
 
-export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect}){
+export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting}){
   const total=Object.values(chatUnread).reduce((a,b)=>a+b,0)
   return <>
     <header class="live-tools">
@@ -28,6 +29,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
         <button aria-pressed={!overview} class="live-focus" onClick={()=>toggle(false)}><Messages/>会话</button>
       </div>
       <span class="live-total">未读 <b>{total}</b> 条</span>
+      <WaitingTotal replies={replies} show={showWaiting}/>
       {!overview&&role==='third'&&<button class="link" onClick={switchThird}>{localThird?'在线私聊':'本机记录'}<ChevronRight/></button>}
       {connect&&<button class="link" title="关联设备" aria-label="关联设备" onClick={connect}><Radio/><span>关联设备</span></button>}
       {webSwitch}
@@ -87,7 +89,7 @@ export function LiveBoard(props){
 }
 
 const rowKey=row=>[row.account,row.local?'local':row.unlinked?'waiting':'thread',row.unlinked?row.phone:row.threadId||row.id].join('/')
-const defaults={account:'',query:'',unreadOnly:false,pages:[[0,0]]}
+const defaults={account:'',query:'',unreadOnly:false,waitingOnly:false,pages:[[0,0]]}
 
 // A background delivery often changes just one of hundreds of previews.
 // The bridge returns fresh DTOs, including a short answer array on contacts.
@@ -130,7 +132,7 @@ class Conversation extends Component {
         <span class="live-meta">
           {(c.unlinked||c.local)&&<span>{c.local?'本地':'待关联'}</span>}
           <Preview row={c} draft={c.draft||c.hasDraft} peer={group?c.sender||'群成员':'对方'}/>
-          <Count n={count}/>
+          {c.minutes!=null?<WaitingChip row={c}/>:<Count n={count}/>}
         </span>
       </span>
     </button>
@@ -159,10 +161,15 @@ function ReceptionHint({role,account,connections}){
     empty?'手机未返回可用私聊消息。':'尚未收到可展示的私聊消息。'}</small>
 }
 
-function Column({role,name,accounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory}){
+function Column({role,name,accounts,thirdAccounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory,waitingFirst}){
   const personal=role==='assistant'||role==='third',group=role==='vip'||role==='support'
-  const [params,setParams]=useState(()=>memory.current[role]?.params||defaults)
-  const {query,account,unreadOnly,pages}=params
+  // The toolbar total opens these columns once on their waiting list.
+  const [params,setParams]=useState(()=>{
+    if(!waitingFirst.current.delete(role))return memory.current[role]?.params||defaults
+    delete memory.current[role]
+    return {...defaults,waitingOnly:true}
+  })
+  const {query,account,unreadOnly,waitingOnly,pages}=params
   const cursor=pages.at(-1)
   const [result,setResult]=useState(null)
   const [error,setError]=useState('')
@@ -175,7 +182,7 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
   const refresh=useRef()
   const snapshot=useRef()
   const ready=result?.params===params
-  const visible=result&&result.params.account===account&&result.params.unreadOnly===unreadOnly?result:null
+  const visible=result&&result.params.account===account&&result.params.unreadOnly===unreadOnly&&result.params.waitingOnly===waitingOnly?result:null
   const select=useRef()
   select.current=ready?onSelect:()=>{}
   const day=new Date().toDateString()
@@ -196,7 +203,9 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
       do{
         again=false
         try{
-          const data=personal?await loadPrivate({account,role,recentFirst:true,includeLocal:role==='third',unreadOnly,query:/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim(),category:''},snapshot.current,cursor):
+          const term=/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim()
+          const data=waitingOnly?await loadWaiting({role,account,query:term},cursor[0]):
+            personal?await loadPrivate({account,role,recentFirst:true,includeLocal:role==='third',unreadOnly,query:term,category:''},snapshot.current,cursor):
             await call('assistant.rooms',{role,account,allAccounts:!account,query:query.trim(),filter:unreadOnly?'unread':'',offset:cursor[0]})
           if(!live)return
           const old=new Map(previous.map(row=>[rowKey(row),row]))
@@ -213,7 +222,8 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
           const first=rows[0]
           const nextHead=first&&JSON.stringify([rowKey(first),first.last,first.sourceId||first.lastPendingId||first.lastId,first.preview])
           const scrolled=head.current!=null&&pane?.scrollTop>8
-          if(scrolled&&head.current&&nextHead&&head.current!==nextHead)setFresh(true)
+          // The oldest wait comes first here, so a new head is not a new message.
+          if(scrolled&&!waitingOnly&&head.current&&nextHead&&head.current!==nextHead)setFresh(true)
           head.current=nextHead
           if(scrolled&&moved){
             const top=pane.getBoundingClientRect().top
@@ -221,7 +231,7 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
             if(row)anchor.current={key:row.dataset.key,y:row.getBoundingClientRect().top-top,scroll:pane.scrollTop}
           }
           setError('')
-          setResult({params,rows,accounts:data.accounts,next:personal?data.next:[cursor[0]+rows.length,0],more:data.more})
+          setResult({params,rows,accounts:data.accounts,counts:data.counts,next:data.next?data.next:[cursor[0]+rows.length,0],more:data.more})
         }catch(e){if(live){setError(e.message);setResult(null)}}
       }while(live&&again)
       busy=false
@@ -245,6 +255,11 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
     // Never let subsequent batches postpone an already scheduled refresh.
     if(prior.params===params&&prior.update!==update)refresh.current()
   },[params,update])
+  useEffect(()=>{
+    if(!waitingOnly)return
+    const timer=setInterval(()=>{if(!document.hidden)refresh.current()},60000)
+    return ()=>clearInterval(timer)
+  },[waitingOnly])
   useLayoutEffect(()=>{
     const pane=list.current, saved=anchor.current
     anchor.current=null
@@ -259,13 +274,15 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
       return ()=>{if(list.current)memory.current[role]={params,scroll:list.current.scrollTop}}
     }
   },[ready])
-  const options=role==='assistant'?accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>({code:a.name.slice(3)})):result?.accounts||[]
+  const options=role==='assistant'?accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>({code:a.name.slice(3)})):result?.accounts||(waitingOnly&&thirdAccounts)||[]
+  const behind=waitingOnly&&visible?.counts?disconnected(visible.counts,connections,role,account):[]
   const Icon=icons[role]
   return <section class="live-column" onKeyDown={move} data-role={role} aria-label={name}>
     <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
       placeholder={group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>
     <div class="live-filter">
-      {[false,true].map(value=><button key={String(value)} aria-pressed={value===unreadOnly} onClick={()=>patch({unreadOnly:value})}>{value?'未读':'全部'}</button>)}
+      {['全部','未读',...(personal?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
+        title={i===2?'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2})}>{label}</button>)}
       {ready&&(fresh||pages.length>1)&&<button class="live-new" onClick={()=>{
         if(pages.length>1)patch({})
         else {list.current.scrollTop=0;setFresh(false)}
@@ -276,6 +293,7 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
         {options.map(a=><option key={a.code} value={a.code}>{a.nickname||labels[role]} {a.code}</option>)}
       </select>
     </div>
+    {behind.length>0&&<p class="live-behind" role="status">{labels[role]} {behind.join('、')} 未连接，按已收到的消息计算，请核对手机。</p>}
     <div class="live-rows" ref={list} aria-busy={!ready&&!error} inert={!ready&&!error} onScroll={e=>{
       const scroll=e.currentTarget.scrollTop
       if(scroll<=8)setFresh(false)
@@ -285,9 +303,9 @@ function Column({role,name,accounts,connections,contacts,total,waitingCount,dire
       {!visible&&!error&&<p class="empty">正在加载…</p>}
       {visible&&!error&&!visible.rows.length&&<div class="live-empty">
         <span class="live-icon"><Icon/></span>
-        {visible.params.query?'没有匹配的会话':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
-        {personal&&!visible.params.query&&!unreadOnly&&<ReceptionHint {...{role,account,connections}}/>}
-        {account||visible.params.query||unreadOnly?<button class="link" onClick={()=>patch(defaults)}>清除筛选并显示全部</button>:
+        {visible.params.query?'没有匹配的会话':waitingOnly?'近 24 小时暂无待回复':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
+        {personal&&!visible.params.query&&!unreadOnly&&!waitingOnly&&<ReceptionHint {...{role,account,connections}}/>}
+        {account||visible.params.query||unreadOnly||waitingOnly?<button class="link" onClick={()=>patch(defaults)}>清除筛选并显示全部</button>:
           <button class="link" onClick={()=>patch({})}>刷新会话</button>}
         <button class="link" onClick={()=>onSelect(role,null,account)}>打开{name}<ChevronRight/></button>
       </div>}

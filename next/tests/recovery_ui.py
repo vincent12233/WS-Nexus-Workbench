@@ -86,7 +86,7 @@ def check(page, device, button, snap, read):
         };
     }""")
     send.click()
-    page.wait_for_function("typeof window.finishPreview === 'function'")
+    page.wait_for_function("() => typeof window.finishPreview === 'function'")
     device.emit("reconnecting")
     expect(connection).to_contain_text("正在重连", timeout=10000)
     page.evaluate("window.finishPreview()")

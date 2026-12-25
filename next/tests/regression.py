@@ -13,6 +13,11 @@ def main():
         print("未指定 PREVIOUS_BRIDGE，v7 升级兼容检查单独运行。", flush=True)
         separate.add("v7_compatibility")
     cases = [f for f in sorted(folder.glob("*.py")) if f.stem not in separate]
+    # REGRESSION_SHARD=2/4 runs every fourth case, starting from the second.
+    shard, shards = map(int, os.environ.get("REGRESSION_SHARD", "1/1").split("/"))
+    if not 1 <= shard <= shards:
+        sys.exit("REGRESSION_SHARD 应为 1/4 这样的分片。")
+    cases = cases[shard-1::shards]
     shots = sys.argv[1:]
     failed = []
     for index, case in enumerate(cases, 1):

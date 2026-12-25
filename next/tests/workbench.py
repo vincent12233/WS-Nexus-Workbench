@@ -58,7 +58,9 @@ def exercise(context, tmp):
         find('.agenda-days button').nth(1).click()
         dates=find('.screen:visible input[type=date]')
         expect(dates.first).to_be_visible()
-        assert dates.first.input_value() and dates.first.input_value()==dates.nth(1).input_value()
+        # The chosen day is applied just after the page appears.
+        expect(dates.first).not_to_have_value("")
+        expect(dates.nth(1)).to_have_value(dates.first.input_value())
         page.keyboard.press('Alt+ArrowLeft')
         find('.overview').evaluate("e=>{e.scrollTop=0; for(const child of e.children)child.scrollTop=0}")
         click('更多模块')

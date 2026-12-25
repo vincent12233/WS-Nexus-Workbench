@@ -4,11 +4,9 @@ import {ArrowRight,Bell} from './icons.js'
 import {Modal} from './modules.jsx'
 import {binding,title} from './web-accounts.jsx'
 import {captureStatus} from './web-sessions.js'
+import {deliveryIssues,overdue,waitLabel} from './waiting-replies.jsx'
 
-const waitLabel=n=>n<1?'刚刚':n<60?n+' 分钟':Math.floor(n/60)+' 小时'+(n%60?' '+n%60+' 分钟':'')
-const overdue=minutes=>minutes>=15
 const accountLabel=r=>r.alias||r.nickname?title(r)+' ('+r.code+')':title(r)
-const delivery={unconfirmed:'发送待确认，请先核对手机',failed:'发送失败'}
 
 // Keep the native page and receiver paired across account changes, including
 // a logout/login in an existing WebView. Never send a peer or message to it.
@@ -126,7 +124,7 @@ export function useReplyQueue({rows,webSessions,receiver,revision,open,show,clos
             return <button key={item.lastPendingId} disabled={busy} onClick={()=>jump(item)}>
               <span><strong>{item.name||item.phone}</strong>
                 <small>{accountLabel(owner)} · {item.name?item.phone:'待关联'}{item.messages>1?' · '+item.messages+' 条':''}</small>
-                {item.delivery&&<small class="wa-reply-warning">{delivery[item.delivery]}</small>}
+                {item.delivery&&<small class="wa-reply-warning">{deliveryIssues[item.delivery]}</small>}
               </span>
               <time data-late={overdue(item.minutes)}>{waitLabel(item.minutes)}</time>
               <ArrowRight/>
