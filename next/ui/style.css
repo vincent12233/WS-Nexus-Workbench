@@ -432,7 +432,6 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
   .connection .online { display: none }
 }
 @media(max-width:920px) {
-  .family { overflow-x: auto; flex: 0 1 auto; margin-left: 2px }
   .shell { --bar-height: 52px; grid-template-columns: minmax(0,1fr) }
   .sidebar { display: none }
   .nav-toggle .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 12; width: 224px }
@@ -445,7 +444,7 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
 @media(max-width:600px) {
   .shell { --gutter: 16px }
   .bar { padding: 0 6px; gap: 2px }
-  .bar>.icon:last-child, .subnav small { display: none }
+  .bar>.icon:last-child, .bar>.family, .subnav small { display: none }
   .bar .icon, .bar .quick { width: 32px; padding: 0 }
   .page-heading h1 { font-size: 23px }
   .shell { --page-top: 18px }

@@ -33,6 +33,7 @@ import './modules.css'
 import './desk.css'
 import './workspace.css'
 import './reception.css'
+import {homeCards} from './home-cards.mjs'
 import {receptionState} from './reception-state.mjs'
 
 const pages = {
@@ -135,7 +136,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [connections,setConnections]=useState({rows:[],errors:[]})
   const [revision,bump]=useState(0)
   const [peerRevision,peerChanged]=useState(0)
-  const [options,setOptions]=useState({...defaults,...preferences.options})
+  const [options,setOptions]=useState({...defaults,...preferences.options,cards:homeCards(preferences.options.cards)})
   const initialPage=Object.hasOwn(pages,options.start)?options.start:defaults.start
   const [page,setPage]=useState(initialPage)
   const [focused,focusCustomer]=useState(0)
@@ -382,7 +383,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         }
         if(other){
           if(settings.revision!==optionsRef.current.revision){
-            const next={...defaults,...settings.options}
+            const next={...defaults,...settings.options,cards:homeCards(settings.options.cards)}
             optionsRef.current=settings
             setOptions(next)
             setTabs(old=>[...new Set([...old,...next.pins.filter(k=>Object.hasOwn(pages,k))])])

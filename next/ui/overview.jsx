@@ -1,11 +1,14 @@
 import { useState, useEffect, useMemo } from 'preact/hooks'
-import { call } from './api.js'
+import { Tag } from 'antd'
+import { call, trial } from './api.js'
 import { curveMonotoneX, line } from 'd3-shape'
 import {
   Calendar, ChevronRight, ArrowUpRight, ArrowRight, Check, Monitor, CircleAlert,
-  Review, Messages, Users, Radio, Message, UserPlus, Files, History, Briefcase, MapPin, TrendUp
+  Review, Messages, Users, Radio, Message, UserPlus, Files, History, Briefcase, MapPin, TrendUp, Clock, Groups
 } from './icons.js'
 import { NativeSelect, NativeSelectOption, Badge } from './ui.jsx'
+import { RowPortrait, portraitKey, waitingInitials } from './chat-portrait.jsx'
+import { WaitingChip, deliveryIssues, disconnected, overdue, useWaitingList, waitLabel } from './waiting-replies.jsx'
 import './overview.css'
 
 const events = {connection:Radio, group:Users, message:Message}
@@ -82,6 +85,30 @@ function Chart({rows,go}) {
       </div>}
     </div>
   </div>
+}
+
+const channels={assistant:'助理',third:'三方'}
+
+// Customers whose last message has no reply yet, longest wait first.
+function Waiting({go,openChat,connections,demo,waiting,display}) {
+  const behind=demo?[]:Object.keys(channels).flatMap(role=>
+    disconnected(waiting.counts,connections,role).map(code=>channels[role]+' '+code))
+  const open=row=>row.unlinked?go('chat',{role:row.role,account:row.account,waitingReply:row}):openChat(row.threadId,true)
+  return <section class="waiting" {...display('waiting')} aria-label="等待回复">
+    <header><h2><Clock/>等待回复</h2>{waiting.total>waiting.rows.length&&<Badge variant="secondary">{waiting.total}</Badge>}
+      <button class="link" onClick={()=>go('chat')}>全部会话<ArrowRight/></button></header>
+    {waiting.error&&<p role="alert" class="attention">待回复读取失败，{waiting.ready?'以下是上次结果':'稍后自动重试'}：{waiting.error}</p>}
+    {behind.length>0&&<p class="waiting-behind" role="status">{behind.join('、')} 未连接，按已收到的消息计算，请核对手机。</p>}
+    {waiting.rows.map(row=><button class="waiting-row" key={row.role+row.account+row.phone+row.threadId} onClick={()=>open(row)}>
+      {(row.unlinked?row.portraitId>0:row.hasPhoto)?<RowPortrait key={portraitKey(row)} contact={row}/>:
+        row.unlinked?waitingInitials(row.phone):<Avatar contact={row}/>}
+      <span><strong>{row.name}<Tag>{channels[row.role]||'助理'} {row.account}</Tag>{row.unlinked&&<Tag>待关联</Tag>}</strong>
+        <small dir="auto">{row.replyIssue?deliveryIssues[row.replyIssue]:row.change==='revoke'?'对方撤回了一条消息':row.preview||'附件或其他内容'}</small></span>
+      {demo?<time>{row.time}</time>:<WaitingChip row={row}/>}
+      <ChevronRight/>
+    </button>)}
+    {!waiting.rows.length&&!waiting.error&&<p class="done">{waiting.ready?<><Check/>近 24 小时暂无待回复</>:'正在读取…'}</p>}
+  </section>
 }
 
 function LocalReceipts({go,active,revision,alerts,connections}) {
@@ -201,6 +228,13 @@ export function Overview(props) {
   const display=k=>({style:{order:options.cards.indexOf(k)},hidden:options.hidden.includes(k)})
   const [days,setDays] = useState(15)
   const today = trend.at(-1)
+  const demoList=useMemo(()=>{
+    const unread=contacts.filter(c=>c.unread&&c.threadId)
+    return {ready:true,total:unread.length,oldest:0,counts:[],rows:unread.slice(0,4).map(c=>({...c,role:c.role||'assistant'}))}
+  },[contacts])
+  const live=useWaitingList(props.active&&!props.demo&&!trial&&!options.hidden.includes('waiting'),
+    [props.revision,props.peerRevision,JSON.stringify(props.chatUnread),JSON.stringify(props.connections.rows.map(r=>[r.account,r.phase,r.liveReceived,r.historyReceived]))].join('/'))
+  const waiting=props.demo?demoList:trial?{...live,ready:true}:live
   const rows = useMemo(()=>trend.slice(-days),[trend,days])
   return <div class="overview">
     <header class="page-heading">
@@ -211,6 +245,13 @@ export function Overview(props) {
       </div>
     </header>
     <div class="headline-stats" hidden={options.hidden.includes('trend')}>
+      <button class="waiting-total" data-late={overdue(waiting.oldest)} onClick={()=>go('chat')}>
+        <span><Clock/>待回复会话</span><b>{waiting.ready?waiting.total:'—'}</b>
+        <small>{!waiting.ready?waiting.error?'暂时无法读取':'正在读取':!waiting.total?'近 24 小时':props.demo?'打开消息工作台':'最久已等 '+waitLabel(waiting.oldest)}</small>
+      </button>
+      <button class="review-total" onClick={()=>go('review')}>
+        <span><Review/>待核对资料</span><b>{pendingCount+props.factCount}</b><small>{pendingCount+props.factCount?'等待确认':'已全部处理'}</small>
+      </button>
       <div class="metrics">
           {series.map(({key,name,Icon},i)=>{
             const delta = today[key]-trend.at(-2)[key]
@@ -221,13 +262,11 @@ export function Overview(props) {
               </div>
             </div>
           })}
-          <div><span><Users/>监控群组</span><div><strong title={groupCount}><button onClick={()=>go('groups')}>{compact.format(groupCount)}</button></strong></div></div>
+          <div><span><Groups/>监控群组</span><div><strong title={groupCount}><button onClick={()=>go('groups')}>{compact.format(groupCount)}</button></strong></div></div>
         </div>
-      <button class="review-total" onClick={()=>go('review')}>
-        <span><Review/>待核对资料</span><b>{pendingCount+props.factCount}</b><ArrowRight/>
-      </button>
     </div>
     <div class="overview-main">
+      <Waiting {...props} {...{waiting,display}}/>
       <section class="trend" {...display('trend')} aria-label="客户趋势">
         <header class="trend-key">
           <h2>客户趋势</h2>

@@ -11,9 +11,9 @@
 .live-total { margin-right:auto; color:var(--quiet); padding-left:18px; border-left:1px solid var(--rule); white-space:nowrap }
 .live-total b { color:var(--accent); font-size:16px }
 .live-total:has(+.live-waiting) { margin-right:0 }
-.live-waiting { display:flex; gap:4px; margin-right:auto; padding:4px 0 4px 18px; border-left:1px solid var(--rule); border-radius:0; color:var(--quiet); font-weight:600; font-size:13px; white-space:nowrap }
-.live-waiting:hover { text-decoration:underline }
-.live-waiting[data-late=true] { color:var(--alert) }
+.live-waiting { display:flex; gap:4px; margin-right:auto; padding:4px 12px; border-radius:14px; color:var(--body); background:var(--rail); font-weight:600; font-size:13px; white-space:nowrap }
+.live-waiting:hover { box-shadow:inset 0 0 0 1px currentColor }
+.live-waiting[data-late=true] { color:var(--alert); background:var(--tint) }
 .live-board,.inbox-bar.live-channels { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; padding:0; background:var(--paper) }
 .live-board { min-height:0; flex:1 }
 .chat-workspace [data-role=assistant] { --tone:var(--accent); --wash:var(--selected) }
@@ -78,7 +78,6 @@
 .live-filter:has(.live-new) button { white-space:nowrap; padding-inline:5px }
 .live-filter select { min-width:0 }
 .shell[data-reception]:not(.dark,.berry) .chat-workspace .messages { background-color:#edf5f2 }
-.shell[data-reception]:not(.dark,.berry) .chat-workspace .message.outgoing>div { background:#cdf2e5 }
 .live-empty { display:flex; flex-direction:column; align-items:center; padding:44px 16px 12px; gap:12px; font-size:13px; color:var(--quiet) }
 .live-empty .live-hint { font-size:13px; line-height:1.55; text-align:center; overflow-wrap:anywhere }
 .live-empty button { display:flex; align-items:center; font-size:13px }
@@ -89,8 +88,13 @@
 .member-author small { font-size:11px; color:var(--quiet) }
 .chat-workspace .messages { background:radial-gradient(color-mix(in srgb,var(--body) 6%,transparent) 1px,transparent 1px) center / 19px 19px, var(--rail); overscroll-behavior:contain }
 .chat-workspace .outgoing .live-author { text-align:right; color:var(--accent) }
-.chat-workspace .message.outgoing>div { background:var(--selected); color:var(--ink) }
-.chat-workspace .outgoing .translation { color:var(--body) }
+/* Everything inside a sent bubble follows its solid ground, including files,
+   quotes and links that use the shared palette. */
+.chat-workspace .message.outgoing>div:not(.bubble-tools) {
+  --ink:#fff; --body:var(--bubble-text); --quiet:var(--bubble-text); --accent:#fff; --alert:#ffe0d2; --plum:#fff;
+  --paper:#ffffff24; --rail:#ffffff1c; --selected:#ffffff24; --hover:#ffffff24; --tint:#ffffff2e; --rule:#ffffff4d; --border:#ffffff59;
+  background:var(--bubble); color:var(--ink);
+}
 .chat-workspace .message.outgoing time { text-align:right }
 .live-info { display:none; overflow:auto; border-left:1px solid var(--rule); padding:18px; background:var(--paper) }
 .live-info header { font-weight:600; font-size:15px; margin-bottom:14px }

@@ -1,9 +1,7 @@
 import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
-import {Messages,Users,Contacts,Settings,Radio,Search,ChevronRight,Pin} from './icons.js'
-import Crown from '~icons/lucide/crown'
-import Columns from '~icons/lucide/columns-4'
+import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner} from './icons.js'
 import {call} from './api.js'
 import './groups-art.css'
 import {boxNames} from './data.js'
@@ -13,7 +11,7 @@ import {portraitKey,RowPortrait,waitingInitials} from './chat-portrait.jsx'
 import {disconnected,loadWaiting,WaitingChip,WaitingTotal} from './waiting-replies.jsx'
 
 const channels=Object.entries(boxNames)
-const icons={assistant:Messages,support:Users,vip:Crown,third:Contacts}
+const icons={assistant:Messages,support:Support,vip:Crown,third:Partner}
 const labels={assistant:'助理',support:'客服',vip:'VIP',third:'三方'}
 
 function Count({n}){

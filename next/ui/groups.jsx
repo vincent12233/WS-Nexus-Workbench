@@ -12,8 +12,8 @@ import { CatalogBridge } from './catalog-bridge.jsx'
 import { GroupSync, RosterCheck } from './group-sync.jsx'
 import { GroupActions } from './group-actions.jsx'
 import { GroupCoverage, GroupPager, GroupPicture, MemberCells, MemberPanel, groupTime } from './groups-panel.jsx'
-import Scan from '~icons/lucide/scan-face'
-import Download from '~icons/lucide/download'
+import Scan from '~icons/tabler/face-id'
+import Download from '~icons/tabler/download'
 import './groups.css'
 
 const api=(action,args)=>call('groups.'+action,args)

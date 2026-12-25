@@ -20,22 +20,25 @@ export function disconnected(counts,connections,role,account){
   return counts.filter(c=>c.role===role&&(!account||c.account===account)&&!live.has(c.account)).map(c=>c.account)
 }
 
-// Total for both private channels. It ages every minute, and follows changes
+// Both private channels. The queue ages every minute, and follows changes
 // at most once per three seconds while history is still arriving.
-export function useWaitingReplies(enabled,stamp){
-  const [counts,save]=useState([])
+function useQueue(enabled,stamp,args,idle){
+  const [state,save]=useState({})
   const last=useRef(-Infinity)
   useLayoutEffect(()=>{
-    if(!enabled){save([]);return}
+    if(!enabled){idle?.(save);return}
     let live=true,timer
     async function read(){
       clearTimeout(timer)
       if(!document.hidden){
         last.current=performance.now()
         try{
-          const data=await call('assistant.replyQueue',{role:'all'})
-          if(live)save(data.counts)
-        }catch{ /* Keep the previous total. The column reports a failed read. */ }
+          const data=await call('assistant.replyQueue',{role:'all',...args})
+          if(live)save({data})
+        }catch(e){
+          // Keep the previous figures. Each view decides how to report this.
+          if(live)save(old=>({...old,error:e.message}))
+        }
       }
       if(live)timer=setTimeout(read,60000)
     }
@@ -44,6 +47,12 @@ export function useWaitingReplies(enabled,stamp){
     timer=setTimeout(read,Math.max(0,last.current+3000-performance.now()))
     return ()=>{live=false;clearTimeout(timer);document.removeEventListener('visibilitychange',resume)}
   },[enabled,stamp])
+  return state
+}
+
+const clear=save=>save({})
+export function useWaitingReplies(enabled,stamp){
+  const counts=useQueue(enabled,stamp,null,clear).data?.counts||[]
   return {roles:new Set(counts.map(c=>c.role)),total:counts.reduce((n,c)=>n+c.count,0),oldest:Math.max(0,...counts.map(c=>c.minutes))}
 }
 
@@ -59,4 +68,14 @@ export function WaitingChip({row}){
   return <span class="live-wait" data-late={overdue(row.minutes)||!!row.replyIssue}
     title={(row.messages>1?row.messages+' 条未回复 · ':'')+(row.replyIssue?deliveryIssues[row.replyIssue]+' · ':'')+'已等 '+waitLabel(row.minutes)}>
     {row.replyIssue&&(row.replyIssue==='failed'?'发送失败 · ':'待确认 · ')}已等 {waitLabel(row.minutes)}</span>
+}
+
+// The overview also names the customers who have waited longest. It keeps the
+// last list while another page is open, so returning does not move the page.
+const withRows={details:true,chats:true}
+export function useWaitingList(enabled,stamp){
+  const {data,error}=useQueue(enabled,stamp,withRows)
+  return {error,ready:!!data,total:data?.total||0,counts:data?.counts||[],
+    oldest:Math.max(0,...(data?.counts||[]).map(c=>c.minutes)),
+    rows:(data?.rows||[]).slice(0,4).map(row=>({...row,avatar:avatarUrl(row.avatar)}))}
 }

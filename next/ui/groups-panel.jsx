@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Modal } from './modules.jsx'
 import { ArrowUpRight, Check, ChevronRight, Contacts, Copy, Message, RotateCcw, X } from './icons.js'
-import Crown from '~icons/lucide/crown'
-import Image from '~icons/lucide/image'
-import Link from '~icons/lucide/link-2'
+import Crown from '~icons/tabler/crown'
+import Image from '~icons/tabler/photo'
+import Link from '~icons/tabler/link'
 import './groups-art.css'
 
 export function GroupPicture({group}) {

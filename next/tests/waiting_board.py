@@ -141,6 +141,28 @@ def check(context, home, runtime, mock):
         expect(chips).to_have_count(1)
         assistant.locator("select").select_option("")
 
+        # The overview leads with the same queue and opens linked and unmatched chats directly.
+        def overview():
+            page.locator(".sidebar [data-page=home]").click()
+            expect(waiting.locator(".waiting-row")).to_have_count(4)
+
+        waiting = page.locator(".overview .waiting")
+        overview()
+        expect(page.locator(".waiting-total b")).to_have_text("4")
+        expect(page.locator(".waiting-total")).to_contain_text("最久已等 48 分钟")
+        expect(page.locator(".waiting-total")).to_have_attribute("data-late", "true")
+        expect(waiting.locator(".live-wait").first).to_have_text("已等 48 分钟")
+        expect(waiting.locator(".waiting-behind")).to_have_count(0)
+        snap("waiting-overview")
+        waiting.locator(".waiting-row").nth(1).click()
+        expect(page.locator(".chat-private .messages")).to_contain_text("三方来信")
+        overview()
+        waiting.locator(".waiting-row").filter(has_text=FRESH).click()
+        expect(page.locator(".chat-private .messages")).to_contain_text("刚来的消息")
+        assert queue()["total"] == 4
+        toolbar.click()
+        expect(chips).to_have_count(3)
+
         # An unmatched number opens its own waiting conversation. Reading is not a reply.
         assistant.locator(".live-row").filter(has_text=FRESH).click()
         expect(page.locator(".chat-private .messages")).to_contain_text("刚来的消息")
@@ -169,6 +191,10 @@ def check(context, home, runtime, mock):
         refresh()
         expect(page.locator(".live-behind")).to_contain_text("助理 A 未连接")
         expect(third.locator(".live-empty")).to_contain_text("近 24 小时暂无待回复")
+        page.locator(".sidebar [data-page=home]").click()
+        expect(waiting.locator(".waiting-row")).to_have_count(2)
+        expect(waiting.locator(".waiting-behind")).to_contain_text("助理 A 未连接")
+        page.locator(".sidebar [data-page=chat]").click()
         api("assistant.authorize", account="W", archive=False)
         assert [r["account"] for r in settle(1)] == ["A"]
         click("清除筛选并显示全部", third)

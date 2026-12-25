@@ -7,11 +7,12 @@ import { boxNames, moduleTone, generalModes, privateModes } from './data.js'
 import { businessTabs, workTabs } from './business.jsx'
 import { reports } from './analytics.jsx'
 import { call } from './api.js'
+import { homeCards } from './home-cards.mjs'
 import { Page, Tabs, Empty, Pager, CustomerPicker } from './modules.jsx'
 
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'left',pins:[],tone:'studio',
-  cards:['trend','connections','inbox','events','agenda','summary'],hidden:[],idle:0,
+  cards:homeCards(),hidden:[],idle:0,
   notifications:false,tray:false,windowsCloseToTray:true,legacyWeb:false,dock:null,presets:[]
 }
 const sections=[
@@ -19,7 +20,7 @@ const sections=[
   ['分析与辅助','analytics','review','enrich','assistant','automation','phone'],
   ['数据与设置','governance','maintenance','accounts']
 ]
-const labels={trend:'客户趋势',connections:'账号同步',agenda:'近期跟进',summary:'工作摘要',inbox:'待核对',events:'最近动态'}
+const labels={waiting:'等待回复',trend:'客户趋势',connections:'账号同步',agenda:'近期跟进',summary:'工作摘要',inbox:'待核对',events:'最近动态'}
 const features=[
   ...Object.entries(boxNames).map(([role,name])=>[name,'chat',{role}]),
   ...[...generalModes,...privateModes].map(mode=>[mode,'assistant',{mode}]),
@@ -266,9 +267,9 @@ export async function portrait(file) {
   return canvas.toDataURL('image/jpeg',.88)
 }
 const workLayouts=[
-  {key:'chat',name:'私聊跟进',pins:['tasks','enrich','assistant'],cards:['agenda','summary','connections','trend','inbox','events']},
-  {key:'groups',name:'群组核对',pins:['groups','notices','automation'],cards:['connections','summary','trend','agenda','events','inbox']},
-  {key:'business',name:'业务复核',pins:['business','analytics','tasks'],cards:['summary','trend','agenda','connections','inbox','events']}
+  {key:'chat',name:'私聊跟进',pins:['tasks','enrich','assistant'],cards:['waiting','agenda','summary','connections','trend','inbox','events']},
+  {key:'groups',name:'群组核对',pins:['groups','notices','automation'],cards:['connections','waiting','summary','trend','agenda','events','inbox']},
+  {key:'business',name:'业务复核',pins:['business','analytics','tasks'],cards:['waiting','summary','trend','agenda','connections','inbox','events']}
 ]
 const layoutSnapshot=({layout,tone,cards,hidden,dock,pins})=>({layout,tone,cards,hidden,dock,pins})
 const proposedLayout=(current,task)=>({...current,cards:task.cards,pins:[...new Set([...current.pins,...task.pins])]})
@@ -411,7 +412,7 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
           patch({presets:[{name:preset.trim(),snapshot},...draft.presets.filter(p=>p.name!==preset.trim())]});setPreset('')
         }}>保存当前布局</button></div>
       {draft.presets.map(p=><div class="desk-sort"><strong>{p.name}</strong>
-        <button class="btn" onClick={()=>{patch(p.snapshot);setTab('外观与布局')}}>使用</button>
+        <button class="btn" onClick={()=>{patch({...p.snapshot,cards:homeCards(p.snapshot.cards)});setTab('外观与布局')}}>使用</button>
         <button class="link" onClick={()=>patch({presets:draft.presets.filter(v=>v!==p)})}>移除</button>
       </div>)}
       <p>布局预设包括侧栏、首页、固定模块和资料分屏。使用相同名称会更新已有预设。</p>
