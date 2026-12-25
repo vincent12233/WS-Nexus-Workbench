@@ -295,6 +295,7 @@ internal sealed partial class DeviceImport
             {
                 readConnection=autoRead?direct.Connection:"";
                 direct.Activate(receiveMedia,includeArchived,known?.Keys.ToHashSet(),followCustomers);
+                direct.KeepRunning();
                 phase="online";
                 if(rooms!=null)RequestDeviceCatalog(rooms,direct.Connection);
             }
@@ -629,6 +630,7 @@ internal sealed partial class DeviceImport
         string? PollDevice(SqliteConnection db,ModuleDb sql)
         {
             var device=direct!;
+            device.Revive(db);
             ExpireHistory();
             status=device.CheckedStatus(phone);
             if(status!="SCAN_QR_CODE")lastDeviceCode=null;

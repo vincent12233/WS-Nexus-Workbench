@@ -15,6 +15,19 @@ export function inboxIdentity(...selfContacts) {
     return numbers.size===1?createHash('sha256').update('WSNexus/inbox/1/'+[...numbers][0]).digest('hex'):'';
 }
 
+// On Windows, antivirus and search indexing can briefly hold a file that was just written.
+// An unsaved session would end the connection, so wait for it, for about two seconds in all.
+const waiting=new Int32Array(new SharedArrayBuffer(4));
+function whenReleased(work){
+    for(let pause=8;;pause*=2){
+        try{return work();}
+        catch(error){
+            if(pause>1024 || !['EPERM','EACCES','EBUSY'].includes(error.code))throw error;
+            Atomics.wait(waiting,0,0,pause);
+        }
+    }
+}
+
 // The native host holds an exclusive writer lock and supplies a Windows-user-protected key over stdin.
 export function openAuth(folder,key) {
     if(key.length!==32) throw new Error('invalid key');
@@ -31,8 +44,8 @@ export function openAuth(folder,key) {
         const iv=randomBytes(12);
         const cipher=createCipheriv('aes-256-gcm',key,iv);
         const payload=Buffer.concat([cipher.update(JSON.stringify(saved,BufferJSON.replacer),'utf8'),cipher.final()]);
-        fs.writeFileSync(file+'.tmp',Buffer.concat([iv,cipher.getAuthTag(),payload]),{flush:true});
-        fs.renameSync(file+'.tmp',file);
+        whenReleased(()=>fs.writeFileSync(file+'.tmp',Buffer.concat([iv,cipher.getAuthTag(),payload]),{flush:true}));
+        whenReleased(()=>fs.renameSync(file+'.tmp',file));
     }
     return {
         historyRequested:()=>saved.historyRequested??0,

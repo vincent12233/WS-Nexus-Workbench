@@ -16,7 +16,9 @@ export default function(){
         if(++attempt<=100)ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:408}}}});
         else{
             ev.emit('connection.update',{connection:'open'});
-            setImmediate(()=>ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:Number(process.env.FINAL_REASON)}}}}));
+            // A temporary answer can come before the one that decides.
+            const reason=attempt===101 && process.env.FIRST_REASON || process.env.FINAL_REASON;
+            setImmediate(()=>ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:Number(reason)}}}}));
         }
     });
     return {ev,ws,end(){},query:async()=>({content:[]})};
@@ -49,3 +51,16 @@ for(const [name,group,terminal,state] of [['private',false,401,'revoked'],['supp
         waits.forEach((ms,i)=>{const base=Math.min(60000,1000*2**i);assert.ok(ms>=base && ms<base+500);});
     });
 }
+// The SDK reports 500 for a server fault and for every stream error without a code of its own.
+for(const group of [false,true])test((group?'group':'private')+' reconnects after a server fault',{timeout:6000},async t=>{
+    const child=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(hook),fileURLToPath(new URL('./login.mjs',import.meta.url))],
+        {stdio:['pipe','pipe','ignore'],env:{...process.env,FIRST_REASON:'500',FINAL_REASON:'401'}});
+    t.after(()=>child.kill());
+    let stdout='';
+    child.stdout.on('data',d=>stdout+=d);
+    child.stdin.write(JSON.stringify(group?{key:'',groupChat:true,allGroups:true}:{key:'',privateAccounts:[]})+'\n');
+    await once(child,'close');
+    const events=stdout.trim().split('\n').map(row=>JSON.parse(row.slice(5)).state);
+    assert.equal(events.filter(e=>e==='online').length,2,'a fault must not end a linked session');
+    assert.equal(events.at(-1),'revoked');
+});

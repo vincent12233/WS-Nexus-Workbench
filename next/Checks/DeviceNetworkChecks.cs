@@ -9,6 +9,22 @@ internal static class DeviceNetworkChecks
             if(!ok)throw new Exception("设备网络检查失败 · "+message);
         }
 
+        // A VPN or proxy switch must be visible to a helper that cannot get through.
+        static string Route(string? servers,string? bypass=null)=>
+            DeviceNetwork.Configure(new Dictionary<string,string?>(),false,()=>(servers,bypass));
+        Check(Route("127.0.0.1:7890")==Route("https=127.0.0.1:7890")&&Route(null)==Route("")&&
+            new[]{Route(null),Route("127.0.0.1:7890"),Route("127.0.0.1:7897"),Route("127.0.0.1:7890","localhost")}
+                .Distinct().Count()==4,"识别代理切换");
+
+        // One fault recurring without a stable minute stops. Network trouble never does.
+        var plan=new RestartPlan();
+        var waits=Enumerable.Range(0,RestartPlan.Limit).Select(_=>plan.Next(0,false)).ToArray();
+        Check(waits.SequenceEqual(new long?[]{1000,3000,10000,30000,60000,60000}),"重启间隔");
+        Check(plan.Next(0,false)==null,"反复出错时停止");
+        Check(plan.Next(RestartPlan.Settled,false)==1000,"稳定运行后重新计次");
+        for(int i=0;i<500;i++)Check(plan.Next(0,true) is >0 and <=60000,"断网期间持续重连");
+        Check(plan.Next(0,false)==60000,"断网不占用出错次数");
+
         foreach(var native in new[]{false,true})
         {
             var direct=new Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase){

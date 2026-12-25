@@ -24,11 +24,21 @@ internal sealed partial class DeviceImport
             if(connection=="")return;
             if(connection!=state.Connection)ClearDeviceCatalog(state);
             state.Connection=connection;
+            state.RetryAt=0;
             state.Request=Guid.NewGuid().ToString("N");
             state.Deadline=Environment.TickCount64+45_000;
             state.Ready=false;
             state.Approval="";
             direct!.RefreshGroups(connection,state.Request);
+        }
+
+        // One unanswered or incomplete directory must not end the connection. Watched
+        // groups keep arriving. Sending waits until a complete directory confirms them.
+        static void RetryDeviceCatalog(RoomState state)
+        {
+            state.Request="";
+            state.RetryAt=Environment.TickCount64+state.RetrySeconds*1000;
+            state.RetrySeconds=Math.Min(120,state.RetrySeconds*2);
         }
 
         void SetDeviceWatches(RoomState state)
@@ -50,10 +60,11 @@ internal sealed partial class DeviceImport
             var connection=device.Connection;
             if(connection!=state.Connection && !FinishRoomQueue(db,state))return;
             if(connection=="")return;
-            if(connection!=state.Connection || state.Ready && Environment.TickCount64>=state.RefreshAt)
+            if(connection!=state.Connection || state.Ready && Environment.TickCount64>=state.RefreshAt ||
+                state.RetryAt!=0 && Environment.TickCount64>=state.RetryAt)
                 RequestDeviceCatalog(state,connection);
             if(state.Request!="" && device.Connection==connection && Environment.TickCount64>=state.Deadline)
-                throw new InvalidOperationException("设备未及时返回群目录，请检查手机连接后重试。");
+                RetryDeviceCatalog(state);
 
             DrainRoomQueue(db,state);
         }
@@ -81,6 +92,7 @@ internal sealed partial class DeviceImport
                 if(packet.Text("state")=="directory")
                 {
                     if(state.Connection!=device.Connection || state.Request=="" || packet.Text("request")!=state.Request)continue;
+                    if(packet.Text("result") is "query-error" or "invalid"){RetryDeviceCatalog(state);continue;}
                     var headers=DirectClient.Headers(packet);
                     state.Catalog.Clear();
                     foreach(var group in headers)state.Catalog.Add(group.group,group);

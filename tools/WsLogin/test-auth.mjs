@@ -49,6 +49,25 @@ try{
     assert.throws(()=>openAuth(dir,randomBytes(32)));
     await auth.state.keys.set({'pre-key':{'7':null}});
     assert.equal((await openAuth(dir,key).state.keys.get('pre-key',['7']))['7'],undefined);
+    // Antivirus and search indexing on Windows can hold the saved file for a moment.
+    const {renameSync}=fs;
+    let refusals=3;
+    for(const code of ['EPERM','EACCES','EBUSY']){
+        refusals=3;
+        fs.renameSync=(...args)=>{
+            if(refusals-->0)throw Object.assign(Error('held by another program'),{code});
+            return renameSync(...args);
+        };
+        try{auth.save({platform:code});}finally{fs.renameSync=renameSync;}
+        assert.equal(openAuth(dir,key).state.creds.platform,code);
+    }
+    // A file that stays locked, or any other error, is still reported and keeps the previous session.
+    let tries=0;
+    fs.renameSync=()=>{tries++;throw Object.assign(Error('no space'),{code:'ENOSPC'});};
+    try{assert.throws(()=>auth.save({platform:'lost'}),/no space/);}finally{fs.renameSync=renameSync;}
+    assert.equal(tries,1);
+    assert.equal(openAuth(dir,key).state.creds.platform,'EBUSY');
+    console.log('PASS session save waits for a file held by another program');
     auth.revoke();
     assert.equal(openAuth(dir,key).state.creds.me,undefined);
     console.log('PASS encrypted persistence, reconnect state, key deletion, wrong-key rejection and revocation');

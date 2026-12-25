@@ -19,6 +19,7 @@ internal sealed partial class GroupSync
 
         object PollDevice(SqliteConnection db,DirectClient device)
         {
+            device.Revive(db);
             status=device.Status;
             if(status is "FAILED" or "REVOKED")throw new InvalidOperationException(device.Error);
             if(stamp=="")

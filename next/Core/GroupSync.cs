@@ -304,6 +304,7 @@ internal sealed partial class GroupSync
                     if(direct!=null)
                     {
                         direct.Activate(false);
+                        if(background)direct.KeepRunning();
                         if(events)deviceEvents="connecting";
                     }
                     else if(events)stream=new(client!,phone,cancel.Token);
