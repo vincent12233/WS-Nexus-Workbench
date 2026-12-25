@@ -34,6 +34,17 @@
 | [Slack · 自定义侧栏](https://slack.com/help/articles/360043207674-Organize-your-sidebar-with-custom-sections)支持拖动会话进入个人分组。 | 用户可以将经常看的群放到同一组。拖动只改显示顺序，不改群归属、助理绑定或监控权限。 | 将专用群拖入常用组后，普通助理账号仍无法代替监控账号执行操作。 |
 | [Superhuman · 跟进提醒](https://superhuman.com/mail)允许按对方是否回复决定是否提醒。 | 在对话内安排回访，显示等待回复状态。收到新消息后提示查看，仍需登记跟进结果才能标为完成。 | 助理 A 等待回复时，客户只回复了助理 B。A 的任务不能被自动完成。 |
 
+## 聚合翻译软件和开源收件箱的取舍
+
+以下来源通过搜索结果摘要了解，**本次未能打开原页面核对**，也未登录或试用产品。厂商教程可能夸大功能，只作为交互方向参考。
+
+| 来源摘要 | 新版采用方式 | 未采用的部分 |
+|---|---|---|
+| [易翻译教程](https://tt-yifanyia.com/%E6%98%93%E7%BF%BB%E8%AF%91-whatsapp-%E8%81%94%E7%B3%BB%E4%BA%BA%E8%AF%AD%E8%A8%80%E6%80%8E%E4%B9%88%E5%8D%95%E7%8B%AC%E8%AE%BE%E7%BD%AE%EF%BC%9F/)称可为单个联系人设置翻译语言，收发方向分开。搜索摘要提到该站有停业整顿公告。 | 回复语言按会话建议，沿用人工核对过的选择。来信语言仍由助理设置决定。 | 不在按下发送时自动翻译并直接发出。 |
+| [Chatwoot 常用回复](https://www.chatwoot.com/docs/user-guide/features/canned-responses)可在输入框用 `/` 调出。 | 用 `/` 查找当前账号的常用语，只填入草稿。 | 不跨助理共用常用语，保持账号隔离。 |
+| [Weblate 检查项](https://docs.weblate.org/en/weblate-5.15.2/admin/checks.html)提示译文缺少占位符等问题。 | 在本机对照数字、链接和邮箱，由人工确认差异。 | 不自动改写译文，不因此额外调用模型。 |
+| [Wati 收件箱翻译](https://support.wati.io/en/articles/12232014-how-to-use-ai-translation-in-your-team-inbox)可查看回复的原文。 | 发出的译文可带入翻译前的原稿，核对后保存。 | 不自动写入，保留人工核对。 |
+
 ## 管理主档、业务与独立号码台账
 
 | 官方依据与观察 | 新版采用方式 | 如何验证 |

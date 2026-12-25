@@ -1314,8 +1314,9 @@ public static partial class Assistant
             thread,outgoing,message,args.Int("before"));
         if(rows.Count==0) return new {rows,before=0};
         var translations=TranslationMemory(sql,thread,rows.Select(x=>x.text));
+        var drafts=SentDrafts(sql,thread,rows.Where(m=>m.outgoing).Select(m=>m.text));
         return new {rows=rows.Take(10).Select(m=>new {m.id,m.stamp,m.text,m.outgoing,
-            suggestion=translations.GetValueOrDefault((m.outgoing,m.text),"")}),before=rows.Count>10?rows[9].id:0};
+            suggestion=translations.GetValueOrDefault((m.outgoing,m.text))??(m.outgoing?drafts.GetValueOrDefault(m.text.Trim()):null)??""}),before=rows.Count>10?rows[9].id:0};
     }
 
     static object Memory(ModuleDb sql,JsonElement args,int thread)

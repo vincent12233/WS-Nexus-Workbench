@@ -13,7 +13,7 @@ import { Photo } from './customers.jsx'
 import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
-import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, useReplyTransfers } from './online-send.jsx'
+import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, usePhrasePicker, useReplyTransfers } from './online-send.jsx'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/lucide/check'
@@ -1704,6 +1704,8 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     if(updated.length>16000) throw new Error('草稿不能超过 16000 字。')
     type(updated)
   }
+  const picking=usePhrasePicker({draft,phrases:extra.phrases,insert:type,editor,
+    enabled:replying&&!waiting&&!drafts.notice&&!drafts.file&&!history?.readOnly})
   function openTranslation(message){
     run(async()=>{
       if(!message&&await flush()===false)throw Error('请先核对草稿。')
@@ -1814,7 +1816,8 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         {replying && drafts.notice}
         {online&&canReview&&!draft&&!drafts.file&&!history.deliveryWarning&&
           <ReplyShortcuts phrases={extra.phrases} editor={editor} insert={type}/>}
-        <textarea ref={editor} rows="2" maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
+        {picking.view}
+        <textarea ref={editor} {...picking.field} rows="2" maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
           placeholder={replying?'以'+privateLabel(contact.role)+' '+contact.account+' 回复…':'记录客户来信原文…'}
           value={incoming ?? draft} disabled={!history} readOnly={busy}
           onInput={e=>type(e.currentTarget.value)} onBlur={flush}
@@ -1823,6 +1826,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
           onPointerDown={e=>resizeStart.current=e.currentTarget.offsetHeight}
           onPointerUp={e=>{if(e.currentTarget.offsetHeight!==resizeStart.current)configure({composeHeight:e.currentTarget.offsetHeight})}}
           onKeyDown={e=>{
+            picking.keyDown(e)
             if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
               e.preventDefault()
               if(e.repeat)return
@@ -1928,6 +1932,7 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
   },identity)
   const {draft,file,flush}=drafts
   const [phrases,setPhrases]=useState([])
+  const picking=usePhrasePicker({draft,phrases,insert:drafts.type,editor,enabled:!locked&&!file&&canSend&&!failure})
   useEffect(()=>{
     if(!canSend)return
     let active=true
@@ -2041,10 +2046,12 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
       </div>}
       {!locked&&!draft&&!file&&!deliveryWarning&&canSend&&latest&&!failure&&
         <ReplyShortcuts phrases={phrases} editor={editor} insert={drafts.type}/>}
-      <textarea ref={editor} data-chat-draft="" rows="2" maxLength={16000} aria-label="回复草稿"
+      {picking.view}
+      <textarea ref={editor} {...picking.field} data-chat-draft="" rows="2" maxLength={16000} aria-label="回复草稿"
         placeholder={'以'+privateLabel(role)+' '+account+' 回复 '+phone+'…'} readOnly={locked} value={draft}
         onInput={e=>drafts.type(e.currentTarget.value)} onBlur={flush} onPaste={pasteFiles(changeFile)}
         onKeyDown={e=>{
+          picking.keyDown(e)
           if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
             e.preventDefault()
             if(!e.repeat)prepare()

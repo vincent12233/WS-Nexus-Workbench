@@ -10,6 +10,7 @@ import { chatRows, phoneOf, readChatExport } from './chat-export.js'
 import { localPrefix, localTask, ModelDiscovery, LocalCall, remoteProvider, remoteTask, RemoteCall, RemoteCatalog } from './local-model.jsx'
 import { Sweep } from './sweep.jsx'
 import { FillReview } from './fill-review.jsx'
+import { useTranslationCheck } from './inline-translation.jsx'
 import { LegacyMessages } from './legacy-messages.jsx'
 import './assistant.css'
 
@@ -99,7 +100,8 @@ export function Authorize({accounts,initial,close,refresh,go}) {
         <label>翻译偏好<select value={record.mode} onChange={e=>update({mode:value(e)})}>{options(['手动','双向','只收','只发','关闭'])}</select></label>
         <label>目标语言<input value={record.language} required maxLength={30} onInput={e=>update({language:value(e)})}/></label>
       </div>
-      <small>只收表示仅翻译客户来信，只发表示仅翻译助理回复。也可以手工录入译文。</small></>}
+      <small>只收表示仅翻译客户来信，只发表示仅翻译助理回复。也可以手工录入译文。</small>
+      <small>客户来信译为上面的目标语言。回复草稿优先沿用本会话核对过的语言，目标语言为中文时按客户近期来信推测，调用前均可修改。</small></>}
       {error&&<p role="alert">{error}</p>}
       <div class="form-actions"><button class="btn primary">保存设置</button></div>
     </form>
@@ -619,7 +621,7 @@ function LocalTranslations({contact,messageId,close,refresh,notify,choose}) {
   }
   return <Modal title={contact.name+' · 核对空白译文'} close={close}>
     <div class="as-form">
-      <p>只查本会话同一方向、原文相同且译文一致的记录。没有匹配时可手动填写，确认后保存在当前工作区。</p>
+      <p>只查本会话同一方向、原文相同且译文一致的记录，以及翻译后发出的回复原稿。没有匹配时可手动填写，确认后保存在当前工作区。</p>
       <div class="toolbar">
         <button class="btn" disabled={busy} onClick={()=>load()}>重新检查</button>
         {!!page?.before&&<button class="link" disabled={busy} onClick={()=>load(page.before)}>查看更早消息</button>}
@@ -628,7 +630,7 @@ function LocalTranslations({contact,messageId,close,refresh,notify,choose}) {
       {page&&!page.rows.length&&<small>当前范围没有待填写的译文。</small>}
       {page?.rows.map(m=><form key={m.id} class="as-evidence as-form" onSubmit={e=>apply(e,m)}>
         <div><small>{m.outgoing?'助理回复':'客户来信'} #{m.id} · {m.stamp}</small>{m.text}</div>
-        <label class="field">{m.suggestion?'本会话已有译文，请核对':'未找到唯一译文'}
+        <label class="field">{m.suggestion?'本会话已有译文或原稿，请核对':'未找到唯一译文'}
           <textarea required name="translation" maxLength={16000} defaultValue={m.suggestion} placeholder="输入译文"/></label>
         <div class="form-actions"><button class="link" type="button" disabled={busy} onClick={()=>choose(m.id)}>准备离线翻译</button>
           <button class="btn" disabled={busy}>写入本机译文</button></div>
@@ -702,7 +704,8 @@ function Ask({mode,contact,target,openSettings,go,notify,refresh,active,defaults
   const [prompt,setPrompt]=useState(resume?.prompt??(personal?(mode==='翻译'?target?.draft||target?.translationText||'':privatePrompts[mode]):''))
   const [model,setModel]=useState(resume?.model??null)
   const currentModel=model??defaults?.model??''
-  const [language,setLanguage]=useState('')
+  const [language,setLanguage]=useState(null)
+  const [reply,setReply]=useState(null)
   const [localTranslations,setLocalTranslations]=useState(false)
   const [method,setMethod]=useState(()=>{
     if(onReady||resume?.remote&&personal&&canModel)return 'remote'
@@ -720,9 +723,19 @@ function Ask({mode,contact,target,openSettings,go,notify,refresh,active,defaults
   const [busy,setBusy]=useState(false)
   const [messageId,setMessage]=useState(target?.mode===mode?target.messageId||0:0)
   const [pages,setPages]=useState([0])
+  // Customer messages use the account preference. Text sent to the customer needs their language.
+  const toCustomer=personal&&mode==='翻译'&&!messageId
+  useEffect(()=>{
+    if(!toCustomer||!contact.account)return
+    let live=true
+    ask('inlineTranslation',{threadId:contact.threadId,customerId:contact.id,account:contact.account,op:'language'})
+      .then(data=>{if(live)setReply(data)}).catch(()=>{if(live)setReply({language:'',basis:''})})
+    return ()=>{live=false}
+  },[toCustomer,contact?.threadId,contact?.account])
+  const targetLanguage=language??(toCustomer?reply?.language||'':contact?.language||'中文')
   const useDraft=mode==='翻译'&&!messageId&&!!target?.draft&&target.draft===prompt
   const request={threadId:contact?.threadId||0,mode,model:cloud?(onDevice?localPrefix:remote?provider+' 在线 / ':'TeamoRouter / ')+currentModel.trim():'本机汇总',
-    prompt:(mode==='翻译'?'翻译为'+(language||contact?.language||'中文')+(prompt.trim()?'\n':''):'')+prompt.trim(),
+    prompt:(mode==='翻译'?'翻译为'+targetLanguage.trim()+(prompt.trim()?'\n':''):'')+prompt.trim(),
     scope,customerId:contact?.id||customerId,account:contact?.account,generation:contact?.generation,
     attachments:cloud&&!personal?selected.attachments:[],messageId,useDraft,before:pages.at(-1),fromRequest:resume?.before?resume.id:0}
   async function send(confirm,navigate=[resume?.before||0]) {
@@ -759,7 +772,8 @@ function Ask({mode,contact,target,openSettings,go,notify,refresh,active,defaults
         {canModel&&personal&&<option value="remote">在线单次</option>}
         {!onReady&&<option value="cloud">TeamoRouter · 离线文件</option>}</select></label>
       {cloud&&<label>模型名称<input placeholder="按服务商名称填写" maxLength={100} value={currentModel} onInput={e=>setModel(value(e))}/></label>}
-      {mode==='翻译'&&<label>目标语言<input maxLength={30} value={language||contact.language||'中文'} onInput={e=>setLanguage(value(e))}/></label>}
+      {mode==='翻译'&&<label>目标语言<input maxLength={30} value={targetLanguage} placeholder={toCustomer?'填写客户使用的语言':''}
+        onInput={e=>setLanguage(value(e))}/>{toCustomer&&reply&&language===null&&<small>{reply.basis?reply.basis+'，请核对':'未能从来信判断客户语言，请填写'}</small>}</label>}
     </div>
     {remote&&active&&<RemoteCatalog threadId={contact.threadId} provider={provider} select={setProvider} choose={setModel}/>}
     {onDevice&&active&&<ModelDiscovery {...{port,setPort}} choose={setModel}/>}
@@ -780,7 +794,7 @@ function Ask({mode,contact,target,openSettings,go,notify,refresh,active,defaults
     {error&&<p role="alert">{error}</p>}
     <div class="form-actions">
       {mode==='自动化管理'&&<button class="btn" onClick={()=>go('tasks',{customerId})}>打开跟进计划</button>}
-      <button class="btn primary" disabled={busy||cloud&&(!currentModel.trim()||!!selected.error)||!prompt.trim()&&!(mode==='翻译'&&messageId)}
+      <button class="btn primary" disabled={busy||mode==='翻译'&&!targetLanguage.trim()||cloud&&(!currentModel.trim()||!!selected.error)||!prompt.trim()&&!(mode==='翻译'&&messageId)}
         onClick={()=>send(false)}>{planning?'生成跟进建议':onDevice?'预览本机请求':cloud?'外发预览':'生成本机简报'}</button>
     </div>
     {planning&&<LayoutSuggestions options={workspace} pages={modules} onReview={layoutTask=>{
@@ -825,6 +839,7 @@ function ReviewAnswer({row,manage,busy,approveLabel}) {
   const [draft,edit]=useState(row.answer)
   const editable=['翻译','回复建议'].includes(row.mode)
   const checked=row.fields.filter(f=>chosen.includes(f.reply))
+  const check=useTranslationCheck(row.original,draft)
   const hasFields=row.fields.length>0
   return <>
     <small>答复来自{localTask(row)?'本机服务':remoteTask(row)?remoteProvider(row):'文件'}，请先核实来源及内容。核对不会自动发送或修改客户资料。</small>
@@ -840,9 +855,10 @@ function ReviewAnswer({row,manage,busy,approveLabel}) {
       <label class="field">核对后的{row.mode==='翻译'?'译文':'回复'}
         <textarea rows={4} maxLength={16000} value={draft} onInput={e=>edit(value(e))}/></label>
       {draft!==row.answer&&<button class="link" onClick={()=>edit(row.answer)}>恢复原答复</button>}
+      {check.view}
     </div>}
     <div class="toolbar"><button class="btn" disabled={busy} onClick={()=>manage(row,'reject')}>拒绝答复</button>
-      <button class="btn primary" disabled={busy||hasFields&&!checked.length||editable&&!draft.trim()}
+      <button class="btn primary" disabled={busy||check.pending||hasFields&&!checked.length||editable&&!draft.trim()}
         onClick={()=>manage(row,'approve',hasFields?{selected:chosen}:editable?{reviewed:draft}:{})}>{hasFields?'转入智能补档核对':approveLabel||'标记已核对'}</button>
     </div>
   </>

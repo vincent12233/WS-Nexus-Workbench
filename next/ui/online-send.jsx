@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { FileUp, Send } from './icons.js'
 import { Modal } from './modules.jsx'
 import { call } from './api.js'
@@ -10,7 +10,47 @@ export function ReplyShortcuts({phrases,editor,insert}){
   return <aside class="reply-shortcuts" aria-label="快捷回复">
     {phrases.slice(0,3).map(p=><button type="button" key={p.id} title={p.body} dir="auto"
       onClick={()=>{insert(p.body);editor.current?.focus()}}>{p.body}</button>)}
+    {phrases.length>3&&<button type="button" title="输入 / 查找常用语" onClick={()=>{insert('/');editor.current?.focus()}}>全部 {phrases.length} 条 /</button>}
   </aside>
+}
+
+// A draft that only holds "/关键词" searches the account's own phrases. While the list is open,
+// Enter never reaches the send action. Escape keeps the typed text as an ordinary draft.
+export function usePhrasePicker({draft,phrases,enabled,insert,editor}){
+  const typed=/^\/[^\n]*$/.test(draft)
+  const [dismissed,dismiss]=useState(false)
+  const [cursor,move]=useState({draft:'',index:0})
+  const list=useRef()
+  useLayoutEffect(()=>{if(!typed)dismiss(false)},[typed])
+  const open=enabled&&typed&&!dismissed&&!!phrases?.length
+  const query=draft.slice(1).trim().toLowerCase()
+  const matches=useMemo(()=>open?phrases.filter(p=>p.body.toLowerCase().includes(query)):[],[open,phrases,query])
+  const index=cursor.draft===draft?Math.min(cursor.index,matches.length-1):0
+  useLayoutEffect(()=>{list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'})},[index,matches])
+  function choose(phrase){
+    dismiss(true)
+    insert(phrase.body)
+    editor.current?.focus()
+  }
+  function keyDown(e){
+    if(!open||e.isComposing||e.keyCode===229||e.altKey||e.shiftKey)return
+    if(e.key==='Escape')dismiss(true)
+    else if(e.key==='Enter'||e.key==='Tab'&&matches.length){
+      if(matches[index]&&!e.repeat)choose(matches[index])
+    }else if(matches.length&&(e.key==='ArrowDown'||e.key==='ArrowUp'))
+      move({draft,index:(index+(e.key==='ArrowDown'?1:-1)+matches.length)%matches.length})
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const view=open&&<div class="reply-picker">
+    <div ref={list} role="listbox" id="reply-picker" aria-label="匹配的常用语">
+      {matches.map((p,i)=><button type="button" role="option" tabIndex={-1} id={'reply-picker-'+p.id} key={p.id} dir="auto"
+        aria-selected={i===index} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(p)}>{p.body}</button>)}
+    </div>
+    <small role="status">{matches.length?'↑ ↓ 选择 · 回车填入草稿，不会发送 · Esc 关闭':'没有匹配的常用语 · 按 Esc 后可发送原文'}</small>
+  </div>
+  return {view,keyDown,field:open?{'aria-controls':'reply-picker','aria-activedescendant':matches[index]?'reply-picker-'+matches[index].id:undefined}:{}}
 }
 
 // A platform edit can keep the same message ID. Bind the original shown in

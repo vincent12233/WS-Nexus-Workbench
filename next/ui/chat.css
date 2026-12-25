@@ -331,6 +331,12 @@ dialog:has(.chat-actions) header { cursor:move; touch-action:none; user-select:n
 .reply-shortcuts { display:flex; gap:6px; margin-bottom:6px; min-width:0; overflow-x:auto }
 .reply-shortcuts button { min-width:0; max-width:22em; padding:5px 10px; border-radius:var(--radius); color:var(--accent); background:var(--selected); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px }
 .reply-shortcuts button:hover,.reply-shortcuts button:focus-visible { color:var(--paper); background:var(--accent) }
+.chat .compose .reply-picker { display:block; margin:0 0 6px; padding:0; border:1px solid var(--rule); border-radius:10px; overflow:hidden; background:var(--paper) }
+.reply-picker [role=listbox] { max-height:min(220px,32vh); overflow-y:auto }
+.chat .compose .reply-picker [role=option] { display:block; border-radius:0; justify-content:start; width:100%; padding:8px 12px; text-align:start; font-size:13px; color:var(--body); overflow-wrap:anywhere; white-space:pre-wrap }
+.reply-picker [role=option]:hover { background:var(--tint) }
+.reply-picker [aria-selected=true] { color:var(--accent); background:var(--selected) }
+.reply-picker small { display:block; padding:6px 12px; border-top:1px solid var(--rule); color:var(--quiet) }
 .chat-handoff .reply-repeat { border-radius:var(--radius); background:var(--tint); padding:12px }
 .chat-handoff .reply-repeat p { margin:0 0 8px; color:var(--alert); font-weight:600 }
 .chat-handoff .reply-repeat label:last-of-type { border:0; padding:0 }
@@ -401,6 +407,9 @@ dialog:has(.chat-actions) header { cursor:move; touch-action:none; user-select:n
 .chat-translation { grid-template-columns:minmax(0,1fr); gap:12px }
 .chat-translation .toolbar { justify-content:space-between; flex-wrap:wrap }
 .chat-translation-task { display:grid; justify-items:start; gap:6px; padding:12px; border-radius:10px; background:var(--tint); font-size:13px }
+.translation-check { display:grid; gap:6px; padding:12px; border-radius:10px; background:var(--tint); font-size:13px }
+.translation-check strong { color:var(--alert) }
+.translation-check ul { margin:0; padding-inline-start:18px; overflow-wrap:anywhere }
 .chat-translation-task .link { color:var(--accent) }
 .chat-private .message time,.chat-translation small { white-space:normal }
 .chat .message>.chat-translate-error { display:block; max-width:30ch; overflow:hidden; text-overflow:ellipsis; color:var(--alert) }
