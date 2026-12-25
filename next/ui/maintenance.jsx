@@ -6,6 +6,7 @@ import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus } from 
 import { call, trial } from './api.js'
 import { ActiveConnections, DeviceImport } from './device.jsx'
 import { fileData } from './customers.jsx'
+import { ConnectionCheck } from './connection-check.jsx'
 import './maintenance.css'
 
 const api = (name,args)=>call('maintenance.'+name,args)
@@ -593,6 +594,8 @@ function AccountRows(props) {
     else if(!props.connections.rows.some(r=>r.account===row.code))setDevice(row)
   },[props.active,props.target,accounts])
   const [modal,show]=useState(null)
+  const [checking,check]=useState(null)
+  useEffect(()=>{if(!props.active)check(null)},[props.active])
   const {run,busy,problem}=useTask()
   if (!accounts || accounts.error) return <Loading data={accounts}/>
   const change=delta=>filter({...filters,...delta})
@@ -667,6 +670,8 @@ function AccountRows(props) {
               <button class="link" disabled={busy} title="只检查本机绑定和接收权限，不检测网络"
                 onClick={()=>update(row,'reconnect')}>检查本机配置</button>
             </>}
+            {!props.demo&&!trial&&!!row.binding&&row.transport==='device'&&<button class="link" title="检查组件、代理和到 WhatsApp 的网络"
+              onClick={()=>check(row)}>连接自检</button>}
             <button class="link" disabled={busy} onClick={()=>show({row,operation:'revoke'})}>撤权</button>
           </>}
           {['monitor','assistant'].includes(row.role) && <button class="link" onClick={()=>props.go('automation',{tab:'sync',account:row.code})}>接收核对</button>}
@@ -684,6 +689,7 @@ function AccountRows(props) {
             </small>}
         </td>
       </tr>}/>
+    {checking&&<ConnectionCheck row={checking} label={roles[checking.role]+(checking.code&&' '+checking.code)} close={()=>check(null)}/>}
     {modal && <AccountForm {...props} {...modal} close={()=>show(null)}
       pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}
   </>

@@ -143,6 +143,9 @@ internal sealed partial class DeviceImport(object serial)
         return advanced?75:0;
     }
 
+    internal string Phase(string account)=>jobs.Values.FirstOrDefault(j=>j.Account==account) is { } job
+        ?job.Restoring?"reconnecting":job.State:errors.ContainsKey(account)?"error":"";
+
     public object Run(SqliteConnection db,string action,JsonElement args)
     {
         if(action.StartsWith("seat.",StringComparison.Ordinal))return SeatAction(db,action,args);

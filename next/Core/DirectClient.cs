@@ -31,6 +31,22 @@ internal sealed partial class DirectClient : IDisposable
     static readonly string? NativeDigest=Metadata("DeviceNativeSHA256");
     internal static bool Available(string engine)=>engine==Native
         ? NativeDigest?.Length==64 && File.Exists(NativePath) : engine==Primary && Installed;
+    // Same files and digests as the constructor, without starting the helper.
+    internal static string Verify(string engine)
+    {
+        if(!Available(engine))return "missing";
+        static bool Same(string path,string? digest)
+        {
+            using var file=File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(file))==digest;
+        }
+        try
+        {
+            return engine==Native?Same(NativePath,NativeDigest)?"ok":"changed":
+                Same(Script,Digest) && (NodeDigest==null || Same(Node,NodeDigest))?"ok":"changed";
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){ return "changed"; }
+    }
     internal string Engine { get; }
     readonly string preference;
     // Only a confirmed start changes the local preference. A missing program

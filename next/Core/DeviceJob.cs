@@ -53,6 +53,7 @@ internal sealed partial class DeviceImport
         public string Account=>access.Account;
         public string Role=>access.Role;
         public string Phone=>phone;
+        public string State=>phase;
         public bool Committed {get;set;}
         public bool Background {get;private set;}
         public bool Direct=>direct!=null;

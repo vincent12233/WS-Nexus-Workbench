@@ -13,6 +13,7 @@ internal sealed partial class GroupSync
     long revision,nextPoll;
     string error="";
     public bool HasWork=>current?.Background==true;
+    internal string Phase=>current?.State??(error!=""?"error":"");
     public void Changed()=>current?.ChangeScope();
 
     public void Stop()
@@ -165,6 +166,7 @@ internal sealed partial class GroupSync
         public bool Committed {get;set;}
         public string Ticket {get;private set;}=Guid.NewGuid().ToString("N");
         public bool Finished=>phase is "done" or "offline";
+        public string State=>restoring!=null?"reconnecting":phase;
         int[] absentGroups=[];
         public object Progress(string? image=null,bool details=false)=>new {phase=restoring!=null?"reconnecting":phase,autoResume,absentGroups,ticket=Ticket,status,phone,engine=direct?.Engine??inspected?.Engine,image,rounds,lastComplete,changed,
             account="",generation,members,interval,monitorActions,background=Background,started=stamp!="",transport=direct==null?"waha":"device",

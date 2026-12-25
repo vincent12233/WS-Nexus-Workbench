@@ -72,6 +72,7 @@ try
     Call("session.lock");
     Console.WriteLine($"桌面会话 · {id} 次调用通过");
     DeviceNetworkChecks.Run();
+    ConnectionChecks.Run();
     WebProfileChecks.Run(root,secret);
     using (var db = DesktopSession.Connect(":memory:", "", true)) WorkspaceChecks.Run(db);
     using (var db = DesktopSession.Connect(Path.Combine(root,"numbers.db"),secret,true)) RegistryChecks.Run(db);

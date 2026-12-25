@@ -21,3 +21,14 @@
 .connection-picker details { font-size:13px; line-height:var(--control); color:var(--quiet) }
 .connection-picker summary { cursor:pointer }
 .connection-picker details[open] { flex-basis:100%; line-height:1.7 }
+.check-list { margin:8px 0 }
+.check-list>div { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--rule) }
+.check-list dt { min-width:0 }
+.check-list dt small { margin-inline-start:8px; color:var(--quiet) }
+.check-list dd { margin:0; text-align:end; overflow-wrap:anywhere; font-weight:600 }
+.check-list [data-state=ok] dd { color:var(--accent) }
+.check-list [data-state=warn] dd,.check-list [data-state=fail] dd { color:var(--alert) }
+.check-list [data-state=info] dd { font-weight:400 }
+.check-advice { margin:0; padding-inline-start:18px }
+.check-advice li { margin:6px 0 }
+.check-report { max-height:46vh; overflow:auto; padding:12px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--tint); border-radius:var(--radius); user-select:text }

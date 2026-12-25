@@ -37,6 +37,27 @@ internal static class DeviceNetwork
         env["NO_PROXY"]=merged;
     }
 
+    // For the self-check only. Repeats Configure on a copy of the environment and names the
+    // source of the result. Addresses stay inside this process.
+    internal static (string Kind,Uri? Proxy) Route(bool native,string host,IDictionary<string,string?>? environment=null,
+        Func<(string? Servers,string? Bypass,bool Script,bool Detect)>? readSettings=null)
+    {
+        var env=environment??Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .ToDictionary(e=>(string)e.Key,e=>(string?)e.Value,OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
+        string? Read(string key)=>env.TryGetValue(key,out var value)&&!string.IsNullOrWhiteSpace(value)?value:null;
+        bool own=(Read("https_proxy")??Read("HTTPS_PROXY"))!=null;
+        var settings=own?default:readSettings!=null?readSettings():ReadWindows();
+        Configure(env,native,()=>(settings.Servers,settings.Bypass));
+        if((Read("https_proxy")??Read("HTTPS_PROXY")) is not { } address)
+            return (!string.IsNullOrWhiteSpace(settings.Servers)?"invalid":settings.Script?"pac":settings.Detect?"auto":"none",null);
+        var skip=(Read("no_proxy")??Read("NO_PROXY")??"").Split([',',' '],StringSplitOptions.RemoveEmptyEntries);
+        if(skip.Any(s=>s=="*" || host.Equals(s.TrimStart('*').TrimStart('.'),StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith("."+s.TrimStart('*').TrimStart('.'),StringComparison.OrdinalIgnoreCase)))return ("bypass",null);
+        if(!address.Contains("://"))address="http://"+address;
+        return Uri.TryCreate(address,UriKind.Absolute,out var proxy) && proxy.Scheme is "http" or "https"
+            ?(own?"environment":"manual",proxy):("invalid",null);
+    }
+
     static string? HttpsProxy(string? servers)
     {
         if(string.IsNullOrWhiteSpace(servers))return null;
@@ -55,8 +76,14 @@ internal static class DeviceNetwork
     // or apply a single URL's auto-detected route to unrelated media hosts.
     static (string? Servers,string? Bypass) WindowsSettings()
     {
+        var settings=ReadWindows();
+        return (settings.Servers,settings.Bypass);
+    }
+
+    static (string? Servers,string? Bypass,bool Script,bool Detect) ReadWindows()
+    {
         if(!OperatingSystem.IsWindows()||!WinHttpGetIEProxyConfigForCurrentUser(out var settings))return default;
-        try {return (Marshal.PtrToStringUni(settings.Proxy),Marshal.PtrToStringUni(settings.Bypass));}
+        try {return (Marshal.PtrToStringUni(settings.Proxy),Marshal.PtrToStringUni(settings.Bypass),settings.AutoConfigUrl!=0,settings.AutoDetect!=0);}
         finally
         {
             if(settings.AutoConfigUrl!=0)GlobalFree(settings.AutoConfigUrl);
