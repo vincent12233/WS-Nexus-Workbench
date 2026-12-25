@@ -730,7 +730,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     if(editor.type==='speech') change({tab:'speech'})
     if(editor.type==='import')setCriteria({groupId:result.groupId,offset:0,sort:'recent'})
     if(['import','roster','verify','event'].includes(editor.type))change({tab:result.pending?'identity':editor.type==='event'?'events':'members'})
-    notify(result.origin?result.origin+' · 已更新 '+result.changed+' 个群组':result.changed?'群组变更 '+result.changed+' · '+summary(result):summary(result))
+    notify(result.origin?result.origin+' · 已更新 '+result.changed+' 个群组':result.changed?'群组变更 '+result.changed+' · '+summary(result):summary(result),true)
     refresh().catch(e=>notify(e.message))
   }
   async function run(action,values={}) {
@@ -750,7 +750,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
         values={ids:matching.map(r=>r.id)}
       }
       const result=await api(action,{groupId,generation,...values})
-      notify(summary(result))
+      notify(summary(result),true)
       if(data.rows.length<=result.count && view.offset) filter({})
       await refresh()
     }catch(e){notify(e.message)}finally{setBusy(false)}
@@ -788,7 +788,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     try{
       const scope=row?{id:row.id,customer:row.customer,customerVersion:row.version,stamp:row.stamp}:{all:true}
       const result=await call('groupSync.retryProfiles',{ticket:sync.ticket,generation,groupId,externalId:group.externalId,version:group.version,...scope})
-      notify(result.count?'已加入补查队列 '+result.count+' 位成员':'暂无可补查的缺失资料。请核对名册范围、锁定状态和已有任务。')
+      notify(result.count?'已加入补查队列 '+result.count+' 位成员':'暂无可补查的缺失资料。请核对名册范围、锁定状态和已有任务。',result.count>0)
       window.dispatchEvent(new Event('nexus-group-sync'))
     }catch(e){notify(e.message)}finally{setBusy(false)}
   }

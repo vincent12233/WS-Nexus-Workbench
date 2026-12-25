@@ -127,7 +127,7 @@ function Backups(props) {
       <div class="toolbar">
         <button class="btn primary" disabled={busy || data.unavailable} onClick={()=>run(async()=>{
           await api('backup')
-          notify('已生成快照并通过校验')
+          notify('已生成快照并通过校验',true)
           await refresh()
         })}><Lock/>{busy?'正在备份…':'立即备份'}</button>
         {!demo && <>
@@ -162,7 +162,7 @@ function Schedule({data,notify,refresh,demo,startMaintenance,security}) {
   const changed=minutes!==data.minutes || Number(copies)!==data.copies
   const retry=()=>run(async()=>{
     const result=await api('tick')
-    notify(result.created?'已生成自动快照':result.busy?'另一个窗口正在备份':'当前计划无需重复备份')
+    notify(result.created?'已生成自动快照':result.busy?'另一个窗口正在备份':'当前计划无需重复备份',!result.busy)
     await refresh()
   })
   return <aside class="module-side">
@@ -184,7 +184,7 @@ function Schedule({data,notify,refresh,demo,startMaintenance,security}) {
       {problem}
       <button class="btn" disabled={busy || !changed || !copies} onClick={()=>run(async()=>{
         await api('schedule',{minutes,copies:Number(copies)})
-        notify('自动备份设置已保存')
+        notify('自动备份设置已保存',true)
         await refresh()
       })}>保存设置</button>
       <label class="field">当前工作区编号<code>{data.origin}</code></label>
@@ -245,7 +245,7 @@ function Transfer({modal,close,lock,notify,refresh,demo}) {
     close()
     if (demo) await refresh()
     else await lock({flush:false,disconnect:true})
-    notify('已恢复并保存回退副本。所有账号和后台接收均已暂停。')
+    notify('已恢复并保存回退副本。所有账号和后台接收均已暂停。',true)
   })
   return <Modal title={title} close={()=>{if (!busy) close()}} wide={!!plan}>
     <div class="mt-stack">
@@ -530,7 +530,7 @@ function Retention(props) {
     const result=await api('clear',{...args,confirm,token:plan.token})
     ask(null)
     preview(null)
-    props.notify('已清理 '+result.messages+' 条原文和译文')
+    props.notify('已清理 '+result.messages+' 条原文和译文',true)
     await props.refresh()
   })
   if (!accounts || accounts.error) return <Loading data={accounts}/>
@@ -622,7 +622,7 @@ function AccountRows(props) {
     const result=await api('account',{code:row.code,role:row.role,revision:row.revision,operation})
     // The legacy reconnect operation checks local permissions only.
     if(operation==='reconnect')setChecked(result)
-    else notify(message)
+    else notify(message,true)
     await refresh()
   })
   return <>
@@ -733,7 +733,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
       if (binding) filter({role:'',state:'',search:''})
       if (deleting&&result?.pairingCleared===false)pairingLeft(row.code)
       close()
-      notify(deleting?'已删除账号 '+who(row.code)+'，客户资料和历史会话已保留。':'已保存本机设置')
+      notify(deleting?'已删除账号 '+who(row.code)+'，客户资料和历史会话已保留。':'已保存本机设置',true)
       await refresh()
       if (deleting&&!demo&&!trial) window.dispatchEvent(new Event('nexus-devices'))
     })
@@ -792,7 +792,7 @@ function Excluded(props) {
     event.preventDefault()
     run(async()=>{
       await api('exclude',modal)
-      props.notify(modal.remove?'已解除排除':'已排除该号码')
+      props.notify(modal.remove?'已解除排除':'已排除该号码',true)
       show(null)
       apply({search:''})
       await props.refresh()
@@ -1002,7 +1002,7 @@ function LocalSettings({mode,data,close,refresh,notify}) {
           newPassword:form.get('newPassword'),remove})
       }
       close()
-      notify(directory?'本机备份位置已更新':remove?'已取消独立维护密码':'已设置独立维护密码')
+      notify(directory?'本机备份位置已更新':remove?'已取消独立维护密码':'已设置独立维护密码',true)
       await refresh()
     })
   }

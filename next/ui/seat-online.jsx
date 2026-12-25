@@ -192,7 +192,7 @@ export function SeatStatus({row,page,id,watching,directory,manage,notify,backfil
     lock(true)
     try{
       await call('seat.unwatch',{...connection(row),id})
-      changed();ask(false);notify('已停止接收此群，历史和草稿保留。')
+      changed();ask(false);notify('已停止接收此群，历史和草稿保留。',true)
     }catch(e){warn(e.message)}
     finally{lock(false)}
   }

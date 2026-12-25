@@ -92,6 +92,7 @@ input:focus, textarea:focus, select:focus { outline: none }
 .primary:enabled:active { background: color-mix(in srgb,var(--accent) 76%,var(--ink)) }
 .primary:focus-visible { outline-color: var(--focus); outline-offset: 2px }
 .attention { color: var(--alert) }
+.success { color: var(--accent) }
 .avatar { width: 36px; height: 36px; object-fit: cover; border-radius: 50%; flex-shrink: 0 }
 .find { background: var(--rail); padding: 0 11px; height: var(--control); border: 1px solid transparent; border-radius: var(--radius); color: var(--quiet); font-size: 13px }
 .find input { width: 100%; color: var(--ink) }

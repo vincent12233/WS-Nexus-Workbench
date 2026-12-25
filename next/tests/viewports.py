@@ -131,6 +131,9 @@ def exercise(context, tmp):
                 expect(find(".current-page")).to_have_count(1)
                 expect(find(".page-switch span")).to_have_text(find(".page-switch option:checked").text_content())
                 expect(find(".screen:visible")).to_have_attribute("data-screen",key)
+                # Related pages share the bar where there is room, and leave it on phones.
+                related=key in ["groups","review","enrich","automation","assistant","maintenance","governance"]
+                expect(page.get_by_role("radiogroup",name="相关页面")).to_have_count(int(related and width>600))
                 page.wait_for_timeout(80)
                 over=page.evaluate("""()=>{
                     const els=document.querySelectorAll('.shell,main,.bar,.screen:not([hidden])')

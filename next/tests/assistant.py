@@ -4,7 +4,7 @@ import tempfile
 from io import BytesIO
 from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
-from desktop import connect, shots
+from desktop import connect, more_action, shots
 from roster_ui import group_chat_ui
 
 
@@ -103,7 +103,7 @@ def check(context, home):
         click("确认保存待处理请求", dialog)
         expect(docs).to_have_count(0)
         expect(assistant.locator(".as-history")).to_contain_text("待接入")
-        click("取消请求", assistant)
+        more_action(assistant.locator(".as-history > details").first, "取消请求")
         expect(assistant.locator(".as-history")).to_contain_text("已取消")
         assert not errors, errors
     except Exception:

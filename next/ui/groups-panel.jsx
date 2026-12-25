@@ -109,7 +109,7 @@ export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go
     return <div><dt>{t(label)}</dt><dd class={cls} title={typeof content==='string'?content:null}>{content||'—'}</dd></div>
   }
   const copy=async()=>{
-    try{await navigator.clipboard.writeText(row.phone);notify(t('号码已复制'))}
+    try{await navigator.clipboard.writeText(row.phone);notify(t('号码已复制'),true)}
     catch{notify(t('无法访问剪贴板'))}
   }
   return <aside class="grp-side" aria-label={t('成员详情')}>

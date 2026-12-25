@@ -845,20 +845,20 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
       bump(n=>n+1)
       if(mode==='planApply'){
         change({taskIds:result.taskIds},'全部任务')
-        notify('已创建 '+result.count+' 项任务，未变 '+result.unchanged+' 人')
-      }else if(mode==='postpone')notify('已调整 '+result.count+' 项任务的跟进日期')
-      else if(mode==='act'&&form.action==='回访改期')notify('已登记回访，任务改至 '+form.reschedule)
+        notify('已创建 '+result.count+' 项任务，未变 '+result.unchanged+' 人',true)
+      }else if(mode==='postpone')notify('已调整 '+result.count+' 项任务的跟进日期',true)
+      else if(mode==='act'&&form.action==='回访改期')notify('已登记回访，任务改至 '+form.reschedule,true)
       else if(mode==='registrationApply'){
         change({batch:result.batch},'报名')
-        notify('批次 #'+result.batch+' 已新增 '+result.count+' 张待确认原单，未变 '+result.unchanged+' 人')
-      }else if(mode==='apply')notify('批次 #'+result.batch+' 已保存 '+result.count+' 条')
-      else if(mode==='save')notify('已保存'+form.kind+'原单 #'+result.id)
-      else if(mode==='task')notify('已创建任务 #'+result.id)
+        notify('批次 #'+result.batch+' 已新增 '+result.count+' 张待确认原单，未变 '+result.unchanged+' 人',true)
+      }else if(mode==='apply')notify('批次 #'+result.batch+' 已保存 '+result.count+' 条',true)
+      else if(mode==='save')notify('已保存'+form.kind+'原单 #'+result.id,true)
+      else if(mode==='task')notify('已创建任务 #'+result.id,true)
       else if(mode==='undo'){
         if(filters.batch===form.batch)change({})
-        notify('已撤销 '+result.count+' 条变更')
+        notify('已撤销 '+result.count+' 条变更',true)
       }
-      else notify('已保存')
+      else notify('已保存',true)
       await refresh()
       if(editor?.fromReport)returnToSource()
     }catch(e){warn(e.message)}

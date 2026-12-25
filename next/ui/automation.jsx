@@ -351,10 +351,10 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
       if(method==='receive'||method==='retry') {
         if(data.coverage) acknowledge({account:payload.account,generation:payload.generation,...data})
         if (data.reason) setError(data.reason+'，本批已回滚')
-        else notify(data.duplicate?'该文件已处理，未重复写入':'已处理 '+data.applied+' 条，待核对 '+data.pending+' 条，跳过 '+data.skipped+' 条')
+        else notify(data.duplicate?'该文件已处理，未重复写入':'已处理 '+data.applied+' 条，待核对 '+data.pending+' 条，跳过 '+data.skipped+' 条',true)
       } else if(method==='execute'||method==='tick') {
-        notify('新增 '+data.created+' 项跟进'+(method==='tick'?'，接收 '+data.received+' 条，失败 '+data.failed+' 批':''))
-      } else notify(method==='rule'?'规则已保存，请先预览命中':'已保存')
+        notify('新增 '+data.created+' 项跟进'+(method==='tick'?'，接收 '+data.received+' 条，失败 '+data.failed+' 批':''),!data.failed)
+      } else notify(method==='rule'?'规则已保存，请先预览命中':'已保存',true)
       if(method==='rule') query({})
       reload(n=>n+1)
       if(['execute','tick','assign','receive','retry','link'].includes(method)) await refresh()

@@ -1,12 +1,12 @@
 import { Component, render } from 'preact'
 import { Segmented } from 'antd'
 import { Theme } from './library/theme.jsx'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Palette, Groups as GroupsIcon, Device,
   OverviewIcon, Users, Messages, Contacts, Review, Phone, Search,
   PanelLeft, Sun, Moon, Bell, X, ChevronDown, ChevronRight, Settings, Radio,
   ArrowUpRight, Ellipsis, History, Lock, Notebook, CalendarCheck, ChartBars,
-  Vault, Robot, Shield, Layout, Files, Undo, Languages, Keyboard, RotateCcw
+  Vault, Robot, Shield, Layout, Files, Undo, Languages, Keyboard, RotateCcw, Check, CircleAlert
 } from './icons.js'
 import { avatarUrl, localPhoto, moduleTone } from './data.js'
 import { call, lockSession, trial, requestsInFlight } from './api.js'
@@ -151,7 +151,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [wide,setWide]=useState(window.innerWidth>920)
   const [person,setPerson]=useState(initial.contacts[0]?.threadId || null)
   const [editing,setEditing]=useState(null)
-  const [notice,notify]=useState('')
+  const [notice,setNotice]=useState(null)
+  // Only an explicit true reads as success. Errors and requests stay highlighted.
+  const notify=useCallback((text,done)=>setNotice(text?{text,done:done===true}:null),[])
   const [changed,setChanged]=useState(false)
   const selected=useRef(person)
   const sequence=useRef(0)
@@ -502,7 +504,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           {!primary.includes(page)&&<button class="icon close-page" title={'关闭'+pageTitle}
             aria-label={'关闭'+pageTitle} onClick={()=>closeTab(page)}><X/></button>}
         </div>
-        {family&&<Segmented class="family" aria-label="相关页面" value={page} onChange={go}
+        {family&&<Segmented className="family" aria-label="相关页面" value={page} onChange={go}
           options={family.map(key=>({value:key,label:pages[key][1]}))}/>}
         {page!=='home'&&page!=='phone'&&<button class="icon dock-button" aria-pressed={!!options.dock} title="客户资料分屏" aria-label="客户资料分屏" onClick={toggleDock}><Layout/></button>}
         {modelAccount&&<button class="device-indicator" title="AI 任务运行中 · 查看或暂停" aria-label="查看运行中的 AI 任务"
@@ -534,10 +536,11 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       </div>
     </main>
     {options.dock&&<Dock {...context} inert={drawer} target={targets[page]}/>}
-    {notice&&!panel&&<button inert={drawer} class="notice" role="alert" onClick={()=>notify('')}>{notice}<X/></button>}
+    {notice&&!panel&&<button inert={drawer} class="notice" role={notice.done?'status':'alert'} data-done={notice.done} onClick={()=>notify('')}>
+      {notice.done?<Check/>:<CircleAlert/>}<span>{notice.text}</span><X/></button>}
     {Panel&&<Modal key={panel} wide={['more','search','settings'].includes(panel)}
       title={panels[panel][1]} close={close}>
-      {notice&&<p role="alert" class="attention">{notice}</p>}
+      {notice&&<p role={notice.done?'status':'alert'} class={notice.done?'success':'attention'}>{notice.text}</p>}
       <Panel {...context} layoutTask={layoutTask} webAvailable={webAvailable}/>
     </Modal>}
   </div>

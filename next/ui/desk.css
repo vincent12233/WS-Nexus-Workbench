@@ -86,7 +86,7 @@ dialog:has(> .modal > .desk-launch) {height:min(86dvh,740px);overflow:hidden}
 .desk-choice i {display:block;width:100%;height:84px;border:1px solid var(--border);border-radius:6px;background:linear-gradient(90deg,var(--nav) 15%,transparent 15%),linear-gradient(var(--paper) 20%,var(--rail) 20%)}
 .desk-choice [data-layout=left] {background-size:210% 100%,100%}
 .desk-choice [data-layout=top] {background:linear-gradient(var(--nav) 25%,var(--paper) 25%)}
-.desk-review {padding:20px 4px;border-bottom:1px solid var(--rule);font-size:14px;color:var(--body);overflow-wrap:anywhere}
+.desk-review {margin-top:12px;padding:16px 18px;border:1px solid var(--rule);border-radius:var(--radius-lg);font-size:14px;color:var(--body);overflow-wrap:anywhere}
 .desk-review header {gap:16px;margin-bottom:12px;flex-wrap:wrap}
 .desk-review header .status {margin-left:auto}
 .desk-review .link {font-size:16px;font-weight:550}
@@ -141,6 +141,7 @@ dialog:has(> .modal > .desk-launch) {height:min(86dvh,740px);overflow:hidden}
   .desk-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
   .desk-tile>button:first-child {padding-left:8px;gap:8px}
   .desk-review header {gap:8px}
+  .desk-review>div>span {flex:1 1 calc(100% - 90px)}
 }
 @media(max-width:540px){
   .desk-hit .row small {white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}

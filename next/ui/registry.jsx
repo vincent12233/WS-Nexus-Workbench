@@ -1,5 +1,6 @@
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import Trash from '~icons/tabler/trash'
 import { Check, CircleAlert, Copy, FileUp, Lock, RotateCcw, Search, Undo, Clipboard, TableIcon, Vault, Phone, ChevronRight, X } from './icons.js'
 import { Badge, Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from './ui.jsx'
 import { parseNumbers, readContacts, readJson, formatRows, labels, decodeList } from './numbers.js'
@@ -115,7 +116,7 @@ function Rows({rows, locate, choose, correct, busy}) {
               <button class="flag" data-status={r.status} title={'定位第 '+r.line+' 行 '+(r.reason||'')} onClick={()=>locate(r)}>
                 <Badge variant="secondary">{warning?<CircleAlert/>:r.status==='重复'?<Copy/>:<Check/>}{r.status}</Badge>
               </button>
-              <button class="link" disabled={busy} onClick={()=>correct(r)}>修正</button>
+              <button class="btn" disabled={busy} onClick={()=>correct(r)}>修正</button>
               {r.canTransfer && <label><input type="checkbox" disabled={busy} checked={!!r.transfer} onChange={e=>choose(r,{transfer:e.currentTarget.checked})}/>从 {r.previousDevice} 转移</label>}
               {r.status==='更新' && <label><input type="checkbox" disabled={busy} checked={!r.skip} onChange={e=>choose(r,{skip:!e.currentTarget.checked})}/>更新资料</label>}
               {['更新','新增'].includes(r.status) && r.reason && <small class="change-detail">{r.reason}</small>}
@@ -319,7 +320,7 @@ function BatchHistory({id,review,run,busy,error}) {
             <td>#{b.batchId}</td><td>{b.stamp?new Date(b.stamp).toLocaleString('zh-CN',{hour12:false}):'未保留'}</td>
             <td>{b.operation}</td><td>{b.count} 条</td>
             <td>{b.blocked?b.blocked+' 条后续变更':'可核对'}</td>
-            <td><button class="link" onClick={()=>review(b.batchId)}>查看明细</button></td>
+            <td><div class="row-actions"><button class="btn" onClick={()=>review(b.batchId)}>查看明细</button></div></td>
           </tr>)}</tbody>
         </table>}
         {!result.total && <p class="empty">暂无批次记录</p>}
@@ -380,7 +381,7 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
   }
   async function copy(phone) {
     if (navigator.clipboard?.writeText) {
-      try {await navigator.clipboard.writeText(phone); return report('号码已复制')}
+      try {await navigator.clipboard.writeText(phone); return report('号码已复制',true)}
       catch { /* 在禁用剪贴板接口的桌面壳中使用系统复制 */ }
     }
     const temp=document.createElement('textarea')
@@ -388,7 +389,7 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
     let ok=false
     try {ok=document.execCommand?.('copy')} catch {ok=false}
     temp.remove()
-    report(ok?'号码已复制':'无法复制，请在编辑框中手动复制号码')
+    report(ok?'号码已复制':'无法复制，请在编辑框中手动复制号码',ok)
   }
   const bulk=value=>{report('');setOperation(value)}
   return <section class="ledger" data-hold-refresh={inline||count?true:undefined}>
@@ -436,12 +437,12 @@ function Ledger({review,book,filters,scope,change,busy,edit,run,download,report,
           </TableCell>)}
           <TableCell><div class="number-actions">
             {updating ? <>
-              <button class="link" disabled={busy} onClick={()=>run('save',{row:inline})}>保存</button>
-              <button class="link" onClick={()=>setInline(null)}>取消</button>
+              <button class="btn accent" disabled={busy} onClick={()=>run('save',{row:inline})}>保存</button>
+              <button class="btn" onClick={()=>setInline(null)}>取消</button>
             </>:<>
-              <button class="link" disabled={busy} onClick={()=>edit({row})}>编辑</button>
-              <button class="link" disabled={busy} onClick={()=>setInline(row)}>快改</button>
-              <button class="link" disabled={busy} onClick={()=>edit({row,remove:true})}>删除</button>
+              <button class="btn" disabled={busy} onClick={()=>edit({row})}>编辑</button>
+              <button class="btn" disabled={busy} onClick={()=>setInline(row)}>快改</button>
+              <button class="btn square remove" title="删除" aria-label="删除" disabled={busy} onClick={()=>edit({row,remove:true})}><Trash/></button>
             </>}
           </div></TableCell>
         </TableRow>
@@ -493,7 +494,7 @@ export function Registry({demo,empty,peerRevision,active}) {
     },scope.search?120:0)
     return ()=>{current=false; clearTimeout(timer)}
   },[scope,offset,limit,refresh,applied])
-  function report(value){setError('');notify(value)}
+  function report(value,done){setError('');notify(value,done)}
   function review(id) { setHistory(id);setError('') }
   function edit(item) { setRecord(item); setError('') }
   function change(next) { setScope(next);setOffset(0);report('') }
@@ -519,7 +520,7 @@ export function Registry({demo,empty,peerRevision,active}) {
         review(null)
         if(receipt?.batchId===payload.batchId) setReceipt(null)
       }
-      notify(message)
+      notify(message,true)
       setRecord(null)
       if(action!=='import')setRefresh(n=>n+1)
       return true
@@ -650,7 +651,7 @@ function RegistryMigration({close,imported}) {
                 </TableCell>
                 <TableCell><div class="number-actions">
                   <span data-status={r.status}><Badge variant="secondary">{r.status}</Badge></span>
-                  {r.rule?.type!=='unreadable'&&<button class="link" onClick={()=>{clearError();correct(r)}}>修正</button>}
+                  {r.rule?.type!=='unreadable'&&<button class="btn" onClick={()=>{clearError();correct(r)}}>修正</button>}
                   {r.canTransfer&&<label><input type="checkbox" checked={!!r.transfer} onChange={e=>choose(r,{transfer:e.currentTarget.checked})}/>从 {r.previousDevice} 转移</label>}
                   {['更新','新增'].includes(r.status)&&<label><input type="checkbox" checked={!r.skip} onChange={e=>choose(r,{skip:!e.currentTarget.checked})}/>{r.status==='更新'?'更新资料':'导入'}</label>}
                 </div>{r.reason&&<small>{r.reason}</small>}</TableCell>

@@ -1,8 +1,12 @@
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
-import { Page, Tabs, Modal, Empty, Pager, CustomerPicker, downloadFile } from './modules.jsx'
-import { Copy, FileUp, Languages, Files, Search, Settings, ArrowRight, History } from './icons.js'
+import { MoreActions } from './library/more-actions.jsx'
+import Message from '~icons/tabler/message'
+import NewTask from '~icons/tabler/clipboard-plus'
+import Cancel from '~icons/tabler/ban'
+import { Page, Tabs, Modal, Empty, Pager, Status, CustomerPicker, downloadFile } from './modules.jsx'
+import { Copy, FileUp, Languages, Files, Search, Settings, ArrowRight, History, RotateCcw, Contacts, ArrowUp } from './icons.js'
 import { generalModes, privateModes } from './data.js'
 import { LayoutSuggestions } from './desk.jsx'
 import { PhoneUnlock } from './phone-unlock.jsx'
@@ -188,7 +192,7 @@ function Import({accounts,initial,openSettings,notify,refresh,active,go,demo}) {
       }
       setPreview(null);setText('');setChat(null);setPeer('');setConfirmed(false)
       if(whatsapp)setPhone('')
-      notify('已关联 '+linked+' 条，待关联 '+pending+' 条，重复 '+duplicate+' 条')
+      notify('已关联 '+linked+' 条，待关联 '+pending+' 条，重复 '+duplicate+' 条',linked>0)
     } catch(e) {
       setError(e.message+(done?' 已处理 '+done+' 条。可重新保存，重复记录会跳过。':''))
     } finally {
@@ -394,14 +398,16 @@ function ArchiveCoverage({account,setAccount,accounts,retry,review,...props}) {
         {x.reason&&<small class="attention">{x.reason}</small>}
         <small>待核对 {x.review} · 已采纳 {x.accepted} · 已拒绝 {x.rejected}</small>
       </td>
-      <td><div class="as-actions">
-        <button class="link" onClick={()=>setSource(x)}>原文</button>
-        {!!x.waiting&&!x.reason&&<button class="link" onClick={()=>retry(x)}>重试关联</button>}
+      <td><div class="row-actions">
+        {!!x.waiting&&!x.reason&&<button class="btn accent" onClick={()=>retry(x)}>重试关联</button>}
+        <button class="btn" onClick={()=>setSource(x)}>原文</button>
         {!!x.threadId&&!x.inactive&&<>
-          <button class="link" onClick={()=>openChat(x.threadId)}>打开会话</button>
-          <button class="link" onClick={()=>go('customers',{customerId:x.customerId})}>客户档案</button>
-          <button class="link" onClick={()=>review(x,false)}>待核对</button>
-          {!!(x.accepted+x.rejected)&&<button class="link" onClick={()=>review(x,true)}>审核历史</button>}
+          <button class="btn" onClick={()=>openChat(x.threadId)}>打开会话</button>
+          <button class="btn" onClick={()=>review(x,false)}>待核对</button>
+          <MoreActions label={'更多操作 · '+(x.name||x.phone)} items={[
+            ['profile','客户档案',Contacts,()=>go('customers',{customerId:x.customerId})],
+            ...x.accepted+x.rejected?[['reviewed','审核历史',History,()=>review(x,true)]]:[]
+          ]}/>
         </>}
       </div></td>
     </tr>)}</tbody></table></div>:data&&<Empty>没有符合条件的本机私聊记录。</Empty>}
@@ -447,7 +453,7 @@ export function Enrich(props) {
     setScanning(true);stop.current=false
     try {
       const message=await scanConversation({threadId,account},stop)
-      await refresh();notify(message)
+      await refresh();notify(message,true)
     } catch(e) {notify(e.message)} finally {setScanning(false)}
   }
   function review(row,done) {
@@ -457,7 +463,7 @@ export function Enrich(props) {
     try {
       const {linked}=await ask('link',{phone,account,generation,customerId:target})
       await refresh()
-      notify(linked?'已关联 '+linked+' 条':'未找到唯一可用的客户，请核对号码、排除设置和账号状态。')
+      notify(linked?'已关联 '+linked+' 条':'未找到唯一可用的客户，请核对号码、排除设置和账号状态。',linked>0)
     } catch(e) {notify(e.message)}
   }
   return <Page navigation={<Tabs items={[['facts','待核对',factCount],['done','审核历史'],['pending','待关联'],['coverage','归档核对'],['all','归档记录'],['import','导入私聊']]} value={tab}
@@ -488,9 +494,9 @@ export function Enrich(props) {
         <td class="as-text">{archive?<details><summary>{x.body.slice(0,50)}</summary>{x.body}</details>:
           <>{!x.result&&x.field&&x[x.field]&&x[x.field]!==x.suggestion&&<span class="status attention">有冲突</span>} {x.result?(x.result==='keep'?'已拒绝':'已采纳 · '+x.chosen):x.field?(x[x.field]||'未填写')+' → '+x.suggestion:x.answer}<small>{x.reason}</small></>}</td>
         <td>{x.stamp.slice(0,16)}</td>
-        <td>{!archive?<button class="link" onClick={()=>setItem(x)}>{x.result?'查看':'核对'}<ArrowRight/></button>:
-          x.inactive?'客户已归档':x.threadId?<button class="link" onClick={()=>openChat(x.threadId)}>打开会话</button>:
-          <button class="link" onClick={()=>retry(x)}>重试关联</button>}</td>
+        <td><div class="row-actions">{!archive?<button class={x.result?'btn':'btn accent'} onClick={()=>setItem(x)}>{x.result?'查看':'核对'}<ArrowRight/></button>:
+          x.inactive?'客户已归档':x.threadId?<button class="btn" onClick={()=>openChat(x.threadId)}>打开会话</button>:
+          <button class="btn" onClick={()=>retry(x)}>重试关联</button>}</div></td>
       </tr>)}</tbody></table></div>:data&&<Empty>{tab==='facts'?'还没有待核对线索。检查私聊问答，可找出有原文依据的候选资料。':
         tab==='pending'?'暂无等待关联的私聊。客户中心有对应档案后，会按可信号码匹配。':'暂无匹配记录'}</Empty>}
       <ResultPager page={page} onChange={setOffset}/>
@@ -616,7 +622,7 @@ function LocalTranslations({contact,messageId,close,refresh,notify,choose}) {
     try {
       await ask('translations',{threadId:contact.threadId,customerId:contact.id,messageId:m.id,text:m.text,value,apply:true})
       setPage({...page,rows:page.rows.filter(r=>r!==m)})
-      await refresh();notify('已写入本机译文，原文保持不变')
+      await refresh();notify('已写入本机译文，原文保持不变',true)
     } catch(e) {setError(e.message)} finally {setBusy(false)}
   }
   return <Modal title={contact.name+' · 核对空白译文'} close={close}>
@@ -749,7 +755,7 @@ function Ask({mode,contact,target,openSettings,go,notify,refresh,active,defaults
       if(onReady)return await onReady(result.id)
       if(result.planning) openPlan(result.id)
       setPreview(null);setResume(null);setFiles([]);setPrompt(personal&&mode!=='翻译'?privatePrompts[mode]:'')
-      await refresh();notify(onDevice?'已保存。请在最近对话里点「核对并调用」。':cloud?'已保存在本机，未发送':'本机汇总已保存')
+      await refresh();notify(onDevice?'已保存。请在最近对话里点「核对并调用」。':cloud?'已保存在本机，未发送':'本机汇总已保存',true)
     } catch(e){ setError(e.message);setPreview(null) } finally {setBusy(false)}
   }
   const localAllowed=['运营分析','自动化管理'].includes(mode)
@@ -936,7 +942,7 @@ function Exchange({row,close,refresh,notify}) {
       const result=await communicate(action,data)
       if(action==='pair'){setPaired({data,options:result.options});return}
       await refresh();close()
-      notify(result.status==='处理失败'?'已记录失败原因，可在核对后重试':'已读入答复，请对照原文核对')
+      notify(result.status==='处理失败'?'已记录失败原因，可在核对后重试':'已读入答复，请对照原文核对',result.status!=='处理失败')
     } catch(e){setError(e instanceof SyntaxError?'未识别 JSON 文件，请重新选择。':e.message)}
     finally{setBusy(false)}
   }
@@ -1016,10 +1022,23 @@ function Requests(props) {
       const result=await ask(op==='cancel'?'cancel':'replyFile',{id:r.id,threadId:r.threadId,op,expected:r.revision,...decision})
       await refresh()
       if(op==='retry'){filter({...filters,status:''});notify(localTask(r)||remoteTask(r)?'已更新请求凭证，请重新核对后调用。':'已更新请求凭证，请重新导出文件。')}
-      if(op==='apply'||op==='restore')notify(result.status+'，仅保存在当前工作区')
+      if(op==='apply'||op==='restore')notify(result.status+'，仅保存在当前工作区',true)
       if(result.status==='已转核对')notify('请在智能补档核对原文，客户资料尚未变更。')
     } catch(e) {notify(e.message)} finally {setBusy(false)}
   }
+  const more=r=>[
+    ...r.threadId?[['chat','查看原会话',Message,()=>props.openChat(r.threadId,true)]]:[],
+    ...r.scope?[['again','重新提问',RotateCcw,()=>reuse(r)]]:[],
+    ...r.mode==='运营分析'&&r.scope&&r.scope!=='回收站'&&['已汇总','已核对'].includes(r.status)?
+      [['plan','按此范围安排跟进',NewTask,()=>reuse(r,true)]]:[],
+    ...r.mode==='回复建议'&&['已核对','已写草稿'].includes(r.status)&&!r.legacy?
+      [['translate','翻译这条回复',Languages,()=>go('assistant',{mode:'翻译',threadId:r.threadId,
+        [r.status==='已写草稿'?'draft':'translationText']:r.reviewed||r.answer})]]:[],
+    ...r.earlier&&!['已取消','已撤销'].includes(r.status)?
+      [['earlier','继续核对更早一段',ArrowUp,()=>go('assistant',{mode:r.mode,threadId:r.threadId,
+        resume:{id:r.id,before:r.earlier,prompt:r.prompt,local:localTask(r),remote:remoteTask(r),provider:remoteTask(r)?remoteProvider(r):null,model:r.model.split(' / ')[1]}})]]:[],
+    ...['待接入','处理失败','待核对'].includes(r.status)?[null,['cancel','取消请求',Cancel,()=>manage(r,'cancel')]]:[]
+  ]
   return <section class="as-history" aria-busy={loading}>
     <header><h2><History/>{filters.requestId?(props.target?.mode==='回复建议'?'回复建议 #':'翻译请求 #')+filters.requestId:filters.queue?'全部任务':'最近对话'}</h2>
       <button class="link" onClick={()=>filter({queue:!filters.queue&&!filters.requestId})}>{filters.queue||filters.requestId?'返回最近对话':'全部助手任务'}</button></header>
@@ -1047,7 +1066,7 @@ function Requests(props) {
         {batchable&&candidates.includes(r)&&<input type="checkbox" aria-label={'选择本机请求 #'+r.id}
           checked={batch.includes(r)} disabled={!batch.includes(r)&&batch.length>=5}
           onChange={e=>pick((e.currentTarget.checked?[...batch,r]:batch.filter(x=>x!==r)).map(x=>x.revision))}/>}
-        <span class={'status'+(['待接入','处理失败','待核对'].includes(r.status)?' attention':'')}>{r.status}</span>
+        <Status value={r.status} tone={['待接入','处理失败','待核对'].includes(r.status)?'waiting':undefined}/>
         {' '+(filters.queue&&r.threadId?r.name+' · ':'')+r.prompt.slice(0,60)}</summary>
       <small>#{r.id} · {r.mode} · {r.model} · {r.stamp}</small>
       {!!r.threadId&&<small>{r.name} · 助理 {r.account} · {r.kind||'旧版记录'}{r.messageId?' #'+r.messageId:''}</small>}
@@ -1059,29 +1078,20 @@ function Requests(props) {
         <EvidenceList items={r.fields} accepted={r.accepted}/>}
       {r.status==='处理失败'&&<small>原文和草稿未改动。重试会作废旧凭证，请重新{localTask(r)||remoteTask(r)?'核对后调用':'导出请求'}。</small>}
       {r.legacy&&<small>旧记录缺少原文定位。请重新核对并发起请求。</small>}
-      <div class="toolbar">
-        <button class="link" onClick={async()=>{
-          try {await navigator.clipboard.writeText(r.reviewed||r.answer||r.prompt+'\n'+r.context);notify('已复制')} catch {notify('无法访问剪贴板，请选中文字复制。')}
-        }}><Copy/>复制</button>
-        {r.planning&&<button class="link" onClick={()=>props.openPlan(r.id)}>查看跟进建议</button>}
-        {r.scope&&<button class="link" onClick={()=>reuse(r)}>重新提问</button>}
-        {r.mode==='运营分析'&&r.scope&&r.scope!=='回收站'&&['已汇总','已核对'].includes(r.status)&&
-          <button class="link" onClick={()=>reuse(r,true)}>按此范围安排跟进</button>}
-        {r.mode==='回复建议'&&['已核对','已写草稿'].includes(r.status)&&!r.legacy&&
-          <button class="link" onClick={()=>go('assistant',{mode:'翻译',threadId:r.threadId,
-            [r.status==='已写草稿'?'draft':'translationText']:r.reviewed||r.answer})}>翻译这条回复</button>}
+      <div class="row-actions">
         {r.status==='待接入'&&!r.legacy&&(!(localTask(r)||remoteTask(r))||props.canModel)&&
-          <button class="link" onClick={()=>setSelected(localTask(r)?[r]:r)}>{localTask(r)?'核对并调用':remoteTask(r)?'核对在线请求':'离线文件'}</button>}
-        {r.status==='处理失败'&&<button class="link" disabled={busy} onClick={()=>manage(r,'retry')}>重新准备请求</button>}
+          <button class="btn accent" onClick={()=>setSelected(localTask(r)?[r]:r)}>{localTask(r)?'核对并调用':remoteTask(r)?'核对在线请求':'离线文件'}</button>}
+        {r.status==='处理失败'&&<button class="btn accent" disabled={busy} onClick={()=>manage(r,'retry')}>重新准备请求</button>}
         {r.status==='已核对'&&!r.legacy&&(r.mode==='回复建议'||r.mode==='翻译'&&r.kind!=='输入文字')&&
-          <button class="link" disabled={busy} onClick={()=>manage(r,'apply')}>
+          <button class="btn accent" disabled={busy} onClick={()=>manage(r,'apply')}>
             {r.mode==='回复建议'?'写入空白草稿':r.kind==='指定消息'?'写入原消息译文':'用译文替换原草稿'}</button>}
-        {r.status==='已写草稿'&&r.kind==='会话草稿'&&<button class="link" disabled={busy} onClick={()=>manage(r,'restore')}>还原原草稿</button>}
-        {!!r.earlier&&!['已取消','已撤销'].includes(r.status)&&<button class="link" onClick={()=>go('assistant',{mode:r.mode,threadId:r.threadId,
-          resume:{id:r.id,before:r.earlier,prompt:r.prompt,local:localTask(r),remote:remoteTask(r),provider:remoteTask(r)?remoteProvider(r):null,model:r.model.split(' / ')[1]}})}>继续核对更早一段</button>}
-        {r.status==='已转核对'&&<button class="link" onClick={()=>go('enrich',{threadId:r.threadId,account:r.account})}>查看问答证据</button>}
-        {['待接入','处理失败','待核对'].includes(r.status)&&<button class="link" disabled={busy} onClick={()=>manage(r,'cancel')}>取消请求</button>}
-        {!!r.threadId&&<button class="link" onClick={()=>props.openChat(r.threadId,true)}>查看原会话</button>}
+        {r.planning&&<button class="btn accent" onClick={()=>props.openPlan(r.id)}>查看跟进建议</button>}
+        {r.status==='已转核对'&&<button class="btn accent" onClick={()=>go('enrich',{threadId:r.threadId,account:r.account})}>查看问答证据</button>}
+        {r.status==='已写草稿'&&r.kind==='会话草稿'&&<button class="btn" disabled={busy} onClick={()=>manage(r,'restore')}>还原原草稿</button>}
+        <button class="btn" onClick={async()=>{
+          try {await navigator.clipboard.writeText(r.reviewed||r.answer||r.prompt+'\n'+r.context);notify('已复制',true)} catch {notify('无法访问剪贴板，请选中文字复制。')}
+        }}><Copy/>复制</button>
+        <MoreActions label={'更多操作 · #'+r.id} disabled={busy} items={more(r)}/>
       </div>
     </details>)}
     {data&&!data.rows.length&&<Empty>{filters.queue?'没有符合条件的助手任务':'暂无对话记录'}</Empty>}

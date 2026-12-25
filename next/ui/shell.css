@@ -25,7 +25,9 @@
 .modal .row>span { overflow-wrap: anywhere }
 .profile .glyph:first-child { display: block; margin: 0; height: 22px; width: 22px }
 .notice { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10; padding: 12px 20px; color: var(--alert); background: var(--tint); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); overflow-wrap: anywhere; max-height: 40dvh; overflow: auto; max-width: calc(100% - 24px); width: max-content }
-.notice :last-child { width: 16px }
+.notice>svg { flex: none; width: 18px; height: 18px }
+.notice>svg:last-child { width: 16px; height: 16px }
+.notice[data-done=true] { color: var(--accent); background: var(--selected) }
 @media(max-width:520px) {
   .shell.entry { padding: 12px }
   .entry form { padding: 20px }

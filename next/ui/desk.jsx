@@ -8,7 +8,7 @@ import { businessTabs, workTabs } from './business.jsx'
 import { reports } from './analytics.jsx'
 import { call } from './api.js'
 import { homeCards } from './home-cards.mjs'
-import { Page, Tabs, Empty, Pager, CustomerPicker } from './modules.jsx'
+import { Page, Tabs, Empty, Pager, Status, CustomerPicker } from './modules.jsx'
 
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'left',pins:[],tone:'studio',
@@ -326,7 +326,7 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
     if(!draft.name.trim()||!draft.admin.trim()){setError('请填写工作区名称和管理员称呼。');return}
     const settings=changed?{...draft,presets:[{name:backup,snapshot:layoutSnapshot(options)},...draft.presets]}:draft
     if(await configure(settings)){
-      close();notify(webAvailable&&draft.legacyWeb!==options.legacyWeb?'工作区设置已保存。锁定并重新解锁后，旧版网页窗口设置生效。':'工作区设置已保存')
+      close();notify(webAvailable&&draft.legacyWeb!==options.legacyWeb?'工作区设置已保存。锁定并重新解锁后，旧版网页窗口设置生效。':'工作区设置已保存',true)
       refresh().catch(e=>notify(e.message))
     }
   }
@@ -448,7 +448,7 @@ export function ReviewQueue({go,openChat,revision,active,target,factCount}) {
     {data?.rows.map(row=><article class="desk-review" inert={pending} aria-busy={pending}>
       <header><button class="link" onClick={()=>go('customers',{customerId:row.customerId})}>{row.name}<ArrowUpRight/></button>
         <span>助理 {row.account}</span><time>{row.stamp}</time>
-        <span class="status">{row.result==='keep'?'已保留原值':row.result?'已更新':'待核对'}</span></header>
+        <Status value={row.result==='keep'?'已保留原值':row.result?'已更新':'待核对'} tone={row.result==='keep'?'closed':undefined}/></header>
       {row.question&&<small>{row.question}</small>}<p>{row.answer}</p>
       <div><strong>{{city:'城市',job:'职业',years:'投资年限'}[row.field]}</strong>
         <span>{row.original||'未登记'} → {row.suggestion}</span>

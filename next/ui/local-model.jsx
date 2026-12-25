@@ -101,7 +101,7 @@ export function LocalCall({rows,port,setPort,close,refresh,notify,onAnswer}){
       if(index+1<rows.length)return submit(index+1)
       if(!data.error&&onAnswer)return onAnswer()
       dismiss()
-      notify(data.error||(batch?rows.length+' 项答复待核对，原文和客户资料未改动。':'已收到本机模型答复，请在最近对话中核对。'))
+      notify(data.error||(batch?rows.length+' 项答复待核对，原文和客户资料未改动。':'已收到本机模型答复，请在最近对话中核对。'),!data.error)
     },({retry,seconds,reason})=>{
       report(seconds?reason+' '+seconds+' 秒后进行第 '+retry+' 次重试。':'正在进行第 '+retry+' 次重试。')
     })
@@ -241,7 +241,7 @@ export function RemoteCall({row,close,refresh,notify,onAnswer}){
     run('start',{...identity,token:preview.token,provider:preview.provider,confirmRemote:true,...key.take(input)},data=>{
       if(!data.error&&onAnswer)return onAnswer()
       dismiss()
-      notify(data.error||'已收到 '+preview.provider+' 答复，请核对后再采用。')
+      notify(data.error||'已收到 '+preview.provider+' 答复，请核对后再采用。',!data.error)
     })
   }
   return <Modal title={'核对在线请求 #'+row.id} close={dismiss} wide>

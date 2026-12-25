@@ -523,7 +523,7 @@ function Category({lists,list,setList,selected,close,refresh,notify}) {
   const action=(op,id,custom)=>run(async()=>{
     const result=await rpc('category',{op,list:id||0,name:custom,selection:selected,expectedName:lists.find(l=>l.id===id)?.name})
     await refresh()
-    if (op==='add'||op==='remove') notify((op==='add'?'已加入 ':'已移出 ')+result.count+' 人，未变 '+(selected.length-result.count)+' 人')
+    if (op==='add'||op==='remove') notify((op==='add'?'已加入 ':'已移出 ')+result.count+' 人，未变 '+(selected.length-result.count)+' 人',true)
     if (op==='save') setList(result.id)
     if (op==='delete' && list===id) setList(0)
     close()
@@ -1123,14 +1123,14 @@ function Audit({tab,active,revision,refresh,go,notify}) {
     {data && (data.rows.length?<div class="module-table" aria-busy={result.loading} inert={result.loading}><table><thead><tr>{headers[mode].map(h=><th>{h}</th>)}<th/></tr></thead>
       <tbody>{data.rows.map(r=><tr key={r.id}>
         {values(r).map(v=><td class="crm-wrap">{v}</td>)}
-        <td><div class="crm-inline">
-          {mode==='批次' && <><button class="link" onClick={()=>{setBatch(r.id);setMixed(r.verb==='混合导入');setOffset(0)}}>明细</button>
-            {!!r.duplicates && <button class="link" onClick={()=>{setBatch(r.id);setDuplicates(true);setOffset(0)}}>重复号码</button>}
+        <td><div class="row-actions">
+          {mode==='批次' && <><button class="btn" onClick={()=>{setBatch(r.id);setMixed(r.verb==='混合导入');setOffset(0)}}>明细</button>
+            {!!r.duplicates && <button class="btn" onClick={()=>{setBatch(r.id);setDuplicates(true);setOffset(0)}}>重复号码</button>}
             {!r.undone && (r.verb==='私聊批量补空'?<small>请在智能补档中撤销</small>:
-              <button class="link" onClick={()=>setAction(r)}><Undo/>撤销</button>)}</>}
-          {mode==='待复核' && <><button class="link" onClick={()=>setSource({...JSON.parse(r.source),issueId:r.id})}>复核</button>
-            <button class="link" onClick={()=>setAction(r)}>忽略</button></>}
-          {(mode==='明细'||mode==='记录'||mode==='重复号码'&&!!r.customer) && <button class="link" onClick={()=>go('customers',{customerId:r.customer||r.id})}>客户档案</button>}
+              <button class="btn" onClick={()=>setAction(r)}><Undo/>撤销</button>)}</>}
+          {mode==='待复核' && <><button class="btn" onClick={()=>setSource({...JSON.parse(r.source),issueId:r.id})}>复核</button>
+            <button class="btn" onClick={()=>setAction(r)}>忽略</button></>}
+          {(mode==='明细'||mode==='记录'||mode==='重复号码'&&!!r.customer) && <button class="btn" onClick={()=>go('customers',{customerId:r.customer||r.id})}>客户档案</button>}
         </div></td>
       </tr>)}</tbody></table></div>:<Empty>没有{mode}记录</Empty>)}
     <Pager pending={result.loading} offset={result.offset??offset} total={data?.total||0} onChange={setOffset}/>
@@ -1143,7 +1143,7 @@ function Audit({tab,active,revision,refresh,go,notify}) {
         close();await refresh()
       })}>{tab==='批次'?'确认撤销':'确认忽略'}</button></div>
     </Modal>}
-    {source && <Intake source={source} close={()=>setSource(null)} done={async()=>{setSource(null);await refresh();notify('已处理这一行')}} go={go}/>}
+    {source && <Intake source={source} close={()=>setSource(null)} done={async()=>{setSource(null);await refresh();notify('已处理这一行',true)}} go={go}/>}
   </>
 }
 
@@ -1164,7 +1164,7 @@ function ClearArchive({close,refresh,notify}) {
         <button class="btn" disabled={busy} onClick={()=>close()}>取消</button>
         <button class="btn primary" disabled={!data.count||busy} onClick={()=>run(async()=>{
           const {batch}=await rpc('clear',{confirm:true,revision:data.revision})
-          close(true);await refresh();notify('已备份并收起封存档案，可在批次 #'+batch+' 撤销')
+          close(true);await refresh();notify('已备份并收起封存档案，可在批次 #'+batch+' 撤销',true)
         })}>{busy?'处理中…':'备份并清空'}</button>
       </div>
     </>}
@@ -1348,7 +1348,7 @@ function CustomerActions({row,select,go,close,refresh,notify}){
       const {assistant}=getValues(e)
       run(async()=>{
         await rpc('save',{...identity(row),assistant})
-        await refresh();close();notify('已更新客户助理')
+        await refresh();close();notify('已更新客户助理',true)
       })
     }}>
       <Input k="assistant" current={row.assistant}/>
@@ -1590,7 +1590,7 @@ function Directory({quality=false,...props}) {
     if(!more)close()
     setChecked({})
     await refresh()
-    notify('批次 #'+r.batch+' 已写入 '+r.count+' 条'+(r.issues?'，另有 '+r.issues+' 条待复核':''))
+    notify('批次 #'+r.batch+' 已写入 '+r.count+' 条'+(r.issues?'，另有 '+r.issues+' 条待复核':''),!r.issues)
   }
   const collect=async (params,expected)=>{
     if(!expected) throw Error('请先选择客户。')
@@ -1615,7 +1615,7 @@ function Directory({quality=false,...props}) {
       verify()
       downloadWorkbook(filename,data)
     } else exportCsv(filename,headers,body)
-    notify('已生成 '+total+' 行 '+format.toUpperCase()+' 文件')
+    notify('已生成 '+total+' 行 '+format.toUpperCase()+' 文件',true)
     close()
   })
   const copy=(phones,single=null)=>run(async()=>{
@@ -1629,7 +1629,7 @@ function Directory({quality=false,...props}) {
       (found.length>n?'，跳过 '+(found.length-n)+' 个空号或重复号码':'')
     if(!single&&header)lines.unshift(phones?'标准号码':visible.map(title).join('\t'))
     const text=lines.join('\r\n')
-    try {await copyText(text);notify('已复制'+summary)}
+    try {await copyText(text);notify('已复制'+summary,true)}
     catch {verify();setManual({text,summary})}
   })
   function tableKey(e) {
@@ -1759,8 +1759,8 @@ function Directory({quality=false,...props}) {
                     k==='hot'||k==='vip'?(c[k]?<span class={'status'+(k==='hot'?' attention':'')}>{title(k)}</span>:'—'):
                       display(c,k)||'—'}
                 </td>)}
-                <td><div class="crm-inline">
-                  <button class="link" onClick={()=>select(c.id)}>档案</button>
+                <td><div class="row-actions">
+                  <button class="btn" onClick={()=>select(c.id)}>档案</button>
                 </div></td>
               </tr>)}</tbody>
             </table>

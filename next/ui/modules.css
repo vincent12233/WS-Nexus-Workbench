@@ -48,10 +48,11 @@ input[type=checkbox],input[type=radio] { width: 16px; height: 16px; margin: 0 4p
 .status[data-tone=moving] { background: none; box-shadow: inset 0 0 0 1px var(--border) }
 .status[data-tone=closed] { background: var(--rail); color: var(--quiet) }
 .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px }
-.row-actions .btn { min-height: 0; height: 30px; padding: 0 10px }
-.row-actions .square { padding: 0 7px }
+:is(.row-actions,.number-actions) .btn { min-height: 0; height: 30px; padding: 0 10px }
+:is(.row-actions,.number-actions) .square { padding: 0 7px }
+.number-actions .remove { color: var(--alert) }
 .row-actions .more-actions .btn { padding: 0 6px }
-.row-actions .accent { color: var(--accent); border-color: var(--accent) }
+:is(.row-actions,.number-actions) .accent { color: var(--accent); border-color: var(--accent) }
 .module-table table:has(.row-actions) th:last-child { text-align: right }
 /* Row actions stay in reach when the table is wider than the window. */
 @container (min-width: 561px) {
