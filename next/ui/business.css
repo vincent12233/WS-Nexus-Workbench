@@ -13,9 +13,23 @@
 .bz td:last-child { width: 1%; min-width: 100px }
 .bz .bz-person { display: block; text-align: left; white-space: normal; min-width: 96px; overflow-wrap: anywhere }
 .bz-links { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--quiet) }
-.bz-links .icon { width: 26px; height: 26px }
-.bz td .bz-links { flex-wrap: nowrap; row-gap: 4px }
-.bz td .bz-links button { min-height: 24px }
+.bz-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px }
+.bz-row .btn { min-height: 0; height: 30px; padding: 0 10px }
+.bz-row .bz-chat { padding: 0 7px }
+.bz-row .more-actions .btn { padding: 0 6px }
+.bz-row .bz-review { color: var(--accent); border-color: var(--accent) }
+.bz th:last-child { text-align: right }
+.bz .bz-date { white-space: nowrap; min-width: 0 }
+/* Row actions stay in reach when the table is wider than the window. */
+@container (min-width: 561px) {
+  .bz tbody tr:where(:not([aria-selected=true],:hover,:focus-within)) { background: var(--paper) }
+  .bz :is(th,td):last-child { position: sticky; right: 0 }
+  .bz th:last-child { z-index: 2 }
+  .bz td:last-child { background: inherit }
+}
+.bz .status[data-tone=waiting] { background: var(--tint); color: var(--alert) }
+.bz .status[data-tone=moving] { background: none; box-shadow: inset 0 0 0 1px var(--border) }
+.bz .status[data-tone=closed] { background: var(--rail); color: var(--quiet) }
 .bz-board { display: flex; gap: 14px; align-items: stretch; overflow: auto; padding-bottom: 12px; min-height: 320px }
 .bz-lane { flex: 1 0 226px; border-radius: 12px; padding: 12px; background: var(--rail) }
 .bz-lane h3 { display: flex; justify-content: space-between; font-size: 14px; margin: 0 4px 14px }
@@ -40,9 +54,6 @@
 .bz-add .customer-picker { position: relative }
 .bz-add .picker-results { max-height: 160px; overflow-y: auto }
 .bz-body .bz-affected { color: var(--body); background: var(--rail) }
-@container (max-width: 1100px) {
-  .bz td .bz-links { flex-wrap: wrap; width: 158px }
-}
 .bz-history { padding: 12px 0; border-bottom: 1px solid var(--border) }
 .bz-history strong { display: block; margin-top: 6px }
 .bz-history p { white-space: pre-wrap }
@@ -51,7 +62,7 @@
 .bz-messages label input { flex: none; margin-top: 5px }
 .bz-error,.bz-issues { color: var(--alert); overflow-wrap: anywhere }
 @container (max-width: 880px) {
-  .bz td .bz-links { width: 132px; column-gap: 8px }
+  .bz :is(th,td) { padding-inline: 7px }
   .bz-filter .find,.bz-filter .customer-picker { flex: 1 1 190px }
   .bz-filter .customer-picker .find { width: 100% }
   .bz-filter .bz-links { gap: 5px }

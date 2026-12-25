@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from desktop import more_action
 from roster_ui import group_chat_ui
 
 
@@ -101,7 +102,7 @@ def run(page, temporary):
         save()
         click("原单 #1", ledger)
         expect(ledger_rows.first).to_contain_text("待确认")
-        click("原单历程", ledger)
+        more_action(ledger, "原单历程")
         expect(dialog).to_contain_text(EVIDENCE)
         click("查看会话", dialog)
         expect(chat.locator(".messages")).to_contain_text(EVIDENCE)
@@ -138,11 +139,11 @@ def run(page, temporary):
         assert (exported[0]["申报金额"], exported[0]["核实金额"], exported[0]["币种"]) == ("100.00", "90.50", "INR")
 
         # Follow-up, actual visit and next task share the originating entry.
-        click("建任务", ledger)
+        more_action(ledger, "建任务")
         field("任务名称").fill("复核测试款")
         save()
         expect(dialog).to_have_count(0)
-        click("本单待办", ledger)
+        more_action(ledger, "本单待办")
         expect(task_rows).to_have_count(1)
         expect(task_rows.first).to_contain_text("复核测试款")
         click("完成", tasks)
@@ -156,7 +157,7 @@ def run(page, temporary):
         click("返回来源")
         expect(ledger_rows).to_have_count(1)
         expect(ledger_rows.first).to_contain_text("模拟测试款")
-        click("原单历程", ledger)
+        more_action(ledger, "原单历程")
         expect(dialog).to_contain_text("已核对，资料齐全")
         click("关闭", dialog)
         ledger.locator(".bz-person").click()
@@ -200,7 +201,7 @@ def run(page, temporary):
         expect(lane.locator("article")).to_contain_text(NAME)
         click("七天内", tasks)
         expect(task_rows.first).to_contain_text("复查到账")
-        click("改期", tasks)
+        more_action(tasks, "改期")
         click("今天", dialog)
         save()
         expect(tasks.locator(".empty")).to_contain_text("没有匹配")
@@ -318,14 +319,14 @@ def run(page, temporary):
         click("确认新增 2 张待确认原单", dialog)
         expect(ledger_rows).to_have_count(2)
         signup = ledger_rows.filter(has_text="0980001235")
-        click("建任务", signup)
+        more_action(signup, "建任务")
         field("任务名称").fill("回收报名表")
         save()
         click(f"撤销批次 #{batch + 1}", ledger)
         save()
         expect(dialog.get_by_role("alert")).to_contain_text("关联任务")
         click("取消", dialog)
-        click("本单待办", signup)
+        more_action(signup, "本单待办")
         expect(task_rows).to_have_count(1)
         expect(task_rows.first).to_contain_text("回收报名表")
         expect(task_rows.first).to_contain_text("0980001235")

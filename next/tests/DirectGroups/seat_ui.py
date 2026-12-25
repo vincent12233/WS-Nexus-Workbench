@@ -120,7 +120,7 @@ def check(context, home, fixture):
         row = page.locator(".device-row").filter(has_text="VIP V")
         row.get_by_role("button", name="停止连接").click()
         expect(row).to_have_count(0)
-        page.locator("tr").filter(has_text="测试设备-V").get_by_role("button", name="连接群聊").click()
+        page.locator(".account-card").filter(has_text="测试设备-V").get_by_role("button", name="连接群聊").click()
         expect(phone).to_have_value(VIP)
         expect(phone).not_to_be_editable()
         button("清除本机配对").click()

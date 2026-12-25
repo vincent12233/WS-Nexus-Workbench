@@ -70,7 +70,7 @@ def exercise(context, home, runtime):
         click("更多模块", page)
         page.locator("[data-launch=accounts]").click()
         private = HistoryDevice(runtime).profile(MOBILE)
-        click("设备登录", page.locator("[data-screen=accounts] tbody tr").filter(has_text="测试设备-A"))
+        click("设备登录", page.locator("[data-screen=accounts] .account-card").filter(has_text="测试设备-A"))
         login(MOBILE)
         page.locator("nav [data-page=chat]").click()
         page.locator(".live-focus").click()

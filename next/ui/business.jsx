@@ -3,6 +3,14 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { legacyEntry, legacyTable, profileTables, transferPhone } from './legacy.js'
 import { Notebook, CalendarCheck, History, FileUp, Undo, Search } from './icons.js'
+import { MoreActions } from './library/more-actions.jsx'
+import Message from '~icons/tabler/message'
+import Postpone from '~icons/tabler/calendar-time'
+import Document from '~icons/tabler/file-text'
+import NewTask from '~icons/tabler/clipboard-plus'
+import TaskList from '~icons/tabler/clipboard-list'
+import Archive from '~icons/tabler/archive'
+import Ignore from '~icons/tabler/ban'
 import { Page, Tabs, Pager, Empty, CustomerPicker, Modal, exportCsv } from './modules.jsx'
 import './business.css'
 
@@ -11,6 +19,12 @@ const statuses = {
   开户:['待办理','办理中','已开户','已取消'], 入金:['待核实','已核实','已撤销']
 }
 const kinds = Object.keys(statuses)
+// Waiting for a decision, still moving, settled well, or closed.
+const tones = {
+  waiting:['待确认','待核实'], moving:['待跟进','跟进中','待办理','办理中'],
+  closed:['已结束','已取消','已撤销','已忽略']
+}
+const tone = status=>Object.keys(tones).find(key=>tones[key].includes(status))
 const periods = ['已到期','已逾期','今日','七天内','未安排']
 export const businessTabs = ['业务流水',...kinds,'业务自述','已移出']
 export const workTabs = ['待跟进',...periods,'已完成','已忽略','回访记录','三方跟进','阶段看板']
@@ -716,6 +730,14 @@ function Lane({phase,options,q,revision,move,go,task,active,dragged}) {
   </section>
 }
 
+function Status({value}) {
+  return <span class="status" data-tone={tone(value)}>{value}</span>
+}
+
+function ChatButton(props) {
+  return <button class="btn bz-chat" title="会话" aria-label="会话" {...props}><Message/></button>
+}
+
 function Board({active,revision,go,task,move}) {
   const [q,search]=useState('')
   const dragged=useRef(null)
@@ -894,78 +916,84 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     const {id,customer,version,entry}=row
     const pending=row.status==='待跟进'
     const action=pending?'忽略':'重开'
-    return <div class="bz-links">
-      {pending&&<>
-        {customer>0&&<button class="link" onClick={()=>dialog('act','登记回访并改期',
+    const settle=()=>dialog('act',action+'任务',{id,version,action},{confirm:action+'「'+row.title+'」？',button:action})
+    return <div class="bz-row">
+      {pending?<>
+        {customer>0&&<button class="btn" onClick={()=>dialog('act','登记回访并改期',
           {...row,action:'回访改期',result:'',reschedule:day(row.due===day(1)?3:1)},{button:'登记并改期'})}>回访</button>}
-        <button class="link" onClick={()=>dialog('act',customer?'完成任务并登记回访':'完成任务',{...row,action:'完成',result:''},{button:'完成任务'})}>完成</button>
-        <button class="link" onClick={()=>postpone([row])}>改期</button>
-      </>}
-      <button class="link" onClick={()=>dialog('act',action+'任务',{id,version,action},{confirm:action+'「'+row.title+'」？',button:action})}>{action}</button>
-      {customer>0&&<button class="link" onClick={()=>startChat(customer).catch(e=>notify(e.message))}>会话</button>}
-      {entry>0&&<button class="link" onClick={()=>go('business',{entryId:entry})}>原单 #{entry}</button>}
-      <button class="icon" title="任务历程" aria-label="任务历程" onClick={()=>history(row)}><History/></button>
+        <button class="btn" onClick={()=>dialog('act',customer?'完成任务并登记回访':'完成任务',{...row,action:'完成',result:''},{button:'完成任务'})}>完成</button>
+      </>:<button class="btn" onClick={settle}>重开</button>}
+      {customer>0&&<ChatButton onClick={()=>startChat(customer).catch(e=>notify(e.message))}/>}
+      <MoreActions label={'更多操作 · 任务 #'+id} items={[
+        ...pending?[['postpone','改期',Postpone,()=>postpone([row])]]:[],
+        ...entry>0?[['entry','原单 #'+entry,Document,()=>go('business',{entryId:entry})]]:[],
+        ['history','任务历程',History,()=>history(row)],
+        ...pending?[null,['ignore','忽略',Ignore,settle]]:[]
+      ]}/>
     </div>
   }
   function entryControls(row) {
     const {id,version,customer,kind,status}=row
     const removed=!!row.removed
     const review=kind==='入金'&&status==='待核实'||kind==='报名'&&status==='待确认'
-    return <div class="bz-links">
-      {!removed&&<>
-        <button class="link" onClick={()=>dialog('save','编辑'+kind+'原单',expand(row))}>编辑</button>
-        {review&&<button class="link" onClick={()=>dialog('save','审核'+kind+'原单',{...expand(row),status:statuses[kind][1]},{review:true})}>审核</button>}
-        <button class="link" onClick={()=>task(customer,id)}>建任务</button>
-        <button class="link" onClick={()=>go('tasks',{customerId:customer,entryId:id})}>本单待办</button>
+    const remove=()=>dialog('remove',removed?'恢复登记':'移出名单',
+      {id,version,restore:removed},{confirm:(removed?'恢复':'移出')+kind+'原单 #'+id+'「'+row.title+'」？'})
+    return <div class="bz-row">
+      {removed?<button class="btn" onClick={remove}>恢复</button>:<>
+        {review&&<button class="btn bz-review" onClick={()=>dialog('save','审核'+kind+'原单',{...expand(row),status:statuses[kind][1]},{review:true})}>审核</button>}
+        <button class="btn" onClick={()=>dialog('save','编辑'+kind+'原单',expand(row))}>编辑</button>
       </>}
-      {(removed||status===statuses[kind].at(-1))&&<button class="link" onClick={()=>dialog('remove',removed?'恢复登记':'移出名单',
-        {id,version,restore:removed},{confirm:(removed?'恢复':'移出')+kind+'原单 #'+id+'「'+row.title+'」？'})}>{removed?'恢复':'移出'}</button>}
-      <button class="icon" title="原单历程" aria-label="原单历程" onClick={()=>history(row)}><History/></button>
+      <MoreActions label={'更多操作 · 原单 #'+id} items={[
+        ...removed?[]:[['task','建任务',NewTask,()=>task(customer,id)],
+          ['tasks','本单待办',TaskList,()=>go('tasks',{customerId:customer,entryId:id})]],
+        ['history','原单历程',History,()=>history(row)],
+        ...!removed&&status===statuses[kind].at(-1)?[null,['remove','移出',Archive,remove]]:[]
+      ]}/>
     </div>
   }
   function cells(row) {
     if(ledger) {
       const d=expand(row)
       return <>
-        <td>#{d.id}<small>{d.day}</small></td>
+        <td class="bz-date">#{d.id}<small>{d.day}</small></td>
         <td>{person(row)}</td>
         <td>{d.kind} · {d.title}<small>{d.code} {d.direction} {d.quantity}{d.unit} {d.documents} {d.returned}</small></td>
-        <td><span class="status">{d.status}</span></td>
+        <td><Status value={d.status}/></td>
         <td>{d.currency} {d.amount}{d.confirmed&&<small>实绩 {d.confirmed}</small>}</td>
         <td>{d.owner}<small>{d.source}</small></td>
         <td>{entryControls(row)}</td>
       </>
     }
     if(tasks)return <>
-      <td class={row.status==='待跟进'&&row.due&&row.due<day()?'attention':''}>{row.due||'未安排'}<small>#{row.id}</small></td>
+      <td class={'bz-date '+(row.status==='待跟进'&&row.due&&row.due<day()?'attention':'')}>{row.due||'未安排'}<small>#{row.id}</small></td>
       <td>{person(row)}</td><td>{row.title}<small>{row.result||row.lastVisit}</small>
         <small>{row.source.startsWith('批量安排 · manual:')?'批量安排':row.source.startsWith('助手建议 · assistant:')?
           <button class="link" onClick={()=>go('assistant',{mode:'自动化管理',planId:Number(row.source.split(':')[1])})}>
             助手建议 #{row.source.split(':')[1]}</button>:row.source}</small>
       </td>
       <td><span class={'status '+(row.priority==='高'?'attention':'')}>{row.priority}</span> {row.owner}</td>
-      <td>{row.status}</td><td>{taskControls(row)}</td>
+      <td><Status value={row.status}/></td><td>{taskControls(row)}</td>
     </>
     if(proofs)return <>
       <td>{row.stamp}<small>{row.account} · 消息 #{row.message}</small></td><td>{person(row)}</td>
-      <td>{row.kind} · {row.body}<small>{row.note}</small></td><td>{row.status}</td>
-      <td><div class="bz-links">
-        <button class="link" onClick={()=>openChat(row.thread)}>会话</button>
+      <td>{row.kind} · {row.body}<small>{row.note}</small></td><td><Status value={row.status}/></td>
+      <td><div class="bz-row">
         {row.status==='待核实'&&<>
-          <button class="link" onClick={()=>createEntry(row)}>核实登记</button>
-          <button class="link" onClick={()=>dialog('dismiss','忽略自述',{id:row.id},{confirm:'忽略该条自述？原始消息将保留。'})}>忽略</button>
+          <button class="btn bz-review" onClick={()=>createEntry(row)}>核实登记</button>
+          <button class="btn" onClick={()=>dialog('dismiss','忽略自述',{id:row.id},{confirm:'忽略该条自述？原始消息将保留。'})}>忽略</button>
         </>}
-        {row.entry>0&&<button class="link" onClick={()=>go('business',{entryId:row.entry})}>原单 #{row.entry}</button>}
+        {row.entry>0&&<button class="btn" onClick={()=>go('business',{entryId:row.entry})}>原单 #{row.entry}</button>}
+        <ChatButton onClick={()=>openChat(row.thread)}/>
       </div></td>
     </>
     return <>
       <td>{row.stamp}</td><td>{person(row)}</td><td>{row.role==='third'?'三方 ':''}{row.account||'线下'}<small>{row.nickname}</small></td><td>{row.details}</td>
-      <td><div class="bz-links">
-        {row.task>0&&<button class="link" onClick={()=>change({id:row.task},'全部任务')}>任务 #{row.task}</button>}
-        {row.can_chat>0&&<button class="link" onClick={()=>row.role==='third'?
+      <td><div class="bz-row">
+        {row.task>0&&<button class="btn" onClick={()=>change({id:row.task},'全部任务')}>任务 #{row.task}</button>}
+        {row.can_chat>0&&<button class="btn" onClick={()=>row.role==='third'?
           (row.online_thread?openChat(row.online_thread):go('chat',{role:'third',account:row.account,customerId:row.customer})):
           startChat(row.customer,row.account).catch(e=>notify(e.message))}>对应会话</button>}
-        <button class="link" onClick={()=>task(row.customer,0)}>建任务</button>
+        <button class="btn" onClick={()=>task(row.customer,0)}>建任务</button>
       </div></td>
     </>
   }
