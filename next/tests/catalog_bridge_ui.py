@@ -83,7 +83,7 @@ def check(context, home):
             }
         }""", STAMP)
         open_catalog()
-        page.wait_for_function("mock.info===1")
+        page.wait_for_function("() => mock.info===1")
         expect(bridge).to_have_count(0)
         click("群表与名册")
         click("旧版群目录")
@@ -124,11 +124,11 @@ def check(context, home):
         expect(dialog.get_by_role("alert")).to_contain_text("授权已变化")
         expect(raw).to_have_value("[]")
         begin("late")
-        page.wait_for_function("!!mock.release")
+        page.wait_for_function("() => !!mock.release")
         page.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
         page.evaluate("() => {mock.release();delete mock.release}")
-        page.wait_for_function("mock.stops.length===4")
+        page.wait_for_function("() => mock.stops.length===4")
         assert page.evaluate("mock.stops") == ["1", "2", "3", "5"]
         open_catalog()
         title.fill("新群")

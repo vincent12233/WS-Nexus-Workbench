@@ -1,0 +1,74 @@
+name: Checks
+# Build and test only. No package, signature, tag or release is created here.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  core:
+    name: Core and UI checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm --prefix next/ui ci
+      - run: npm --prefix next/ui test
+      - run: npm --prefix next/ui run build
+      - run: dotnet build next/Trial -c Release
+      - run: dotnet run --project next/Checks -c Release
+
+  desktop:
+    name: Desktop scenarios ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm --prefix next/ui ci
+      - run: npm --prefix next/ui run build
+      - run: dotnet build next/Bridge -c Release
+      # The scenarios look up "chromium" on PATH. Use the build made for this Playwright.
+      - name: Install Playwright and its Chromium
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.66.1
+          python -m playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/browser"
+          ln -s "$(python -c 'from playwright.sync_api import sync_playwright as p; b = p().start(); print(b.chromium.executable_path); b.stop()')" "$RUNNER_TEMP/browser/chromium"
+          echo "$RUNNER_TEMP/browser" >> "$GITHUB_PATH"
+      - name: Run a quarter of the desktop scenarios
+        env:
+          REGRESSION_SHARD: ${{ matrix.shard }}
+        run: python -X utf8 next/tests/regression.py

@@ -473,7 +473,7 @@ def check(context, home, runtime):
         expect(customer).to_contain_text(OTHER)
         assert not page.evaluate("copied.length")
         click("复制", customer)
-        page.wait_for_function("copied.length===1")
+        page.wait_for_function("() => copied.length===1")
         assert page.evaluate("copied") == ["收到，谢谢"] and not device.commands("send")
         page.evaluate("phone=>window.heading=phone", CONTACT)
         for n in range(5):
@@ -547,7 +547,7 @@ def check(context, home, runtime):
         live(reopened)
         assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length")==5
         page.evaluate("window.dispatchEvent(new Event('online'))")
-        page.wait_for_function("webPages.size===2")
+        page.wait_for_function("() => webPages.size===2")
         assert not page.evaluate("placed")
         page.locator(".page-switch select").select_option("chat")
         page.locator(".wa-switch button").click()

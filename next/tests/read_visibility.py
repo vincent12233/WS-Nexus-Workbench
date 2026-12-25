@@ -86,7 +86,7 @@ def exercise(context, home, runtime, call):
             # Chromium normally emulates focus even in background tabs.
             other = context.new_page()
             session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
-            page.wait_for_function("!document.hasFocus()")
+            page.wait_for_function("() => !document.hasFocus()")
             blurred = "窗口失焦 " + name
             incoming(blurred)
             expect(messages).to_contain_text(blurred)
