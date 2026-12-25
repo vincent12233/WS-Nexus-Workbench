@@ -1,0 +1,28 @@
+// Ant Design (MIT) themed from the same palettes as style.css.
+import {ConfigProvider,theme} from 'antd'
+import zh from 'antd/locale/zh_CN'
+
+const palettes={
+  pine:{accent:'#007265',ink:'#152d35',quiet:'#596f78',rule:'#e0e8e9',border:'#ccd9db',rail:'#f3f6f7',paper:'#fff',warm:'#d9601f',alert:'#ac3818',success:'#188261'},
+  'pine dark':{accent:'#2bb39c',link:'#72e6ce',ink:'#f1faf9',quiet:'#a4bec0',rule:'#294349',border:'#426069',rail:'#102025',paper:'#16292e',warm:'#ff966c',alert:'#ffac81',success:'#66d5ad'},
+  berry:{accent:'#aa2658',ink:'#342136',quiet:'#785e6f',rule:'#f0e5e7',border:'#e5d4db',rail:'#faf5f5',paper:'#fffefd',warm:'#c06f0c',alert:'#994409',success:'#188261'},
+  'berry dark':{accent:'#d4517f',link:'#ffadca',ink:'#fff5fa',quiet:'#ccb0bf',rule:'#493343',border:'#674a62',rail:'#211723',paper:'#2d1e2b',warm:'#ffba55',alert:'#ffca7b',success:'#66d5ad'}
+}
+
+// Menus must stay inside the workspace, which is removed as a whole on lock,
+// and inside an open dialog, which the browser draws above everything else.
+const popupRoot=node=>node?.closest?.('dialog')||document.querySelector('.shell')||document.body
+const still=matchMedia('(prefers-reduced-motion: reduce)')
+
+export function Theme({dark=false,berry=false,children}) {
+  const c=palettes[(berry?'berry':'pine')+(dark?' dark':'')]
+  return <ConfigProvider locale={zh} getPopupContainer={popupRoot} button={{autoInsertSpace:false}} wave={{disabled:true}} theme={{
+    algorithm:dark?theme.darkAlgorithm:theme.defaultAlgorithm,
+    token:{
+      colorPrimary:c.accent,colorInfo:c.accent,colorLink:c.link||c.accent,colorSuccess:c.success,colorWarning:c.warm,colorError:c.alert,
+      colorText:c.ink,colorTextDescription:c.quiet,colorTextPlaceholder:c.quiet,colorBgContainer:c.paper,colorBgElevated:c.paper,colorBgLayout:c.rail,
+      colorBorder:c.border,colorBorderSecondary:c.rule,borderRadius:9,borderRadiusLG:14,controlHeight:34,fontSize:14,fontFamily:'inherit',motion:!still.matches
+    },
+    components:{Button:{primaryShadow:'none',defaultShadow:'none'},Card:{headerFontSize:16,bodyPadding:20,headerPadding:20}}
+  }}>{children}</ConfigProvider>
+}

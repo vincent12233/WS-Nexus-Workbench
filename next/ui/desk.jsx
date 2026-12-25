@@ -10,7 +10,7 @@ import { call } from './api.js'
 import { Page, Tabs, Empty, Pager, CustomerPicker } from './modules.jsx'
 
 export const defaultLayout={
-  start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'compact',pins:[],tone:'studio',
+  start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'left',pins:[],tone:'studio',
   cards:['trend','connections','inbox','events','agenda','summary'],hidden:[],idle:0,
   notifications:false,tray:false,windowsCloseToTray:true,legacyWeb:false,dock:null,presets:[]
 }
