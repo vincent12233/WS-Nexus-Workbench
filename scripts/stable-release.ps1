@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,16 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.39') {
+        if ($version -ceq '0.2.40') {
+            $changes = @(
+                '四栏总览的助理私聊和三方私聊新增「待回复」，等待最久的客户排在最前，满 15 分钟标为橙色。工具栏显示总数和最久等待时间。设备直连、内置备用、WAHA 和网页登录的账号都计入，待关联号码也计入。只计算近 24 小时已收到的私聊，发送失败或待确认的回复不算已回复。账号未连接时请先核对手机。'
+                '翻译回复草稿时按会话建议目标语言。保存译文或替换草稿前，在本机对照数字、链接和邮箱，有差异时须人工核对。译文的语气、人名和含义仍需自行检查。'
+                '常用语超过三条时，可在私聊输入框输入 / 和关键词查找。列表打开时按 Enter 只填入草稿，不发送。'
+                '设备直连和内置备用 Whatsmeow 均为非官方多设备连接，使用电脑网络，无需 Docker。原配对、接收范围、排除号码和发送授权规则不变。历史补收和回执取决于设备提供的信息，发现缺口请对照手机。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+                '如需回退，请再次备份并完全退出，双击完整解压包内的 Rollback.cmd。仅在上一次安装有记录且资料库结构相同时可切回旧程序。回退不会降级资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.39') {
             $changes = @(
                 '消息工作台和群组监控可通过电脑网络重新连接 WhatsApp。设备直连和内置备用 Whatsmeow 均为非官方多设备连接，无需 Docker。请选用上次扫码的连接方式。配对有效时可免扫码恢复，手机解除关联后需重新扫码。'
                 '助理和三方私聊按账号恢复接收。客服和 VIP 群聊重新核对群编号和群名，只接收已授权的群。群组监控按原范围恢复目录、名册和进退群监测。排除号码继续生效。历史补收和回执取决于设备提供的信息，发现缺口请对照手机。'

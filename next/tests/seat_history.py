@@ -175,12 +175,27 @@ def ui(context, home):
         search.press("ArrowDown")
         page.keyboard.press("ArrowDown")
         expect(button("查看上下文").last).to_be_focused()
+        # The hit is marked before its page arrives. A late page must not take the focus
+        # from another field that is already in use.
+        page.evaluate("""() => {
+            const original = window.dispatch
+            window.dispatch = async req => {
+              if (req.action !== 'assistant.room' || !req.args.anchor) return original(req)
+              window.dispatch = original
+              await new Promise(resolve => window.releaseAnchor = resolve)
+              return original(req)
+            }
+        }""")
         page.keyboard.press("Enter")
         expect(page.locator(".chat-anchor")).to_contain_text("文字1")
-        expect(pane).to_contain_text("文字0")
+        expect(pane).to_have_attribute("aria-busy", "true")
         # A pinned hit must stay in view, even if the inbox filter hides this room.
         inbox = page.get_by_label("搜索群聊", exact=True)
         inbox.fill("隐藏本群")
+        page.evaluate("window.releaseAnchor()")
+        expect(pane).to_have_attribute("aria-busy", "false")
+        expect(pane).to_contain_text("文字0")
+        expect(inbox).to_be_focused(timeout=3000)
         expect(page.locator(".people")).to_contain_text("没有符合条件的会话")
         with workspace(home) as call:
             call("assistant.room", **vip, op="record", sender="组员", text="定位期间新消息", outgoing=False)

@@ -8,9 +8,7 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 
 上图与[运行总览](docs/guide/overview-0.2.27.png)均为 0.2.27 桌面前端的示例工作区，使用虚构资料在 Chromium 中截取。
 
-## 待发布源码变更
-
-以下改动已进入源码，尚未包含在 0.2.39 正式版中。
+## 0.2.40 源码变更
 
 - 翻译回复草稿时，目标语言按会话确定。优先沿用本会话上次核对的语言，其次使用助理设置的外语。助理设置为中文时，按客户近期来信推测。无法判断时留空，由人工填写。客户来信仍译为助理设置的目标语言。
 - 保存译文或替换草稿前，在本机对照原文和译文中的数字、链接和邮箱。有差异时列出，勾选核对后才能继续。
@@ -100,7 +98,7 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 Get-ChildItem -File | Where-Object Name -Match '^WS-Nexus-[0-9]+[.][0-9]+[.][0-9]+-Windows-x64-Setup[.]exe$' | Get-FileHash -Algorithm SHA256
 ```
 
-v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38 和 v0.2.39 的 Windows 签名策略沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
+v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38、v0.2.39 和 v0.2.40 的 Windows 签名策略沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
 
 上述版本的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
 
@@ -108,7 +106,7 @@ v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38 �
 
 [Windows 代码签名政策](docs/CODE_SIGNING.md) · [隐私政策 / Privacy policy](docs/PRIVACY.md)
 
-v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38 和 v0.2.39 沿用原发布机的本机签名流程。v0.2.30 之后未列入上述范围的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
+v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38、v0.2.39 和 v0.2.40 沿用原发布机的本机签名流程。v0.2.30 之后未列入上述范围的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
 
 ## 许可证
 
