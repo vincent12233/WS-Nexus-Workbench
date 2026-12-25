@@ -133,6 +133,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webAvailable?'chat':'home'}
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
+  const [storage,setStorage]=useState('')
   const [connections,setConnections]=useState({rows:[],errors:[]})
   const [revision,bump]=useState(0)
   const [peerRevision,peerChanged]=useState(0)
@@ -355,6 +356,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         if(!live)return
         const current=state.version
         if(live)setModelAccount(state.modelAccount||null)
+        setStorage(state.storage||'')
         if(state.sweepRevision!==sweepRevision){
           sweepRevision=state.sweepRevision
           background=true
@@ -526,6 +528,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         <button class={'icon '+(pendingCount+factCount+alerts.due+alerts.notices+alerts.failed?'badge':'')}
           onClick={()=>go('alerts')} aria-label="提醒中心" title="提醒中心"><Bell/></button>
       </header>
+      {storage&&<p role="status" aria-label="本机存储状态" class="storage-note">{storage}</p>}
       <div class="stage">
         {Object.entries(targets).map(([key,target])=>{
           const Screen=pages[key][2],active=page===key

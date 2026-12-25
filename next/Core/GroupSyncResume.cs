@@ -85,11 +85,13 @@ internal sealed partial class GroupSync
             restoring=null;
             // Reuse all ordinary identity, grant and subscription checks. Never
             // inherit permission to send messages or change group settings.
-            var result=Step(db,"groupSync.start",JsonSerializer.SerializeToElement(new {
+            object result;
+            try { result=Step(db,"groupSync.start",JsonSerializer.SerializeToElement(new {
                 phone,interval=plan.Interval,members=plan.Members,events=plan.Events,profiles=plan.Profiles,
                 defaultChannel=plan.DefaultChannel,background=true,confirm=true,confirmBackground=true,
                 confirmMembers=plan.Members,confirmEvents=plan.Events,resume=true
-            }));
+            })); }
+            catch(Exception e) when(StorageWait.Is(e)){restoring=plan;throw;}
             Committed=true;
             return result;
         }

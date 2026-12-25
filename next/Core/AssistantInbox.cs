@@ -172,9 +172,10 @@ public static partial class Assistant
 
         // Both background consumers yield to a foreground request. Their HTTP calls
         // share the model lease, and only the desktop's serialized pump writes results.
-        public void Pump(SqliteConnection db)
+        public void Pump(SqliteConnection db,StorageWait storage)
         {
-            PumpAuto(db);
+            PumpAuto(db,storage);
+            if(storage.Waiting)return;
             if(inbox is not {Active:true} run || Environment.TickCount64<run.Due)return;
             try
             {
@@ -198,8 +199,15 @@ public static partial class Assistant
                 }
                 DispatchInbox(db,run);
             }
-            catch(Exception)
+            // As above: a reply that has arrived waits here, and the model is not asked again.
+            catch(Exception e) when(StorageWait.Is(e))
             {
+                if(run.Reply==null)run.Release();
+                RunLog.Write(db.DataSource,"storage.wait",$"task=inbox retry={storage.Hold(e)}s",e);
+            }
+            catch(Exception e)
+            {
+                RunLog.Write(db.DataSource,"task.end","task=inbox",e);
                 run.Finish("failed","来信、授权或模型连接发生变化。已停止调用，请核对已处理的建议。");
                 Revision++;
             }
@@ -238,9 +246,9 @@ public static partial class Assistant
             var end=Slice(sql,run.After,(int)sql.Id("SELECT max(id) FROM ws_message"));
             foreach(var item in IncomingSince(sql,run,run.After,end))
             {
-                run.After=item.Message.Id;
                 if(string.IsNullOrWhiteSpace(item.Message.Text) || SensitiveText(item.Message.Text))
                 {
+                    run.After=item.Message.Id;
                     run.Skipped++;
                     continue;
                 }
@@ -251,6 +259,7 @@ public static partial class Assistant
                 run.Cancel=new CancellationTokenSource(TimeSpan.FromSeconds(120));
                 sql.Log("来信助手分析",$"助理 {plan.Account} · 第 {run.Requests+1} 次",item.Thread);
                 tx.Commit();
+                run.After=item.Message.Id;
                 run.Item=item;
                 run.Phase="sending";
                 run.Requests++;

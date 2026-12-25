@@ -94,7 +94,7 @@ public static class AutoFillChecks
             Auto(new {op="start",token,secret,confirm,confirmFill=fill}).GetProperty("job");
         JsonElement Pump(Func<bool>? until=null)
         {
-            Check(SpinWait.SpinUntil(()=>{client.Pump(db);return until?.Invoke()??!client.HasWork;},5000),"等待任务超时");
+            Check(SpinWait.SpinUntil(()=>{client.Pump(db,new StorageWait());return until?.Invoke()??!client.HasWork;},5000),"等待任务超时");
             return State();
         }
         void Authorize(bool model=true,bool archive=true)=>A("authorize",new {account="A",archive,model});

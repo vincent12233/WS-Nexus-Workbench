@@ -38,7 +38,7 @@ internal sealed partial class DirectClient
         // Give live originals a chance to commit first. History can span many polls,
         // so don't hold live receipts behind it. Early receipts are reconciled below.
         int count=Math.Min(100,acknowledgements.Reader.Count);
-        if(PrivateSocket && inbox.Reader.TryPeek(out _))return;
+        if(PrivateSocket && live.Ready)return;
         for(int i=0;i<count && acknowledgements.Reader.TryRead(out var row);i++)batch.Add(row);
     }
 }
@@ -94,9 +94,14 @@ internal sealed partial class DeviceImport
             if(keep<100)receipts[keep++]=row with {Id=external,Expires=Environment.TickCount64+30_000};
         }
 
+        // Matching removes a status from this list before its transaction commits.
+        DirectClient.Acknowledgement[]? unsavedReceipts;
+        void KeepReceipts()=>unsavedReceipts=receipts.Count==0?null:receipts.ToArray();
+
         void DrainReceipts(SqliteConnection db,DirectClient device)
         {
             device.CollectReceipts(receipts);
+            KeepReceipts();
             if(receipts.Count==0)return;
             string connection=device.Connection;
             if(rooms!=null && (connection=="" || device.ArchiveWaiting)){receipts.Clear();return;}

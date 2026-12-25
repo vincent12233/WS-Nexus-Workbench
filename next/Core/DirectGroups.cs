@@ -92,7 +92,7 @@ internal sealed partial class DirectClient
     internal void FetchGroupFile(JsonElement packet,bool allow)
     {
         string connectionId=packet.Text("connectionId"),request=packet.Text("request");
-        _=WriteGroups(new {action="group-media-fetch",connectionId,request,allow},connectionId);
+        replies.Add(()=>_=WriteGroups(new {action="group-media-fetch",connectionId,request,allow},connectionId));
     }
 
     internal void NoteMediaIssue()=>MediaIssues++;
@@ -196,7 +196,7 @@ internal sealed partial class DirectClient
     internal bool TrySeatPacket(string connection,out JsonElement packet)
     {
         if(connection!="" && CanSaveSeat)
-            while(inbox.Reader.TryRead(out var next))
+            while(live.TryRead(out var next))
             {
                 packet=next.Data;
                 if(packet.Text("connectionId")!=connection)continue;
@@ -210,7 +210,7 @@ internal sealed partial class DirectClient
     internal bool TryPacket(out JsonElement packet)
     {
         if(!PrivateSocket && active && Status=="WORKING")
-            while(inbox.Reader.TryRead(out var next))
+            while(live.TryRead(out var next))
             {
                 packet=next.Data;
                 if(packet.Text("connectionId")==Connection && Accepts(packet.Text("state"),packet))return true;

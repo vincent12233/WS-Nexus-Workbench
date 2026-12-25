@@ -65,7 +65,7 @@ public static class InboxAiChecks
                 confirm,confirmTask,secret}).GetProperty("job");
         JsonElement Pump(Func<bool>? until=null)
         {
-            Check(SpinWait.SpinUntil(()=>{client.Pump(db);return until?.Invoke()??!client.HasWork;},5000),"等待任务超时");
+            Check(SpinWait.SpinUntil(()=>{client.Pump(db,new StorageWait());return until?.Invoke()??!client.HasWork;},5000),"等待任务超时");
             return State();
         }
         void Authorize(bool model=true,bool archive=true,string account="A")=>Assistant.Run(db,"assistant.authorize",

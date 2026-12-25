@@ -35,6 +35,11 @@ internal sealed partial class DirectClient
 
     internal void KeepRunning()=>keepRunning=true;
 
+    readonly string tag=Guid.NewGuid().ToString("N")[..6];
+    // The account code is chosen by the person, so the log names the role and a random tag instead.
+    void Note(string entry,string details="",Exception? error=null)=>
+        RunLog.Write(workspace,entry,$"role={role} engine={Engine} link={tag}"+(details==""?"":" "+details),error);
+
     // Only the reader calls this, after the last line of its process.
     void Interrupted(string reason)
     {
@@ -43,9 +48,11 @@ internal sealed partial class DirectClient
         onlineAt=0;
         if(!keepRunning || stop.IsCancellationRequested || restarts.Next(online,network) is not {} delay)
         {
+            Note("helper.exit",$"online={online/1000}s network={network} retry=no");
             Fail(reason);
             return;
         }
+        Note("helper.exit",$"online={online/1000}s network={network} retry={delay/1000}s");
         Disconnected("RECONNECTING");
         Volatile.Write(ref restartAt,now+delay);
     }
@@ -71,8 +78,16 @@ internal sealed partial class DirectClient
             try { Launch(db,false); }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException or Win32Exception)
             {
+                Note("helper.fault",error:e);
                 Terminate();
                 Interrupted("设备进程无法启动，请重新连接。");
+            }
+            // The key could not be read, so no process was started. Ask again once the file answers.
+            catch(SqliteException e) when(StorageWait.Is(e))
+            {
+                state=new("RECONNECTING");
+                Volatile.Write(ref restartAt,now);
+                throw;
             }
             return;
         }
@@ -84,6 +99,7 @@ internal sealed partial class DirectClient
         if(now>=routeAt)routeAt=now+5000;
         if(!moved && (status!="STARTING" || now-startedAt<RestartPlan.StuckStart))return;
         network=true;
+        Note(moved?"network.moved":"helper.stuck",$"status={status}");
         Terminate();
     }
 }

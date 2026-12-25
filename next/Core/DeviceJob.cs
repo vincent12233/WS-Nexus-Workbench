@@ -112,9 +112,11 @@ internal sealed partial class DeviceImport
             return rows.ToDictionary(r=>r.Phone,r=>(r.Thread,r.Customer));
         }
 
+        string? customerProbe;
         void RefreshCustomers(ModuleDb sql)
         {
-            var probe=direct?.TakeCustomerRequest();
+            // A question that could not be answered yet stays open for the next pass.
+            var probe=customerProbe=direct?.TakeCustomerRequest()??customerProbe;
             long now=Environment.TickCount64;
             // A first incoming message can race the periodic refresh of the approved list.
             if(probe==null && now<checkCustomers && (direct!=null || now<resumeAt))return;
@@ -122,8 +124,9 @@ internal sealed partial class DeviceImport
             var version=(sql.Id("SELECT total_changes()"),sql.Id("PRAGMA data_version"));
             if(customerVersion!=version)
             {
-                customerVersion=version;
                 var updated=Known(sql);
+                customerVersion=version;
+                customerProbe=null;
                 if(updated.Count!=known!.Count || updated.Any(p=>known.GetValueOrDefault(p.Key)!=p.Value))
                 {
                     known=updated;
@@ -132,6 +135,7 @@ internal sealed partial class DeviceImport
                     return;
                 }
             }
+            customerProbe=null;
             if(probe!=null)_=direct!.Configure(request:probe);
         }
 
@@ -390,8 +394,51 @@ internal sealed partial class DeviceImport
             resumeAt=Environment.TickCount64+interval*1000;
         }
 
+        // The workspace file could not take the last pass. Keep the connection and its approval,
+        // and put back what that pass had taken, so that the next one starts from the same point.
+        public bool Holding {get;private set;}
+        public void Hold()
+        {
+            Holding=true;
+            nextCheck=checkCustomers=0;
+            if(unsavedReceipts!=null)
+            {
+                receipts.Clear();
+                receipts.AddRange(unsavedReceipts);
+                unsavedReceipts=null;
+            }
+            if(unsavedReads!=null)
+            {
+                foreach(var read in unsavedReads)
+                {
+                    earlyReads.TryAdd(read,Environment.TickCount64+120_000);
+                    arrivedReads.Add(read);
+                }
+                unsavedReads=null;
+            }
+            if(direct!=null)direct.Replay();
+            else if(phase=="syncing" && request is null or {IsCompleted:true})
+            {
+                // The answer was already taken apart. Read this round again, as after an outage.
+                recovering=true;
+                QueueRound();
+                request=null;
+                phase="reconnecting";
+                resumeAt=0;
+            }
+        }
+
         public string? Poll(SqliteConnection db)
         {
+            var image=Advance(db);
+            Holding=false;
+            return image;
+        }
+
+        string? Advance(SqliteConnection db)
+        {
+            unsavedReceipts=null;
+            unsavedReads=null;
             var sql=new ModuleDb(db);
             Validate(sql);
             if(events?.Error is {} error)throw error;
@@ -400,6 +447,7 @@ internal sealed partial class DeviceImport
             if(direct!=null)
             {
                 var picture=PollDevice(db,sql);
+                direct.Settle();
                 if(Background)
                 {
                     DrainSelfReads(db,direct);
@@ -687,6 +735,7 @@ internal sealed partial class DeviceImport
                 (p,id,_)=>ExternalIds(sql,p,id).Count);
             var directory=device.PollDirectory();
             if(batch.Count==0 && directory.Count==0)return;
+            KeepReceipts();
             // One short transaction for the whole page rather than a disk commit per
             // phone. The UI shares this connection, so yield before another page.
             using var tx=db.BeginTransaction();
@@ -717,6 +766,7 @@ internal sealed partial class DeviceImport
                 }
             }
             tx.Commit();
+            unsavedReceipts=null;
             completed=visited.Count;
             added=linked+pending;
             if(batch.Count>0)lastComplete=Now;

@@ -63,6 +63,8 @@ public sealed class DesktopSession : IDisposable
     readonly ConnectionCheck connection=new();
     readonly Assistant.Sweeps sweeps = new();
     readonly object serial = new();
+    readonly StorageWait storage=new();
+    long lastVersion;
     Timer? receiver;
     readonly Assistant.LocalModel model = new();
     bool mustLock;
@@ -87,15 +89,19 @@ public sealed class DesktopSession : IDisposable
         try
         {
             if(db==null || usage==null || mustLock || receiver==null) return;
+            if(!storage.Ready(db))return;
+            // The first task that cannot save ends this pass. The others would only wait for the same file.
             // Yield the shared connection to interactive commands before continuing a busy round.
-            int delay=device.Pump(db);
+            int delay=device.Pump(db,storage);
             if(delay>0)receiver.Change(delay,200);
-            groups.Pump(db);
+            if(!storage.Waiting)groups.Pump(db,storage);
             if(token!=null)
             {
-                sweeps.Pump(db);
-                model.Pump(db);
+                if(!storage.Waiting)sweeps.Pump(db,storage);
+                if(!storage.Waiting)model.Pump(db,storage);
             }
+            if(!storage.Waiting && !device.Holding && !groups.Holding && storage.Settle() is {} seconds)
+                RunLog.Write(file,"storage.ready",$"after={seconds}s");
             if(!device.HasWork && !groups.HasWork && !sweeps.HasWork && !model.HasWork)
             {
                 if(token==null) Close();
@@ -154,18 +160,24 @@ public sealed class DesktopSession : IDisposable
     string DispatchSerial(string json)
     {
         long id = 0;
+        string name="";
         try
         {
             using var request = JsonDocument.Parse(json);
             var root = request.RootElement;
             id = root.GetProperty("id").GetInt64();
             var action = root.GetProperty("action").GetString()!;
+            name=action;
             var key = root.TryGetProperty("session", out var value) ? value.GetString() : null;
             var result = Invoke(action, root.GetProperty("args"), key);
             return JsonSerializer.Serialize(new { id, result }, Json);
         }
         catch (Exception e)
         {
+            // Rejected input is part of normal use. A fault is not, and the message below hides its cause.
+            if(usage!=null && e is not (JsonException or KeyNotFoundException or FormatException or ArgumentException or
+                InvalidOperationException or InvalidDataException))
+                RunLog.Write(file,"command.fault",name.Length<=40 && name.All(c=>char.IsAsciiLetter(c) || c=='.')?"action="+name:"",e);
             var error = e switch {
                 SqliteException { SqliteErrorCode: 26 } => "无法解锁，请检查密码和资料库。",
                 SqliteException { SqliteErrorCode: 5 or 6 } => "资料库正在使用，请稍后重试。",
@@ -206,7 +218,8 @@ public sealed class DesktopSession : IDisposable
                 db = demo ? OpenDemo(args.Flag("empty")) : OpenFile(args.GetProperty("password").GetString() ?? "", action == "session.create");
             }
             token = Guid.NewGuid().ToString("N");
-            return new { session = token, demo, dataVersion=new ModuleDb(db).Id("PRAGMA data_version") };
+            lastVersion=new ModuleDb(db).Id("PRAGMA data_version");
+            return new { session = token, demo, dataVersion=lastVersion };
         }
         if (db == null || token == null || token != key) throw new InvalidOperationException("工作区已锁定，请重新打开。");
         if (mustLock && action!="session.lock")
@@ -313,11 +326,17 @@ public sealed class DesktopSession : IDisposable
                 return saved;
             case "workspace.read" or "assistant.waitingRead" when usage!=null && args.TryGetProperty("readTicket",out _):
                 return device.ReadVisible(db,args,action=="assistant.waitingRead");
-            case "desk.version" when usage!=null && args.Flag("watchConnections"):
+            case "desk.version" when usage!=null:
+                // This poll must not queue behind a file that another program holds.
+                if(storage.Notice=="")lastVersion=new ModuleDb(db).Id("PRAGMA data_version");
                 // The session and workspace must already be unlocked. Read both
                 // receivers under the dispatch lock, without a second timer tick.
-                return Desk.Run(db,action,args,sweeps.Revision+model.Revision,model.ActiveAccount,
-                    new {peers=device.Run(db,"device.list",args),groups=groups.Run(db,"groupSync.list",args)});
+                return Desk.Run(db,action,args,sweeps.Revision+model.Revision,model.ActiveAccount,args.Flag("watchConnections")?
+                    new {peers=device.Run(db,"device.list",args),groups=groups.Run(db,"groupSync.list",args)}:null,
+                    lastVersion,storage.Notice);
+            case "maintenance.diagnostics":
+                if(usage==null)throw new InvalidOperationException("运行日志仅限桌面版加密工作区。");
+                return new {text=RunLog.Read(file)};
             case "chat.unread": return Workspace.Run(db,action,args);
             case "workbook.export": return Workbook.Export(args);
             case "registry.spreadsheet": return Spreadsheets.Read(args);
@@ -431,7 +450,14 @@ public sealed class DesktopSession : IDisposable
             finally { File.Delete(staging); }
         }
         usage = Maintenance.Lease(file,false);
-        try {return Connect(file,password,false,this);}
+        try
+        {
+            var opened=Connect(file,password,false,this);
+            RunLog.Write(file,"app.open",$"version={typeof(DesktopSession).Assembly.GetName().Version!.ToString(3)} "+
+                $"system={Environment.OSVersion.Platform}/{Environment.OSVersion.Version} "+
+                System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture);
+            return opened;
+        }
         catch {usage?.Dispose();usage=null;throw;}
     }
 
@@ -462,6 +488,7 @@ public sealed class DesktopSession : IDisposable
         device.Stop(db);
         groups.Stop();
         sweeps.Clear();
+        storage.Clear();
     }
 
     public void Dispose()

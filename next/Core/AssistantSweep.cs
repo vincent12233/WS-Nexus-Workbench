@@ -86,7 +86,7 @@ public static partial class Assistant
 
         // One bounded slice per tick, including rows which do not belong to this account.
         // An idle account only needs an indexed high-water check.
-        public void Pump(SqliteConnection db)
+        public void Pump(SqliteConnection db,StorageWait storage)
         {
             var now=Environment.TickCount64;
             var job=jobs.Values.Where(j=>j.Active && j.Due<=now).MinBy(j=>j.Due);
@@ -116,8 +116,14 @@ public static partial class Assistant
                 job.Due=now;
                 if(result.added>0) Revision++;
             }
-            catch(Exception)
+            // The cursor only moves after a commit, so the same rows are read again.
+            catch(Exception e) when(StorageWait.Is(e))
             {
+                RunLog.Write(db.DataSource,"storage.wait",$"task=sweep retry={storage.Hold(e)}s",e);
+            }
+            catch(Exception e)
+            {
+                RunLog.Write(db.DataSource,"task.end","task=sweep",e);
                 // Keep the last committed cursor. Never let a scan stop the device receiver.
                 job.Phase="failed";
                 Revision++;

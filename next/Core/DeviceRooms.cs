@@ -78,7 +78,7 @@ internal sealed partial class DeviceImport
             public long RefreshAt;
             public long RetryAt;
             public int RetrySeconds=10;
-            public bool Ready;
+            public bool Ready,PlanChanged;
             public string Approval="",CatalogNotice="";
             public bool ConflictingReplay;
             public string Notice=>CatalogNotice+(ConflictingReplay?"群消息编号冲突，已保留原记录并跳过冲突内容，请在手机核对。":"");
