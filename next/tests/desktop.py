@@ -16,6 +16,13 @@ shots = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-
 if shots:
     shots.mkdir(parents=True, exist_ok=True)
 
+def account_action(page, accounts, code, label):
+    """Choose one of the occasional actions in an account card's menu."""
+    expect(page.locator(".ant-dropdown:visible")).to_have_count(0)
+    accounts.get_by_role("button", name="更多操作 · " + (code or "监控号"), exact=True).click()
+    page.get_by_role("menuitem", name=label, exact=True).click()
+
+
 def connect(context, tmp, secure=False):
     page = context.new_page()
     if secure:

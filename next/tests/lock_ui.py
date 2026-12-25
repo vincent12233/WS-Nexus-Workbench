@@ -54,7 +54,7 @@ def check(context, home, mock):
         private()
 
     def prepare():
-        click("接收私聊", page.locator("[data-screen=accounts] tbody tr").filter(has_text="测试-A"))
+        click("接收私聊", page.locator("[data-screen=accounts] .account-card").filter(has_text="测试-A"))
         dialog.get_by_label("本机端口").fill(str(mock.port))
         dialog.get_by_label("访问密钥").fill("test")
         dialog.get_by_label("我允许检查此会话的登录身份").check()
@@ -132,7 +132,7 @@ def check(context, home, mock):
         unlock()
         click("更多模块")
         page.locator("[data-launch=accounts]").click()
-        expect(page.locator("[data-screen=accounts] tbody")).to_contain_text("测试-A")
+        expect(page.locator("[data-screen=accounts] .account-cards")).to_contain_text("测试-A")
         expect(connection).to_have_count(0)
         expect(page.get_by_role("button", name="查看在线连接")).to_have_count(0)
         # A second window can revoke the last connection while the first stays locked.

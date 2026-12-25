@@ -20,8 +20,7 @@
 .mt .toolbar select { max-width: 255px }
 .mt-actions { display: flex; flex-wrap: wrap; gap: 6px 13px; align-items: center }
 .mt-actions button { display: inline-flex; min-height: 24px; gap: 4px; align-items: center; white-space: nowrap }
-.mt-actions .link.mt-delete { color: var(--alert) }
-.mt td .mt-config-result { color: var(--signal); white-space: normal }
+.mt .mt-config-result { color: var(--signal); font-size: 12px; line-height: 1.6 }
 .mt-actions svg { width: 15px; height: 15px }
 .mt-compare { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 1px; border: 1px solid var(--rule); background: var(--rule); border-radius: 10px; overflow: hidden }
 .mt-compare div { display: grid; gap: 6px; padding: 14px; color: var(--quiet); font-size: 13px; background: var(--paper) }
@@ -72,3 +71,25 @@
 .device-id .sync-issue { color:var(--alert) }
 .sync-confirm { width:100%; padding:12px 14px; border-radius:10px; background:var(--rail); justify-content:flex-end }
 .sync-confirm span { flex:1 1 270px; line-height:1.6; overflow-wrap:anywhere }
+
+/* One card per account, with the same channel colours as the message columns. */
+.account-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,300px),1fr)); gap: 14px; margin-top: 12px }
+.account-card { --tone: var(--accent); --wash: var(--selected); display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-lg) }
+.account-card[data-role=support] { --tone: light-dark(#265ebd,#a4caff); --wash: color-mix(in srgb,#609cff 17%,var(--paper)) }
+.account-card[data-role=vip] { --tone: light-dark(#995100,#ffca76); --wash: color-mix(in srgb,#ffb428 22%,var(--paper)) }
+.account-card[data-role=third] { --tone: var(--plum); --wash: var(--blush) }
+.account-card[data-role=monitor] { --tone: var(--body); --wash: var(--hover) }
+.account-card[data-selected=true] { border-color: var(--signal) }
+.account-card>header { display: flex; align-items: center; gap: 12px }
+.account-card>header>span:nth-child(2) { flex: 1; min-width: 0 }
+.account-card h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere }
+.account-card header small { display: block; margin-top: 2px; color: var(--quiet); font-size: 12px; overflow-wrap: anywhere }
+.account-card header .ant-tag { margin: 0; align-self: start }
+.account-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--tone); background: var(--wash) }
+.account-card dl { display: grid; gap: 7px; margin: 0; font-size: 13px }
+.account-card dl>div { display: flex; gap: 12px }
+.account-card dt { flex: none; width: 60px; color: var(--quiet) }
+.account-card dd { margin: 0; min-width: 0; color: var(--body); overflow-wrap: anywhere }
+.account-card footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--rule) }
+.account-card footer .btn { height: 32px; padding-inline: 11px; font-size: 13px }
+.account-card footer .more-actions { margin-left: auto }

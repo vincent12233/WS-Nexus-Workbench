@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
-from desktop import connect, root, shots
+from desktop import account_action, connect, root, shots
 
 password = 'synthetic-only-26'
 
@@ -132,7 +132,7 @@ def desktop(browser, folder, chat, nums):
         dialog.get_by_label("绑定名称").fill("虚构助理")
         dialog.get_by_label("授权接收范围").select_option("all")
         click(dialog,"登记本机绑定")
-        click(page,"导入此助理私聊")
+        account_action(page, page.locator("[data-screen=accounts]"), "A", "导入此助理私聊")
         expect(panel.get_by_label("原助理账号")).to_have_value("A")
         click(panel,"WhatsApp 私聊 TXT")
         click(panel,"开启私聊归档")

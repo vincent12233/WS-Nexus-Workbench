@@ -2,7 +2,13 @@ import { ConnectionPicker } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
 import { Page, Tabs, Modal, Empty, Pager, exportCsv, csvText, downloadFile } from './modules.jsx'
-import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus } from './icons.js'
+import { Tag } from 'antd'
+import { MoreActions } from './library/more-actions.jsx'
+import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus, Monitor, Messages, Support, Crown, Partner,
+  Shield, Review, FileUp } from './icons.js'
+import Pencil from '~icons/tabler/pencil'
+import Pause from '~icons/tabler/player-pause'
+import Trash from '~icons/tabler/trash'
 import { call, trial } from './api.js'
 import { ActiveConnections, DeviceImport } from './device.jsx'
 import { fileData } from './customers.jsx'
@@ -12,6 +18,7 @@ import './maintenance.css'
 const api = (name,args)=>call('maintenance.'+name,args)
 const summary = {customers:'客户',accounts:'账号',threads:'助理会话',messages:'助理消息',rooms:'其他会话',roomMessages:'其他消息',pending:'未关联消息',reviews:'补档记录',events:'群事件',entries:'业务记录',tasks:'跟进',registry:'手机号登记',draftFiles:'附件草稿',duplicates:'重复行核对',draftCopies:'冲突草稿'}
 const roles = {monitor:'监控号',assistant:'普通助理',support:'客服',vip:'VIP 群聊',third:'三方'}
+const roleIcons={monitor:Monitor,assistant:Messages,support:Support,vip:Crown,third:Partner}
 const seatRole=role=>role==='support'||role==='vip'
 const ranges = {monitor:'所有可用群组',assistant:'全部私聊，归档按本次授权',support:'仅客服群聊',vip:'仅 VIP 群聊',third:'三方私聊，归档按本次授权'}
 const kinds = {manual:'手动快照',auto:'自动快照',before:'恢复前保护副本',reset:'清空前副本'}
@@ -640,55 +647,62 @@ function AccountRows(props) {
       <button class="link" onClick={()=>setPendingPairings([])}>知道了</button>
     </div>}
     {problem}
-    <Grid data={{rows:filtered,pending:accounts.pending}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"
-      row={row=><tr key={row.code} aria-selected={row.code===selected}>
-        <td>{row.nickname && <strong>{row.nickname} · </strong>}{who(row.code)}<small>{row.binding || (row.revision?'历史记录':'本机记录')} · 第 {row.generation} 代</small></td>
-        <td>{roles[row.role]}<small>{(seatRole(row.role)||row.role==='monitor'?'偏好 ':'')+(row.transport==='device'?'内置扫码':'本机 WAHA')} · {row.threads} 会话</small>
-          {row.phoneTail&&<small title={'上次核对 · '+row.identifiedAt}>已核对尾号 {row.phoneTail}</small>}</td>
-        <td><span class={'status'+(status(row)==='已启用'?'':' attention')}>{status(row)}</span>
-          {row.role==='monitor'&&canConnect(row)&&<small>{monitor?.generation!==row.generation?'未启动后台同步':
-            monitor.phase==='reconnecting'?'正在重连':'后台同步中'}</small>}
-          <small>{row.stamp}</small></td>
-        <td>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled && <small>当前已停止</small>}</td>
-        <td><div class="mt-actions">
-          {(!row.revision || (row.role==='monitor' && !row.binding)) &&
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'bind'})}>登记绑定</button>}
-          {(!row.revision || !!row.binding) && <>
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'rename'})}>改名</button>
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'scope'})}>接收范围</button>
-            {row.enabled ?
-              <button class="link" disabled={busy} onClick={()=>show({row,operation:'pause'})}>停用</button> :
-              <button class="link" disabled={busy} onClick={()=>update(row,'resume','已启用本机账号，请核对接收授权')}>启用</button>}
-            {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
-              <button class="link" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
-            {!!row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)&&<>
-              {canConnect(row)&&<button class="link" disabled={busy}
-                onClick={()=>row.role==='monitor'?props.go('groups',{sync:true}):setDevice(row)}>{connectionLabel(row)}</button>}
-              {canConnect(row)&&row.phoneTail&&(row.transport==='device'||seatRole(row.role)||row.role==='monitor')&&
-                <button class="link" disabled={busy} onClick={()=>row.role==='monitor'?
-                  props.go('groups',{sync:true,reconnect:true}):setDevice({...row,reconnect:true})}>重新连接</button>}
-              <button class="link" disabled={busy} title="只检查本机绑定和接收权限，不检测网络"
-                onClick={()=>update(row,'reconnect')}>检查本机配置</button>
-            </>}
-            {!props.demo&&!trial&&!!row.binding&&row.transport==='device'&&<button class="link" title="检查组件、代理和到 WhatsApp 的网络"
-              onClick={()=>check(row)}>连接自检</button>}
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'revoke'})}>撤权</button>
-          </>}
-          {['monitor','assistant'].includes(row.role) && <button class="link" onClick={()=>props.go('automation',{tab:'sync',account:row.code})}>接收核对</button>}
-          {row.role==='assistant'&&row.enabled&&row.scope==='all'&&<button class="link"
-            onClick={()=>props.go('enrich',{tab:'import',account:row.code})}>导入此助理私聊</button>}
-          {row.role!=='monitor' && <button class="link" onClick={()=>props.go('chat',{role:row.role,account:row.code,
-            synced:row.role==='third'&&props.connections.rows.some(r=>r.role==='third'&&r.account===row.code)})}>会话</button>}
-          <button class="link" onClick={()=>log(row.code)}><History/>日志</button>
-          <button class="link mt-delete" disabled={busy} title={'删除账号 · '+who(row.code)}
-            onClick={()=>show({row,operation:'delete'})}>删除</button>
-        </div>
-          {checked?.code===row.code&&checked.generation===row.generation&&checked.revision===row.revision&&
-            !props.connections.rows.some(r=>r.account===row.code)&&<small role="status" class="mt-config-result">
-              本机配置正常。{canConnect(row)&&<>点击「{connectionLabel(row)}」连接账号。</>}
-            </small>}
-        </td>
-      </tr>}/>
+    {filtered.length?<div class="account-cards" role="list" aria-label="本机账号" inert={!!accounts.pending} aria-busy={!!accounts.pending}>{filtered.map(row=>{
+      const live=props.connections.rows.find(r=>r.account===row.code&&(row.role!=='monitor'||r.generation===row.generation))
+      const failed=(props.connections.errors||[]).some(r=>r.account===row.code)
+      const Icon=roleIcons[row.role]
+      const named=!row.revision||!!row.binding
+      const canBind=!row.revision||(row.role==='monitor'&&!row.binding)
+      const idle=!!row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)
+      // Connection steps stay on the card. Occasional changes are in the menu.
+      const more=[
+        named&&['rename','改名',Pencil,()=>show({row,operation:'rename'})],
+        named&&['scope','接收范围',Shield,()=>show({row,operation:'scope'})],
+        named&&row.enabled&&['pause','停用',Pause,()=>show({row,operation:'pause'})],
+        ['monitor','assistant'].includes(row.role)&&['sync','接收核对',Review,()=>props.go('automation',{tab:'sync',account:row.code})],
+        row.role==='assistant'&&row.enabled&&row.scope==='all'&&['import','导入此助理私聊',FileUp,()=>props.go('enrich',{tab:'import',account:row.code})],
+        ['log','日志',History,()=>log(row.code)],
+        null,
+        named&&['revoke','撤权',Lock,()=>show({row,operation:'revoke'})],
+        ['delete','删除',Trash,()=>show({row,operation:'delete'}),{danger:true,title:'删除账号 · '+who(row.code)}]
+      ].filter(item=>item!==false)
+      return <article class="account-card" role="listitem" key={row.code} data-role={row.role} data-selected={row.code===selected}>
+        <header><span class="account-tile"><Icon/></span>
+          <span><h3>{row.nickname||roles[row.role]+(row.role==='monitor'?'':' '+who(row.code))}</h3>
+            <small>{row.nickname?roles[row.role]+' '+(row.role==='monitor'?'':who(row.code))+' · ':''}{row.binding||(row.revision?'历史记录':'本机记录')}</small></span>
+          {status(row)!=='已启用'?<Tag color="error">{status(row)}</Tag>:
+            props.demo||trial?<Tag color="success">已启用</Tag>:
+            failed&&!live?<Tag color="error">连接已停止</Tag>:!live?<Tag>{row.role==='monitor'?'未启动后台同步':'未连接'}</Tag>:
+            live.phase==='reconnecting'?<Tag color="warning">正在重连</Tag>:<Tag color="success">{row.role==='monitor'?'后台同步中':'已连接'}</Tag>}
+        </header>
+        <dl>
+          <div><dt>接收范围</dt><dd>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled&&'（当前已停止）'}</dd></div>
+          <div><dt>连接方式</dt><dd>{row.transport==='device'?'内置扫码':'本机 WAHA'}{row.phoneTail&&<span title={'上次核对 · '+row.identifiedAt}> · 尾号 {row.phoneTail}</span>}</dd></div>
+          <div><dt>会话</dt><dd>{row.threads} 个 · 第 {row.generation} 代{row.stamp&&' · '+row.stamp}</dd></div>
+        </dl>
+        {checked?.code===row.code&&checked.generation===row.generation&&checked.revision===row.revision&&idle&&
+          <small role="status" class="mt-config-result">
+            本机配置正常。{canConnect(row)&&<>点击「{connectionLabel(row)}」连接账号。</>}
+          </small>}
+        <footer>
+          {canBind&&<button class="btn" disabled={busy} onClick={()=>show({row,operation:'bind'})}>登记绑定</button>}
+          {named&&!row.enabled&&<button class="btn" disabled={busy} onClick={()=>update(row,'resume','已启用本机账号，请核对接收授权')}>启用</button>}
+          {idle&&canConnect(row)&&<button class="btn primary" disabled={busy}
+            onClick={()=>row.role==='monitor'?props.go('groups',{sync:true}):setDevice(row)}>{connectionLabel(row)}</button>}
+          {idle&&canConnect(row)&&row.phoneTail&&(row.transport==='device'||seatRole(row.role)||row.role==='monitor')&&
+            <button class="btn" disabled={busy} onClick={()=>row.role==='monitor'?
+              props.go('groups',{sync:true,reconnect:true}):setDevice({...row,reconnect:true})}>重新连接</button>}
+          {row.role!=='monitor'&&<button class="btn" onClick={()=>props.go('chat',{role:row.role,account:row.code,
+            synced:row.role==='third'&&!!live})}>会话</button>}
+          {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
+            <button class="btn" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
+          {!props.demo&&!trial&&!!row.binding&&row.transport==='device'&&<button class="btn" title="检查组件、代理和到 WhatsApp 的网络"
+            onClick={()=>check(row)}>连接自检</button>}
+          {idle&&<button class="btn" disabled={busy} title="只检查本机绑定和接收权限，不检测网络"
+            onClick={()=>update(row,'reconnect')}>检查本机配置</button>}
+          <MoreActions label={'更多操作 · '+who(row.code)} items={more} disabled={busy}/>
+        </footer>
+      </article>})}</div>:<Empty>没有符合条件的账号</Empty>}
     {checking&&<ConnectionCheck row={checking} label={roles[checking.role]+(checking.code&&' '+checking.code)} close={()=>check(null)}/>}
     {modal && <AccountForm {...props} {...modal} close={()=>show(null)}
       pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}

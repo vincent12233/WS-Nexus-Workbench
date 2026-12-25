@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 from capture import group_chat, workspace
+from desktop import account_action
 from device import OTHER
 from device_archive import click, opened_device
 from device_direct import temporary_device
@@ -23,7 +24,7 @@ def check(context, home, runtime):
 
         def open_delete(code):
             name = "删除账号 · " + (code or "监控号")
-            accounts.get_by_title(name, exact=True).click()
+            account_action(page, accounts, code, "删除")
             dialog = page.get_by_role("dialog", name=name, exact=True)
             expect(dialog.get_by_role("button", name="删除账号")).to_be_disabled()
             expect(dialog.get_by_role("checkbox")).not_to_be_checked()
@@ -37,7 +38,7 @@ def check(context, home, runtime):
             dialog.get_by_role("checkbox").check()
             click("删除账号", dialog)
             expect(dialog).not_to_be_visible()
-            expect(accounts.get_by_title("删除账号 · " + (code or "监控号"), exact=True)).to_have_count(0)
+            expect(accounts.get_by_role("button", name="更多操作 · " + (code or "监控号"), exact=True)).to_have_count(0)
             assert code not in roster()
 
         bind(peer, "", "monitor")
@@ -51,7 +52,20 @@ def check(context, home, runtime):
                  revision=row["revision"], confirm=True, scope="none")
         initial = roster()
         assert initial["LOCAL"]["revision"] == 0
-        expect(accounts.locator(".mt-delete")).to_have_count(6)
+        expect(accounts.locator(".more-actions button")).to_have_count(6)
+
+        # One Enter opens the chosen dialog, and closing it returns to the card.
+        more = accounts.get_by_role("button", name="更多操作 · LOCAL", exact=True)
+        more.focus()
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("menuitem", name="改名", exact=True)).to_be_focused()
+        page.keyboard.press("End")
+        expect(page.get_by_role("menuitem", name="删除", exact=True)).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("dialog", name="删除账号 · LOCAL", exact=True)).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        expect(more).to_be_focused()
 
         # Consent must not survive Escape, Cancel or closing the dialog.
         for action in ("Escape", "取消", "关闭"):
@@ -79,7 +93,7 @@ def check(context, home, runtime):
         state = peer("workspace.snapshot")
         original, = [c for c in state["contacts"] if c["account"] == "A"]
         remove("A")
-        expect(accounts.get_by_title("删除账号 · SUP")).to_be_visible()
+        expect(accounts.get_by_role("button", name="更多操作 · SUP", exact=True)).to_be_visible()
         expect(live).to_have_count(0)
         assert peer("workspace.snapshot")["customerCount"] == state["customerCount"]
         history = peer("workspace.thread", threadId=original["threadId"])
@@ -128,7 +142,7 @@ def check(context, home, runtime):
         add.get_by_label("用途").select_option("monitor")
         add.get_by_label("绑定名称").fill("新监控设备")
         click("登记本机绑定", add)
-        expect(accounts.locator("tbody")).to_contain_text("新监控设备")
+        expect(accounts.locator(".account-cards")).to_contain_text("新监控设备")
         current = roster()
         assert set(current) == {""} and current[""]["generation"] > initial[""]["generation"]
     with workspace(home) as reopened:

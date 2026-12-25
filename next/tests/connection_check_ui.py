@@ -80,7 +80,7 @@ def check(context, home, runtime, proxy):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
         page.locator('[data-page="accounts"]').click()
-        rows = page.locator("tbody tr")
+        rows = page.locator(".account-card")
         expect(rows.filter(has_text="测试-W").get_by_role("button", name="连接自检")).to_have_count(0)
         click("连接自检", rows.filter(has_text="测试设备-A"))
         expect(result).to_have_count(7)

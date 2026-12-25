@@ -50,7 +50,7 @@ def check(context, home, runtime):
     identity = dialog.get_by_label("我允许检查")
     verify = dialog.get_by_role("button", name="核对身份", exact=True)
     scope = dialog.get_by_label("接收范围")
-    account = panel.locator("tr").filter(has_text="测试设备-A")
+    account = panel.locator(".account-card").filter(has_text="测试设备-A")
     page.set_default_timeout(14000)
 
     def embedded():
@@ -197,7 +197,7 @@ def check(context, home, runtime):
         # Hold a real rotated image in the desktop reply queue, then switch
         # accounts. The delayed result must not appear in the new dialog.
         old = Fixture(runtime).profile(SUPPORT, qr=True)
-        click("连接群聊", panel.locator("tr").filter(has_text="测试设备-S"))
+        click("连接群聊", panel.locator(".account-card").filter(has_text="测试设备-S"))
         dialog.get_by_label("本人登录号码").fill(SUPPORT)
         immediate.check()
         identity.check()
@@ -218,7 +218,7 @@ def check(context, home, runtime):
         until(lambda: page.evaluate("() => !!window.releaseOldQR"))
         page.keyboard.press("Escape")
         expect(image).to_have_count(0)
-        click("连接群聊", panel.locator("tr").filter(has_text="测试设备-V"))
+        click("连接群聊", panel.locator(".account-card").filter(has_text="测试设备-V"))
         expect(immediate).not_to_be_checked()
         page.evaluate("""async () => {
             window.releaseOldQR()
@@ -230,7 +230,7 @@ def check(context, home, runtime):
 
         for code, number in (("S", SUPPORT), ("V", VIP)):
             seat = Fixture(runtime).profile(number, qr=True)
-            click("连接群聊", panel.locator("tr").filter(has_text="测试设备-" + code))
+            click("连接群聊", panel.locator(".account-card").filter(has_text="测试设备-" + code))
             expect(method).to_have_value("device")
             if code == "V":
                 immediate.check()
@@ -249,7 +249,7 @@ def check(context, home, runtime):
             page.keyboard.press("Escape")
 
         monitor = Fixture(runtime).profile(MONITOR, qr=True)
-        monitor_row = panel.locator("tr").filter(has=page.get_by_role("button", name="同步群组", exact=True))
+        monitor_row = panel.locator(".account-card").filter(has=page.get_by_role("button", name="同步群组", exact=True))
         expect(monitor_row).to_contain_text("未启动后台同步")
         click("检查本机配置", monitor_row)
         expect(monitor_row.get_by_role("status")).to_contain_text("本机配置正常")

@@ -246,7 +246,7 @@ def check_ui(context, home, mock):
         click("解锁并进入", page)
         click("更多模块", page)
         page.locator("[data-launch=accounts]").click()
-        click("接收私聊", page.locator("[data-screen=accounts] tbody tr").filter(has_text="测试-A"))
+        click("接收私聊", page.locator("[data-screen=accounts] .account-card").filter(has_text="测试-A"))
         dialog.get_by_label("本机端口").fill(str(mock.port))
         dialog.get_by_label("会话名称").fill("default")
         dialog.get_by_label("访问密钥").fill("test")

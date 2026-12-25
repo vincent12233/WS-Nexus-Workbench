@@ -27,7 +27,7 @@ def check(context, home, runtime, automatic=False):
     expect.set_options(timeout=18000)
     setup = page.get_by_role("dialog", name="接收三方私聊 · T")
     grant = page.get_by_role("dialog", name="三方私聊授权")
-    account = page.locator("[data-screen=accounts] tr").filter(has_text="测试设备-T")
+    account = page.locator("[data-screen=accounts] .account-card").filter(has_text="测试设备-T")
     chat = page.locator(".chat-private")
     editor = chat.locator(".compose").get_by_label("回复草稿", exact=True)
     messages = chat.locator(".messages")

@@ -164,7 +164,7 @@ def opened_device(context, home, runtime, from_chat=False, existing_customer=Tru
     page.set_default_timeout(20000)
     expect.set_options(timeout=20000)
     dialog = page.get_by_role("dialog", name="接收私聊 · A")
-    account = page.locator("[data-screen=accounts] tr").filter(has_text="测试设备-A")
+    account = page.locator("[data-screen=accounts] .account-card").filter(has_text="测试设备-A")
 
     try:
         page.locator("input[name=password]").fill(PASSWORD)
@@ -220,7 +220,7 @@ def check_ui(context, home, runtime):
             page.screenshot(path=shots / "device-archive.png")
         click("停止连接", connection)
         expect(connection).to_have_count(0)
-        click("设备登录", page.locator("[data-screen=accounts] tr").filter(has_text="测试设备-A"))
+        click("设备登录", page.locator("[data-screen=accounts] .account-card").filter(has_text="测试设备-A"))
         expect(page.get_by_label("同时接收已归档私聊文字")).to_have_count(0)
         page.keyboard.press("Escape")
         click("更多模块", page)
