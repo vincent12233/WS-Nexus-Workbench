@@ -4,6 +4,7 @@
 .mt-stack input[type=file] { width: 100%; margin-block: 6px }
 .mt-stack p { margin: 0; line-height: 1.75 }
 .mt-stack code, .mt code { font: 12px ui-monospace,monospace; overflow-wrap: anywhere; user-select: text }
+.mt .mt-hint:has(+ :is(.module-table,.mt-compare)) { margin-bottom: 12px }
 .mt-hint { color: var(--quiet); font-size: 13px; line-height: 1.75 }
 .mt-error { color: var(--alert); background: var(--tint); border-radius: 8px; padding: 10px 14px; line-height: 1.7 }
 .mt-verify { grid-template-columns: minmax(0,1fr) }

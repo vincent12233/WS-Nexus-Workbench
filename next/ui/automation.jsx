@@ -1,7 +1,7 @@
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
-import { Page, Tabs, Modal, Pager, Empty, downloadFile } from './modules.jsx'
+import { Page, Tabs, Modal, Pager, Empty, Status, downloadFile } from './modules.jsx'
 import { Robot, Search, RotateCcw, FileUp } from './icons.js'
 import { AiAutomation } from './ai-automation.jsx'
 import './automation.css'
@@ -113,11 +113,11 @@ function Filing({result,open,go,account,demo}) {
       </td>
       <td>采纳 {r.filed} 人 · {r.fields} 项<small>保留原值 {r.kept} 条</small>
         {!!r.review&&<button class="link" onClick={()=>go('enrich',{tab:'facts',account:r.account})}>待核对 {r.review} 条</button>}</td>
-      <td class="auto-actions">
-        <button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>
-        {!!(r.fields+r.kept)&&<button class="link" onClick={()=>go('enrich',{tab:'done',account:r.account})}>审核历史</button>}
-        <button class="link" onClick={()=>open('sync',{account:r.account})}>接收诊断</button>
-      </td>
+      <td class="auto-actions"><div class="row-actions">
+        <button class="btn" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>
+        {!!(r.fields+r.kept)&&<button class="btn" onClick={()=>go('enrich',{tab:'done',account:r.account})}>审核历史</button>}
+        <button class="btn" onClick={()=>open('sync',{account:r.account})}>接收诊断</button>
+      </div></td>
     </>}</Grid>
     <p>时间范围取自已收到的消息，无法据此确认平台历史是否完整。采纳补档仅统计归档来信中已确认且未撤销的字段。可到审核历史核对原文和处理结果。</p>
     {rows.some(r=>r.transport==='waha')&&<p>{trial||demo?'网页试用和演示工作区无法连接 WAHA。请在桌面版正式工作区操作。':'WAHA 身份登记只记录本机核对时间。确认已开启归档授权后，请从账号设置进入「接收私聊」检查连接。'}</p>}
@@ -174,10 +174,10 @@ function CaptureStatus({result,open,run,busy,go,receipt,paging}) {
         <td>{x.lastSuccess||'暂无记录'}</td>
         <td>{x.streams?x.missing+' 条':'未提供序号'}</td>
         <td>{x.failed?<button class="link" onClick={()=>open('batches',{account:x.account,generation:x.generation,state:'失败'})}>{x.failed} 批</button>:'无'}</td>
-        <td class="auto-actions">
-          <button class="link" disabled={busy||x.account===a.account} onClick={()=>open('sync',{account:x.account})}>{x.account===a.account?'当前账号':'检查进度'}</button>
-          <button class="link" onClick={()=>open('feeds',{account:x.account})}>接收设置</button>
-        </td>
+        <td class="auto-actions"><div class="row-actions">
+          <button class="btn" disabled={busy||x.account===a.account} onClick={()=>open('sync',{account:x.account})}>{x.account===a.account?'当前账号':'检查进度'}</button>
+          <button class="btn" onClick={()=>open('feeds',{account:x.account})}>接收设置</button>
+        </div></td>
       </>}</Grid>
     </details>}
     <div class="capture-summary">
@@ -420,13 +420,13 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
         <button class="link" onClick={()=>open('history')}>查看执行历史</button></div>
       {!!params.rule&&<div class="toolbar"><span>当前规则 #{params.rule}</span><button class="link" onClick={()=>open('rules')}>显示所有规则</button></div>}
       <Grid rows={params.rule?info.rules.filter(r=>r.id===params.rule):info.rules} headers={['跟进事项','触发条件','到期','状态','执行记录','操作']}>{r=><>
-        <td>{r.title}</td><td>{r.segment}</td><td>{due(r.days)}</td><td><span class={r.enabled?'status':''}>{r.enabled?'已启用':'已暂停'}</span></td>
+        <td>{r.title}</td><td>{r.segment}</td><td>{due(r.days)}</td><td><Status value={r.enabled?'已启用':'已暂停'}/></td>
         <td><button class="link" onClick={()=>open('history',{rule:r.id})}>{r.count} 项</button></td>
-        <td class="auto-actions">
-          <button class="link" disabled={busy} onClick={()=>run('preview',r)}>预览命中</button>
-          <button class="link" disabled={busy} onClick={()=>run('enable',{id:r.id,enabled:!r.enabled})}>{r.enabled?'暂停':'启用'}</button>
-          {r.enabled&&<button class="link" disabled={busy} onClick={()=>run('execute',{id:r.id})}>立即执行</button>}
-        </td>
+        <td class="auto-actions"><div class="row-actions">
+          <button class="btn" disabled={busy} onClick={()=>run('preview',r)}>预览命中</button>
+          <button class="btn" disabled={busy} onClick={()=>run('enable',{id:r.id,enabled:!r.enabled})}>{r.enabled?'暂停':'启用'}</button>
+          {r.enabled&&<button class="btn" disabled={busy} onClick={()=>run('execute',{id:r.id})}>立即执行</button>}
+        </div></td>
       </>}</Grid>
       <div class="toolbar automation-defaults">
         <label><input type="checkbox" checked={!!info.quick} disabled={busy} onChange={e=>run('config',{quick:e.currentTarget.checked})}/> 快速录入时默认安排次日跟进</label>
@@ -503,22 +503,22 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
         <td title={r.digest}><strong>{r.file||'目录检查'}</strong>
           <small>{seat?r.account:name(r.account)} · #{r.id} · {source} · 第 {r.generation} 代</small>
           {packet&&<small class="capture-stream">{packet.stream} · {r.receipt?'已收序号':'原包声明'} {packet.first}–{packet.last} / {packet.through}</small>}</td>
-        <td><span class={'status'+(r.state==='失败'?' attention':'')}>{r.state}</span>
+        <td><Status value={r.state}/>
           {r.reason&&<small class="batch-reason">{r.state==='已恢复'?'原失败原因 · ':''}{r.reason}</small>}
           {r.state==='失败'&&r.blocked&&<small class="attention">{r.blocked}</small>}</td>
         <td>{r.stamp}<small>尝试 {r.attempts} 次 · {r.state==='已处理'?'接收 '+r.received:r.state==='已恢复'?'已重新处理':'本批未写入'}</small></td>
         <td>{r.applied} / {r.pending} / {r.skipped}
           {!!r.skipped&&<small>{skipReason(r)}</small>}
         </td><td>{r.started||'—'}<small>{r.ended}</small></td>
-        <td class="auto-actions">{r.state==='失败'&&!r.blocked&&<button class="link" disabled={busy} onClick={()=>{
+        <td class="auto-actions"><div class="row-actions">{r.state==='失败'&&!r.blocked&&<button class="btn" disabled={busy} onClick={()=>{
           if(r.folder)return prepare([r])
           setError('');show({...r,method:'retry'})
         }}>{r.folder?'重试':'重新选择文件'}</button>}
-          {seat?<button class="link" onClick={()=>go('accounts',{tab:'accounts',role:r.channel,code:r.account})}>查看账号</button>:
+          {seat?<button class="btn" onClick={()=>go('accounts',{tab:'accounts',role:r.channel,code:r.account})}>查看账号</button>:
             feed&&feed.generation===r.generation?
-              r.channel==='waha'&&!r.account?<button class="link" onClick={()=>go('groups')}>查看群组</button>:
-              r.channel==='waha'?<button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>:
-                <button class="link" onClick={()=>open('feeds',{account:r.account})}>接收范围</button>:<small>历史绑定</small>}</td>
+              r.channel==='waha'&&!r.account?<button class="btn" onClick={()=>go('groups')}>查看群组</button>:
+              r.channel==='waha'?<button class="btn" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>:
+                <button class="btn" onClick={()=>open('feeds',{account:r.account})}>接收范围</button>:<small>历史绑定</small>}</div></td>
       </>}}</Grid>{paging}
       </div>
       {plan&&<RetryQueue plan={plan} active={active} changed={changed} close={()=>review(null)}/>}
@@ -536,7 +536,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
       <Grid pending={searchPending} rows={result.rows} headers={['执行时间','规则与来源','客户','跟进任务','到期日','关联原单']} empty={loadError||'还没有匹配的执行记录'}>{r=><>
         <td>{r.stamp}</td><td><button class="link" onClick={()=>open('rules',{rule:r.rule})}>{r.title}</button><small>{r.segment} · {r.source}</small></td>
         <td><button class="link" onClick={()=>go('customers',{customerId:r.customerId})}>{r.name||r.phone}</button></td>
-        <td><button class="link" onClick={()=>go('tasks',{customerId:r.customerId,taskId:r.taskId})}>#{r.taskId} · {r.status}</button></td><td>{r.due}</td>
+        <td><button class="link" onClick={()=>go('tasks',{customerId:r.customerId,taskId:r.taskId})}>#{r.taskId}</button> <Status value={r.status}/></td><td>{r.due}</td>
         <td>{r.entryId?<button class="link" onClick={()=>go('business',{customerId:r.customerId,entryId:r.entryId})}>#{r.entryId} {r.entry}</button>:
           r.status==='待跟进'?<button class="link" disabled={busy} onClick={()=>run('entries',r)}>关联原单</button>:'—'}</td>
       </>}</Grid>{paging}
@@ -547,16 +547,16 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
       <p>同一渠道和页面至少有 5 份有效档案，且同一助理占比达到 70% 才推荐。确认后才会更新未锁定的档案。</p>
       {info.suggest&&<><Grid pending={searchPending} headers={['客户','来源页面','建议助理','已有归属','操作']} rows={result.rows} empty={loadError||'暂无需要确认的归属'}>{r=><>
         <td><button class="link" onClick={()=>go('customers',{customerId:r.customerId})}>{r.name}</button></td>
-        <td>{r.page}<small>{r.channel}</small></td><td>{r.assistant}</td><td>{r.hits} / {r.samples} 位客户</td><td><button class="btn" disabled={busy} onClick={()=>run('assign',r)}>确认归属</button></td>
+        <td>{r.page}<small>{r.channel}</small></td><td>{r.assistant}</td><td>{r.hits} / {r.samples} 位客户</td><td><div class="row-actions"><button class="btn accent" disabled={busy} onClick={()=>run('assign',r)}>确认归属</button></div></td>
       </>}</Grid>{paging}</>}
     </>}
     {tab==='templates'&&<>
       <div class="toolbar"><button class="btn primary" onClick={()=>show({method:'template'})}>新建模板</button>
         <small>在跟进中心登记回访时选用</small></div>
       <Grid headers={['名称','跟进结果','操作']} rows={result.rows} empty="还没有跟进结果模板">{r=><>
-        <td>{r.title}</td><td class="template-body">{r.body}</td><td class="auto-actions">
-          <button class="link" onClick={()=>show({...r,method:'template'})}>编辑</button>
-          <button class="link" onClick={()=>show({...r,method:'template',remove:true})}>删除</button></td>
+        <td>{r.title}</td><td class="template-body">{r.body}</td><td class="auto-actions"><div class="row-actions">
+          <button class="btn" onClick={()=>show({...r,method:'template'})}>编辑</button>
+          <button class="btn" onClick={()=>show({...r,method:'template',remove:true})}>删除</button></div></td>
       </>}</Grid>
     </>}
     {dialog&&<Modal title={{gaps:'缺失序号',retry:'重试接收',rule:'新建规则',preview:'预览命中',entries:'关联业务原单',reminders:'超过 3 天未跟进的热聊客户',template:dialog.remove?'删除模板':'跟进模板'}[item]} close={close}>
@@ -566,12 +566,12 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
         {!!dialog.total&&<p>每段模板只预填第一条序号。补收前请先核对失败批次，避免重复提交。</p>}
         <Grid rows={dialog.rows} headers={['起始序号','结束序号','缺失条数','补收']} empty="已补齐声明范围">{r=><>
           <td>{r.first}</td><td>{r.last}</td><td>{r.count}</td>
-          <td class="auto-actions">
-            <button class="link" disabled={busy||!gapSource||!canReceive(gapAccount)}
+          <td class="auto-actions"><div class="row-actions">
+            <button class="btn" disabled={busy||!gapSource||!canReceive(gapAccount)}
               onClick={()=>downloadPacket(result,gapAccount,dialog.stream,r.first,gapSource.through)}>下载模板</button>
-            <button class="link" disabled={busy} onClick={()=>open('batches',{account:dialog.account,generation:dialog.generation,
+            <button class="btn" disabled={busy} onClick={()=>open('batches',{account:dialog.account,generation:dialog.generation,
               state:'失败',gapStream:dialog.stream,gapFirst:r.first,gapLast:r.last})}>查失败批次</button>
-          </td>
+          </div></td>
         </>}</Grid>
         <Pager total={dialog.total} offset={dialog.offset||0} onChange={offset=>run('gaps',{account:dialog.account,generation:dialog.generation,stream:dialog.stream,offset})}/>
         <div class="form-actions"><button class="btn" onClick={close}>返回诊断</button></div>
@@ -594,7 +594,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
       </>}
       {item==='reminders'&&<>
         <Grid headers={['客户','最近回访或建档','操作']} rows={dialog.rows} empty="没有超过 3 天的热聊客户">{r=><>
-          <td>{r.name||r.phone}</td><td>{r.day.slice(0,10)}</td><td><button class="link" onClick={()=>{close();go('tasks',{customerId:r.customerId})}}>查看跟进</button></td>
+          <td>{r.name||r.phone}</td><td>{r.day.slice(0,10)}</td><td><div class="row-actions"><button class="btn" onClick={()=>{close();go('tasks',{customerId:r.customerId})}}>查看跟进</button></div></td>
         </>}</Grid>
         <Pager total={dialog.total} offset={dialog.offset||0} onChange={offset=>run('reminders',{offset})}/>
       </>}
@@ -605,7 +605,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo,o
           <button class="btn primary" disabled={busy} onClick={()=>dialog.enabled?run('execute',{id:dialog.id}):run('enable',{id:dialog.id,enabled:true})}>{dialog.enabled?'立即执行':'启用规则'}</button></div>
       </>}
       {item==='entries'&&<Grid headers={['业务','原单','日期','操作']} rows={dialog.rows} empty="当前客户暂无可关联原单">{r=><>
-        <td>{r.kind}</td><td>{r.title}</td><td>{r.day}</td><td><button class="link" disabled={busy} onClick={()=>run('link',{taskId:dialog.taskId,version:dialog.version,entryId:r.id})}>确认关联</button></td>
+        <td>{r.kind}</td><td>{r.title}</td><td>{r.day}</td><td><div class="row-actions"><button class="btn accent" disabled={busy} onClick={()=>run('link',{taskId:dialog.taskId,version:dialog.version,entryId:r.id})}>确认关联</button></div></td>
       </>}</Grid>}
       {(item==='rule'||item==='template')&&<form class="form-grid" onSubmit={e=>{e.preventDefault();run(item,{...dialog,days:Number(dialog.days||0)})}}>
         {dialog.remove?<p class="wide">删除「{dialog.title}」？已登记的回访结果会保留。</p>:<>

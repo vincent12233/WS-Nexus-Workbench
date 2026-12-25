@@ -121,6 +121,16 @@ export function Pager({offset,total,limit=50,onChange,pending=false}) {
   </footer>
 }
 
+// Waiting for a decision, still moving, or closed. Anything else reads as done.
+const tones={
+  waiting:['待确认','待核实','待核对','失败','部分失败'],
+  moving:['待跟进','跟进中','待办理','办理中'],
+  closed:['已结束','已取消','已撤销','已忽略','已暂停','已停用','已恢复']
+}
+export function Status({value,tone=Object.keys(tones).find(key=>tones[key].includes(value))}) {
+  return <span class="status" data-tone={tone}>{value}</span>
+}
+
 export function Empty({children}) { return <div class="empty">{children || '暂无记录'}</div> }
 
 export function downloadFile(name, content, mime) {

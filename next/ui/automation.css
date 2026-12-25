@@ -3,8 +3,6 @@
 .automation .module-table small.attention { color:var(--alert) }
 .automation .auto-filing td .link+.link { margin-left:12px }
 .automation td { padding-block:10px }
-.automation .auto-actions button { display:inline-flex; min-height:24px }
-.automation .auto-actions button+button { margin-left:16px }
 .automation .template-body,.automation .batch-reason { max-width:440px; min-width:180px; white-space:pre-wrap; overflow-wrap:anywhere }
 .automation .module-split p,.automation>p { font-size:13px; line-height:1.7; color:var(--quiet) }
 .automation p[role=alert] { color:var(--alert) }

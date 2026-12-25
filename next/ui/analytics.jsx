@@ -48,10 +48,11 @@ function Weekly({series,choose}) {
   </section>
 }
 
-function SeriesSummary({data,drill}) {
+function SeriesSummary({data,drill,title}) {
   const rows=data.rows.slice(0,6)
   const high=Math.max(...rows.map(row=>Number(row[5])),1)
   return <div class="report-plot">
+    <h2>{title} <small>{data.rows.length>rows.length?'前 '+rows.length+' 项 · ':''}记录数</small></h2>
     {rows.map(row=><button onClick={()=>drill(row)} title={row[0]+' · '+row[1]}>
       <span>{row[0]}{row[1]==='客户'?'':' · '+row[1]} {row[6]!==row[0]&&row[6]}</span>
       <i><b style={{width:100*row[5]/high+'%'}}/></i><strong>{row[5]}</strong></button>)}
@@ -176,6 +177,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
   const cols=data?.columns?.map((label,i)=>({label:!detail&&i===0?groupTitle:label,i})).filter(({i})=>
     detail ? identities||people||(!(i===5&&!records)&&!(i>=9&&!money)) :
     !(i===2||i===8||i===6&&tab==='入金汇总'||i===3&&tab!=='群组入金明细'||i>=6&&!money||i===1&&['客户分布','首次来源','入金汇总'].includes(tab)))
+  const figure=i=>!detail&&[4,5,7].includes(i)?'figure':undefined
   const gotoRecord=r=>{
     if(tab==='跟进进度')return go('tasks',{taskId:+r[5],tab:'全部任务'})
     const kind=tab==='业务转化'?row?.label:people?q.metric:r[7]
@@ -246,7 +248,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
         {matrix?<div class="report-guide"><strong>{data.summary.groups} 个群组</strong>
           <span>点人数查客户，点金额查原单。各行合计包含跨群重复接粉。</span>
           <span>待核对标识不计入客户或业绩。</span></div>:
-          !!data.rows.length&&<SeriesSummary data={data} drill={drill}/>}
+          !!data.rows.length&&<SeriesSummary data={data} drill={drill} title={groupTitle}/>}
       </section>}
       {data.metrics&&<div class="report-people" inert={pending}>
         <span>按业务去重</span>
@@ -257,12 +259,12 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
           onClick={()=>dive({...q,detail:true,identities:true,offset:0,scroll:0})}>待核对成员 <b>{data.pendingCount}</b> 条</button>}
       </div>}
       {data.rows.length?matrix?<GroupTable {...{q,data,dive,show,go,scroll,pending}}/>:<div class={'module-table'+(grouped&&detail&&!identities?' report-order':'')} ref={scroll}>
-        <table><thead><tr>{cols.map(({label})=><th>{label}</th>)}<th>操作</th></tr></thead>
-        <tbody>{data.rows.map(r=><tr>{cols.map(({i})=><td>{cell(r,i)}</td>)}
-          <td>{identities?<button class="link" onClick={()=>go('groups',{groupId:+r[1],tab:'identity',eventId:+r[6]})}>前往核对</button>:
-            detail?+r[0]>0?<button class="link" onClick={()=>go('tasks',{customerId:+r[0]})}>安排跟进</button>:'—':
-            byGroup&&+r[2]?<button class="link" onClick={()=>go('groups',{tab:'members',groupId:+r[2]})}>查看群</button>:
-            <button class="link" onClick={()=>drill(r)}>看明细</button>}</td>
+        <table><thead><tr>{cols.map(({label,i})=><th class={figure(i)}>{label}</th>)}<th>操作</th></tr></thead>
+        <tbody>{data.rows.map(r=><tr>{cols.map(({i})=><td class={figure(i)}>{cell(r,i)}</td>)}
+          <td><div class="row-actions">{identities?<button class="btn" onClick={()=>go('groups',{groupId:+r[1],tab:'identity',eventId:+r[6]})}>前往核对</button>:
+            detail?+r[0]>0?<button class="btn" onClick={()=>go('tasks',{customerId:+r[0]})}>安排跟进</button>:'—':
+            byGroup&&+r[2]?<button class="btn" onClick={()=>go('groups',{tab:'members',groupId:+r[2]})}>查看群</button>:
+            <button class="btn" onClick={()=>drill(r)}>看明细</button>}</div></td>
         </tr>)}</tbody></table>
       </div>:<Empty>此范围内暂无记录</Empty>}
       <Pager pending={pending} offset={offset} total={data.total} limit={60} onChange={offset=>change({offset})}/>

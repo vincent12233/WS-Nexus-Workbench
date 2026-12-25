@@ -1,7 +1,7 @@
 import { ConnectionPicker } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
-import { Page, Tabs, Modal, Empty, Pager, exportCsv, csvText, downloadFile } from './modules.jsx'
+import { Page, Tabs, Modal, Empty, Pager, Status, exportCsv, csvText, downloadFile } from './modules.jsx'
 import { Tag } from 'antd'
 import { MoreActions } from './library/more-actions.jsx'
 import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus, Monitor, Messages, Support, Crown, Partner,
@@ -9,6 +9,7 @@ import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus, Monito
 import Pencil from '~icons/tabler/pencil'
 import Pause from '~icons/tabler/player-pause'
 import Trash from '~icons/tabler/trash'
+import FileDown from '~icons/tabler/file-download'
 import { call, trial } from './api.js'
 import { ActiveConnections, DeviceImport } from './device.jsx'
 import { fileData } from './customers.jsx'
@@ -142,9 +143,9 @@ function Backups(props) {
       {data.unavailable ? error('当前备份目录不可用。原有副本保留，请检查权限或切换目录。') :
       <Grid data={data} headers={['时间','来源','容量','校验标识','操作']} empty="还没有快照。先备份当前工作区。"
         row={r=><tr key={r.id}><td>{r.stamp}</td><td>{kinds[r.kind]}</td><td>{r.size?size(r.size):'内存'}</td>
-          <td><code title={r.digest}>{r.digest.slice(0,10)}</code></td><td><div class="mt-actions">
-            {!data.memory && <button class="link" onClick={()=>show({type:'verify',id:r.id,label:kinds[r.kind]+' · '+r.stamp})}>仅校验</button>}
-            <button class="link" onClick={()=>show({type:'local',id:r.id,stamp:r.stamp})}>校验与预览</button>
+          <td><code title={r.digest}>{r.digest.slice(0,10)}</code></td><td><div class="row-actions">
+            {!data.memory && <button class="btn" onClick={()=>show({type:'verify',id:r.id,label:kinds[r.kind]+' · '+r.stamp})}>仅校验</button>}
+            <button class="btn" onClick={()=>show({type:'local',id:r.id,stamp:r.stamp})}>校验与预览</button>
           </div></td></tr>}/>}
     </section>
     <Schedule {...props} data={data} security={()=>show({type:"password"})} startMaintenance={()=>show({type:"reset"})}/>
@@ -331,7 +332,7 @@ function UpgradeSummary({report,close}) {
       <Grid data={{rows:report.副本清单}} headers={['升级前格式','文件尾号','修改时间','容量','操作']}
         empty="本机资料库目录中没有找到旧版副本。"
         row={item=><tr key={item.标识}><td>v{item.版本}</td><td><code>{item.文件尾号}</code></td><td>{item.修改时间}</td><td>{size(item.容量)}</td>
-          <td><button class="link" onClick={()=>select({original:item.标识,label:'升级前副本 · v'+item.版本+' · '+item.文件尾号+' · '+item.修改时间})}>仅校验</button></td></tr>}/>
+          <td><div class="row-actions"><button class="btn" onClick={()=>select({original:item.标识,label:'升级前副本 · v'+item.版本+' · '+item.文件尾号+' · '+item.修改时间})}>仅校验</button></div></td></tr>}/>
       {selected&&<VerifyCopy item={selected} close={()=>select(null)}/>}
       <p class="mt-hint">{report.说明} 请保留原件，使用对应旧版在独立目录打开副本。</p>
       <div class="form-actions">
@@ -356,14 +357,17 @@ function Health(props) {
       <span class={'status'+(ok?'':' attention')}>{ok?'完整性检查通过':'发现异常，请保留原文件'}</span>
       <span class="mt-hint">{data.stamp} · 格式 v{data.version} · {size(data.bytes)}</span>
       <button class="btn" onClick={()=>rerun(stamp+1)}><RotateCcw/>重新检查</button>
-      <button class="btn" onClick={()=>download(data,'资料库诊断')}>导出诊断</button>
-      <button class="btn" disabled={busy} onClick={()=>run(async()=>download(await api('upgradeReport'),'升级报告'))}>下载升级报告</button>
-      <button class="btn" disabled={busy} onClick={()=>run(async()=>download(await api('importReport'),'导入报告'))}>下载导入报告</button>
+      <MoreActions label="更多操作 · 检查报告" disabled={busy} items={[
+        ['copies','查看升级前副本',Vault,()=>run(async()=>showReport(await api('upgradeReport')))],
+        null,
+        ['health','导出诊断',FileDown,()=>download(data,'资料库诊断')],
+        ['upgrade','下载升级报告',FileDown,()=>run(async()=>download(await api('upgradeReport'),'升级报告'))],
+        ['import','下载导入报告',FileDown,()=>run(async()=>download(await api('importReport'),'导入报告'))]
+      ]}/>
     </div>
     {report && props.active && <UpgradeSummary report={report} close={()=>showReport(null)}/>}
     {problem}
-    <p class="mt-hint">结构校验{data.integrity?'通过':'失败'} · 外键异常 {data.missing} · 最近消息关联异常 {data.stale}　
-      <button class="link" disabled={busy} onClick={()=>run(async()=>showReport(await api('upgradeReport')))}>查看升级前副本</button></p>
+    <p class="mt-hint">结构校验{data.integrity?'通过':'失败'} · 外键异常 {data.missing} · 最近消息关联异常 {data.stale}</p>
     {data.upgrades.map(item=><p key={item.current} class="mt-hint">{item.stamp} · {item.operation} · v{item.previous}{item.previous!==item.current?' → v'+item.current:''}{item.operation==='升级'?'　升级前的副本请用原版单独打开。':''}</p>)}
     <div class="mt-compare">{Object.entries(summary).map(([key,label])=>
       <div key={key}>{label}<strong>{data.summary[key]}</strong></div>)}</div>
@@ -379,9 +383,9 @@ function Health(props) {
         <td><button class="link" onClick={()=>props.go('groups',{tab:'events',customerId:r.id})}>{r.events}</button></td>
         <td><button class="link" onClick={()=>props.go('business',{customerId:r.id})}>{r.entries}</button></td>
         <td><button class="link" onClick={()=>props.go('tasks',{customerId:r.id})}>{r.tasks}</button></td>
-        <td><div class="mt-actions">
-          <button class="link" onClick={()=>props.go('customers',{customerId:r.id})}>客户档案</button>
-          {r.threadId>0 && <button class="link" onClick={()=>props.openChat(r.threadId)}>最近会话</button>}
+        <td><div class="row-actions">
+          <button class="btn" onClick={()=>props.go('customers',{customerId:r.id})}>客户档案</button>
+          {r.threadId>0 && <button class="btn" onClick={()=>props.openChat(r.threadId)}>最近会话</button>}
         </div></td>
       </tr>}/>
   </>
@@ -502,9 +506,9 @@ function Logs(props) {
       <td>{r.stamp || '未记录时间'}<small>{logAccount(r)}</small></td>
       <td>{logSource(r)}<small>#{r.id}</small></td>
       <td>{r.verb}</td>
-      <td><span class={/失败|异常|拒绝/.test(r.result)?'status attention':'status'}>{r.result}</span></td>
+      <td><Status value={r.result} tone={/失败|异常|拒绝/.test(r.result)?'waiting':undefined}/></td>
       <td class="mt-detail"><div class="mt-log-summary">{r.customer && r.customer+' · '}{r.detail}</div></td>
-      <td><button class="link" onClick={()=>show(r)}>详情</button></td>
+      <td><div class="row-actions"><button class="btn" onClick={()=>show(r)}>详情</button></div></td>
     </tr>}/>
     {selected && <LogDetail {...props} row={selected} close={()=>show(null)}/>}
   </>

@@ -11,7 +11,7 @@ import NewTask from '~icons/tabler/clipboard-plus'
 import TaskList from '~icons/tabler/clipboard-list'
 import Archive from '~icons/tabler/archive'
 import Ignore from '~icons/tabler/ban'
-import { Page, Tabs, Pager, Empty, CustomerPicker, Modal, exportCsv } from './modules.jsx'
+import { Page, Tabs, Pager, Empty, Status, CustomerPicker, Modal, exportCsv } from './modules.jsx'
 import './business.css'
 
 const statuses = {
@@ -19,12 +19,6 @@ const statuses = {
   开户:['待办理','办理中','已开户','已取消'], 入金:['待核实','已核实','已撤销']
 }
 const kinds = Object.keys(statuses)
-// Waiting for a decision, still moving, settled well, or closed.
-const tones = {
-  waiting:['待确认','待核实'], moving:['待跟进','跟进中','待办理','办理中'],
-  closed:['已结束','已取消','已撤销','已忽略']
-}
-const tone = status=>Object.keys(tones).find(key=>tones[key].includes(status))
 const periods = ['已到期','已逾期','今日','七天内','未安排']
 export const businessTabs = ['业务流水',...kinds,'业务自述','已移出']
 export const workTabs = ['待跟进',...periods,'已完成','已忽略','回访记录','三方跟进','阶段看板']
@@ -730,12 +724,8 @@ function Lane({phase,options,q,revision,move,go,task,active,dragged}) {
   </section>
 }
 
-function Status({value}) {
-  return <span class="status" data-tone={tone(value)}>{value}</span>
-}
-
 function ChatButton(props) {
-  return <button class="btn bz-chat" title="会话" aria-label="会话" {...props}><Message/></button>
+  return <button class="btn square" title="会话" aria-label="会话" {...props}><Message/></button>
 }
 
 function Board({active,revision,go,task,move}) {
@@ -917,7 +907,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     const pending=row.status==='待跟进'
     const action=pending?'忽略':'重开'
     const settle=()=>dialog('act',action+'任务',{id,version,action},{confirm:action+'「'+row.title+'」？',button:action})
-    return <div class="bz-row">
+    return <div class="row-actions">
       {pending?<>
         {customer>0&&<button class="btn" onClick={()=>dialog('act','登记回访并改期',
           {...row,action:'回访改期',result:'',reschedule:day(row.due===day(1)?3:1)},{button:'登记并改期'})}>回访</button>}
@@ -938,9 +928,9 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     const review=kind==='入金'&&status==='待核实'||kind==='报名'&&status==='待确认'
     const remove=()=>dialog('remove',removed?'恢复登记':'移出名单',
       {id,version,restore:removed},{confirm:(removed?'恢复':'移出')+kind+'原单 #'+id+'「'+row.title+'」？'})
-    return <div class="bz-row">
+    return <div class="row-actions">
       {removed?<button class="btn" onClick={remove}>恢复</button>:<>
-        {review&&<button class="btn bz-review" onClick={()=>dialog('save','审核'+kind+'原单',{...expand(row),status:statuses[kind][1]},{review:true})}>审核</button>}
+        {review&&<button class="btn accent" onClick={()=>dialog('save','审核'+kind+'原单',{...expand(row),status:statuses[kind][1]},{review:true})}>审核</button>}
         <button class="btn" onClick={()=>dialog('save','编辑'+kind+'原单',expand(row))}>编辑</button>
       </>}
       <MoreActions label={'更多操作 · 原单 #'+id} items={[
@@ -977,9 +967,9 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     if(proofs)return <>
       <td>{row.stamp}<small>{row.account} · 消息 #{row.message}</small></td><td>{person(row)}</td>
       <td>{row.kind} · {row.body}<small>{row.note}</small></td><td><Status value={row.status}/></td>
-      <td><div class="bz-row">
+      <td><div class="row-actions">
         {row.status==='待核实'&&<>
-          <button class="btn bz-review" onClick={()=>createEntry(row)}>核实登记</button>
+          <button class="btn accent" onClick={()=>createEntry(row)}>核实登记</button>
           <button class="btn" onClick={()=>dialog('dismiss','忽略自述',{id:row.id},{confirm:'忽略该条自述？原始消息将保留。'})}>忽略</button>
         </>}
         {row.entry>0&&<button class="btn" onClick={()=>go('business',{entryId:row.entry})}>原单 #{row.entry}</button>}
@@ -988,7 +978,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     </>
     return <>
       <td>{row.stamp}</td><td>{person(row)}</td><td>{row.role==='third'?'三方 ':''}{row.account||'线下'}<small>{row.nickname}</small></td><td>{row.details}</td>
-      <td><div class="bz-row">
+      <td><div class="row-actions">
         {row.task>0&&<button class="btn" onClick={()=>change({id:row.task},'全部任务')}>任务 #{row.task}</button>}
         {row.can_chat>0&&<button class="btn" onClick={()=>row.role==='third'?
           (row.online_thread?openChat(row.online_thread):go('chat',{role:'third',account:row.account,customerId:row.customer})):
