@@ -532,3 +532,21 @@ dialog:has(.chat-actions) header { cursor:move; touch-action:none; user-select:n
 .chat-workspace .chat-summary button { border-bottom: 1px solid var(--rule); border-radius: 0 }
 @container chat-screen (width < 800px) { .inbox-bar { display: none } }
 @media (max-height: 650px) { .inbox-bar { display: none } }
+.phrase-bar { display:flex; gap:8px; align-items:center; margin-bottom:8px }
+.phrase-bar>:first-child { flex:1; min-width:0 }
+.phrase-bar .btn { flex:none }
+.phrase-list { max-height:min(420px,48vh); overflow-y:auto; margin:8px 0 }
+.phrase-list>div,.phrase-list>label { display:flex; gap:12px; align-items:baseline; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--rule) }
+.phrase-list>label { justify-content:start; cursor:pointer }
+.modal .phrase-list p { margin:0; min-width:0; flex:1; white-space:pre-wrap; overflow-wrap:anywhere }
+.phrase-list span { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere }
+.phrase-list form { flex:1; min-width:0 }
+.phrase-list textarea { width:100% }
+.phrase-list .mt-actions,.phrase-list small { flex:none }
+.phrase-list [data-skip=true] { color:var(--quiet) }
+.phrase-field { padding:1px 4px; border:0; text-decoration:none; border-radius:5px; color:var(--accent); background:var(--selected) }
+.modal>.phrase-hint { display:block; white-space:normal; overflow-wrap:anywhere }
+.phrase-inserts { display:flex; flex-wrap:wrap; gap:12px; margin:6px 0 }
+.phrase-targets { display:flex; flex-wrap:wrap; gap:8px 18px; margin:8px 0 }
+.phrase-gap .link { margin-inline-start:6px }
+@media(max-width:560px) { .phrase-bar { flex-wrap:wrap } .phrase-bar>:first-child { flex-basis:100% } .phrase-list>div { flex-wrap:wrap } }

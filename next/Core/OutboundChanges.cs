@@ -99,6 +99,7 @@ internal sealed partial class DeviceImport
             if(text=="" || text==item.Body)throw new ArgumentException("请填写与原文不同的消息。");
             if(item.Updated>=DateTimeOffset.UtcNow.ToUnixTimeSeconds())throw new InvalidOperationException("原文刚刚更新，请稍后核对。");
             Workspace.CheckReply(sql,item.Thread,text);
+            Assistant.CheckFilled(text);
         }
         else if(kind!="revoke" || text!="")throw new ArgumentException("请重新选择编辑或撤回。");
         var digest=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {item,kind,text,job.Ticket,job.ApprovalVersion})));

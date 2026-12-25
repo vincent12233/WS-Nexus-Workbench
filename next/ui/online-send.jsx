@@ -2,21 +2,23 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { FileUp, Send } from './icons.js'
 import { Modal } from './modules.jsx'
 import { call } from './api.js'
+import { fillPhrase } from './phrases.js'
 
 // Only offer shortcuts on an empty draft. A selection still goes through
 // the regular editor, draft conflict handling and send action.
-export function ReplyShortcuts({phrases,editor,insert}){
-  if(!phrases?.length)return null
+export function ReplyShortcuts({phrases,names,editor,insert,manage}){
+  if(!phrases?.length&&!manage)return null
   return <aside class="reply-shortcuts" aria-label="快捷回复">
-    {phrases.slice(0,3).map(p=><button type="button" key={p.id} title={p.body} dir="auto"
-      onClick={()=>{insert(p.body);editor.current?.focus()}}>{p.body}</button>)}
-    {phrases.length>3&&<button type="button" title="输入 / 查找常用语" onClick={()=>{insert('/');editor.current?.focus()}}>全部 {phrases.length} 条 /</button>}
+    {phrases?.slice(0,3).map(p=><button type="button" key={p.id} title={p.body} dir="auto"
+      onClick={()=>{insert(fillPhrase(p.body,names));editor.current?.focus()}}>{p.body}</button>)}
+    {phrases?.length>3&&<button type="button" title="输入 / 查找常用语" onClick={()=>{insert('/');editor.current?.focus()}}>全部 {phrases.length} 条 /</button>}
+    {manage&&<button type="button" onClick={manage}>{phrases?.length?'管理常用语':'添加常用语'}</button>}
   </aside>
 }
 
 // A draft that only holds "/关键词" searches the account's own phrases. While the list is open,
 // Enter never reaches the send action. Escape keeps the typed text as an ordinary draft.
-export function usePhrasePicker({draft,phrases,enabled,insert,editor}){
+export function usePhrasePicker({draft,phrases,names,enabled,insert,editor}){
   const typed=/^\/[^\n]*$/.test(draft)
   const [dismissed,dismiss]=useState(false)
   const [cursor,move]=useState({draft:'',index:0})
@@ -29,7 +31,7 @@ export function usePhrasePicker({draft,phrases,enabled,insert,editor}){
   useLayoutEffect(()=>{list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'})},[index,matches])
   function choose(phrase){
     dismiss(true)
-    insert(phrase.body)
+    insert(fillPhrase(phrase.body,names))
     editor.current?.focus()
   }
   function keyDown(e){

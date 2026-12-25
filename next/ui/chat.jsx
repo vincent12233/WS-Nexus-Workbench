@@ -14,6 +14,8 @@ import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, usePhrasePicker, useReplyTransfers } from './online-send.jsx'
+import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
+import { fillPhrase } from './phrases.js'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/lucide/check'
@@ -1705,7 +1707,8 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     if(updated.length>16000) throw new Error('草稿不能超过 16000 字。')
     type(updated)
   }
-  const picking=usePhrasePicker({draft,phrases:extra.phrases,insert:type,editor,
+  const names={customer:contact.name,assistant:extra.assistantName}
+  const picking=usePhrasePicker({draft,phrases:extra.phrases,names,insert:type,editor,
     enabled:replying&&!waiting&&!drafts.notice&&!drafts.file&&!history?.readOnly})
   function openTranslation(message){
     run(async()=>{
@@ -1816,8 +1819,9 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         {history&&replying&&drafts.copies()}
         {replying && drafts.notice}
         {online&&canReview&&!draft&&!drafts.file&&!history.deliveryWarning&&
-          <ReplyShortcuts phrases={extra.phrases} editor={editor} insert={type}/>}
+          <ReplyShortcuts phrases={extra.phrases} {...{names,editor}} insert={type} manage={extra.phrases?.length?()=>setTool({phrases:true}):null}/>}
         {picking.view}
+        {replying&&<PhraseGap {...{draft,editor}}/>}
         <textarea ref={editor} {...picking.field} rows="2" maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
           placeholder={replying?'以'+privateLabel(contact.role)+' '+contact.account+' 回复…':'记录客户来信原文…'}
           value={incoming ?? draft} disabled={!history} readOnly={busy}
@@ -1903,7 +1907,8 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>setTool(null)}
       manage={()=>{setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}/>:
     tool?.handoff?<ReplyHandoff item={tool.handoff} request={request} save={send} saving={busy} saveError={local.error}
-      close={()=>{local.clear();setTool(null)}}/>:tool&&<ChatTools {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={history?.readOnly}
+      close={()=>{local.clear();setTool(null)}}/>:tool?.phrases?<PhraseManager account={contact.account} role={contact.role} close={()=>setTool(null)}
+      changed={next=>setExtra(prev=>({...prev,phrases:next.phrases,assistantName:next.name}))}/>:tool&&<ChatTools managePhrases={()=>setTool({phrases:true})} names={names} {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={history?.readOnly}
       textOnlyDevice={backupDevice(device)} contactsPaused={device?.archiveWaiting||device?.archiveLimited}
       generation={history?.generation} sendTicket={sendTicket} attachDraft={canAttach?attachDraft:null} backfill={backfill.start}
       quote={online&&!drafts.file?message=>{
@@ -1932,13 +1937,14 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
     if(alive.current&&changed)refresh().catch(e=>notify(e.message))
   },identity)
   const {draft,file,flush}=drafts
-  const [phrases,setPhrases]=useState([])
-  const picking=usePhrasePicker({draft,phrases,insert:drafts.type,editor,enabled:!locked&&!file&&canSend&&!failure})
+  const [{phrases,name:assistantName},setPhrases]=useState({phrases:[]})
+  const names={assistant:assistantName}
+  const picking=usePhrasePicker({draft,phrases,names,insert:drafts.type,editor,enabled:!locked&&!file&&canSend&&!failure})
   useEffect(()=>{
     if(!canSend)return
     let active=true
-    call('web.phrases',{account,generation}).then(list=>{if(active)setPhrases(list)})
-      .catch(()=>{if(active)setPhrases([])})
+    call('assistant.phrases',{account}).then(list=>{if(active)setPhrases(list)})
+      .catch(()=>{if(active)setPhrases({phrases:[]})})
     return ()=>{active=false}
   },[account,generation,canSend])
   useLayoutEffect(()=>{
@@ -2046,8 +2052,9 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
         <button class="icon" type="button" aria-label="移除草稿附件" disabled={locked} onClick={()=>changeFile(null)}><X/></button>
       </div>}
       {!locked&&!draft&&!file&&!deliveryWarning&&canSend&&latest&&!failure&&
-        <ReplyShortcuts phrases={phrases} editor={editor} insert={drafts.type}/>}
+        <ReplyShortcuts {...{phrases,names,editor}} insert={drafts.type} manage={()=>setTool({phrases:true})}/>}
       {picking.view}
+      <PhraseGap {...{draft,editor}}/>
       <textarea ref={editor} {...picking.field} data-chat-draft="" rows="2" maxLength={16000} aria-label="回复草稿"
         placeholder={'以'+privateLabel(role)+' '+account+' 回复 '+phone+'…'} readOnly={locked} value={draft}
         onInput={e=>drafts.type(e.currentTarget.value)} onBlur={flush} onPaste={pasteFiles(changeFile)}
@@ -2071,7 +2078,7 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
           disabled={!enabled} onClick={prepare}><Send/>{device?.send?'发送':'在线发送'}</button>
       </footer>
     </form>
-    {tool?.file?<Modal title={tool.file.filename} close={()=>setTool(null)}>
+    {tool?.phrases?<PhraseManager {...{account,role}} close={()=>setTool(null)} changed={setPhrases}/>:tool?.file?<Modal title={tool.file.filename} close={()=>setTool(null)}>
       <Attachment waiting={identity} expectedFile={tool.file.token}/>
     </Modal>:tool?.enable?<EnableReplies connection={tool.enable} busy={busy} close={()=>setTool(null)}
       submit={()=>run(async()=>{
@@ -2770,7 +2777,7 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
-function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quote,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation}) {
+function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quote,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names}) {
   const {threadId,account,id:customerId,role='assistant'}=contact
   const label=privateLabel(role)
   const third=role==='third'
@@ -2857,7 +2864,6 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   function change(op,value='',other={}) {
     run(async()=>{
       const updated=await call('assistant.message',{threadId,customerId,account,ids,op,value,...other})
-      if(op==='phrase'||op==='removePhrase') {await afterChange(updated,false);setText('');return}
       setMulti([]);close()
       if(op==='stage') {
         notify('附件已加入 '+fileTarget.name+' 的回复草稿，未发送。')
@@ -2968,10 +2974,9 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
       {tab==='phrases'&&<>
         <h3>常用语 · {label} {account}</h3>
         <div class="chat-results">{extra.phrases?.map(p=><div key={p.id}>
-          <button onClick={()=>put(p.body)}>{p.body}</button><button class="link" onClick={()=>change('removePhrase','',{id:p.id})}>移除</button>
+          <button onClick={()=>put(fillPhrase(p.body,names))}><PhraseText body={p.body}/></button>
         </div>)}</div>
-        <input aria-label="新常用语" placeholder="输入常用语，点击已有短语插入草稿" maxLength={500} value={text} onInput={e=>setText(e.currentTarget.value)}/>
-        <button class="btn" disabled={!text.trim()||busy} onClick={()=>change('phrase',text)}>添加常用语</button>
+        <button class="btn" disabled={busy} onClick={managePhrases}>{extra.phrases?.length?'管理常用语':'添加常用语'}</button>
         <div class="toolbar"><h3>{trial?'临时附件':'本机附件'}</h3>{!trial&&<button class="link" onClick={()=>show('record')}>录制语音</button>}</div>
         <input type="file" accept={fileTypes} onChange={e=>setFile(e.currentTarget.files[0])}/>
         {file&&<small>{contact.name} · {contact.phone||'未填号码'} · {Math.ceil(file.size/1024)} KiB</small>}
