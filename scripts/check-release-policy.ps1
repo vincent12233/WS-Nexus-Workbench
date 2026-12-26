@@ -48,7 +48,7 @@ $example.SignerCertificate.Issuer = $example.SignerCertificate.Subject
 Assert-Blocked { Assert-FoundationSigner $example }
 
 . "$PSScriptRoot/windows-installer.ps1"
-$projectVersions = '0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2'
+$projectVersions = '0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3'
 foreach ($allowed in $projectVersions) {
     if ((Get-ReleaseArtifactName $allowed) -cne 'Build-Windows-X64') { throw "项目证书构建来源错误 $allowed" }
 }
@@ -59,11 +59,12 @@ $invalid39 = '0.2.039','v0.2.39','0.2.39.0','0.2.39-rc.1','0.2.39-preview','0.2.
 $invalid40 = '0.2.040','v0.2.40','0.2.40.0','0.2.40-rc.1','0.2.40-preview','0.2.40-test','0.2.40-dev','0.2.40+build',"0.2.40`n"
 $invalid031 = '0.3.01','v0.3.1','0.3.1.0','0.3.1-rc.1','0.3.1-preview','0.3.1-test','0.3.1-dev','0.3.1+build',"0.3.1`n"
 $invalid032 = '0.3.02','v0.3.2','0.3.2.0','0.3.2-rc.1','0.3.2-preview','0.3.2-test','0.3.2-dev','0.3.2+build',"0.3.2`n"
-foreach ($bad in $invalid36 + $invalid37 + $invalid38 + $invalid39 + $invalid40 + $invalid031 + $invalid032) {
+$invalid033 = '0.3.03','v0.3.3','0.3.3.0','0.3.3-rc.1','0.3.3-preview','0.3.3-test','0.3.3-dev','0.3.3+build',"0.3.3`n"
+foreach ($bad in $invalid36 + $invalid37 + $invalid38 + $invalid39 + $invalid40 + $invalid031 + $invalid032 + $invalid033) {
     Assert-Blocked { Assert-NewVersion $bad 'v0.2.35' }
     if ((Get-ReleaseArtifactName $bad) -cne 'Signed-Windows-X64') { throw "错误允许项目签名 $bad" }
 }
-foreach ($other in '0.2.28','0.2.31','0.2.34','0.2.41','0.3.0','0.3.3','0.3.10','0.3.20','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.350','0.2.035','v0.2.35','0.2.35-rc','0.2.35+build',"0.2.35`n",'0.2.29-rc','0.2.290','0.2.300','0.2.030','v0.2.30','0.2.30-rc','0.2.30+build',"0.2.30`n",
+foreach ($other in '0.2.28','0.2.31','0.2.34','0.2.41','0.3.0','0.3.4','0.3.10','0.3.20','0.3.30','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.350','0.2.035','v0.2.35','0.2.35-rc','0.2.35+build',"0.2.35`n",'0.2.29-rc','0.2.290','0.2.300','0.2.030','v0.2.30','0.2.30-rc','0.2.30+build',"0.2.30`n",
     '0.2.320','0.2.032','v0.2.32','0.2.32-rc','0.2.32+build',"0.2.32`n",
     '0.2.330','0.2.033','v0.2.33','0.2.33-rc','0.2.33+build',"0.2.33`n",'1.0.0') {
     if ((Get-ReleaseArtifactName $other) -cne 'Signed-Windows-X64') { throw "错误允许项目签名 $other" }
@@ -81,7 +82,7 @@ Assert-Blocked { Assert-LocalReleaseSigner $badLocal $pin }
 $badLocal = $local.Clone()
 $badLocal.TimeStamperCertificate = $null
 Assert-Blocked { Assert-LocalReleaseSigner $badLocal $pin }
-foreach ($other in '0.2.31','0.2.34','0.2.41','0.3.0','0.3.3','0.3.10','0.3.20','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.36-rc') {
+foreach ($other in '0.2.31','0.2.34','0.2.41','0.3.0','0.3.4','0.3.10','0.3.20','0.3.30','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.36-rc') {
     try {
         Set-LocalReleaseSignature 'missing' $other ('a'*40) 'missing' $pin
         throw "未拦截 $other 的项目签名。"
@@ -150,18 +151,26 @@ foreach ($required in '扫码登录 WhatsApp','归档','客服','VIP','手机已
     'Rollback.cmd','项目自签名证书','未知发布者','WS-Nexus-0.3.2-Windows-x64-Setup.exe','SHA256SUMS.txt') {
     if (!$notes032.Contains($required)) { throw "0.3.2 发布说明缺失 $required" }
 }
-if ($notes032.Contains('SignPath') -or $notes031.Contains('SignPath') -or $notes40.Contains('SignPath') -or $notes39.Contains('SignPath') -or $notes38.Contains('SignPath') -or $notes37.Contains('SignPath') -or $notes37.Contains('三方私聊仅在本机') -or
+$notes033 = Get-ReleaseDescription '0.3.3' ('a'*40)
+foreach ($required in '同步中心','私聊','客服群','VIP 群','补收','不会自动重发','手机已读','蓝勾','加密备份','已有 v13 资料库无需迁移',
+    'Rollback.cmd','项目自签名证书','未知发布者','WS-Nexus-0.3.3-Windows-x64-Setup.exe','SHA256SUMS.txt') {
+    if (!$notes033.Contains($required)) { throw "0.3.3 发布说明缺失 $required" }
+}
+if ($notes033.Contains('SignPath') -or $notes032.Contains('SignPath') -or $notes031.Contains('SignPath') -or $notes40.Contains('SignPath') -or $notes39.Contains('SignPath') -or $notes38.Contains('SignPath') -or $notes37.Contains('SignPath') -or $notes37.Contains('三方私聊仅在本机') -or
     $notes36.Contains('SignPath') -or $notes35.Contains('SignPath') -or $notes.Contains('SignPath') -or $notes32.Contains('SignPath') -or $notes33.Contains('SignPath') -or
     !(Get-ReleaseDescription '0.2.29' ('a'*40)).Contains('边同步边回复') -or
     !(Get-ReleaseDescription '0.2.31' ('a'*40)).Contains('SignPath Foundation') -or
     !(Get-ReleaseDescription '0.2.34' ('a'*40)).Contains('SignPath Foundation') -or
     !(Get-ReleaseDescription '0.2.41' ('a'*40)).Contains('SignPath Foundation') -or
     !(Get-ReleaseDescription '0.3.0' ('a'*40)).Contains('SignPath Foundation') -or
-    !(Get-ReleaseDescription '0.3.3' ('a'*40)).Contains('SignPath Foundation')) {
+    !(Get-ReleaseDescription '0.3.4' ('a'*40)).Contains('SignPath Foundation')) {
     throw '发布说明与版本或签名策略不符。'
 }
 
 $version = Get-StableVersion
+Assert-NewVersion '0.3.3' 'v0.3.2'
+Assert-Blocked { Assert-NewVersion '0.3.3' 'v0.3.3' }
+Assert-Blocked { Assert-NewVersion '0.3.3' 'v0.3.4' }
 Assert-NewVersion '0.3.2' 'v0.3.1'
 Assert-Blocked { Assert-NewVersion '0.3.2' 'v0.3.2' }
 Assert-Blocked { Assert-NewVersion '0.3.2' 'v0.3.3' }
@@ -204,7 +213,7 @@ foreach ($bad in '0.2.27','0.2.26','0.2.28-rc.1','0.2.28-alpha','0.2.28-beta','0
     Assert-Blocked { Assert-NewVersion $bad 'v0.2.27' }
 }
 
-foreach ($sample in '0.2.29','0.2.30','0.2.31','0.2.32','0.2.33','0.2.34','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.2.41','0.3.0','0.3.1','0.3.2','0.3.3',$version) {
+foreach ($sample in '0.2.29','0.2.30','0.2.31','0.2.32','0.2.33','0.2.34','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.2.41','0.3.0','0.3.1','0.3.2','0.3.3','0.3.4',$version) {
     $plan = @{tag_name="v$sample"; name='WS Nexus'; target_commitish='a'*40; draft=$true; prerelease=$false}
     $draft = $plan.Clone()
     $draft.id = 123
