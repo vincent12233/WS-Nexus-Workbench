@@ -157,6 +157,7 @@ kbd { font: 11px/1.4 "Segoe UI", Geist, sans-serif; padding: 2px 5px; margin-lef
 .badge { position: relative }
 .badge::after { content: ''; background: var(--warm); border: 2px solid var(--paper); width: 6px; height: 6px; border-radius: 50%; position: absolute; right: 4px; top: 4px }
 .stage { min-height: 0 }
+main:has(> .storage-note) { grid-template-rows: var(--bar-height) auto minmax(0,1fr) }
 .screen { overflow: auto; height: 100% }
 dialog { color: var(--ink); border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius-dialog); box-shadow: var(--shadow-float); padding: 0; width: min(92vw,480px); max-height: min(90dvh,100dvh - 32px); overscroll-behavior: contain }
 dialog::backdrop, .scrim, .chat-scrim { background: var(--veil) }

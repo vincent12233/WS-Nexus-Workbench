@@ -163,7 +163,7 @@ public static partial class Assistant
 
 
         // One serial owner of the SQLite connection. Only the bounded text payload goes to HTTP.
-        void PumpAuto(SqliteConnection db)
+        void PumpAuto(SqliteConnection db,StorageWait storage)
         {
             if(active is not {Active:true} run || Environment.TickCount64<run.Due)return;
             try
@@ -200,8 +200,15 @@ public static partial class Assistant
                     else if(job!=null || inbox?.Reply!=null || DispatchPage(db,run))break;
                 } while(run.Active && run.After<run.Through && Environment.TickCount64<until);
             }
-            catch(Exception)
+            // Keep a reply that has arrived. It was paid for and is saved in a later pass.
+            catch(Exception e) when(StorageWait.Is(e))
             {
+                if(run.Reply==null)run.ReleasePage();
+                RunLog.Write(db.DataSource,"storage.wait",$"task=auto retry={storage.Hold(e)}s",e);
+            }
+            catch(Exception e)
+            {
+                RunLog.Write(db.DataSource,"task.end","task=auto",e);
                 run.Finish("failed","资料、连接或授权发生变化，已停止。已完成的记录保留，请核对用量后再开始。");
                 Revision++;
             }

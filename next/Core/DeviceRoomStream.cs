@@ -96,14 +96,17 @@ internal sealed partial class DeviceImport
                     var headers=DirectClient.Headers(packet);
                     state.Catalog.Clear();
                     foreach(var group in headers)state.Catalog.Add(group.group,group);
-                    state.Request="";
                     int previous=state.Watching.Count;
                     AcceptCatalog(state);
-                    if(AutoResume && previous!=state.Watching.Count)
+                    state.PlanChanged|=previous!=state.Watching.Count;
+                    if(AutoResume && state.PlanChanged)
                     {
                         ClearPlan(db);
                         Remember(db,true);
                     }
+                    state.PlanChanged=false;
+                    // Until here a pass that could not be saved can read this answer again.
+                    state.Request="";
                     SetDeviceWatches(state);
                     lastComplete=Now;
                     rounds++;

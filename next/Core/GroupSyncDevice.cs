@@ -69,9 +69,10 @@ internal sealed partial class GroupSync
 
             if(ScopeChanged)
             {
+                bool update=(members || events) && directory.Count!=0 && phase!="reconnecting";
+                var enabled=update?Enabled(new ModuleDb(db)).ToArray():[];
                 ScopeChanged=false;
-                if((members || events) && directory.Count!=0 && phase!="reconnecting")
-                    UpdateWatch(device,Enabled(new ModuleDb(db)),false);
+                if(update)UpdateWatch(device,enabled,false);
             }
 
             for(int i=0;i<48 && device.Connection==connection && device.TryPacket(out var packet);i++)
@@ -106,8 +107,10 @@ internal sealed partial class GroupSync
                 }
                 if(phase=="roster" && awaiting.Remove(packet.Text("jid"),out var target))
                 {
-                    bool individual=single!=null;
-                    if(kind!="roster" || !DeviceRoster(db,target,packet))
+                    bool individual=single!=null,saved;
+                    try { saved=kind=="roster" && DeviceRoster(db,target,packet); }
+                    catch(Exception e) when(StorageWait.Is(e)){awaiting[target.Key]=target;throw;}
+                    if(!saved)
                     {
                         if(individual)EndSingle("failed","设备未能提供可核对的名册，请稍后重试。");
                         else {NoteRoster(target,"failed");skipped++;}

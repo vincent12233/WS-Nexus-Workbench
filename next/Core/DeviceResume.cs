@@ -118,19 +118,23 @@ internal sealed partial class DeviceImport
             Poll(db);
             if(phase=="offline")throw new InvalidOperationException("请重新扫码连接设备。");
             if(phase!="ready")return;
-            Start(db,plan!.Args(access.Phone,Role));
-            if(rooms!=null)
+            // Read everything before starting. A start that is already saved cannot be repeated.
+            var selected=new List<Subscription>();
+            if(access.IsSeat)
             {
+                CheckAccess(db);
                 var sql=new ModuleDb(db);
-                foreach(var saved in plan.Rooms!)
+                foreach(var saved in plan!.Rooms!)
                 {
-                    var link=SeatOnline.Read(sql,rooms.Seat,saved.Id);
+                    var link=SeatOnline.Read(sql,new(Account,Role,access.Generation),saved.Id);
                     if(link.Jid!=saved.Jid || link.Title!=saved.Title || Native && saved.Media)throw Changed();
                     // No token or prior socket grant is reused. The first directory
                     // must match both the full JID and title before watch-groups.
-                    rooms.Watching.Add(saved.Id,new(saved.Id,new(saved.Jid,saved.Title),saved.Since,saved.Media));
+                    selected.Add(new(saved.Id,new(saved.Jid,saved.Title),saved.Since,saved.Media));
                 }
             }
+            Start(db,plan!.Args(access.Phone,Role));
+            foreach(var grant in selected)rooms!.Watching.Add(grant.Id,grant);
             plan=null;
         }
         public void ClearPlan(SqliteConnection db)

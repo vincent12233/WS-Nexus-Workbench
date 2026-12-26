@@ -144,6 +144,8 @@ internal sealed partial class GroupSync
             Committed=true;
         }
 
+        ((string,string,string) Hint,Groups.ProfileTarget Target)? unsavedName;
+
         // A nickname can arrive after the avatar. Accept one name only for a
         // previously requested member, scoped to this exact group watch.
         void ReceiveName(SqliteConnection db,JsonElement packet)
@@ -156,12 +158,15 @@ internal sealed partial class GroupSync
                 pending.HeaderName=label;
                 return;
             }
-            if(!missingNames.Remove((token,member.identity,member.phone),out var original) || original.Peer.Group!=key)return;
+            var hint=(token,member.identity,member.phone);
+            if(!missingNames.Remove(hint,out var original) || original.Peer.Group!=key)return;
+            unsavedName=(hint,original);
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
             if(!Groups.CompleteProfile(sql,original,label,"").Name || direct?.Connection!=connection)return;
             tx.Commit();
+            unsavedName=null;
             profileNames++;
             Committed=true;
         }

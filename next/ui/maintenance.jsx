@@ -462,6 +462,11 @@ function Logs(props) {
     }catch(e){if(job.current===token)setFailure(e.message)}
     finally{if(job.current===token)cancel()}
   }
+  const exportRunLog=async()=>{
+    setFailure('')
+    try { downloadFile('WS-Nexus-运行日志.txt',(await call('maintenance.diagnostics')).text,'text/plain;charset=utf-8') }
+    catch(e) {setFailure(e.message)}
+  }
   return <>
     <div class="toolbar">
       {props.back && props.selected!=null && <button class="btn" onClick={props.back}>返回 {who(props.selected)}</button>}
@@ -486,6 +491,7 @@ function Logs(props) {
       <button class="btn" disabled={!logs?.rows?.length||logs.pending} onClick={()=>exportCsv('操作记录',headers,logs.rows.map(values))}>导出本页</button>
       {progress==null?<button class="btn" disabled={!logs?.total||logs.pending} onClick={exportAll}>导出筛选结果</button>:
         <button class="btn" aria-busy="true" onClick={cancel}>取消导出 · {progress}/{logs?.total}</button>}
+      {!props.demo&&!trial&&<button class="btn" title="仅含时间、组件状态和错误代码，不含消息、号码或密钥" onClick={exportRunLog}>导出运行日志</button>}
     </div>
     {failure&&error(failure)}
     <div class="toolbar mt-log-options">

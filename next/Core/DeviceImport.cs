@@ -52,6 +52,7 @@ internal sealed partial class DeviceImport(object serial)
     long revision;
     int nextReceiver;
     public bool HasWork=>jobs.Values.Any(j=>j.Background||j.Restoring);
+    public bool Holding=>jobs.Values.Any(j=>j.Holding);
 
     void Remove(SqliteConnection? db,Job job)
     {
@@ -98,7 +99,7 @@ internal sealed partial class DeviceImport(object serial)
     // The foreground command pipe uses this same connection. Yield between
     // accounts during heavy history imports, never halfway through a write.
     // The return value is the next wake delay in ms, or zero for normal cadence.
-    public int Pump(SqliteConnection db)
+    public int Pump(SqliteConnection db,StorageWait storage)
     {
         long started=Environment.TickCount64;
         bool advanced=false;
@@ -133,8 +134,15 @@ internal sealed partial class DeviceImport(object serial)
                 job.PollCustomers(db);
                 if(job.Committed){ revision++; job.Committed=false; }
             }
+            catch(Exception e) when(StorageWait.Is(e))
+            {
+                job.Hold();
+                RunLog.Write(db.DataSource,"storage.wait",$"role={job.Role} id={job.Ticket[..6]} retry={storage.Hold(e)}s",e);
+                return 0;
+            }
             catch(Exception e)
             {
+                RunLog.Write(db.DataSource,"receiver.end",$"role={job.Role} id={job.Ticket[..6]}",e);
                 errors[job.Account]=(job.Role,e is InvalidOperationException ? e.Message : "本机保存未完成，请核对接收记录后重连。");
                 Remove(db,job);
                 revision++;

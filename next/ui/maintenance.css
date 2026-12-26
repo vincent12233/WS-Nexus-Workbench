@@ -68,6 +68,7 @@
 .device-indicator { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--signal); padding: 6px 8px; border-radius: var(--radius); background: var(--tint); font-size: 12px; font-weight: 600 }
 .device-indicator svg { width: 17px; height: 17px }
 .device-indicator.attention { color: var(--alert) }
+.storage-note { flex: none; margin: 0; padding: 8px 16px; color: var(--alert); background: var(--tint); font-size: 13px; line-height: 1.5 }
 .device-id small { white-space:normal }
 .device-id .sync-issue { color:var(--alert) }
 .sync-confirm { width:100%; padding:12px 14px; border-radius:10px; background:var(--rail); justify-content:flex-end }

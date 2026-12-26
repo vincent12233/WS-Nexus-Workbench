@@ -192,6 +192,8 @@ def ui(context, home):
         # A pinned hit must stay in view, even if the inbox filter hides this room.
         inbox = page.get_by_label("搜索群聊", exact=True)
         inbox.fill("隐藏本群")
+        # The page is busy as soon as the hit is chosen, a moment before its request goes out.
+        page.wait_for_function("() => !!window.releaseAnchor")
         page.evaluate("window.releaseAnchor()")
         expect(pane).to_have_attribute("aria-busy", "false")
         expect(pane).to_contain_text("文字0")

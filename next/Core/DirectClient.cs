@@ -79,10 +79,34 @@ internal sealed partial class DirectClient : IDisposable
         Channel.CreateBounded<(string,long)>(10000);
     // Best-effort hints only. Never wait on a profile lookup to read messages.
     internal readonly Channel<(string Peer,int Approval)> NameHints=Channel.CreateBounded<(string,int)>(10000);
-    internal int HistoryQueued=>historyPages.Reader.Count;
-    internal bool PacketsReady=>inbox.Reader.TryPeek(out _) || historyPages.Reader.TryPeek(out _) ||
-        historyOffers.Reader.TryPeek(out _) || directory.Reader.TryPeek(out _);
-    readonly string self,identity,scope,role,account;
+    // What one desktop pass takes stays on hand until that pass is saved.
+    readonly Held<(JsonElement Data,bool Archive)> live,pages,offers;
+    readonly Held<(string Phone,long At)> contacts;
+    readonly List<Action> replies=[];
+    internal int HistoryQueued=>pages.Count;
+    internal bool PacketsReady=>live.Ready || pages.Ready || offers.Ready || contacts.Ready;
+
+    // The rows are saved. Now the helper may send the next page or the approved files.
+    internal void Settle()
+    {
+        live.Settle();
+        pages.Settle();
+        offers.Settle();
+        contacts.Settle();
+        foreach(var reply in replies)reply();
+        replies.Clear();
+    }
+
+    // Nothing was saved. The same packets come first in the next pass, with every check made again.
+    internal void Replay()
+    {
+        live.Replay();
+        pages.Replay();
+        offers.Replay();
+        contacts.Replay();
+        replies.Clear();
+    }
+    readonly string self,identity,scope,role,account,workspace;
     readonly long generation;
     readonly bool monitorActions;
     readonly bool offeredMedia;
@@ -247,6 +271,11 @@ internal sealed partial class DirectClient : IDisposable
             throw new InvalidOperationException("请核对当前账号用途和接收范围。");
         this.role=role;
         this.account=account;
+        workspace=db.DataSource;
+        live=new(inbox.Reader);
+        pages=new(historyPages.Reader);
+        offers=new(historyOffers.Reader);
+        contacts=new(directory.Reader);
         this.generation=generation;
         this.monitorActions=monitorActions;
         Engine=engine;
@@ -327,6 +356,7 @@ internal sealed partial class DirectClient : IDisposable
                 ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow,requestHistory})
                 :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
             reader=Task.Run(()=>ReadLoop(process));
+            Note("helper.start");
         }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
@@ -415,6 +445,7 @@ internal sealed partial class DirectClient : IDisposable
 
     void Fail(string reason,string status="FAILED")
     {
+        if(!stop.IsCancellationRequested)Note("helper.end",$"status={status}");
         archiveWaiting=archiveLimited=false;
         verifiedArchive="";
         state=new(status,reason);
@@ -446,6 +477,8 @@ internal sealed partial class DirectClient : IDisposable
                 using var packet=JsonDocument.Parse(line.AsMemory(5));
                 var data=packet.RootElement;
                 string kind=data.Text("state");
+                if(kind is "online" or "paired" or "reconnecting" or "offline" or "identity-mismatch" or "revoked" or "banned" or
+                    "outdated" or "replaced" or "store-error" or "session-error" or "failed")Note("helper.state","state="+kind);
                 if(kind=="qr")
                 {
                     if(active){Fail("手机需要重新配对，请重新打开设备连接。","REVOKED");return;}
@@ -691,7 +724,7 @@ internal sealed partial class DirectClient : IDisposable
     {
         if(!active || !AllPrivate || !CanDrain)return [];
         var rows=new List<(string Phone,long At)>();
-        while(rows.Count<100 && directory.Reader.TryRead(out var row))
+        while(rows.Count<100 && contacts.TryRead(out var row))
             rows.Add(row);
         return rows;
     }
@@ -795,7 +828,7 @@ internal sealed partial class DirectClient : IDisposable
                                 rows.Add((phone,new(id,"",outgoing,0,ack,ReceiptOnly:true,Reactions:reactions)));
                         }
                     }
-                    _=Fetch(payload.Text("token"),allow,connection);
+                    replies.Add(()=>_=Fetch(payload.Text("token"),allow,connection));
                     break;
                 case "private-media-error":
                     if(CanFetch(payload.Text("phone")))MediaIssues++;
@@ -807,12 +840,12 @@ internal sealed partial class DirectClient : IDisposable
         }
         // Service live traffic first, then a bounded share of pending downloads
         // and one history page. Continuous arrivals must not starve backfill.
-        for(int i=0;i<8 && inbox.Reader.TryRead(out var live);i++)
-            if(!Consume(live))return rows; // One attachment per commit, ahead of later history.
-        for(int i=0;i<8 && historyOffers.Reader.TryRead(out var offer);i++)Consume(offer);
-        if(historyPages.Reader.TryRead(out var page))
+        for(int i=0;i<8 && live.TryRead(out var next);i++)
+            if(!Consume(next))return rows; // One attachment per commit, ahead of later history.
+        for(int i=0;i<8 && offers.TryRead(out var offer);i++)Consume(offer);
+        if(pages.TryRead(out var page))
         {
-            if(page.Data.Flag("flow"))_=ReturnHistoryCredit(page.Data.Text("connectionId"));
+            if(page.Data.Flag("flow"))replies.Add(()=>_=ReturnHistoryCredit(page.Data.Text("connectionId")));
             foreach(var row in page.Data.GetProperty("texts").EnumerateArray())Add(row,page.Archive,batch:true);
         }
         return rows;

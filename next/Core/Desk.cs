@@ -24,19 +24,20 @@ public static class Desk
 
     public static object Run(SqliteConnection db,string action,JsonElement args) => Run(db,action,args,0);
 
-    internal static object Run(SqliteConnection db,string action,JsonElement args,int sweepRevision,string? modelAccount=null,object? connections=null)
+    internal static object Run(SqliteConnection db,string action,JsonElement args,int sweepRevision,string? modelAccount=null,object? connections=null,
+        long? known=null,string storage="")
     {
         var sql=new ModuleDb(db);
         if(action=="desk.version")
         {
-            var version=sql.Id("PRAGMA data_version");
+            var version=known??sql.Id("PRAGMA data_version");
             var changes=args.Flag("export") ? sql.Id("SELECT total_changes()") : 0;
-            if(connections==null)return new {version,sweepRevision,modelAccount,changes};
+            if(connections==null)return new {version,sweepRevision,modelAccount,changes,storage};
             // Revisions track database commits. Phase, permissions, expiry and
             // receipt progress can change without a commit. Compare the full payload.
             var bytes=JsonSerializer.SerializeToUtf8Bytes(connections);
             var connectionStamp=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-            return new {version,sweepRevision,modelAccount,changes,connectionStamp,
+            return new {version,sweepRevision,modelAccount,changes,storage,connectionStamp,
                 connections=connectionStamp==args.Text("connectionStamp",64)?null:connections};
         }
         return action switch

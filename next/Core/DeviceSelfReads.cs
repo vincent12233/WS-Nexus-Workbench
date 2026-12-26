@@ -109,6 +109,7 @@ internal sealed partial class DeviceImport
         readonly Dictionary<DirectClient.SelfRead,long> earlyReads=new();
 
         readonly HashSet<DirectClient.SelfRead> arrivedReads=new();
+        HashSet<DirectClient.SelfRead>? unsavedReads;
 
         // Only reconsider reads whose own original appeared. A busy unrelated
         // conversation must not cause hundreds of lookups per transaction.
@@ -138,6 +139,7 @@ internal sealed partial class DeviceImport
             }
             arrivedReads.Clear();
             if(batch.Count==0)return;
+            unsavedReads=batch;
             string connection=device.Connection;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
@@ -162,6 +164,7 @@ internal sealed partial class DeviceImport
             }
             if(device.Connection!=connection || device.ArchiveWaiting)return;
             tx.Commit();
+            unsavedReads=null;
             readSynced+=updated;
             Committed|=updated>0;
         }

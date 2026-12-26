@@ -29,16 +29,19 @@ internal sealed partial class GroupSync
         else if(current!=null)Stop();
     }
 
-    void Failed(Exception ex)
+    public bool Holding=>current is {Holding:true};
+
+    void Failed(string workspace,Exception ex)
     {
         bool delegated=HasWork;
+        if(delegated)RunLog.Write(workspace,"receiver.end","role=monitor id="+current!.Ticket[..6],ex);
         Stop();
         if(!delegated)return;
         error=ex is InvalidOperationException or ArgumentException ? ex.Message : "群组保存未完成，请核对接收批次后重新连接。";
         revision++;
     }
 
-    public void Pump(SqliteConnection db)
+    public void Pump(SqliteConnection db,StorageWait storage)
     {
         if(current is not {Background:true} job || Environment.TickCount64<nextPoll && !job.EventsReady)return;
         nextPoll=Environment.TickCount64+1000;
@@ -48,7 +51,13 @@ internal sealed partial class GroupSync
             job.Poll(db);
             if(job.Committed){revision++;job.Committed=false;}
         }
-        catch(Exception ex){Failed(ex);}
+        catch(Exception ex) when(StorageWait.Is(ex))
+        {
+            job.Hold();
+            nextPoll=0;
+            RunLog.Write(db.DataSource,"storage.wait",$"role=monitor id={job.Ticket[..6]} retry={storage.Hold(ex)}s",ex);
+        }
+        catch(Exception ex){Failed(db.DataSource,ex);}
     }
 
     public object Run(SqliteConnection db,string action,JsonElement args)
@@ -113,7 +122,9 @@ internal sealed partial class GroupSync
         }
         // A stale click on one group must not stop the monitor for all the others.
         catch(ArgumentException) when(action is "groupSync.autoResume" or "groupSync.refreshRoster" or "groupSync.retryProfiles" or "groupSync.actionTargets" or "groupSync.action" or "groupSync.actionPoll"){throw;}
-        catch(Exception ex){Failed(ex);throw;}
+        // A running monitor outlives a click that could not be saved. Its next pass waits for the file.
+        catch(Exception ex) when(job.Background && action is not ("groupSync.start" or "groupSync.stop") && StorageWait.Is(ex)){throw;}
+        catch(Exception ex){Failed(db.DataSource,ex);throw;}
     }
 
     sealed partial class Job : IDisposable
@@ -330,7 +341,37 @@ internal sealed partial class GroupSync
             return Progress();
         }
 
+        // The workspace file could not take the last pass. The connection and its approval stay.
+        public bool Holding {get;private set;}
+        public void Hold()
+        {
+            Holding=true;
+            if(direct!=null)
+            {
+                if(unsavedName is {} name)missingNames[name.Hint]=name.Target;
+                // These changes come back with their packets.
+                changes.Clear();
+                direct.Replay();
+            }
+            else if(phase is "directory" or "roster" && (request is null or {IsCompleted:true}))
+            {
+                // The answer was already taken apart. Read this round again.
+                if(single!=null)EndSingle("cancelled","本机存储暂时不可用，恢复后将重新核对目录和名册。");
+                phase="reconnecting";
+                deadline=0;
+            }
+            // Queued member changes are saved after the identity is checked again.
+            if(direct==null)sessionCheck=null;
+        }
+
         public object Poll(SqliteConnection db)
+        {
+            var state=Advance(db);
+            Holding=false;
+            return state;
+        }
+
+        object Advance(SqliteConnection db)
         {
             if(restoring!=null)return Restore(db,restoring);
             var result=PollGroups(db);
@@ -342,7 +383,13 @@ internal sealed partial class GroupSync
 
         object PollGroups(SqliteConnection db)
         {
-            if(direct!=null)return PollDevice(db,direct);
+            if(direct!=null)
+            {
+                unsavedName=null;
+                var state=PollDevice(db,direct);
+                direct.Settle();
+                return state;
+            }
             if(stream?.Error is {} error)throw error;
             if(phase=="reconnecting" && Environment.TickCount64<deadline)return Progress();
             if(phase=="reconnecting" || phase=="waiting" && (Environment.TickCount64>=deadline || NeedsRecovery))Begin();
