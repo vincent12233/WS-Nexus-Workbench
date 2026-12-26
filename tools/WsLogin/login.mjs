@@ -11,7 +11,7 @@ import {findTargetGroup,joinedDirectory} from './directory.mjs';
 
 import {randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
-import {desktopHistory,groupText} from './desktop-history.mjs';
+import {desktopHistory,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,portraitData,monitorProfiles} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
 import {privateChannel,privateText,privateReaction} from './private-chat.mjs';
@@ -406,7 +406,7 @@ function connect(restore){
         }
     }
     const history=desktopChat?desktopHistory({connectionId,emit,active,groupChat,includes,selected,
-        allowed,archive,includeArchived,onDemand:ht.ON_DEMAND,withReactions,remember,onRead}):null;
+        allowed,archive,includeArchived,onDemand:ht.ON_DEMAND,withReactions,remember,onRead,ownMember}):null;
     const selfAddress=jid=>typeof jid==='string' && jid && ownMember({identity:jid.replace(/:\d+(?=@)/,'')});
     // In linked-device echoes Baileys can put the sender's alias alongside
     // the recipient. Never learn a recipient mapping from our own address.
@@ -1403,7 +1403,8 @@ function connect(restore){
     }
     let mediaRooms=new Set();
     const files=desktopGroups && groupChat?mediaInbox(emit,downloadContentFromMessage,active,
-        row=>mediaRooms.has(row.jid) && selected(row.jid,row.token) && archive.permits(row.jid,null,row.at),undefined,onRead):null;
+        row=>mediaRooms.has(row.jid) && selected(row.jid,row.token) && archive.permits(row.jid,null,row.at),undefined,onRead,
+        (item,context)=>groupSignals(item,context,ownMember)):null;
     async function groupFile(item,jid,token){
         const {participant,participantAlt:alt,id,fromMe}=item.key;
         const sender=participant || item.participant;
@@ -1430,7 +1431,7 @@ function connect(restore){
             const token=watchSelection.get(jid);
             if(!token || (desktopGroups && fromMe && recentSends.has(id)) || !await allowed(jid,null,item.messageTimestamp))continue;
             if(!live() || watchSelection.get(jid)!==token || (haveDirectory && !joined.has(jid)))continue;
-            const row=groupText(item,desktopGroups);
+            const row=groupText(item,desktopGroups,ownMember);
             if(row){
                 if(desktopGroups && !fromMe)rememberRoom(jid,token,id,row.author,row.at);
                 emit('group-text',{jid,token,...row,notify:received});

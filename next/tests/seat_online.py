@@ -374,6 +374,16 @@ def reconnect_and_refresh(call, server, seat, one, second_id):
     assert call("assistant.room", **two)["title"] == TITLE
 
 
+def check_archived(call, room, state):
+    # Revocation changes the ability to mark a reply, never the stored messages.
+    incoming = next(m for m in state["messages"] if m["canMarkReply"] and not m["outgoing"])
+    archived = call("assistant.room", **room)
+    assert not archived["enabled"]
+    assert archived["messages"] == [dict(m, canMarkReply=False) for m in state["messages"]]
+    call("assistant.groupReplies", **room, op="mark", messageId=incoming["id"],
+         generation=state["generation"], version=0, expect_error="变化")
+
+
 def check(home, server):
     # Include several one-item pages, a fully filtered page and a hidden sender.
     stream = server.messages["support", FIRST]
@@ -506,8 +516,7 @@ def check(home, server):
         server.release.set()
         wait(lambda: call("device.list"), lambda result: all(row["account"] != "S" for row in result["rows"]))
         rejected(lambda: call("seat.directory", **support), "授权|结束")
-        archived = call("assistant.room", **one)
-        assert not archived["enabled"] and archived["messages"] == state["messages"]
+        check_archived(call, one, state)
         assert call("assistant.room", **private)["draft"] == "只读连接"
         assert len(server.posts) == 3
 

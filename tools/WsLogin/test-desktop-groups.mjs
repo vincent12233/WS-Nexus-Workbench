@@ -137,7 +137,9 @@ export default function makeSocket(config){
         }
         if(event==='group-files'){
             const sample=Buffer.from('test attachment');
-            const imageMessage={sample,fileLength:sample.length,fileSha256:createHash('sha256').update(sample).digest(),caption:'图片说明'};
+            const imageMessage={sample,fileLength:sample.length,fileSha256:createHash('sha256').update(sample).digest(),caption:'图片说明',
+                contextInfo:{mentionedJid:[owner],participant:'12025550199@s.whatsapp.net',stanzaId:'my-file',
+                    quotedMessage:{conversation:'do not export this quote'}}};
             const image=(id,participant=peer,fromMe=false,media=imageMessage)=>({
                 key:{remoteJid:jid,id,participant,fromMe},messageTimestamp:1730000000,message:{imageMessage:media}});
             ev.emit('messages.upsert',{type:'notify',messages:[
@@ -624,6 +626,39 @@ test('room reads recover a single privacy failure and preserve each sender in a 
     assert.deepEqual(calls.filter(s=>s.startsWith('sync-chat ')),['sync-chat '+jid+' inbound0']);
 });
 
+test('room attention uses only current participant and message context, never visible text or a nested quote',{timeout:10000},async t=>{
+    const {until,watch,simulate,packets}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    const peer='12025550101@s.whatsapp.net',owner='12025550199:4@s.whatsapp.net',lid='4242:8@lid';
+    const quote={participant:owner,stanzaId:'original',remoteJid:jid,quotedMessage:{conversation:'not part of the reply'}};
+    const make=(id,contextInfo,key={})=>({key:{remoteJid:jid,id,fromMe:false,participant:peer,...key},
+        messageTimestamp:1730000000,message:{extendedTextMessage:{text:'@12025550199',contextInfo}}});
+    const both={...quote,mentionedJid:[peer,lid]};
+    const wrapped=make('wrapped',{participant:lid,stanzaId:'before',mentionedJid:[owner]});
+    wrapped.message={ephemeralMessage:{message:wrapped.message}};
+    const rows=[
+        make('both',both),wrapped,make('mention',{mentionedJid:['12025550199@c.us']}),
+        make('other',{...quote,participant:peer,mentionedJid:[peer]}),
+        make('foreign',{...both,remoteJid:'987654321@g.us'}),make('sent',both,{fromMe:true}),
+        make('self',both,{participant:'4242@lid'}),make('self-alt',both,{participantAlt:owner}),
+        make('body-only'),make('nested',{quotedMessage:{extendedTextMessage:{contextInfo:both}}}),
+        make('bad',{mentionedJid:[{},null,'4242@lid.fake','@lid',owner+' '],participant:[],stanzaId:42}),
+        make('ambiguous',{...quote,stanzaId:'A'.repeat(64)}),make('same',{...quote,stanzaId:'same'}),
+        make('malformed',{...quote,stanzaId:'has space',mentionedJid:owner}),
+        make('too-long',{...quote,stanzaId:'x'.repeat(161)})
+    ];
+    for(const type of ['notify','append']){
+        const start=packets.length;
+        simulate({type,upsert:rows});await until('flushed');
+        const delivered=packets.slice(start).filter(row=>row.state==='group-text');
+        assert.deepEqual(delivered.map(row=>row.id),rows.map(row=>row.key.id));
+        assert.deepEqual(delivered.filter(row=>row.mentionsMe).map(row=>row.id),['both','wrapped','mention']);
+        assert.deepEqual(delivered.filter(row=>row.quotedOwnId).map(row=>[row.id,row.quotedOwnId]),
+            [['both','original'],['wrapped','before']]);
+        assert(!JSON.stringify(delivered).includes('not part of the reply'));
+    }
+});
+
 test('group media requires a current watch, mapped sender and per-file approval',{timeout:10000},async t=>{
     const {until,calls,packets,watch,write,simulate,directory}=await run(t,true);
     watch([{jid,token}]);
@@ -647,6 +682,9 @@ test('group media requires a current watch, mapped sender and per-file approval'
     const result=await until('group-media');
     assert.equal(result.token,'b'.repeat(32));
     assert.equal(result.caption,'图片说明');
+    assert.equal(result.mentionsMe,true);
+    assert.equal(result.quotedOwnId,'my-file');
+    assert(!JSON.stringify(result).includes('do not export this quote'));
     assert.equal(Buffer.from(result.data,'base64').toString(),'test attachment');
     assert.equal(calls.filter(c=>c==='group-download').length,1);
 });

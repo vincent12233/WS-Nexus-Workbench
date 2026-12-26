@@ -5,8 +5,30 @@ const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 const authorId=jid=>typeof jid==='string' && /^(?:[1-9]\d{6,14}@s\.whatsapp\.net|\d{1,22}@lid)$/.test(jid);
 const validId=id=>typeof id==='string' && id.length>0 && id.length<=160 && !/[\s@\p{Cc}]/u.test(id);
 
+// Only the delivered payload's own context can address this seat. Do not
+// inspect quoted text, nested mentions, display names or message bodies.
+export function groupSignals(item,context,ownMember){
+    const key=item.key;
+    if(!ownMember || key?.fromMe!==false || !context || typeof context!=='object' || Array.isArray(context) ||
+        typeof key.remoteJid!=='string' || !key.remoteJid.endsWith('@g.us') ||
+        context.remoteJid!=null && context.remoteJid!=='' && context.remoteJid!==key.remoteJid)return;
+    const self=value=>{
+        if(typeof value!=='string' || value.length>64 || !/^(?:[1-9]\d{6,14}(?::\d{1,5})?@(?:s\.whatsapp\.net|c\.us)|\d{1,22}(?::\d{1,5})?@lid)$/.test(value))return false;
+        return ownMember({identity:plain(value).replace(/@c\.us$/,'@s.whatsapp.net')});
+    };
+    if(self(key.participant) || self(key.participantAlt) || self(item.participant))return;
+    const signals={};
+    if(Array.isArray(context.mentionedJid) && context.mentionedJid.some(self))signals.mentionsMe=true;
+    const id=context.stanzaId;
+    // A 64-character uppercase hex key could also be the local digest of an
+    // overlong key. It cannot identify one original on its own.
+    if(self(context.participant) && validId(id) && id!==key.id && !/^[A-F0-9]{64}$|\p{Cs}/u.test(id))
+        signals.quotedOwnId=id;
+    return signals;
+}
+
 // Keep live and historical group text under the same content and sender rules.
-export function groupText(item,desktop){
+export function groupText(item,desktop,ownMember){
     const {id,participant,fromMe}=item.key??{};
     const message=item.message?.ephemeralMessage?.message??item.message;
     const body=message?.conversation??message?.extendedTextMessage?.text;
@@ -16,12 +38,14 @@ export function groupText(item,desktop){
     if(desktop && (!validId(id) || typeof fromMe!=='boolean' || at<=0 || at>253402300799 ||
         (!fromMe && !authorId(author)) || item.messageStubType || message.viewOnceMessage || message.viewOnceMessageV2 ||
         body.length>16000 || body.includes('\0')))return;
-    return {id,author,body,at,outgoing:!!fromMe};
+    const signals=desktop && message.conversation==null &&
+        groupSignals(item,message.extendedTextMessage?.contextInfo,ownMember);
+    return {id,author,body,at,outgoing:!!fromMe,...signals};
 }
 
 // A request belongs to one socket and one approved conversation. The SDK returns
 // a different ID for the peer operation. Only that ID can unlock its history.
-export function desktopHistory({connectionId,emit,active,groupChat,includes,selected,allowed,archive,includeArchived,onDemand,withReactions,remember,onRead}){
+export function desktopHistory({connectionId,emit,active,groupChat,includes,selected,allowed,archive,includeArchived,onDemand,withReactions,remember,onRead,ownMember}){
     let pending;
     // A canceled or repeated page must never enter automatic private archive import.
     const manual=new Set();
@@ -102,7 +126,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                 let row;
                 if(groupChat){
                     if(key.remoteJid!==peer)continue;
-                    row=groupText(item,true);
+                    row=groupText(item,true,ownMember);
                 }else{
                     const remote=plain(key.remoteJid),alt=plain(key.remoteJidAlt);
                     if(job.lid && remote.endsWith('@lid') && remote!==job.lid ||

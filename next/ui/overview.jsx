@@ -9,6 +9,7 @@ import {
 import { NativeSelect, NativeSelectOption, Badge } from './ui.jsx'
 import { RowPortrait, portraitKey, waitingInitials } from './chat-portrait.jsx'
 import { WaitingChip, deliveryIssues, disconnected, overdue, useWaitingList, waitLabel } from './waiting-replies.jsx'
+import {taskKey,reasonLabel} from './group-replies.mjs'
 import './overview.css'
 
 const events = {connection:Radio, group:Users, message:Message}
@@ -87,27 +88,27 @@ function Chart({rows,go}) {
   </div>
 }
 
-const channels={assistant:'助理',third:'三方'}
+const channels={assistant:'助理',third:'三方',support:'客服',vip:'VIP'}
 
 // Customers whose last message has no reply yet, longest wait first.
 function Waiting({go,openChat,connections,demo,waiting,display}) {
-  const behind=demo?[]:Object.keys(channels).flatMap(role=>
+  const behind=demo?[]:['assistant','third'].flatMap(role=>
     disconnected(waiting.counts,connections,role).map(code=>channels[role]+' '+code))
-  const open=row=>row.unlinked?go('chat',{role:row.role,account:row.account,waitingReply:row}):openChat(row.threadId,true)
+  const open=row=>row.groupTask?go('chat',{role:row.role,account:row.account,roomId:row.id,roomAnchor:row.messageId}):row.unlinked?go('chat',{role:row.role,account:row.account,waitingReply:row}):openChat(row.threadId,true)
   return <section class="waiting" {...display('waiting')} aria-label="等待回复">
     <header><h2><Clock/>等待回复</h2>{waiting.total>waiting.rows.length&&<Badge variant="secondary">{waiting.total}</Badge>}
       <button class="link" onClick={()=>go('chat')}>全部会话<ArrowRight/></button></header>
-    {waiting.error&&<p role="alert" class="attention">待回复读取失败，{waiting.ready?'以下是上次结果':'稍后自动重试'}：{waiting.error}</p>}
+    {waiting.error&&<p role="alert" class="attention">待回复读取失败，{waiting.ready?'以下结果可能不完整':'稍后自动重试'}：{waiting.error}</p>}
     {behind.length>0&&<p class="waiting-behind" role="status">{behind.join('、')} 未连接，按已收到的消息计算，请核对手机。</p>}
-    {waiting.rows.map(row=><button class="waiting-row" key={row.role+row.account+row.phone+row.threadId} onClick={()=>open(row)}>
+    {waiting.rows.map(row=><button class="waiting-row" key={row.groupTask?taskKey(row):row.role+row.account+row.phone+row.threadId} onClick={()=>open(row)}>
       {(row.unlinked?row.portraitId>0:row.hasPhoto)?<RowPortrait key={portraitKey(row)} contact={row}/>:
         row.unlinked?waitingInitials(row.phone):<Avatar contact={row}/>}
       <span><strong>{row.name}<Tag>{channels[row.role]||'助理'} {row.account}</Tag>{row.unlinked&&<Tag>待关联</Tag>}</strong>
-        <small dir="auto">{row.replyIssue?deliveryIssues[row.replyIssue]:row.change==='revoke'?'对方撤回了一条消息':row.preview||'附件或其他内容'}</small></span>
+        <small dir="auto">{row.groupTask&&reasonLabel[row.reason]+' · '}{row.replyIssue?deliveryIssues[row.replyIssue]:row.change==='revoke'?'对方撤回了一条消息':row.preview||'附件或其他内容'}</small></span>
       {demo?<time>{row.time}</time>:<WaitingChip row={row}/>}
       <ChevronRight/>
     </button>)}
-    {!waiting.rows.length&&!waiting.error&&<p class="done">{waiting.ready?<><Check/>近 24 小时暂无待回复</>:'正在读取…'}</p>}
+    {!waiting.rows.length&&!waiting.error&&<p class="done">{waiting.ready?<><Check/>暂无待回复</>:'正在读取…'}</p>}
   </section>
 }
 
@@ -246,7 +247,7 @@ export function Overview(props) {
     </header>
     <div class="headline-stats" hidden={options.hidden.includes('trend')}>
       <button class="waiting-total" data-late={overdue(waiting.oldest)} onClick={()=>go('chat')}>
-        <span><Clock/>待回复会话</span><b>{waiting.ready?waiting.total:'—'}</b>
+        <span><Clock/>{waiting.groupTotal?'待回复事项':'待回复会话'}</span><b>{waiting.ready?waiting.total:'—'}</b>
         <small>{!waiting.ready?waiting.error?'暂时无法读取':'正在读取':!waiting.total?'近 24 小时':props.demo?'打开消息工作台':'最久已等 '+waitLabel(waiting.oldest)}</small>
       </button>
       <button class="review-total" onClick={()=>go('review')}>

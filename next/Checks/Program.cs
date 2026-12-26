@@ -94,6 +94,7 @@ try
     WahaClientChecks.Run().GetAwaiter().GetResult();
     WahaRoomChecks.Run().GetAwaiter().GetResult();
     using(var seats=DesktopSession.Connect(Path.Combine(root,"seats.db"),secret,true)) SeatOnlineChecks.Run(seats);
+    using(var replies=DesktopSession.Connect(":memory:","",true)) GroupReplyChecks.Run(replies);
     Console.WriteLine("独立工作区检查通过");
 }
 finally { Directory.Delete(root,true); }

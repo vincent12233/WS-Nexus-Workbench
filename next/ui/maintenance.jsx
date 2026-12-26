@@ -17,7 +17,7 @@ import { ConnectionCheck } from './connection-check.jsx'
 import './maintenance.css'
 
 const api = (name,args)=>call('maintenance.'+name,args)
-const summary = {customers:'客户',accounts:'账号',threads:'助理会话',messages:'助理消息',rooms:'其他会话',roomMessages:'其他消息',pending:'未关联消息',reviews:'补档记录',events:'群事件',entries:'业务记录',tasks:'跟进',registry:'手机号登记',draftFiles:'附件草稿',duplicates:'重复行核对',draftCopies:'冲突草稿'}
+const summary = {customers:'客户',accounts:'账号',threads:'助理会话',messages:'助理消息',rooms:'其他会话',roomMessages:'其他消息',groupReplies:'群聊服务记录',pending:'未关联消息',reviews:'补档记录',events:'群事件',entries:'业务记录',tasks:'跟进',registry:'手机号登记',draftFiles:'附件草稿',duplicates:'重复行核对',draftCopies:'冲突草稿'}
 const roles = {monitor:'监控号',assistant:'普通助理',support:'客服',vip:'VIP 群聊',third:'三方'}
 const roleIcons={monitor:Monitor,assistant:Messages,support:Support,vip:Crown,third:Partner}
 const seatRole=role=>role==='support'||role==='vip'

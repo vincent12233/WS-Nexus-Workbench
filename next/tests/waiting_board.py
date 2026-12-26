@@ -84,9 +84,9 @@ def check(context, home, runtime, mock):
         page.locator(".page-switch select").select_option("chat")
         expect(third).to_be_visible()
         expect(toolbar).to_have_count(0)
-        # Group columns never get the private-chat filter.
-        for column, count in ((assistant, 1), (third, 1), (support, 0), (vip, 0)):
-            expect(column.get_by_role("button", name="待回复", exact=True)).to_have_count(count)
+        # The same tab opens separate private and group queues.
+        for column in (assistant, third, support, vip):
+            expect(column.get_by_role("button", name="待回复", exact=True)).to_have_count(1)
         api("assistant.replyQueue", role="support", expect_error="助理或三方")
         api("assistant.replyQueue", expect_error="核对")
 
