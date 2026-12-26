@@ -297,6 +297,9 @@ def exercise(context, tmp):
         page.keyboard.press('Control+PageUp')
         expect(find('[data-screen=home]')).to_be_visible()
         page.keyboard.press('Control+PageDown')
+        expect(find('.screen:visible')).to_contain_text('请选择会话')
+        expect(find('.chat-private .messages, .chat-private .person[aria-current]')).to_have_count(0)
+        find('.chat-private .person').filter(has_text='Riya').click()
         expect(find('.identity h2')).to_contain_text('Riya')
         for name in ['客服群聊','VIP 群聊','三方私聊','助理私聊']:
             launch(name.replace(' ','').lower())
