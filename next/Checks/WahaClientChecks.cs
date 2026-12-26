@@ -73,6 +73,45 @@ public static class WahaClientChecks
         throw new Exception("WAHA 未阻止异常输入："+expected);
     }
 
+    static async Task GroupPictures()
+    {
+        const string Group="120363000000000001@g.us",Other="120363000000000002@g.us";
+        const string Image="data:image/png;base64,"+Pixel;
+        const string Path="/api/"+Session+"/groups?exclude=participants&limit=100&offset=0&sortBy=id&sortOrder=asc";
+        var selected=new HashSet<string>{Group};
+        var handler=new Fake();
+        using var client=new WahaClient(3210,Session,Secret,handler);
+        object first=new {id=Group,subject="同名群",picture=new {url=Image}};
+        object other=new {id=Other,subject="同名群",photo=Image};
+        handler.Reply=(r,_)=>Task.FromResult(r.RequestUri!.PathAndQuery switch {
+            Probe=>Json(handler.SessionData),
+            Path=>Json(new[]{first,other}),
+            _=>throw new Exception("unexpected group picture request")
+        });
+        async Task<WahaClient.Headers> Page(IReadOnlySet<string>? grants)
+        {
+            handler.Paths.Clear();
+            var page=await client.GroupHeaders(Me,0,default,grants);
+            Check(handler.Safe && handler.Paths.SequenceEqual([Probe,Path,Probe]),"群图仅使用原目录，不发送外链或额外请求");
+            Check(page.Count==2 && page.Rows.Length==2 && page.Rows[0]==new WahaClient.GroupHeader(Group,"同名群")
+                && !JsonSerializer.Serialize(page).Contains(Pixel),"头像不改变群标识、目录可用性或序列化结果");
+            return page;
+        }
+        Check((await Page(null)).Pictures==null && (await Page(new HashSet<string>())).Pictures==null,"未授权不提取群图");
+        Check((await Page(selected)).Pictures is {Count:1} photos && photos[Group]==Image,"仅提取已选群，排除同名群");
+        first=new {id=Group,subject="同名群",profilePictureURL=Image};
+        Check((await Page(selected)).Pictures?[Group]==Image,"内嵌头像别名");
+        first=new {id=Group,subject="同名群",picture=new {url=(string?)null}};
+        Check((await Page(selected)).Pictures?[Group]=="","明确无图清除旧图");
+        foreach(var bad in new object?[]{null,"https://example.invalid/image","http://127.0.0.1/api/file",
+            "data:image/svg+xml;base64,"+Pixel,"data:image/jpeg;base64,"+Pixel,"data:image/png;base64,invalid",
+            "data:image/png;base64,"+Convert.ToBase64String(new byte[512*1024+1])})
+        {
+            first=bad==null?new {id=Group,subject="同名群"}:new {id=Group,subject="同名群",picture=bad};
+            Check((await Page(selected)).Pictures==null,"缺失、外链、错误或超限图片不能替换旧图");
+        }
+    }
+
     static async Task GroupProfiles()
     {
         const string Image="data:image/png;base64,"+Pixel;
@@ -144,6 +183,7 @@ public static class WahaClientChecks
 
     public static async Task Run()
     {
+        await GroupPictures();
         await GroupProfiles();
         var handler=new Fake();
         using var client=new WahaClient(3210,Session,Secret,handler);

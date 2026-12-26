@@ -44,9 +44,29 @@ export default function makeSocket(config){
         config.auth.creds.me={id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'};
     }
     ws.on('CB:ib,,dirty',node=>mark('dirty-'+node.content[0].attrs.type));
+    const roomBootstrap=process.env.MOCK_PREVIEW.startsWith('room-key');
+    function roomKey(from,id,extra={},encrypted=true){
+        ws.emit('CB:message',{attrs:{from,id,category:'peer',...extra},
+            content:encrypted?[{tag:'enc',content:Buffer.from('opaque')}]:[]});
+    }
     ws.on('CB:ib,,offline_preview',node=>{
         mark('offline-request');
         if(!node.bootstrap)return;
+        if(roomBootstrap){
+            ws.emit('CB:message',{attrs:{from:jid,id:'protected',offline:true}});
+            ws.emit('CB:receipt',{attrs:{from:jid,id:'protected-ack'}});
+            const me='12025550199:1@s.whatsapp.net';
+            roomKey(peer,'foreign-key');
+            roomKey(me,'direct-echo',{recipient:peer});
+            roomKey(me,'participant-key',{participant:peer});
+            roomKey(me,'no-envelope',{},false);
+            roomKey(me,'not-peer',{category:'other'});
+            if(process.env.MOCK_PREVIEW!=='room-key-none')roomKey('4242:3@lid','app-key');
+            if(!config.shouldIgnoreJid(me) || !config.shouldIgnoreJid(peer) ||
+                [0,2,3,6].some(syncType=>config.shouldSyncHistoryMessage({syncType})))mark('scope-leaked');
+            mark('batch-forwarded');
+            return;
+        }
         if(process.env.MOCK_PREVIEW==='register-empty')return mark('drained');
         if(process.env.MOCK_PREVIEW==='monitor'){
             for(const from of [jid,'987654321@g.us']){
@@ -69,13 +89,22 @@ export default function makeSocket(config){
         setImmediate(()=>mark('drained'));
     });
     if(process.env.MOCK_PREVIEW==='monitor')ws.once('CB:ib,,offline_preview',()=>mark('sdk-once'));
-    ws.on('CB:receipt',({attrs:{from,id,type}})=>{
+    ws.on('CB:receipt',({attrs:{from,id,type,recipient,participant,offline,t}})=>{
+        if(type && offline){
+            const remoteJid=from===owner && participant===owner?recipient:from;
+            if(config.shouldIgnoreJid(remoteJid))return mark('ignored-'+id);
+            mark('decoded-'+id);
+            ev.emit('message-receipt.update',[{key:{remoteJid,id,participant,fromMe:!recipient},
+                receipt:{userJid:participant,readTimestamp:Number(t)}}]);
+            return;
+        }
         if(!type && !config.shouldIgnoreJid(from))ev.emit('messages.update',[{key:{remoteJid:from,id,fromMe:true},update:{status:2}}]);
     });
     ws.on('CB:message',({attrs:{from,id,offline,category}})=>{
         if(config.shouldIgnoreJid(from))return mark('ignored-'+id);
         if(category==='peer'){
             mark('decoded-'+id);
+            if(roomBootstrap && id==='app-key')ev.emit('creds.update',{myAppStateKeyId:'room-ready'});
             if(config.shouldSyncHistoryMessage({syncType:0}))ev.emit('messaging-history.set',{syncType:0,chats:[],messages:[{
                 key:{remoteJid:peer,id,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
             return;
@@ -84,14 +113,22 @@ export default function makeSocket(config){
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
     let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
-    let privacy='all',mappedPeer=peer;
-    if(!process.env.MOCK_PREVIEW)config.auth.creds.myAppStateKeyId='available';
+    let privacy='all',mappedPeer=peer,firstArchive;
+    if(!process.env.MOCK_PREVIEW || process.env.MOCK_PREVIEW==='room-key-rotate')config.auth.creds.myAppStateKeyId='available';
     globalThis.fetch=async(url,options)=>{
         if(url.href!=='https://pps.whatsapp.net/synthetic' || options.redirect!=='error')throw Error('unexpected address');
         mark('profile-download');
         return new Response(Buffer.from('synthetic thumbnail'));
     };
     function trigger(event){
+        if(event==='room-key'){roomKey('12025550199:4@s.whatsapp.net','app-key');mark('room-key-end');return;}
+        if(event==='complete-first'){firstArchive();setImmediate(()=>mark('first-complete'));return;}
+        if(event?.frameMiB){
+            const attrs=event.phone?{from:owner,category:'peer',id:'control'}:{from:jid,id:event.id};
+            ws.emit('CB:message',{attrs,content:[{tag:'enc',content:Buffer.alloc(event.frameMiB*1024*1024)}]});
+            mark('frame-end');
+            return;
+        }
         if(event?.privateBurst){
             ws.emit('CB:ib,,offline_preview',{});
             for(let i=0;i<event.privateBurst;i++)
@@ -223,9 +260,9 @@ export default function makeSocket(config){
         if(event && Object.hasOwn(event,'mappedPeer')){mappedPeer=event.mappedPeer;mark('mapping-set');return;}
         if(event==='proceed')return release();
         if(event==='fail-archive')return release(false);
-        if(event==='archive'){
-            ev.emit('chats.update',[{id:jid,archived:true}]);
-            mark('archived');
+        if(event==='archive'||event==='unarchive'){
+            ev.emit('chats.update',[{id:jid,archived:event==='archive'}]);
+            mark(event+'d');
             return;
         }
         if(event==='no-label'){noLabel=true;mark(event);return;}
@@ -294,10 +331,12 @@ export default function makeSocket(config){
             for(const [from,id] of [['12025550199:1@s.whatsapp.net','inline'],[peer,'foreign']])
                 ws.emit('CB:message',{attrs:{from,id,category:'peer'},content:[{tag:'enc',content:Buffer.from('opaque')}]});
         }
-        if(process.env.MOCK_PREVIEW)ws.emit('CB:ib,,offline_preview',{bootstrap:true});
+        if(process.env.MOCK_PREVIEW==='room-key-inline')roomKey('12025550199:1@s.whatsapp.net','app-key');
+        else if(process.env.MOCK_PREVIEW)ws.emit('CB:ib,,offline_preview',{bootstrap:true});
         ev.emit('connection.update',{connection:'open'});
     });
-    return {ev,ws,end(error){if(error){mark('retry-unacked');trigger('reconnect');}},signalRepository:{lidMapping:{getLIDForPN:async()=>'33@lid',
+    return {ev,ws,get user(){return config.auth.creds.me;},
+        end(error){if(error){mark('retry-unacked');trigger('reconnect');}},signalRepository:{lidMapping:{getLIDForPN:async()=>'33@lid',
         getPNForLID:async jid=>{
             if(jid==='33@lid')return mappedPeer;
             if(jid==='38@lid')return cachedAlias?peer:null;
@@ -313,6 +352,10 @@ export default function makeSocket(config){
         return {list:[{id:noLabel?'12025550102@s.whatsapp.net':peer,username:'Public user'}]};
     },
     async profilePictureUrl(target,type){
+        if(target===jid && type==='preview'){
+            mark('group-picture-query');
+            return 'https://pps.whatsapp.net/synthetic';
+        }
         if(target!==peer || type!=='preview')throw Error('invalid portrait query');
         mark('profile-query');
         if(delayPhoto)await new Promise(r=>{release=r;});
@@ -370,8 +413,9 @@ export default function makeSocket(config){
         if(node.attrs.xmlns==='w:sync:app:state'){
             if(node.attrs.to!=='@s.whatsapp.net')mark('incorrect-archive-jid');
             mark('archive-query');
+            if(roomBootstrap && !config.auth.creds.myAppStateKeyId)return {attrs:{type:'error'}};
             if(process.env.MOCK_PREVIEW==='key' && !config.auth.creds.myAppStateKeyId)return {attrs:{type:'error'}};
-            if(await new Promise(r=>{release=r})===false)throw Error('archive snapshot unavailable');
+            if(await new Promise(r=>{firstArchive??=r;release=r})===false)throw Error('archive snapshot unavailable');
             return {attrs:{type:'result'},content:[{tag:'sync',content:[{tag:'collection',attrs:{name:'regular_low',version:'0'}}]}]};
         }
         if(node.attrs.to==='@g.us'){
@@ -453,9 +497,10 @@ const timerHook=`
     const {setTimeout:schedule,clearTimeout:cancel}=globalThis;
     let now=Date.now();
     Date.now=()=>now;
+    Object.defineProperty(performance,'now',{value:()=>now});
     const timers=new Map();
     globalThis.setTimeout=(fn,ms,...args)=>{
-        if(ms<30000 && ms!==15000 && ms!==5000 && ms!==4500)return schedule(fn,ms,...args);
+        if(ms<30000 && ms!==15000 && ms!==5000 && ms!==4500 && ms!==4000)return schedule(fn,ms,...args);
         const timer={unref(){return this}};
         timers.set(timer,{at:now+ms,run:()=>fn(...args)});
         return timer;
@@ -557,6 +602,21 @@ test('isolated primary transports preserve 1000 inbound keys per private and gro
     }
 });
 
+test('a watched room receives its own picture only after archive verification',{timeout:10000},async t=>{
+    const {write,until,simulate,calls,directory}=await run(t,true);
+    const grant={action:'watch-groups',groups:[{jid,token}],pictures:true};
+    write(grant);
+    await until('archive-query');
+    assert(!calls.includes('group-picture-query'));
+    simulate('proceed');
+    const image=await until('group-picture');
+    assert.equal(image.jid,jid);
+    assert.equal(image.token,token);
+    assert.equal(Buffer.from(image.data,'base64').toString(),'synthetic thumbnail');
+    write(grant);await directory();
+    assert.equal(calls.filter(x=>x==='group-picture-query').length,1);
+});
+
 test('first room login holds the offline request until an actual watch',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls}=await run(t,true);
     simulate('initial-preview');await until('preview-end');
@@ -568,6 +628,182 @@ test('first room login holds the offline request until an actual watch',{timeout
     simulate('proceed');await until('archive-ready');
     await directory();
     assert.equal(calls.filter(x=>x==='offline-request').length,1);
+});
+
+test('revoking the first room watch drains an empty preview and invalidates its late index',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
+    simulate('initial-preview');await until('preview-end');
+    watch([]);await directory();
+    assert(!calls.includes('offline-request'));
+    watch([{jid,token}]);await until('archive-query');
+    simulate({roomBurst:1});await until('burst-end');
+    watch([]);await directory();
+    simulate('complete-first');await until('first-complete');
+    simulate({advance:46000});await until('advanced');await directory();
+    assert(!packets.some(p=>['group-text','desktop-ack','archive-ready','archive-wait'].includes(p.state)));
+    assert.equal(calls.filter(x=>x==='offline-request').length,1);
+    assert(!calls.includes('retry-unacked'));
+});
+
+test('a stale archive query cannot clear or authorize a new room watch',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');
+    watch([]);watch([{jid,token:'b'.repeat(32)}]);await until('archive-query');
+    assert.equal(calls.filter(x=>x==='archive-query').length,2);
+    simulate({roomBurst:1});await until('burst-end');
+    simulate('complete-first');await until('first-complete');
+    simulate('key-arrived');await until('key-arrived');await directory();
+    assert.equal(calls.filter(x=>x==='archive-query').length,2);
+    assert(!packets.some(p=>['group-text','desktop-ack','archive-ready'].includes(p.state)));
+    simulate('proceed');await until('archive-ready');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.token),['b'.repeat(32)]);
+});
+
+test('room pending byte limits count only unreleased phone and group frames',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true);
+    const frame=async fields=>{simulate({frameMiB:10,...fields});await until('frame-end');assert(!calls.includes('retry-unacked'));};
+    await frame({phone:true});
+    watch([{jid,token}]);await until('archive-query');
+    assert(calls.includes('decoded-control'));
+    await frame({id:'revoked'});
+    watch([]);watch([{jid,token}]);await until('archive-query');
+    await frame({id:'fresh'});
+    simulate('proceed');await until('archive-ready');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['fresh']);
+});
+
+test('room pending byte limits still disconnect an oversized live backlog',{timeout:10000},async t=>{
+    const {until,watch,simulate,packets}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');
+    simulate({frameMiB:10,id:'one'});await until('frame-end');
+    simulate({frameMiB:7,id:'two'});await until('retry-unacked');
+    assert(!packets.some(p=>p.state==='group-text'));
+});
+
+test('room reads acquire evidence when the renewed grant and archive release offline receipts',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
+    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    simulate('reconnect');await until('online');
+    const member='4242@lid',fresh='b'.repeat(32);
+    const raw=(id,from,recipient,participant=member)=>({id,from,recipient,participant,t:'1730000001',type:'read',offline:true});
+    const receipts=async rawReceipts=>{simulate({rawReceipts,membersRead:[]});await until('flushed');};
+    await receipts([raw('before',jid,directPeer),raw('from-owner',member,jid)]);
+    await directory();watch([{jid,token:fresh}]);await until('archive-query');
+    await receipts([raw('during',jid,directPeer),raw('outgoing',jid,undefined,directPeer),raw('late-owner',member,jid)]);
+    simulate({advance:34000});await until('advanced');await directory();
+    assert(!calls.some(x=>x.startsWith('decoded-') || x.startsWith('ignored-')));
+    assert(!packets.some(p=>p.state==='desktop-self-read' || p.state==='desktop-ack'));
+    simulate('proceed');await until('archive-ready');await directory();
+    const reads=packets.filter(p=>p.state==='desktop-self-read');
+    assert.deepEqual(reads.map(p=>p.id).sort(),['before','during','from-owner','late-owner']);
+    assert(reads.every(p=>p.token===fresh && p.jid===jid));
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-ack').map(p=>[p.id,p.token,p.ack]),[['outgoing',fresh,3]]);
+});
+
+test('room keys from the offline batch unblock first pairing and renewal without exposing conversations',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview:'room-key'});
+    for(const fresh of [token,'b'.repeat(32)]){
+        if(fresh!==token){
+            simulate('missing-key');await until('missing-key');
+            simulate('reconnect');await until('online');await directory();
+        }
+        const start=packets.length,before=calls.length;
+        assert.equal(calls.filter(x=>x==='offline-request').length,fresh===token?0:1);
+        watch([{jid,token:fresh}]);await until('archive-query');await directory();
+        const marks=calls.slice(before);
+        assert.equal(marks.filter(x=>x==='offline-request').length,1);
+        assert.deepEqual(marks.filter(x=>x.startsWith('decoded-')),['decoded-app-key']);
+        assert(!marks.includes('scope-leaked'));
+        assert(!packets.slice(start).some(x=>x.state==='group-text'||x.state==='desktop-ack'));
+        simulate('proceed');await until('archive-ready');await directory();
+        assert.deepEqual(packets.slice(start).filter(x=>x.state==='group-text'||x.state==='desktop-ack')
+            .map(x=>[x.id,x.token]).sort(),[['protected',fresh],['protected-ack',fresh]]);
+        assert(!packets.some(x=>x.state.startsWith('private-')));
+    }
+});
+
+test('a rotated group key rechecks a rejected index and still excludes archived rooms',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview:'room-key-rotate'});
+    watch([{jid,token}]);await until('archive-query');
+    assert(!calls.includes('offline-request'));
+    simulate('fail-archive');await until('archive-wait');await directory();
+    assert(calls.includes('decoded-app-key'));
+    assert.equal(calls.filter(x=>x==='archive-query').length,2);
+    simulate('archive');await until('archived');
+    simulate('proceed');await until('archive-ready');await directory();
+    assert(!packets.some(x=>x.state==='group-text'||x.state==='desktop-ack'));
+});
+
+test('direct phone control frames before selection stay encrypted until a verified room is watched',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls}=await run(t,true,false,{preview:'room-key-inline'});
+    watch([]);await directory();
+    assert(!calls.includes('decoded-app-key'));
+    watch([{jid,token}]);await until('archive-query');await directory();
+    assert.equal(calls.filter(x=>x==='decoded-app-key').length,1);
+    simulate('proceed');await until('archive-ready');
+});
+
+test('a missing phone key cannot release group messages or revive a canceled watch',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets,send}=await run(t,true,false,{preview:'room-key-none'});
+    watch([{jid,token}]);await until('archive-wait');await directory();
+    assert(calls.includes('batch-forwarded'));
+    simulate('unarchive');await until('unarchived');
+    send('D');
+    const result=await until('group-send-error','group-text');
+    assert.equal(result.dispatched,false);
+    assert(!calls.includes('send'));
+    watch([]);await directory();
+    simulate('room-key');await until('room-key-end');await directory();
+    assert.equal(calls.filter(x=>x==='archive-query').length,1);
+    assert(!packets.some(x=>x.state==='archive-ready'||x.state==='group-text'||x.state==='desktop-ack'));
+});
+
+test('a late first room selection gets its own archive budget and time to retry a 20s timeout',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    await advance(44000);
+    watch([{jid,token}]);await until('archive-query');
+    simulate({roomBurst:2});await until('burst-end');
+    await advance(20000);
+    assert(!calls.includes('retry-unacked'));
+    simulate('fail-archive');await until('archive-wait');
+    await advance(4000);await directory();
+    assert.equal(calls.filter(x=>x==='archive-query').length,2);
+    assert(!packets.some(x=>x.state==='group-text'||x.state==='desktop-ack'));
+    await advance(20000);simulate('proceed');await until('archive-ready');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['in-0','in-1']);
+    await advance(45000);
+    assert(!calls.includes('retry-unacked'));
+});
+
+test('a group index in flight absorbs repeated key changes and retries once after rejection',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');
+    for(let i=0;i<2;i++){simulate('key-arrived');await until('key-arrived');}
+    assert.equal(calls.filter(c=>c==='archive-query').length,1);
+    simulate('fail-archive');await until('archive-wait');await directory();
+    assert.equal(calls.filter(c=>c==='archive-query').length,2);
+    simulate('proceed');await until('archive-ready');await directory();
+    assert.equal(calls.filter(c=>c==='archive-query').length,2);
+});
+
+test('room recovery never acknowledges a failed archive backlog and requires a fresh grant after 45s',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview:'room-key-none',clock:true});
+    watch([{jid,token}]);await until('archive-wait');
+    simulate({advance:44999});await until('advanced');
+    assert(!calls.includes('retry-unacked'));
+    watch([{jid,token}]);await directory();
+    simulate({advance:1});await until('retry-unacked');await until('reconnecting');
+    const current=await until('online');
+    assert(!packets.some(x=>x.state==='group-text'||x.state==='desktop-ack'));
+    await directory();simulate('key-arrived');await until('key-arrived');
+    simulate({roomBurst:1});await until('burst-end');await directory();
+    const start=packets.length,fresh='d'.repeat(32);
+    watch([{jid,token:fresh}]);await until('archive-query');
+    simulate('proceed');await until('archive-ready');await directory();
+    assert(packets.slice(start).some(x=>x.state==='group-text'&&x.id==='in-0'));
+    assert(packets.filter(x=>x.state==='group-text'||x.state==='desktop-ack')
+        .every(x=>x.connectionId===current.connectionId && x.token===fresh));
 });
 
 test('direct room frames survive a failed archive snapshot under the original watch only',{timeout:10000},async t=>{
@@ -702,6 +938,7 @@ test('desktop seat waits for selection, rejects a revoked pending send, emits no
     assert.equal(refused.dispatched,false);
     assert(!calls.includes('send'));
     watch([{jid,token}]);
+    await until('archive-query');simulate('proceed');await until('archive-ready');
     send('B');send('B');
     assert.equal((await until('group-text')).submitted,true);
     send('C','drop');

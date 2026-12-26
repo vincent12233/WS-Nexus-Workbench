@@ -4,30 +4,107 @@ const label=value=>typeof value==='string' && value.length<=256 ? value.replace(
 
 // The URL supplied by the device stays in this process. Never follow a redirect.
 export async function portraitData(socket,phone,signal,thumbnail=false,permitted=()=>true,transient=()=>{}){
+    return readPortrait(socket,address(phone),signal,thumbnail,permitted,transient);
+}
+
+async function readPortrait(socket,jid,signal,thumbnail,permitted,transient,group=false){
     try{
-        const raw=await socket.profilePictureUrl(address(phone),thumbnail?'preview':'image',10000);
-        if(!raw || signal?.aborted || !permitted())return '';
+        const raw=await socket.profilePictureUrl(jid,thumbnail?'preview':'image',10000);
+        if(!raw)return '';
+        if(signal?.aborted || !permitted())return '';
         const url=new URL(raw);
         if(url.protocol!=='https:' || url.username || url.password || url.port ||
-            !/\.(?:whatsapp\.net|fbcdn\.net|whatsapp\.com)$/.test(url.hostname))return '';
+            !/\.(?:whatsapp\.net|fbcdn\.net|whatsapp\.com)$/.test(url.hostname))return group?null:'';
         const timeout=AbortSignal.timeout(10000);
         const response=await fetch(url,{redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
         if(response.status===408 || response.status===429 || response.status>=500)transient(response.status);
-        if(!response.ok || !response.body)return '';
+        if(!response.ok || !response.body)return group?null:'';
         const chunks=[];
         let size=0;
         for await(const chunk of response.body){
             size+=chunk.length;
-            if(size>(thumbnail?512:4096)*1024)return '';
+            if(size>(thumbnail?512:4096)*1024)return group?null:'';
             chunks.push(chunk);
         }
-        return Buffer.concat(chunks).toString('base64');
+        return group && !size?null:Buffer.concat(chunks).toString('base64');
     }catch(error){
         const status=error?.output?.statusCode;
+        if(group)return [401,403,404].includes(status)?'':null;
         if(!signal?.aborted && (status===408 || status===429 || status>=500 || error?.name==='TimeoutError' ||
             ['ECONNRESET','ETIMEDOUT','EAI_AGAIN'].includes(error?.cause?.code??error?.code)))transient(status);
         return '';
     }
+}
+
+// Fetch only the thumbnail for each current, selected group. Never put image
+// downloads on the message/roster path or publish a result after a token rotates.
+export function groupPictures(socket,{selected,emit}){
+    const pending=new Map(),last=new Map();
+    let grants=new Map(),busy=false,active,timer,closed=false;
+    const allowed=(jid,token)=>!closed && grants.get(jid)===token && selected(jid,token);
+    async function pump(){
+        if(busy || closed || timer)return;
+        for(const [jid,token] of pending){
+            pending.delete(jid);
+            if(!allowed(jid,token))continue;
+            busy=true;
+            const abort=new AbortController();
+            active={jid,token,abort};
+            try{
+                const valid=()=>!abort.signal.aborted && allowed(jid,token);
+                const data=await readPortrait(socket,jid,abort.signal,true,valid,()=>{},true);
+                if(valid() && data!==null){
+                    last.set(jid,Date.now());
+                    await emit('group-picture',{jid,token,data});
+                }
+            }catch{ /* Optional image errors never interrupt receiving. */ }
+            finally{
+                busy=false;
+                active=undefined;
+                if(!closed && pending.size){
+                    timer=setTimeout(()=>{timer=undefined;void pump();},400);
+                    timer.unref();
+                }
+            }
+            break;
+        }
+    }
+    function refresh(){
+        for(const [jid,token] of grants){
+            if(!/^\d{5,20}(?:-\d{5,20})?@g\.us$/.test(jid) || !allowed(jid,token) ||
+                active?.jid===jid && active.token===token || Date.now()-(last.get(jid)??0)<300000)continue;
+            pending.set(jid,token);
+        }
+        void pump();
+    }
+    socket.ev.on('contacts.update',rows=>{
+        for(const row of rows){
+            if(!row || row.imgUrl===undefined || !grants.has(row.id))continue;
+            const jid=row.id,token=grants.get(jid);
+            if(!allowed(jid,token))continue;
+            last.delete(jid);
+            if(active?.jid===jid)active.abort.abort();
+            pending.set(jid,token);
+        }
+        void pump();
+    });
+    return {
+        refresh,
+        watch(next){
+            const previous=grants;
+            grants=new Map(next);
+            if(active && !allowed(active.jid,active.token))active.abort.abort();
+            for(const jid of last.keys())if(grants.get(jid)!==previous.get(jid))last.delete(jid);
+            pending.clear();
+            refresh();
+        },
+        close(){
+            closed=true;
+            clearTimeout(timer);
+            grants.clear();pending.clear();last.clear();
+            active?.abort.abort();
+        }
+    };
 }
 
 const lidOf=jid=>/^(\d{1,22})(?::\d+)?@lid$/.exec(jid)?.[1];

@@ -7,12 +7,8 @@ import Image from '~icons/tabler/photo'
 import Link from '~icons/tabler/link'
 import './groups-art.css'
 
-export function GroupPicture({group}) {
-  // Decorative badges only. A group is always selected by its stable directory ID.
-  const badge=[1,2,4,5,3,6,7,8][(group.id-1)%8]
-  return badge<=6?<span aria-hidden="true" class={'grp-picture grp-art-'+badge}/>:
-    <span aria-hidden="true" class="grp-picture grp-letters">{Array.from(group.alias||group.name).slice(0,2).join('')}</span>
-}
+import {GroupPicture} from './group-picture.jsx'
+export {GroupPicture}
 export function groupTime(value,dateOnly=false) {
   if(!value)return '—'
   const d=new Date(value.replace(' ','T'))

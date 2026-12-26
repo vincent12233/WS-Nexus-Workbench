@@ -1,5 +1,5 @@
 """Live customer board, stable IDs, business updates and multi-account routing."""
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from datetime import date, timedelta
 from shutil import which
 from tempfile import TemporaryDirectory
@@ -8,6 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, workspace
 from desktop import connect, root, shots
+from device import solid_png
 from ledger_export import click
 
 
@@ -60,6 +61,80 @@ def seed(call):
     return owner, threads, ids[-1]
 
 
+def check_portraits(page, call, owner, rows, side):
+    dialogs = page.locator("dialog[open]")
+    viewer = dialogs.last
+    image = viewer.locator(".crm-photo img")
+    first = rows.first.get_by_role("button", name="放大查看 Rahul Sharma 的头像")
+    photo = call("customers.detail", id=owner)["photo"]
+    first.press("Enter")
+    expect(dialogs).to_have_count(1)
+    expect(image).to_have_attribute("src", photo)
+    expect(rows.first.get_by_role("checkbox")).not_to_be_checked()
+    frame = viewer.locator(".crm-photo")
+    frame.press("Space")
+    expect(viewer.locator(".crm-photo.zoom")).to_have_count(1)
+    assert frame.evaluate("v=>v.scrollWidth>v.clientWidth || v.scrollHeight>v.clientHeight")
+    click(viewer, "适合窗口")
+    page.keyboard.press("Escape")
+    expect(dialogs).to_have_count(0)
+    expect(first).to_be_focused()
+
+    # Closing a pending lookup and switching customers must discard its late response.
+    page.evaluate("""() => {
+        const dispatch = window.dispatch
+        window.dispatch = async req => {
+            if (req.action !== 'customers.portrait') return dispatch(req)
+            window.dispatch = dispatch
+            const response = await dispatch(req)
+            await new Promise(done => {
+                window.releasePortrait = done
+                document.body.dataset.portraitHeld = 'yes'
+            })
+            return response
+        }
+    }""")
+    side.locator(".crm-big-face").click()
+    expect(page.locator("body")).to_have_attribute("data-portrait-held", "yes")
+    click(viewer, "关闭")
+    empty = rows.filter(has_text="Arjun Kumar")
+    empty.locator(".crm-face").click()
+    page.evaluate("window.releasePortrait()")
+    expect(viewer).to_contain_text("暂无头像")
+    expect(image).to_have_count(0)
+    expect(side).to_contain_text("Rahul Sharma")
+    data = solid_png()
+    viewer.locator('input[type=file]').set_input_files(
+        dict(name="tiny.png", mimeType="image/png", buffer=b64decode(data)))
+    expect(dialogs).to_have_count(0)
+    expect(empty.locator(".crm-face img")).to_be_visible()
+    empty.locator(".crm-name").click()
+    viewer.get_by_role("button", name="放大查看 Arjun Kumar 的头像").press("Space")
+    expect(dialogs).to_have_count(2)
+    expect(image).to_have_attribute("src", "data:image/png;base64," + data)
+    assert image.evaluate("async img=>{await img.decode();return Math.min(img.width,img.height)>img.naturalWidth}")
+    image.dblclick()
+    expect(viewer.locator(".crm-photo.zoom")).to_have_count(1)
+    click(viewer, "关闭")
+    expect(viewer.locator(".crm-person")).to_contain_text("Arjun Kumar")
+    click(viewer, "关闭")
+
+    # A new version in another window must not silently replace the open original.
+    empty.locator(".crm-face").click()
+    expect(image).to_be_visible()
+    previous = call("customers.list", q="Arjun Kumar")["rows"][0]
+    call("customers.save", id=previous["id"], version=previous["version"], photo="")
+    click(viewer, "重载")
+    expect(viewer.get_by_role("alert")).to_contain_text("不可用")
+    expect(image).to_have_count(0)
+    expect(viewer.locator("input[type=file]")).to_have_count(0)
+    click(viewer, "关闭")
+    side.locator(".crm-big-face").click()
+    expect(dialogs).to_have_count(1)
+    expect(image).to_have_attribute("src", photo)
+    click(viewer, "关闭")
+
+
 def check(page, call, owner, threads, other):
     def focus():
         page.bring_to_front()
@@ -92,6 +167,7 @@ def check(page, call, owner, threads, other):
         e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight)""")
     if shots:
         page.screenshot(path=shots / "customer-board.png")
+    check_portraits(page, call, owner, rows, side)
 
     # Marking all threads read must not remove a customer who still needs a reply.
     for thread in threads:
@@ -200,6 +276,15 @@ def check(page, call, owner, threads, other):
     expect(ledger.locator(".customer-picker [role=alert]")).to_contain_text("已不可用")
     click(ledger, "清除客户")
     expect(ledger.locator(".customer-picker [role=alert]")).to_have_count(0)
+
+    customers()
+    board.get_by_label("查找客户").fill(f"C-{owner}")
+    expect(side).to_contain_text("Rahul Updated")
+    side.locator(".crm-big-face").click()
+    expect(dialog.locator(".crm-photo img")).to_be_visible()
+    page.keyboard.press("Control+l")
+    expect(page.locator("input[name=password]")).to_be_visible()
+    expect(page.locator(".crm-photo, .crm-face")).to_have_count(0)
 
 
 if __name__ == "__main__":

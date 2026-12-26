@@ -4,7 +4,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
 import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw} from './icons.js'
 import {call,trial} from './api.js'
 import {groupRow,taskKey,reasonLabel} from './group-replies.mjs'
-import './groups-art.css'
+import {GroupPicture} from './group-picture.jsx'
 import {boxNames} from './data.js'
 import {receptionState,syncingHistory} from './reception-state.mjs'
 import {Avatar} from './overview.jsx'
@@ -127,7 +127,7 @@ class Conversation extends Component {
     const title=c.title||c.name
     return <button class="live-row" data-unread={count>0} data-key={rowKey(c)} onClick={()=>select.current(role,c,account)}>
       {personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
-        group?<span class={'live-group-art grp-art-'+(1+(c.id-1)%6)} aria-hidden="true"/>:
+        group?<GroupPicture group={c} className="live-group-art"/>:
         <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
       <span class="live-row-text">
         <span class="live-title">{c.pinned&&<Pin/>}<strong title={title}>{title}</strong>

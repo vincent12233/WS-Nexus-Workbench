@@ -114,8 +114,6 @@
 .grp-main>p { color:var(--quiet) }
 .grp-line,.grp-main td>div { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:13px }
 .grp-line:empty { display:none }
-.grp-picture { display:inline-block; width:40px; aspect-ratio:1; border-radius:50%; background-size:cover; flex:none }
-.grp-letters { display:grid; place-items:center; background:#ffecd7; color:#a8521a; font-size:12px; font-weight:650 }
 .grp-list-title,.grp-scopes,.grp-pager,.grp-monitor,.grp-title,.grp-heading>div,.grp-filters,.grp-side-title,.grp-side-acts,.grp-side h3,.grp-side dl>div { display:flex; align-items:center; gap:10px }
 .grp-list-title { height:59px; padding:0 15px 0 19px }
 .grp-list-title .icon { margin-left:auto }

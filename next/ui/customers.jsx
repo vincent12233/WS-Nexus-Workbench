@@ -1,6 +1,6 @@
 import { SearchInput } from './search-input.jsx'
 import { createContext } from 'preact'
-import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import Person from '~icons/tabler/user'
 import Crown from '~icons/tabler/crown'
 import Bubble from '~icons/tabler/message-circle'
@@ -188,7 +188,7 @@ function Edit({data,close,done}) {
   </Modal>
 }
 
-export function Photo({id,src,close,update,archived,title='客户头像',alt='客户头像',onReload}) {
+export function Photo({id,src,close,update,archived,title='客户头像',alt='客户头像',onReload,magnify=false,notice}) {
   const [zoom,setZoom]=useState(false)
   const [reload,setReload]=useState(0)
   const [full,setFull]=useState(false)
@@ -196,7 +196,14 @@ export function Photo({id,src,close,update,archived,title='客户头像',alt='�
   const view=useRef(null)
   const drag=useRef(null)
   const {run,busy,error}=useAction()
-  useEffect(()=>{setBroken(false);setZoom(false)},[src])
+  const zoomLabel=magnify?'放大 2 倍':'原始尺寸'
+  const toggleZoom=()=>setZoom(zoom?false:magnify?'double':'original')
+  useLayoutEffect(()=>{setBroken(false);setZoom(false)},[src])
+  useLayoutEffect(()=>{
+    if(!magnify||zoom!=='double')return
+    const frame=view.current
+    frame.scrollTo((frame.scrollWidth-frame.clientWidth)/2,(frame.scrollHeight-frame.clientHeight)/2)
+  },[zoom,full,magnify])
   useEffect(()=>{
     function sync(){setFull(document.fullscreenElement===view.current)}
     document.addEventListener('fullscreenchange',sync)
@@ -208,24 +215,26 @@ export function Photo({id,src,close,update,archived,title='客户头像',alt='�
   }
   return <Modal wide title={title} close={close}>
     <div ref={view} class={'crm-photo'+(zoom?' zoom':'')+(full?' expanded':'')}
-      tabIndex={src?0:-1} aria-label={alt+'预览。回车切换原图，方向键移动原图，F 切换全屏。'}
+      data-scale={magnify?(zoom||'fit'):undefined}
+      tabIndex={src?0:-1} aria-label={alt+'预览。回车切换'+zoomLabel+'，方向键移动，F 切换全屏。'}
       onKeyDown={e=>{
         if(e.target!==view.current||!src||e.altKey||e.metaKey||e.ctrlKey)return
-        if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)setZoom(!zoom)}
+        if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)toggleZoom()}
         if(e.key.toLowerCase()==='f'&&!e.repeat)toggle()
       }}
-      onDoubleClick={e=>{if(src&&e.target.tagName!=='BUTTON')setZoom(!zoom)}}
+      onDblClick={e=>{if(src&&e.target.tagName!=='BUTTON')toggleZoom()}}
       onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current=[e.clientX+view.current.scrollLeft,e.clientY+view.current.scrollTop]}}
       onPointerMove={e=>{if(drag.current) view.current.scrollTo(drag.current[0]-e.clientX,drag.current[1]-e.clientY)}}
       onLostPointerCapture={()=>{drag.current=null}}>
       {full&&<button class="btn" onPointerDown={e=>e.stopPropagation()} onClick={toggle}>退出全屏</button>}
-      {broken?<p role="alert">图片读取失败，请重载或重新导入图片。</p>:
-        src?<img key={reload} src={src} draggable={false} alt={alt} onError={()=>setBroken(true)}/>:<Empty>暂无头像</Empty>}
+      {notice||(broken?<p role="alert">图片读取失败，请重载或重新导入图片。</p>:
+        src?<img key={reload} src={src} draggable={false} alt={alt} onError={()=>setBroken(true)}/>:<Empty>暂无头像</Empty>)}
     </div>
     <div class="toolbar">
       {id && window.nexusAvatarWindow===true &&
           <button class="btn" disabled={busy} onClick={()=>run(()=>call('desk.avatar',{id}))}>独立窗口打开</button>}
-        {src && <><button class="btn" onClick={()=>setZoom(!zoom)}>{zoom?'适合窗口':'原始尺寸'}</button>
+        {src && <><button class="btn" onClick={toggleZoom}>{zoom?'适合窗口':zoomLabel}</button>
+        {magnify&&zoom!=='original'&&<button class="btn" onClick={()=>setZoom('original')}>原始尺寸</button>}
         <button class="btn" disabled={busy} onClick={()=>run(async()=>{await onReload?.();setBroken(false);setReload(x=>x+1)})}><RotateCcw/>重载</button>
         {!full&&<button class="btn" onClick={toggle}>全屏</button>}</>}
       {update && !archived && <label class="btn">导入已授权头像<input hidden type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={busy}
@@ -234,6 +243,7 @@ export function Photo({id,src,close,update,archived,title='客户头像',alt='�
             const photo=await fileData(file)
             const image=new Image();image.src=photo
             await image.decode().catch(()=>{throw Error('图片无法读取。')})
+            if(!view.current?.isConnected)return
             await update({photo});close()})}}/></label>}
     </div>
     <ErrorMessage error={error}/>
@@ -349,7 +359,6 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
   const leave=async()=>{close();await refresh()}
   const jump=(page,extra={})=>{resume(id,tab);close();go(page,{customerId:id,...extra})}
   const change=key=>{setTab(key);setOffset(0)}
-  const photo=d?.photo||avatarUrl(c?.avatar)
   const completeness=c && ['phone','job','city','age','investor','years'].filter(k=>c[k]).length
   const pending=d?.tasks.filter(t=>t.status==='待跟进').length||0
   const active=c&&!c.archived
@@ -358,7 +367,9 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
     <ErrorMessage {...result}/>
     {c && <div class="crm-card" inert={result.loading} aria-busy={result.loading}>
       <div class="crm-person">
-        <button onClick={()=>setModal('photo')} title="查看或更换头像"><Avatar contact={{name:c.name,avatar:photo}}/></button>
+        <PortraitButton row={c} hasPhoto={!!d.photo} open={()=>setModal('photo')}>
+          <Avatar contact={{name:c.name,avatar:d.photo||avatarUrl(c.avatar)}}/>
+        </PortraitButton>
         <div><h2>{c.name} {!!c.hot && <span class="status attention">热聊</span>} {!!c.vip && <span class="status">VIP</span>}</h2>
           <button class="link" disabled={!c.phone||busy} title="复制号码" onClick={()=>run(async()=>{
             setCopied(false)
@@ -482,7 +493,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
       {modal==='merge' && <Merge c={c} close={back} done={leave}/>}
       {modal==='vip' && <VipConflict c={c} close={back} refresh={refresh}/>}
       {['申请','确认','撤回'].includes(modal) && <RemovalRequest data={d} action={modal} close={back} refresh={refresh}/>}
-      {modal==='photo' && <Photo id={d.photo&&active?id:null} src={photo} archived={c.archived} close={back} update={update} onReload={result.retry}/>}
+      {modal==='photo' && <Photo magnify id={d.photo&&active?id:null} src={d.photo} archived={c.archived} close={back} update={update} onReload={result.retry}/>}
     </div>}
   </Modal>
 }
@@ -1234,12 +1245,34 @@ function ClientPhoto({row}){
     observer.observe(host.current)
     return ()=>{live=false;observer.disconnect()}
   },[row.id,row.version,row.hasPhoto])
-  const src=photo||avatarUrl(row.avatar)
+  const src=photo||(!row.hasPhoto&&avatarUrl(row.avatar))
   const initials=numberOnly(row)?'':row.name.trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase()
   return <span ref={host} class="crm-face" data-tone={initials?row.id%4:4}>
     {src?<img src={src} alt=""/>:initials||<Person/>}
     {!!row.hasUnread&&<span class="crm-dot" role="img" aria-label="有未读私聊" title="有未读私聊"/>}
   </span>
+}
+
+function PortraitButton({row,hasPhoto=row.hasPhoto,open,large,children}){
+  const action=hasPhoto?'放大查看':row.archived?'查看':'导入'
+  return <button type="button" class={'crm-portrait-button'+(large?' crm-big-face':'')}
+    aria-haspopup="dialog" aria-label={action+' '+personName(row)+' 的头像'}
+    title={hasPhoto?'放大查看头像':row.archived?'暂无头像':'导入已授权头像'}
+    data-photo={!!hasPhoto||undefined} onClick={()=>open(row)}>
+    {children||<ClientPhoto key={row.version} row={row}/>}
+  </button>
+}
+
+// Read the uncropped local image on demand. A thumbnail or a sample avatar
+// must never stand in for a missing, archived or superseded customer photo.
+function DirectoryPortrait({row,close,refresh}){
+  const result=useData('portrait',identity(row),!!row.hasPhoto,0)
+  const src=row.hasPhoto&&!result.loading?result.data?.photo:''
+  const notice=row.hasPhoto&&!src?(result.loading?<p role="status">正在读取头像…</p>:
+    <p role="alert">{result.error||'头像已变化或不可用，请关闭后刷新名单。'}</p>):null
+  const update=async fields=>{await rpc('save',{...identity(row),...fields});await refresh()}
+  return <Photo magnify id={src?row.id:null} src={src} close={close} notice={notice}
+    update={notice?null:update} onReload={result.retry}/>
 }
 
 function ProfileCover(){
@@ -1269,16 +1302,14 @@ function NextDate({row}){
     {late&&<ClockAlert/>}{row.nextDue?when(row.nextDue):'未定日期'}{late&&<small>已逾期</small>}
   </span>
 }
-function ClientPanel({row,active,revision,select,copy,blocked,close,chat,follow,more}){
+function ClientPanel({row,active,revision,select,portrait,copy,blocked,close,chat,follow,more}){
   const {data,error,loading,retry}=useData('detail',{id:row.id,summary:true},active,revision)
   const show=tab=>select(row.id,tab)
   const history=()=>show('时间线')
   return <aside class="crm-side" aria-label="客户档案预览" inert={blocked}>
     <ProfileCover/>
     <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={close}><X/></button></div>
-    <button class="crm-big-face" aria-label="查看或更换客户头像" onClick={()=>select(row.id,'资料','photo')}>
-      <ClientPhoto key={row.version} row={row}/>
-    </button>
+    <PortraitButton row={row} open={portrait} large/>
     <div class="crm-side-name">
       <strong>{personName(row)}</strong>
       {row.checked_phone==='已核实'&&<Verified aria-label="号码已复核"/>}
@@ -1394,7 +1425,7 @@ function CustomerTools({data,counts,list,groupBy,tab,change,filters,setGrouping,
   </Modal>
 }
 
-function ClientTable({rows,cols,visible,sort,sortBy,table,tableKey,current,peek,checked,check,blocked,partial,onPage,select,chat,follow,more,section}){
+function ClientTable({rows,cols,visible,sort,sortBy,table,tableKey,current,peek,checked,check,blocked,partial,onPage,select,portrait,chat,follow,more,section}){
   const standard=JSON.stringify(cols)===JSON.stringify(boardColumns)
   const displayKeys=standard?['name','contacted','phase','assistant','nextDue']:visible
   const issue=section==='异常'
@@ -1402,13 +1433,15 @@ function ClientTable({rows,cols,visible,sort,sortBy,table,tableKey,current,peek,
   const sortable=['name','phone','city','phase','rating','assistant','created_day','contacted','nextDue']
   const headings={name:'客户信息',phase:'客户阶段',assistant:'负责助理'}
   function cell(c,k){
-    if(k==='name')return <button class="crm-name" data-color={c.color} title={'完整档案 · C-'+c.id} onClick={()=>select(c.id)}>
-      <ClientPhoto key={c.version} row={c}/>
-      <span>
-        <span class="crm-id-line"><strong>{personName(c)}</strong>{standard&&!!c.vip&&vipBadge}</span>
-        {standard&&<small>{numberOnly(c)?'姓名待补充':maskedPhone(c.raw_phone)||'未登记号码'}</small>}
-      </span>
-    </button>
+    if(k==='name')return <>
+      <PortraitButton row={c} open={portrait}/>
+      <button class="crm-name" data-color={c.color} title={'完整档案 · C-'+c.id} onClick={()=>select(c.id)}>
+        <span>
+          <span class="crm-id-line"><strong>{personName(c)}</strong>{standard&&!!c.vip&&vipBadge}</span>
+          {standard&&<small>{numberOnly(c)?'姓名待补充':maskedPhone(c.raw_phone)||'未登记号码'}</small>}
+        </span>
+      </button>
+    </>
     if(k==='contacted')return when(c.contacted)
     if(k==='phase'&&standard)return <Stage row={c}/>
     if(k==='nextDue')return c.nextTask?
@@ -1652,6 +1685,10 @@ function Directory({quality=false,...props}) {
   }
   const follow=(c,existing=false)=>go('tasks',{customerId:c.id,...(existing&&c.nextTask?{taskId:c.nextTask}:{newTask:true})})
   const more=c=>{setActionRow(c);setModal('actions')}
+  const portrait=c=>{setActionRow(identity(c));setModal('portrait')}
+  const viewing=modal==='portrait'&&active&&!card&&!result.error&&
+    rows.find(c=>c.id===actionRow.id&&c.version===actionRow.version)
+  useEffect(()=>{if(modal==='portrait'&&!viewing)close()},[modal,viewing])
   const search=<label class="find"><Search/><SearchInput type="search" aria-label="查找客户" placeholder={quality?'姓名、号码、城市或职业':'搜索姓名、号码或客户编号'}
     value={filters.q||''} onInput={e=>change({...filters,q:e.currentTarget.value})}/></label>
   const applied=filtered-(filters.q?1:0)
@@ -1729,7 +1766,7 @@ function Directory({quality=false,...props}) {
       {!modal && <ErrorMessage error={error||layouts.error}/>}
       {!quality&&!result.error&&data&&<>
         <div class="crm-scroll" inert={result.loading} aria-busy={result.loading}>
-          <ClientTable {...{rows,cols,visible,sort,sortBy,table,tableKey,current,checked,check,blocked,partial,onPage,select,chat,follow,more,section}} peek={setPeek}/>
+          <ClientTable {...{rows,cols,visible,sort,sortBy,table,tableKey,current,checked,check,blocked,partial,onPage,select,portrait,chat,follow,more,section}} peek={setPeek}/>
           {!rows.length&&<Empty>{!counts.主档?'还没有客户，可新建客户或在「更多」中快速录入。':filtered?'没有匹配项，请清除或调整筛选。':'这一分类暂时没有记录。'}</Empty>}
         </div>
         <ListPages offset={result.offset??offset} limit={limit} total={data.total} loading={result.loading} change={(n,size)=>{
@@ -1781,7 +1818,7 @@ function Directory({quality=false,...props}) {
         </aside>}
       </div>}
       </div>
-      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}/>}
+      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,portrait,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}/>}
       {!quality&&!result.error&&!current&&peek!==0&&data?.total===0&&!!counts.主档&&(filters.q||result.loading)&&
         <aside class="crm-side crm-side-empty" aria-label="客户档案预览">
           <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={()=>setPeek(0)}><X/></button></div>
@@ -1789,6 +1826,7 @@ function Directory({quality=false,...props}) {
         </aside>}
     </>}
     {modal==='actions'&&<CustomerActions row={actionRow} {...{select,go,close,refresh,notify}}/>}
+    {viewing&&<DirectoryPortrait key={viewing.id} row={viewing} close={close} refresh={refresh}/>}
     {modal==='tools'&&<CustomerTools {...{data,counts,list,groupBy,tab,change,filters,setGrouping,openFiles,go,close}} choose={setModal}/>}
     {modal==='new' && <Edit close={close} done={async id=>{close();select(id);await refresh()}}/>}
     {modal==='dictionary' && <Dictionary close={close} options={options}/>}

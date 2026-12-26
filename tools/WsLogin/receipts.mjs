@@ -38,14 +38,17 @@ function revision(key,update){
         return edit(update.message.editedMessage.message,seconds(update.messageTimestamp));
 }
 
-export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant}){
+export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,
+    listenRoomReceipts=listener=>socket.ws.prependListener?.('CB:receipt',listener)}){
     // Baileys 7 assigns readTimestamp to every group status other than
     // DELIVERY_ACK, including sender and played. Confirm live receipts with
     // the original stanza, even when folded into an upsert. Never emit here.
     // Keep other members' traffic separate so a busy group cannot evict
     // our own cross-device read evidence. Consume each frame at most once.
     const frames=new Map(),memberFrames=new Map();
-    if(groupChat)socket.ws.prependListener?.('CB:receipt',node=>{
+    // The desktop may hold offline nodes before SDK admission. Start the
+    // 30-second evidence window at admission, under the renewed room token.
+    if(groupChat)listenRoomReceipts(node=>{
         const attrs=node?.attrs;
         if(node?.tag!=='receipt' || !['read','read-self'].includes(attrs?.type) || !active())return;
         const who=base(attrs.participant),recipient=base(attrs.recipient);

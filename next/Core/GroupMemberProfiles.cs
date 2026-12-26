@@ -143,7 +143,7 @@ public static partial class Groups
                 """,Row,generation,groupId,args.Int("id"),customer,args.Int("version"),args.Text("stamp")).SingleOrDefault();
             if(detail==null)return new {available=false};
             var memberships=sql.Rows($"""
-                SELECT g.id,g.name,g.alias,g.external_id AS externalId
+                SELECT g.id,g.name,g.alias,g.external_id AS externalId,{GroupPictures.MonitorKey} AS picture
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
                 WHERE g.account='' AND g.generation=$p0 AND m.customer=$p1 AND m.active=1 AND {PortraitAllowed}
                 ORDER BY g.id=$p2 DESC,g.name,g.id

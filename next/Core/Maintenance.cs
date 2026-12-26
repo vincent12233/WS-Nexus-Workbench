@@ -346,6 +346,7 @@ public static partial class Maintenance
                     verb="撤销账号授权";
                 }
                 sql.Exec("DELETE FROM wa_identity WHERE account=$p0; DELETE FROM wa_sync WHERE account=$p0; DELETE FROM auto_feed WHERE account=$p0; DELETE FROM auto_file WHERE account=$p0",code);
+                sql.Exec("DELETE FROM as_group_picture WHERE account=$p0",code);
                 scope="none";enabled=false;binding="";generation++;break;
             default: throw new ArgumentException("无效的账号操作。");
         }
@@ -760,7 +761,7 @@ public static partial class Maintenance
         "wa_incoming" or "wa_reaction" => 11,
         "wa_waiting_draft" or "wa_waiting_delivery" or "wa_waiting_block" or "wa_waiting_copy" or "wa_waiting_unread" or "wa_waiting_media" or "wa_fill_source" => 12,
         "wa_waiting_portrait" => 13,
-        "as_group_reply" or "as_group_reply_open" or "as_group_quote" or "as_group_quote_target" => 14,
+        "as_group_reply" or "as_group_reply_open" or "as_group_quote" or "as_group_quote_target" or "as_group_picture" => 14,
         _ => 1
     };
 

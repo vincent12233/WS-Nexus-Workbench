@@ -1,0 +1,17 @@
+.group-picture {
+  display:inline-grid;
+  place-items:center;
+  flex:none;
+  position:relative;
+  width:40px;
+  aspect-ratio:1;
+  border-radius:50%;
+  overflow:hidden;
+  background:var(--selected);
+  color:var(--accent)
+}
+.group-picture>img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.group-picture>svg { width:55%; height:55% }
+.chat-bar>.group-picture { width:32px; height:32px }
+.live-info .live-identity .group-picture { width:56px; height:56px }
+@media(max-width:850px) { .chat-bar>.group-picture { width:26px; height:26px } }
