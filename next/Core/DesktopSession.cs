@@ -60,6 +60,7 @@ public sealed class DesktopSession : IDisposable
     readonly UpdateJob updates=new();
     readonly DeviceImport device;
     readonly GroupSync groups = new();
+    readonly ConnectionCheck connection=new();
     readonly Assistant.Sweeps sweeps = new();
     readonly object serial = new();
     Timer? receiver;
@@ -212,6 +213,9 @@ public sealed class DesktopSession : IDisposable
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
         switch (action)
         {
+            case "connection.start" or "connection.poll" or "connection.stop":
+                if(usage==null)throw new InvalidOperationException("连接自检仅限桌面版加密工作区。");
+                return connection.Run(db,action,args,code=>code==""?groups.Phase:device.Phase(code));
             case "web.phrases":
                 if(usage==null)throw WhatsAppWeb.Changed();
                 return WhatsAppWeb.Phrases(db,args);
@@ -262,6 +266,7 @@ public sealed class DesktopSession : IDisposable
                         reset.Cancel();
                         model.Stop();
                         updates.Stop();
+                        connection.Stop();
                         sweeps.Clear();
                         legacy.Cancel();
                         catalog.Stop();
@@ -453,6 +458,7 @@ public sealed class DesktopSession : IDisposable
         receiver=null;
         catalog.Stop();
         updates.Stop();
+        connection.Stop();
         device.Stop(db);
         groups.Stop();
         sweeps.Clear();

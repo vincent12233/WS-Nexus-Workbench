@@ -997,6 +997,7 @@ public static partial class Workspace
             var text=draft.Trim();
             if(!addingFile && text=="" && token=="")throw new ArgumentException("请先填写回复或添加附件。");
             CheckReply(data,scope.Target,text);
+            Assistant.CheckFilled(text);
             return text;
         }
 
@@ -1054,7 +1055,10 @@ public static partial class Workspace
             }
             if(manual){
                 if(!outgoing || text!=CheckHandoff(args))throw Changed();
-            } else if(outgoing)CheckReply(data,threadId,text);
+            } else if(outgoing){
+                CheckReply(data,threadId,text);
+                Assistant.CheckFilled(text);
+            }
             if (text.Length==0) text="[附件] "+draftFile!.filename;
             // Match the precision of online receipts so a local reply in the same minute stays last.
             int id=Append(threadId,outgoing,text,"",DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture));

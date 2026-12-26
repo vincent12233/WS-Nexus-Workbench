@@ -195,6 +195,7 @@ public static partial class Workspace
             account,phone,generation,draft,token).SingleOrDefault()??throw Changed();
         if(text==""&&file.bytes==null)throw new InvalidOperationException("请先填写回复或添加附件。");
         CheckReply(sql,0,text,account);
+        Assistant.CheckFilled(text);
         CheckReply(sql,0,file.name,account);
         Quote? quote=null;
         int source=Number(args,"quoteId");

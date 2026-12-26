@@ -83,6 +83,29 @@ public static class AssistantChecks
         Check(A("history",new {threadId,kind="star",query="invest"}).GetProperty("total").GetInt32()==1,"星标与查找");
         A("message",new {threadId,op="phrase",value="Hello"});
         Check(A("tools",new {threadId=second}).GetProperty("phrases").GetArrayLength()==0,"常用语隔离");
+        var book=A("phrases",new {account});
+        int stage=book.Int("generation");
+        JsonElement First(JsonElement data)=>data.GetProperty("phrases")[0];
+        var hello=First(book).Int("id");
+        Reject(()=>A("phrases",new {account="不存在"}),"常用语未知账号");
+        Reject(()=>A("phrases",new {account,operation="add",items=new[]{"x"},generation=stage+1}),"常用语授权版本");
+        Check(A("phrases",new {account,generation=stage,operation="add",items=new[]{"Hello"," Hi {客户姓名} ","Hi {客户姓名}"}}) is var pasted &&
+            pasted.Int("added")==1 && pasted.Int("skipped")==2,"批量添加去重");
+        Reject(()=>A("phrases",new {account,generation=stage,operation="add",items=new[]{"新增一条",new string('长',501)}}),"常用语超长");
+        Check(A("phrases",new {account}).GetProperty("phrases").GetArrayLength()==2,"批量添加失败时全部撤回");
+        Reject(()=>A("phrases",new {account,generation=stage,operation="edit",id=hello,original="旧文字",body="Hey"}),"常用语旧版本");
+        Reject(()=>A("phrases",new {account,generation=stage,operation="edit",id=hello,original="Hello",body="Hi {客户姓名}"}),"修改为重复常用语");
+        A("phrases",new {account,generation=stage,operation="edit",id=hello,original="Hello",body="Hello!"});
+        Check((string?)sql.Scalar("SELECT body FROM as_phrase WHERE id=$p0",hello)=="Hello!","修改常用语");
+        var others=book.GetProperty("targets").EnumerateArray().Select(t=>new {code=t.Text("code"),generation=t.Int("generation")}).ToArray();
+        Check(others.Length>0 && others.All(t=>t.code!=account),"复制目标不含本账号");
+        var copying=new {account,generation=stage,operation="copy",ids=new[]{hello},targets=others[..1],confirm=true};
+        Reject(()=>A("phrases",new {copying.account,copying.generation,copying.operation,copying.ids,copying.targets}),"复制需确认");
+        Reject(()=>A("phrases",new {copying.account,copying.generation,copying.operation,copying.ids,copying.confirm,
+            targets=new[]{new {others[0].code,generation=others[0].generation+1}}}),"复制目标已变化");
+        Check(A("phrases",copying).Int("added")==1 && A("phrases",copying).Int("skipped")==1,"复制常用语去重");
+        Check(First(A("phrases",new {account=others[0].code})).Text("body")=="Hello!","复制到所选账号");
+        sql.Exec("DELETE FROM as_phrase WHERE account=$p0",others[0].code);
         Reject(()=>A("file",new {threadId,filename="a.txt",data="YQ==",outgoing=false}),"接收附件授权");
         var attachment=A("file",new {threadId,filename="a.txt",data="YQ=="}).GetProperty("id").GetInt32();
         Reject(()=>A("file",new {threadId=second,id=attachment}),"附件越权读取");

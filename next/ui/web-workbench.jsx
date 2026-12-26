@@ -12,6 +12,8 @@ import {portraitKey,RowPortrait} from './chat-portrait.jsx'
 import {InlineTranslation} from './inline-translation.jsx'
 import {useReplyQueue} from './web-replies.jsx'
 import {cards,eligible,captureStatus,validOwner} from './web-sessions.js'
+import {PhraseManager,PhraseText} from './phrase-manager.jsx'
+import {fillPhrase,unfilled} from './phrases.js'
 import {AccountList,AccountOptions,AddAccount,binding,title} from './web-accounts.jsx'
 
 const instance=r=>({...binding(r),view:crypto.randomUUID()})
@@ -186,7 +188,7 @@ function Capture({row,connection,errors,close,go,notify,refresh,webLogin,status}
 }
 
 
-function QuickReplies({row,identity,sender,initialPhone,close,notify}){
+function QuickReplies({row,identity,sender,initialPhone,close,notify,manage,managing}){
   const [phone,setPhone]=useState(initialPhone)
   const [filter,search]=useState('')
   const [warning,warn]=useState('')
@@ -202,9 +204,13 @@ function QuickReplies({row,identity,sender,initialPhone,close,notify}){
       if(operation==='add')edit('')
     }catch(e){notify(e.message)}finally{wait(false)}
   }
-  useEffect(()=>{update()},[])
-  async function copy(body){
+  useEffect(()=>{if(!managing)update()},[managing])
+  async function copy(source){
     if(busy)return
+    // Nothing checks text after it is pasted into the web page, so an unfilled field stays here.
+    const body=fillPhrase(source,{assistant:row.nickname})
+    const [gap]=unfilled(body)
+    if(gap){warn(gap+' 无法在网页版自动填写，未复制。请在消息工作台使用，或选中文字手动复制后改写。');return}
     const current=panel.current
     const overlay=getComputedStyle(current).position==='absolute'
     wait(true);warn('')
@@ -234,12 +240,13 @@ function QuickReplies({row,identity,sender,initialPhone,close,notify}){
     <form onSubmit={e=>{e.preventDefault();update('add')}}>
       <label class="field">常用语<textarea rows={3} maxLength={500} value={text} onInput={e=>edit(e.currentTarget.value)}/></label>
       <button class="btn primary" disabled={busy||!text.trim()}>添加常用语</button>
+      <button type="button" class="link" disabled={busy} onClick={manage}>管理常用语</button>
     </form>
     {(list.length>5||filter)&&<SearchInput type="search" class="control" aria-label="搜索常用语" placeholder="搜索常用语"
       value={filter} onInput={e=>search(e.currentTarget.value)}/>}
     {!!filter&&!matches.length&&<small>没有匹配的常用语</small>}
     {matches.map(item=><section key={item.id}>
-      <p>{item.body}</p><div class="mt-actions">
+      <p><PhraseText body={item.body}/></p><div class="mt-actions">
         <button class="btn" disabled={busy} onClick={()=>copy(item.body)}><Copy/>复制</button>
         <button class="link" disabled={busy} onClick={()=>update('remove',item.id)}>移除</button>
       </div>
@@ -442,7 +449,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
           </div>}
         </div>
         {side&&row&&status.linked&&(side==='quick'?<QuickReplies key={row.code+':'+loginKey} {...{row,notify,identity,initialPhone}}
-          sender={ready&&status.checked?connection.phone:''} close={()=>setSide('')}/>:
+          manage={()=>dialog('phrases')} managing={modal==='phrases'} sender={ready&&status.checked?connection.phone:''} close={()=>setSide('')}/>:
           <CustomerCheck key={row.code+':'+(identity?.view||'')} {...{row,identity,ready,revision,openChat,go,translate}} initialPhone={initialPhone} translation={side==='translate'} close={()=>setSide('')}/>)}
         {row&&<div class="wa-tools" role="navigation" aria-label="网页工具">
           <button disabled={!status.linked} aria-pressed={side==='customer'} onClick={()=>toggle('customer')}><User/>客户资料</button>
@@ -454,6 +461,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
       </div>
     </div>
     {replies.panel}
+    {modal==='phrases'&&row&&status.linked&&<PhraseManager account={row.code} close={close}/>}
     {modal==='ai'&&row&&status.linked&&<Modal wide title={'AI 自动化 · 助理 '+row.code} close={close}>
       <AiAutomation fixed initial={row.code} {...{go,openChat,refresh,revision}}/>
     </Modal>}
