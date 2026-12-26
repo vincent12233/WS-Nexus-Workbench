@@ -14,7 +14,7 @@ from device import grant, poll, rejected, solid_png
 from device_direct import temporary_device, until
 from group_sync import GRANT, SELF as MONITOR, wait_background
 from seat_online import (FIRST, PEER, SECOND, SELF, TITLE, VIP, Server, connect as open_waha,
-                         directory, draft, review, settled, wait, watch)
+                         check_archived, directory, draft, review, settled, wait, watch)
 
 
 # Each launch has its own command log (no keys) and injection file. A real helper
@@ -350,8 +350,7 @@ def check_seats(call, runtime):
     call("maintenance.account", operation="revoke", code="S", role="support", revision=1, confirm=True)
     wait(lambda: call("device.list"), lambda result: all(r["account"] != "S" for r in result["rows"]))
     rejected(lambda: call("seat.directory", **support), "授权|结束")
-    archived = call("assistant.room", **room)
-    assert not archived["enabled"] and archived["messages"] == state["messages"]
+    check_archived(call, room, state)
     assert call("assistant.room", **second)["draft"] == "禁止发送"
     call("device.stop", **vip)
     switch_transport(call, other, second)
