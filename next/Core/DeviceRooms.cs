@@ -48,6 +48,7 @@ internal sealed partial class DeviceImport
         // immediately reselected. Never commit a late page under a later grant.
         sealed record Subscription(int Id,WahaClient.GroupHeader Group,long Since,bool Media)
         {
+            public WahaClient.GroupHeader Group {get;set;}=Group;
             public Func<WahaClient.RoomMessage,bool>? AllowMedia;
             // Stable across socket rotation only. A new authorization gets a new queue.
             public string QueueId {get;init;}=Guid.NewGuid().ToString("N");

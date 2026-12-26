@@ -84,6 +84,7 @@ internal sealed partial class DirectClient : IDisposable
     readonly Held<(string Phone,long At)> contacts;
     readonly List<Action> replies=[];
     internal int HistoryQueued=>pages.Count;
+    internal bool LiveReady=>live.Ready;
     internal bool PacketsReady=>live.Ready || pages.Ready || offers.Ready || contacts.Ready;
 
     // The rows are saved. Now the helper may send the next page or the approved files.
@@ -233,7 +234,7 @@ internal sealed partial class DirectClient : IDisposable
     {
         if(OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
         else Directory.CreateDirectory(folder,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-        foreach(var file in new[]{"device.lock","device.sealed","device.sealed.tmp","whatsmeow.default",
+        foreach(var file in new[]{"device.lock","incoming.sealed","device.sealed","device.sealed.tmp","whatsmeow.default",
                 "whatsmeow.sealed","whatsmeow.paired","whatsmeow.sealed-journal","whatsmeow.sealed-wal","whatsmeow.sealed-shm"})
             if(new FileInfo(Path.Combine(folder,file)).LinkTarget!=null)throw new InvalidOperationException("设备文件不能使用链接。");
         try{return File.Open(Path.Combine(folder,"device.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
@@ -255,6 +256,7 @@ internal sealed partial class DirectClient : IDisposable
         if(engine==null || (engine==Native)==File.Exists(marker))File.Delete(Path.Combine(folder,"receive.sealed"));
         if(engine is null or Primary)
         {
+            File.Delete(DeviceImport.CheckpointFile(folder));
             File.Delete(Path.Combine(folder,"device.sealed"));
             File.Delete(Path.Combine(folder,"device.sealed.tmp"));
             foreach(var file in Directory.EnumerateFiles(folder,"device.sealed.revoked-*"))File.Delete(file);

@@ -477,7 +477,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         <p class="mt-hint">配对码仅显示 30 秒，切换窗口会隐藏。请勿截图或分享。</p>
         <div class="form-actions">
           <button class="btn" onClick={()=>reset()}>取消配对显示</button>
-          {simple?<small role="status">扫码后自动核对登录号码</small>:<button class="btn primary" onClick={()=>pairing('check')}>我已扫码，核对身份</button>}
+          {simple||op.current?.quick?<small role="status">扫码后自动核对登录号码</small>:<button class="btn primary" onClick={()=>pairing('check')}>我已扫码，核对身份</button>}
         </div>
       </>}
       {phase==='code'&&!progress.image&&<>
@@ -636,6 +636,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
             onChange={()=>run(r,'autoResume')}/> 下次解锁自动恢复接收（保持当前范围，不含发送）</label></small>}
           {r.mediaIssues>0&&<small class="sync-issue" role="status">附件接收异常 {r.mediaIssues} 次，请在手机上核对。仅接收支持的格式，单件最多 8 MiB。</small>}
           {r.events&&<small>{eventState[r.eventStatus]||'等待事件'} · 已记录 {r.eventCount} · 待核对 {r.eventPending} · 中断 {r.eventInterruptions} 次</small>}
+          {seat&&direct&&!compact&&<small>已接收 {r.liveReceived||0} 条 · 去重 {r.duplicate||0} 条{r.lastLive?' · 最近接收 '+r.lastLive:''}</small>}
           {seat&&!!(r.invalid+r.skipped)&&<small>{direct?'本次':'本轮'}跳过 {r.skipped} 条，无法核实 {r.invalid} 条</small>}
           {r.notice&&<small role="status">{r.notice}</small>}
         </div>

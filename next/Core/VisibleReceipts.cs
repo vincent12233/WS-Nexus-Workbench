@@ -68,7 +68,7 @@ internal sealed partial class DeviceImport
                     !e.TryGetInt64(out var n) || n<=0))return null;
             try {Validate(sql);}
             catch(InvalidOperationException){return null;}
-            string jid=grant.Group.group,prefix="false_"+jid+"_";
+            string jid=grant.Group.group;
             if(SeatOnline.Read(sql,rooms.Seat,room).Jid!=jid)return null;
             var keys=sql.Rows("""
                 SELECT s.external FROM seat_seen s JOIN as_room_message m ON m.id=s.message AND m.room=s.room
@@ -78,8 +78,8 @@ internal sealed partial class DeviceImport
                 AND NOT EXISTS(SELECT 1 FROM crm_excluded e WHERE e.phone=m.sender OR '+'||e.phone=m.sender)
                 ORDER BY m.id
                 """,r=>r.GetString(0),room,readAfter,last,selected.GetRawText())
-                .Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).Select(x=>x[prefix.Length..])
-                .Where(x=>x.Length is >0 and <=140).ToArray();
+                .Select(x=>DirectClient.ReferenceKey(x,jid,false,group:true)).OfType<string>()
+                .Where(x=>x.Length<=140 && !direct.AmbiguousRead(jid,x) && !direct.AwaitingReadCheck(jid,x)).ToArray();
             return keys.Length==0?null:()=>ReportVisible(jid,approval,keys,grant.Token);
         }
 
@@ -193,7 +193,7 @@ internal sealed partial class DirectClient
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
             using var activeRead=CancellationTokenSource.CreateLinkedTokenSource(token,timeout.Token);
-            using var attempt=roomToken==null?TrackRead(peer,keys,activeRead):null;
+            using var attempt=TrackRead(peer,keys,activeRead);
             await receiptGate.WaitAsync(activeRead.Token);
             acquired=true;
             if(approval!=ApprovalVersion || !active || archiveWaiting || Connection!=connection || !Allowed())return false;

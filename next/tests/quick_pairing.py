@@ -11,8 +11,11 @@ from direct_groups import FAKE, Fixture, bind
 from seat_online import SELF, VIP, FIRST, directory, watch, wait
 
 
-SCRIPT = FAKE.replace("sourceIdentity,connectionId,...fields",
-                      "sourceIdentity,connectionId,owner:state==='online'?phone:undefined,...fields").replace(
+SCRIPT = FAKE.replace(
+    "request:q.request,groups})",
+    "request:q.request,groups:existsSync(path('rename'))?groups.map(g=>({...g,title:'Updated'})):groups})"
+).replace("sourceIdentity,connectionId,...fields",
+          "sourceIdentity,connectionId,owner:state==='online'?phone:undefined,...fields").replace(
     "    }else if(q.action==='group-profile'){", """
     }else if(q.action==='group-read'){
         assert.equal(watch.get(q.jid),q.token)
@@ -32,14 +35,14 @@ def room_read(call, runtime, account, role, number):
     info = wait(lambda: call("device.poll", ticket=t), lambda r: r["phase"] == "ready")
     assert info["phone"] == number and not device.commands("groups-refresh")
     seat = dict(account=account, role=role, ticket=t)
-    result = call("device.start", **seat, scope="rooms", background=True, confirm=True, send=True, autoRead=True)
+    result = call("device.start", **seat, scope="rooms", background=True, confirm=True, send=True, autoRead=True, resume=True)
     assert result["autoRead"]
     directory(call, seat)
     room = watch(call, seat, FIRST)
     device.incoming(FIRST, "one", id="FIRST")
     device.incoming(FIRST, "two", id="SECOND")
     page = wait(lambda: call("assistant.room", **room), lambda r: len(r["messages"]) == 2)
-    a, b = [m["id"] for m in page["messages"]]
+    _, b = [m["id"] for m in page["messages"]]
     options = dict(room, op="read", readTicket=t, readApproval=result["approval"], last=b, readIds=[b])
     call("assistant.room", **options)
     command = until(lambda: device.commands("group-read"))[0]
@@ -47,6 +50,13 @@ def room_read(call, runtime, account, role, number):
     call("assistant.room", **options)
     wait(lambda: call("device.list")["rows"][0], lambda row: row["readSubmitted"] == 1)
     assert len(device.commands("group-read")) == 1
+    (device.run / "rename").touch()
+    call("seat.refresh", **seat)
+    renamed = directory(call, seat)["rows"]
+    assert renamed[0]["title"] == "Updated" and renamed[0]["watching"] and not renamed[1]["watching"]
+    device.incoming(FIRST, "after rename", id="AFTER")
+    page = wait(lambda: call("assistant.room", **room), lambda r: len(r["messages"]) == 3)
+    assert page["title"] == "Updated"
     call("device.stop", **seat)
 
 
@@ -55,7 +65,9 @@ def private_ui(browser, home, runtime):
         bind(call, "A", "assistant")
         call("assistant.authorize", account="A", archive=True)
     fixture = Fixture(runtime).profile(SELF, qr=True, desktop=True)
-    page, process, errors = connect(browser.new_context(offline=True, viewport={"width": 1440, "height": 900}), home)
+    context = browser.new_context(offline=True, viewport={"width": 1440, "height": 900})
+    page, process, errors = connect(context, home)
+    page.set_default_timeout(20000)
     try:
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
@@ -70,7 +82,11 @@ def private_ui(browser, home, runtime):
         quick.click()
         expect(page.get_by_alt_text("本机会话配对码")).to_be_visible(timeout=15000)
         fixture.emit("online")
-        until(lambda: fixture.commands("sync-settings"))
+        # Playwright has to service the exposed Bridge callback while the UI
+        # polls the QR, validates the device and starts the receiver.
+        expect(page.get_by_role("dialog", name="接收私聊 · A", exact=True)).to_have_count(0, timeout=20000)
+        settings = until(lambda: fixture.commands("sync-settings"))
+        assert settings[0]["discover"]
         expect(page.get_by_alt_text("本机会话配对码")).to_have_count(0)
         assert not errors, errors
     finally:

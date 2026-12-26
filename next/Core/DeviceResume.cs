@@ -12,7 +12,7 @@ internal sealed partial class DeviceImport
     sealed record SavedThread(string Phone,int Thread,int Customer);
     sealed record SavedRoom(int Id,string Jid,string Title,bool Media,long Since);
     sealed record ReceivePlan(string Scope,string Peer,bool Media,bool Portraits,bool IncludeArchived,
-        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary,SavedRoom[]? Rooms=null,SavedThread[]? Threads=null)
+        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary,SavedRoom[]? Rooms=null,SavedThread[]? Threads=null,Guid Epoch=default)
     {
         internal JsonElement Args(string phone,string role)=>JsonSerializer.SerializeToElement(new {
             role,engine=Engine,scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
@@ -34,7 +34,9 @@ internal sealed partial class DeviceImport
         foreach(var account in accounts)
         {
             var folder=DirectClient.Folder(db,account.Code,account.Generation);
-            if(Directory.Exists(folder))File.Delete(Path.Combine(folder,"receive.sealed"));
+            if(!Directory.Exists(folder))continue;
+            File.Delete(Path.Combine(folder,"receive.sealed"));
+            File.Delete(CheckpointFile(folder));
         }
     }
 
@@ -50,10 +52,13 @@ internal sealed partial class DeviceImport
         finally { CryptographicOperations.ZeroMemory(owner); }
     }
 
+    // A room pass can contain 100 live texts of 16,000 escaped characters.
+    static int SealedLimit<T>()=>(typeof(T)==typeof(TextBatch)?16:8)*1024*1024;
+
     internal static void SavePlan<T>(SqliteConnection db,object a,string path,T plan)
     {
         var plain=JsonSerializer.SerializeToUtf8Bytes(plan);
-        if(plain.Length>8*1024*1024)throw new InvalidOperationException("自动恢复范围过大。");
+        if(plain.Length>SealedLimit<T>())throw new InvalidOperationException("自动恢复范围过大。");
         var bytes=new byte[28+plain.Length];
         RandomNumberGenerator.Fill(bytes.AsSpan(0,12));
         using var cipher=Cipher(db,a);
@@ -71,7 +76,7 @@ internal sealed partial class DeviceImport
     internal static T? LoadPlan<T>(SqliteConnection db,object a,string path) where T:class
     {
         var file=new FileInfo(path);
-        if(!file.Exists || file.LinkTarget!=null || file.Length is <29 or >8*1024*1024+28)return null;
+        if(!file.Exists || file.LinkTarget!=null || file.Length<29 || file.Length>SealedLimit<T>()+28)return null;
         var bytes=File.ReadAllBytes(file.FullName);
         var plain=new byte[bytes.Length-28];
         using var cipher=Cipher(db,a);
@@ -109,6 +114,8 @@ internal sealed partial class DeviceImport
         public void BeginResume(ReceivePlan saved)
         {
             AutoResume=true;
+            receiveEpoch=saved.Epoch;
+            replayPending=receiveEpoch!=Guid.Empty && !Native;
             plan=saved;
             direct!.KeepRunning();
         }
@@ -127,28 +134,38 @@ internal sealed partial class DeviceImport
                 foreach(var saved in plan!.Rooms!)
                 {
                     var link=SeatOnline.Read(sql,new(Account,Role,access.Generation),saved.Id);
-                    if(link.Jid!=saved.Jid || link.Title!=saved.Title || Native && saved.Media)throw Changed();
+                    if(link.Jid!=saved.Jid || Native && saved.Media)throw Changed();
                     // No token or prior socket grant is reused. The first directory
-                    // must match both the full JID and title before watch-groups.
-                    selected.Add(new(saved.Id,new(saved.Jid,saved.Title),saved.Since,saved.Media));
+                    // must confirm the same full JID before watch-groups.
+                    selected.Add(new(saved.Id,new(saved.Jid,link.Title),saved.Since,saved.Media));
                 }
             }
             Start(db,plan!.Args(access.Phone,Role));
             foreach(var grant in selected)rooms!.Watching.Add(grant.Id,grant);
             plan=null;
+            if(receiveEpoch==Guid.Empty)
+            {
+                receiveEpoch=Guid.NewGuid();
+                Remember(db,true);
+            }
         }
         public void ClearPlan(SqliteConnection db)
         {
-            if(Direct)File.Delete(PlanFile(db,access));
+            if(!Direct)return;
+            File.Delete(PlanFile(db,access));
+            File.Delete(BatchPath(db));
+            replayPending=false;
+            receiveEpoch=Guid.NewGuid();
         }
         public void Remember(SqliteConnection db,bool enabled)
         {
             if(!Direct)return;
+            if(enabled && !AutoResume)File.Delete(BatchPath(db));
             if(enabled && Background && rooms!=null)
             {
                 var selected=rooms.Watching.Values.Select(r=>new SavedRoom(r.Id,r.Group.group,r.Group.title,r.Media,r.Since)).ToArray();
                 SavePlan(db,access,PlanFile(db,access),new ReceivePlan("rooms","",false,false,false,false,false,
-                    Engine:direct!.Engine,Rooms:selected));
+                    Engine:direct!.Engine,Rooms:selected,Epoch:receiveEpoch));
                 AutoResume=true;
                 return;
             }
@@ -157,7 +174,7 @@ internal sealed partial class DeviceImport
                 var scope=followCustomers?"customers":known!=null?"known":contact==null?"all":"single";
                 var frozen=scope=="known"?known!.Select(k=>new SavedThread(k.Key,k.Value.Thread,k.Value.Customer)).ToArray():null;
                 SavePlan(db,access,PlanFile(db,access),new ReceivePlan(scope,contact?.Phone??"",receiveMedia,portraits,
-                    includeArchived,suggestFill,FillWhenLinked,profileNames,direct!.Engine,Threads:frozen));
+                    includeArchived,suggestFill,FillWhenLinked,profileNames,direct!.Engine,Threads:frozen,Epoch:receiveEpoch));
                 AutoResume=true;
             }
             else

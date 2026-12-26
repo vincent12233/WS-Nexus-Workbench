@@ -63,6 +63,7 @@ internal sealed partial class DeviceImport
         int wahaApproval;
         public int ApprovalVersion=>direct?.ApprovalVersion??wahaApproval;
         bool LiveWake=>phase=="waiting" && events?.Pending==true;
+        public bool LiveReady=>phase=="online" && direct is {CanDrain:true,LiveReady:true};
         public bool PageReady=>phase=="syncing" && request is {IsCompletedSuccessfully:true} ||
             phase is "online" or "reconnecting" && rooms==null && direct is {CanDrain:true,PacketsReady:true};
         public bool Due=>Environment.TickCount64>=nextCheck || LiveWake || direct is {CanDrain:true,PacketsReady:true} or {ReceiptsReady:true} or {CheckingCustomers:true};
@@ -737,19 +738,23 @@ internal sealed partial class DeviceImport
                 PollDeviceRooms(db,rooms);
                 return null;
             }
+            RecoverText(db);
             DrainInbox(db,sql,device);
             return null;
         }
 
         void DrainInbox(SqliteConnection db,ModuleDb sql,DirectClient device)
         {
-            if(!device.PacketsReady)return;
+            if(!device.PacketsReady || replayPending)return;
             var batch=device.Poll(
                 p=>Allowed(sql,p),
                 p=>receiveMedia && Assistant.CanReceiveMedia(sql,Account,p),
                 (p,id,_)=>ExternalIds(sql,p,id).Count);
             var directory=device.PollDirectory();
             if(batch.Count==0 && directory.Count==0)return;
+            var checkpoint=AutoResume && !Native ? StageText(db,new(batch
+                .Where(x=>x.Message.Notify && x.Message.Attachment==null && x.Message.Change=="" && !x.Message.ReceiptOnly)
+                .Select(x=>new PendingPrivate(x.Phone,x.Message)).ToArray(),[])):null;
             KeepReceipts();
             // One short transaction for the whole page rather than a disk commit per
             // phone. The UI shares this connection, so yield before another page.
@@ -781,6 +786,7 @@ internal sealed partial class DeviceImport
                 }
             }
             tx.Commit();
+            if(checkpoint!=null)File.Delete(checkpoint);
             unsavedReceipts=null;
             completed=visited.Count;
             added=linked+pending;

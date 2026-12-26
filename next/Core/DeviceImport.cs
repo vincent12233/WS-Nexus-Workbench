@@ -102,7 +102,7 @@ internal sealed partial class DeviceImport(object serial)
     public int Pump(SqliteConnection db,StorageWait storage)
     {
         long started=Environment.TickCount64;
-        bool advanced=false;
+        bool advanced=false,live=false;
         if(manualLookup?.Cancel.IsCancellationRequested==true)StopContact(ref manualLookup);
         if(thumbnailLookup?.Cancel.IsCancellationRequested==true)StopContact(ref thumbnailLookup);
         var active=jobs.Values.Where(j=>j.Background||j.Restoring).ToArray();
@@ -128,6 +128,7 @@ internal sealed partial class DeviceImport(object serial)
                 job.ExpireBook();
                 if(job.Due)
                 {
+                    live|=job.LiveReady;
                     advanced|=job.PageReady;
                     job.Poll(db);
                 }
@@ -148,7 +149,9 @@ internal sealed partial class DeviceImport(object serial)
                 revision++;
             }
         }
-        return advanced?75:0;
+        // Free the small live channel promptly. A queued send confirmation
+        // can otherwise sit behind multiple full 200 ms receive passes.
+        return live?15:advanced?75:0;
     }
 
     internal string Phase(string account)=>jobs.Values.FirstOrDefault(j=>j.Account==account) is { } job

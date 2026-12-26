@@ -123,6 +123,10 @@ function connect(restore){
                 const blocked=await archiveSnapshot(current,auth.state,live);
                 if(!live())return;
                 archive.snapshot(blocked,desktopGroups?jid=>jid.endsWith('@g.us'):undefined);emit('archive-ready');
+                if(desktopGroups && groupChat && watchSelection.size){
+                    finishMonitorPreview?.(true);
+                    resumeOffline();
+                }
                 void conversationList?.resume();
                 if(!archiveGrant && canSync())void requestDirectory(true);
             }catch{
@@ -459,7 +463,7 @@ function connect(restore){
         emitOwnEvents:desktopPrivate?false:DEFAULT_CONNECTION_CONFIG.emitOwnEvents,
         shouldSyncHistoryMessage:msg=>history?.owns(msg)?history.allow(msg):!!(canSync() && (directoryType(msg.syncType) || currentRequest(msg)) ||
             Array.from(chats.values()).some(c=>c.allowHistory(msg,ht.ON_DEMAND))),
-        shouldIgnoreJid:ignoreJid,connectTimeoutMs:25000});
+        shouldIgnoreJid:ignoreJid,connectTimeoutMs:25000,keepAliveIntervalMs:15000});
     // Baileys requests its offline batch on preview and discards out-of-scope
     // frames before decoding. Login completes independently of the preview.
     // Hold the preview request until the initial scope is confirmed. An
@@ -467,7 +471,7 @@ function connect(restore){
     // directly, before this preview. Never decrypt those before start.
     const pending=[];
     let offlineTimer,awaitingGrant=desktopPrivate && !restore,overflow=false;
-    // A monitor has no authorized groups until the host checks the directory.
+    // A fresh room or monitor socket has no watches until the host checks the directory.
     // Delay the batch request, never a member notification or message body.
     let finishMonitorPreview;
     if(desktopGroups && !restore){
@@ -1339,18 +1343,24 @@ function connect(restore){
         const ids=[originalId,...additionalIds];
         if(new Set(ids).size!==ids.length || !ids.every(readableId))throw Error('invalid keys');
         const entries=ids.map(value=>roomKeys.get(jid+'|'+value));
-        const request={id,stopped:false,cancel(){this.stopped=true;}};
+        const canceled=Promise.withResolvers();
+        const request={id,stopped:false,cancel(){this.stopped=true;canceled.resolve();}};
         const granted=()=>!request.stopped && selected(jid,token) && entries.every((entry,i)=>
             entry && entry.token===token && !entry.conflict && roomKeys.get(jid+'|'+ids[i])===entry && archive.permits(jid,null,entry.at));
         if(pendingRead || !granted() || !firstAttempt(id))throw Error('read unavailable');
         pendingRead=request;
+        const timer=setTimeout(()=>request.cancel(),20000).unref();
         try{
             const keys=ids.map((id,i)=>({remoteJid:jid,id,fromMe:false,participant:entries[i].participant}));
-            const privacy=await current.fetchPrivacySettings(true);
+            if(privacyQuery)await Promise.race([privacyQuery.catch(()=>{}),canceled.promise]);
+            if(!granted())throw Error('read canceled');
+            privacyQuery=current.fetchPrivacySettings(true).finally(()=>{privacyQuery=undefined;});
+            const privacy=await Promise.race([privacyQuery,canceled.promise]);
             if(!granted() || !['all','none'].includes(privacy?.readreceipts))throw Error('read unavailable');
-            await syncRead(keys,entries,granted,true);
+            await Promise.race([syncRead(keys,entries,granted,true),canceled.promise]);
+            if(!granted())throw Error('read canceled');
             emit('group-read',{jid,token,id,originalId});
-        }finally{if(pendingRead===request)pendingRead=undefined;}
+        }finally{clearTimeout(timer);if(pendingRead===request)pendingRead=undefined;}
     }
     let mediaRooms=new Set();
     const files=desktopGroups && groupChat?mediaInbox(emit,downloadContentFromMessage,active,
@@ -1491,8 +1501,10 @@ function connect(restore){
             files?.recheck();
             history?.recheck();
             reconcile();
-            if(!groupChat || next.size)finishMonitorPreview?.(true);
-            resumeOffline();
+            // Do not acknowledge the offline batch while the archive gate would
+            // reject every group. A revoked selection must still drain out of scope.
+            if(!groupChat || next.size && archive.ready)finishMonitorPreview?.(true);
+            if(!groupChat || !next.size || archive.ready)resumeOffline();
         }
     };
     if(history){
@@ -1567,7 +1579,13 @@ function connect(restore){
                 // Directory-only sessions may never grant a watch. Let the
                 // SDK finish bootstrap with the ordinary empty-scope filter.
                 if(finishMonitorPreview)offlineTimer=setTimeout(()=>{
-                    if(groupChat && live() && !watchSelection.size)emit('group-gap');
+                    if(groupChat && live()){
+                        if(watchSelection.size && !archive.ready){
+                            void current.end(new Error('archive not ready for offline batch'));
+                            return;
+                        }
+                        if(!watchSelection.size)emit('group-gap');
+                    }
                     finishMonitorPreview?.(true);
                 },45000).unref();
                 if(restore)offlineTimer=setTimeout(()=>{

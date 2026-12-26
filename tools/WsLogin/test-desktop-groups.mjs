@@ -424,7 +424,7 @@ const mocks={
     '@whiskeysockets/baileys/lib/Socket/socket.js':"export function makeSocket(){throw Error('monitor requires the SDK profile socket')}",
     '@whiskeysockets/baileys/lib/Socket/chats.js':"export {default as makeChatsSocket} from '@whiskeysockets/baileys'",
     '@whiskeysockets/baileys/lib/Utils/chat-utils.js':"export const extractSyncdPatches=async()=>({regular_low:{patches:[]}}),newLTHashState=()=>({version:0});",
-    './auth.mjs':"export const inboxIdentity=me=>me?.id,openAuth=()=>{let retry=Number(process.env.MOCK_RETRY),last=retry?Date.now()-60000:0;const creds=process.env.MOCK_PREVIEW.startsWith('register')?{}:{me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at,n){last=at;retry=n;if(n)process.stdout.write('MOCK saved-retry-'+n+'\\n')},historyRequested:()=>last,historyRetry:()=>retry,clearHistoryRetry(){retry=0},state:{creds},save(change){Object.assign(creds,change)}}}",
+    './auth.mjs':"export const inboxPhone=()=>'+12025550199',inboxIdentity=me=>me?.id,openAuth=()=>{let retry=Number(process.env.MOCK_RETRY),last=retry?Date.now()-60000:0;const creds=process.env.MOCK_PREVIEW.startsWith('register')?{}:{me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at,n){last=at;retry=n;if(n)process.stdout.write('MOCK saved-retry-'+n+'\\n')},historyRequested:()=>last,historyRetry:()=>retry,clearHistoryRetry(){retry=0},state:{creds},save(change){Object.assign(creds,change)}}}",
     pino:'export default ()=>({})',qrcode:'export default {}'
 };
 const hook="import {registerHooks} from 'node:module';const mocks="+JSON.stringify(mocks)+
@@ -448,7 +448,7 @@ const timerHook=`
     };
 `;
 const jid='123456789@g.us',token='a'.repeat(32);
-async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready',privateHistoryWindow=0,clock=false,retry=0,requestHistory=false,proxy=''}={}){
+async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready',privateHistoryWindow=0,clock=false,retry=0,requestHistory=false,proxy='',identifyOwner=false}={}){
     const folder=mkdtempSync(join(tmpdir(),'nexus-hook-'));
     const boot=join(folder,'hook.mjs');
     writeFileSync(boot,hook+(clock?';'+timerHook:''));
@@ -491,7 +491,7 @@ async function run(t,groupChat,monitorActions=false,{preview=false,archive='read
     const send=(id,text='hello')=>write({action:'group-send',token,id:id.repeat(32),jid,text});
     const key=Buffer.alloc(32).toString('base64');
     const privateMode=groupChat==='private';
-    write(privateMode?{key,desktopPrivate:true,privateAccounts:[],privateHistoryWindow,requestHistory}:{key,desktopGroups:true,groupChat,allGroups:true,monitorActions});
+    write(privateMode?{key,identifyOwner,desktopPrivate:true,privateAccounts:[],privateHistoryWindow,requestHistory}:{key,identifyOwner,desktopGroups:true,groupChat,allGroups:true,monitorActions});
     const identity=await until('online');
     if(privateMode){
         await until('archive-query');
@@ -511,12 +511,42 @@ async function run(t,groupChat,monitorActions=false,{preview=false,archive='read
     return {until,identity,calls,packets,watch,send,directory,write,simulate:signal=>child.send(signal)};
 }
 
+test('only an explicit direct login returns the verified owner on the online event',{timeout:10000},async t=>{
+    const legacy=await run(t,'private');
+    assert(!Object.hasOwn(legacy.identity,'owner'));
+    for(const type of ['private',true]){
+        const login=await run(t,type,false,{identifyOwner:true});
+        assert.equal(login.identity.owner,'+12025550199');
+        assert(login.packets.every(p=>p.state==='online' || !Object.hasOwn(p,'owner')));
+    }
+});
+
+test('isolated primary transports preserve 1000 inbound keys per private and group stream',{timeout:30000},async t=>{
+    const assistant=await run(t,'private');
+    assistant.write(allPrivate);assistant.write(readBook);await assistant.until('desktop-book');
+    const ids=Array.from({length:1000},(_,i)=>'in-'+i);
+    for(let i=0;i<ids.length;i+=50){
+        assistant.simulate({upsert:ids.slice(i,i+50).map(key=>privateRow(key))});
+        await assistant.until('flushed');
+    }
+    assert.deepEqual(archiveRows(assistant.packets).map(x=>x.key),ids);
+    for(const role of ['support','vip']){
+        const {watch,until,simulate,packets,directory}=await run(t,true);
+        watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+        simulate({roomBurst:1000});await until('burst-end');await directory();
+        assert.deepEqual(packets.filter(x=>x.state==='group-text').map(x=>x.id),ids,role);
+    }
+});
+
 test('first room login holds the offline request until an actual watch',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls}=await run(t,true);
     simulate('initial-preview');await until('preview-end');
     watch([]);await directory();
     assert(!calls.includes('offline-request'));
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    watch([{jid,token}]);await until('archive-query');
+    await directory();
+    assert(!calls.includes('offline-request'),'archive gate must be ready before draining');
+    simulate('proceed');await until('archive-ready');
     await directory();
     assert.equal(calls.filter(x=>x==='offline-request').length,1);
 });
@@ -2047,7 +2077,7 @@ test('desktop read batches require one exact conversation and a fresh privacy de
     let seq=0;
     const phone='+12025550101',read=(originalId,additionalIds)=>{
         const id=(++seq).toString(16).toUpperCase().padStart(32,'0');
-        write({action:'desktop-read',phone,id,originalId,additionalIds});return id;
+        write({action:'desktop-read',phone,id,originalId,additionalIds,syncChat:true});return id;
     };
     const rejected=async (originalId,additionalIds)=>{
         const id=read(originalId,additionalIds),result=await until('private-command-error','private-read');
@@ -2078,6 +2108,7 @@ test('desktop read batches require one exact conversation and a fresh privacy de
     await send({privacy:'all'},'privacy-set');
     read(ids[0],ids.slice(1));await until('private-read');
     assert.deepEqual(sent(),[expected(['first','second']),expected(ids)]);
+    assert.deepEqual(calls.filter(s=>s.startsWith('sync-chat ')),['sync-chat '+directPeer+' second','sync-chat '+directPeer+' id49']);
     await send({privacy:'pending'},'privacy-set');
     const pending=read(ids[0],ids.slice(1));await until('privacy-refresh');
     write({action:'sync-settings',discover:false,directory:false});write(readBook);await until('desktop-book');
