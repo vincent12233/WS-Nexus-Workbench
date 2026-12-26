@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,15 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.3.3') {
+        if ($version -ceq '0.3.4') {
+            $changes = @(
+                '消息工作台的「待回复」集中显示客服群和 VIP 群中提及本账号或引用本人消息的任务。认领、转交和完成只更新本地记录，不会自动发消息或标为已读。'
+                '修复主直连首次选群、重连时可能一直停在「核对归档」的问题。收到同步密钥后重新核对，核对通过再处理授权群的消息和已读回执。若手机没有补发消息，请在同步中心核对。'
+                '群聊和群监控优先显示已授权群的真实群头像，缺图时显示群组图标。客户中心支持点击头像放大、拖动和全屏查看。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。首次解锁旧资料库会先保存加密副本，再升级至 v14。'
+                'v0.3.3 无法打开升级后的资料库。完整解压包中的 Rollback.cmd 只支持有上一次安装记录且资料库结构相同的程序回退，不能将 v14 降级至 v13。请保留升级前的备份。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.3.3') {
             $changes = @(
                 '在「消息工作台 → 同步中心」按账号查看私聊、客服群和 VIP 群的连接、补收、发送待核对记录和手机已读状态。切换账号或查看状态不会自动打开首条会话。'
                 '主设备直连在重连和核对已选群归档期间暂存部分来信，恢复后重新核实接收范围。开启自动恢复后，可重放本机加密暂存的实时文字，重复消息不增加未读。设备未提供的消息仍需在手机核对。'
