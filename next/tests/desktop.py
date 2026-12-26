@@ -190,6 +190,8 @@ def check(context, tmp, first):
             click("确认撤销")
             expect(find(".registry .subnav span")).to_have_text("0")
             tab(1)
+            expect(find(".messages")).to_have_count(0)
+            find(".chat-private .person").filter(has_text="助理 B").click()
             expect(find(".details dl")).to_contain_text("上海")
         assert not errors, errors
         assert (Path(tmp) / "WSNexus-Next/workspace.db").exists()
