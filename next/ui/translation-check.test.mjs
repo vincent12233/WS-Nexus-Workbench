@@ -20,6 +20,12 @@ test('changed or dropped amounts are reported on both sides',()=>{
   assert.deepEqual(issues('Hi','你好 24'),['译文多出数字 24'])
 })
 
+test('ambiguous amounts consume the earliest matching translation only once',()=>{
+  assert.deepEqual(issues('1000 1','1,000 1000'),['原文数字未在译文中找到 1','译文多出数字 1000'])
+  assert.deepEqual(issues('1,000 1','1 1000'),['原文数字未在译文中找到 1','译文多出数字 1000'])
+  assert.deepEqual(issues('1 1000 1000','1.000 1,000 1000'),[])
+})
+
 test('links and addresses must stay identical and do not count as amounts',()=>{
   assert.deepEqual(issues('打开 https://a.example/p?id=12','Open https://a.example/p?id=13'),
     ['译文缺少链接或邮箱 https://a.example/p?id=12','译文多出链接或邮箱 https://a.example/p?id=13'])

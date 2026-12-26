@@ -33,8 +33,10 @@ const mailPattern=/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
 function parts(value){
   let text=plain(value)
   const links=[]
-  for(const pattern of [linkPattern,mailPattern])
+  for(const pattern of [linkPattern,mailPattern]){
+    if(pattern===mailPattern&&!text.includes('@'))continue
     text=text.replace(pattern,found=>{links.push(found.replace(/[.,;:!?)\]}'"]+$/,''));return ' '})
+  }
   const numbers=Array.from(text.matchAll(/\d+(?:[.,]\d+)*/g),match=>({text:match[0],
     values:readings(match[0],text.slice(match.index+match[0].length))}))
   return {text:text.toLowerCase(),links,numbers}
@@ -42,6 +44,31 @@ function parts(value){
 const spelled=(number,text)=>number.values.some(value=>words[value]?.some(word=>/[a-z]/.test(word)?
   new RegExp('(?<![a-z])'+word+'(?![a-z])').test(text):text.includes(word)))
 const unique=items=>Array.from(new Set(items))
+
+function unmatched(source,target){
+  // Keep the earliest unused position at the end of each stack. An ambiguous
+  // amount can be indexed twice, but both readings share one consumed flag.
+  const positions=new Map(),used=new Set()
+  for(let i=target.length-1;i>=0;i--){
+    for(const value of target[i].values){
+      if(!positions.has(value))positions.set(value,[])
+      positions.get(value).push(i)
+    }
+  }
+  const missing=source.filter(number=>{
+    let first=target.length
+    for(const value of number.values){
+      const stack=positions.get(value)
+      if(!stack)continue
+      while(stack.length&&used.has(stack.at(-1)))stack.pop()
+      if(stack.length)first=Math.min(first,stack.at(-1))
+    }
+    if(first===target.length)return true
+    used.add(first)
+    return false
+  })
+  return [missing,target.filter((_,i)=>!used.has(i))]
+}
 
 export function translationIssues(source,translation){
   if(!source?.trim()||!translation?.trim())return []
@@ -51,19 +78,20 @@ export function translationIssues(source,translation){
   const added=unique(to.links.filter(link=>!from.links.includes(link)))
   if(lost.length)issues.push('译文缺少链接或邮箱 '+lost.join('、'))
   if(added.length)issues.push('译文多出链接或邮箱 '+added.join('、'))
-  const rest=[...to.numbers]
-  let missing=from.numbers.filter(number=>{
-    const index=rest.findIndex(other=>other.values.some(value=>number.values.includes(value)))
-    if(index<0)return true
-    rest.splice(index,1)
-    return false
-  })
+  const [missing,rest]=unmatched(from.numbers,to.numbers)
   // Phone and card numbers may only be spaced differently.
   const digits=list=>list.map(number=>number.text.replace(/\D/g,'')).join('')
   if(missing.length&&digits(missing).length>6&&digits(missing)===digits(rest))return issues
-  missing=missing.filter(number=>!spelled(number,to.text))
-  const extra=rest.filter(number=>!spelled(number,from.text))
-  if(missing.length)issues.push('原文数字未在译文中找到 '+unique(missing.map(n=>n.text)).join('、'))
-  if(extra.length)issues.push('译文多出数字 '+unique(extra.map(n=>n.text)).join('、'))
+  const unexplained=(numbers,text)=>{
+    const seen=new Map()
+    return unique(numbers.filter(number=>{
+      const key=number.values.join('|')
+      if(!seen.has(key))seen.set(key,spelled(number,text))
+      return !seen.get(key)
+    }).map(n=>n.text))
+  }
+  const absent=unexplained(missing,to.text),extra=unexplained(rest,from.text)
+  if(absent.length)issues.push('原文数字未在译文中找到 '+absent.join('、'))
+  if(extra.length)issues.push('译文多出数字 '+extra.join('、'))
   return issues
 }
