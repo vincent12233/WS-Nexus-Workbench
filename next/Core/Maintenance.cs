@@ -760,6 +760,7 @@ public static partial class Maintenance
         "wa_incoming" or "wa_reaction" => 11,
         "wa_waiting_draft" or "wa_waiting_delivery" or "wa_waiting_block" or "wa_waiting_copy" or "wa_waiting_unread" or "wa_waiting_media" or "wa_fill_source" => 12,
         "wa_waiting_portrait" => 13,
+        "as_group_reply" or "as_group_reply_open" or "as_group_quote" or "as_group_quote_target" => 14,
         _ => 1
     };
 
@@ -906,6 +907,7 @@ public static partial class Maintenance
         messages=sql.Id("SELECT count(*) FROM ws_message"),
         rooms=sql.Id("SELECT count(*) FROM as_room"),
         roomMessages=sql.Id("SELECT count(*) FROM as_room_message"),
+        groupReplies=sql.Id("PRAGMA user_version")>=14 ? sql.Id("SELECT count(*) FROM as_group_reply") : 0,
         pending=sql.Id("SELECT count(*) FROM as_pending WHERE message IS NULL"),
         reviews=sql.Id("SELECT (SELECT count(*) FROM ws_review)+(SELECT count(*) FROM as_fact)"),
         events=sql.Id("SELECT count(*) FROM ws_group_event"),

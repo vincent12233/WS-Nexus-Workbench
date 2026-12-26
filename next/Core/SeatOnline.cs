@@ -149,7 +149,11 @@ internal static class SeatOnline
                 (ack={MemberReceived} AND $p2={MemberRead}))
             AND ack IS NOT $p2
         """,room,external,ack);
-        if(changed>0 && ack>0)ConfirmEcho(sql,room,external);
+        if(changed>0 && ack>0)
+        {
+            ConfirmEcho(sql,room,external);
+            Assistant.ResolveGroupQuote(sql,room,external);
+        }
         return changed;
     }
 
@@ -219,6 +223,8 @@ internal static class SeatOnline
                 continue;
             }
             string sender=row.FromMe?seat.Account:row.Sender;
+            bool needsReply=!row.FromMe && !backfill && liveAfter!=0 && row.At>=liveAfter &&
+                (row.MentionsMe || row.QuotedOwnId!="");
             var known=sql.Scalar("""
                 SELECT CASE WHEN m.room<>$p0 OR m.outgoing<>$p2 THEN -1
                     WHEN m.sender=$p4 AND (m.body=$p3 OR EXISTS(
@@ -238,6 +244,15 @@ internal static class SeatOnline
                     continue;
                 }
                 if(row.FromMe && row.Ack is >=-1 and <=MemberRead)UpdateAck(sql,link.Id,row.Id,row.Ack.Value);
+                // A later live copy may be the first with verified metadata.
+                // Do not promote a quiet archive, or re-open a completed task.
+                if(needsReply)
+                {
+                    long original=sql.Id("""
+                        SELECT message FROM seat_seen WHERE room=$p0 AND external=$p1 AND quiet=0
+                        """,link.Id,row.Id);
+                    if(original>0)Assistant.QueueGroupReply(sql,original,link.Id,link.Jid,row);
+                }
                 if(!row.FromMe)incomingDuplicates?.Add(row.Id);
                 duplicate++;
                 continue;
@@ -251,6 +266,9 @@ internal static class SeatOnline
             if(row.Bytes!=null)
                 sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,$p1,$p2)",latest,row.Filename,row.Bytes);
             if(row.FromMe && row.Ack>0)ConfirmEcho(sql,link.Id,row.Id);
+            if(row.FromMe)Assistant.ResolveGroupQuote(sql,link.Id,row.Id);
+            else if(needsReply)
+                Assistant.QueueGroupReply(sql,latest,link.Id,link.Jid,row);
             added++;
         }
         // Skip already quiet pages in subsequent inbox counts without reading past

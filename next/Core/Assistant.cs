@@ -64,7 +64,8 @@ public static partial class Assistant
 
     public static object Run(SqliteConnection db,string action,JsonElement args)
     {
-        using var tx=db.BeginTransaction(deferred:action is "assistant.rooms" or "assistant.replyQueue" or "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists");
+        using var tx=db.BeginTransaction(deferred:action is "assistant.rooms" or "assistant.replyQueue" or "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists"
+            || action=="assistant.groupReplies" && args.Text("op") is "" or "list");
         var sql = new ModuleDb(db,tx);
         var thread = args.Int("threadId");
         if(action is "assistant.file" or "assistant.message") Workspace.RequireIdentity(sql,args);
@@ -73,6 +74,7 @@ public static partial class Assistant
             "assistant.rooms" => Rooms(sql,args),
             "assistant.seatHistory" => SeatHistory.Run(sql,args),
             "assistant.room" => Room(sql,args),
+            "assistant.groupReplies" => GroupReplies(sql,args),
             "assistant.settings" => Settings(sql,PrivateInboxRole(args)),
             "assistant.defaults" => Defaults(sql,args),
             "assistant.replyFile" => ReplyFile(sql,args,thread),
@@ -204,15 +206,15 @@ public static partial class Assistant
             return new {id=local};
         }
         var room=sql.Rows($"""
-            SELECT r.name,r.draft,r.generation=a.generation AND a.enabled AND a.scope='all' AND a.binding<>'',r.last_read,
+            SELECT r.name,r.draft,r.generation=a.generation AND a.enabled AND a.scope='all' AND a.binding<>'' AND a.transport<>'deleted',r.last_read,
                 coalesce(l.jid,''),coalesce(l.title,''),coalesce(d.phase,''),coalesce(d.stamp,''),coalesce(substr(d.digest,1,5)='file:',0),
-                coalesce(substr(d.operation,34),'')
+                coalesce(substr(d.operation,34),''),r.generation
             FROM as_room r JOIN maintenance_account a ON r.account=a.code
             {SeatOnline.Join}
             WHERE r.id=$p0 AND a.code=$p1 AND a.role=$p2
             """,r=>new { name=r.GetString(0),draft=r.GetString(1),enabled=r.GetBoolean(2),last=r.GetInt64(3),
                 jid=r.GetString(4),title=r.GetString(5),deliveryWarning=SeatOnline.Warning(r.GetString(6),r.GetString(7),r.GetBoolean(8),r.GetString(9)),
-                needsReview=r.GetString(6) is "sending" or "unknown",needsFileReview=r.GetBoolean(8) },id,account,role)
+                needsReview=r.GetString(6) is "sending" or "unknown",needsFileReview=r.GetBoolean(8),generation=r.GetInt64(10) },id,account,role)
             .SingleOrDefault()??throw new InvalidOperationException("找不到本账号的会话。");
         if(!room.enabled && op is "draft" or "record")
             throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
@@ -287,8 +289,10 @@ public static partial class Assistant
             SELECT m.id,m.outgoing,m.sender,m.body,m.stamp,coalesce(s.quiet,0),
                    CASE WHEN s.external IS NOT NULL AND {SeatOnline.VisibleSender} THEN s.external END,s.ack,coalesce(d.phase,''),
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
-                   c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>'')
+                   c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
+                   {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
+            LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
             LEFT JOIN ws_customer c ON m.outgoing=0 AND s.external IS NOT NULL
               AND m.sender GLOB '+[1-9]*' AND c.phone=m.sender AND {EligiblePhone} AND {UniqueProfile}
@@ -306,12 +310,16 @@ public static partial class Assistant
                 delivery=r.GetBoolean(1)?RoomDelivery(r,6):"",filename=r.GetString(9),size=r.GetInt32(10),
                 author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
-                canQuote=!r.IsDBNull(6) && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null},
+                canQuote=!r.IsDBNull(6) && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
+                canMarkReply=room.enabled && role is "support" or "vip" && r.GetBoolean(16),
+                groupReply=!room.enabled || role is not ("support" or "vip") || !r.GetBoolean(16) || r.IsDBNull(17)?null:
+                    new {reason=r.GetString(17),owner=r.GetString(18),done=r.GetBoolean(19),version=r.GetInt32(20),
+                        ageMinutes=r.GetInt32(21),overdue=!r.GetBoolean(19) && r.GetInt32(21)>=GroupReplyTimeout}},
             unreadOnly ? new object[]{id,room.last} : new object[]{id,through,args.Text("query"),offset});
         bool more=messages.Count>50;
         if(more) messages.RemoveAt(50);
         if(!unreadOnly)messages.Reverse();
-        return new {room.name,room.enabled,room.jid,room.title,room.deliveryWarning,room.needsReview,room.needsFileReview,
+        return new {room.name,room.enabled,room.generation,room.jid,room.title,room.deliveryWarning,room.needsReview,room.needsFileReview,
             draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,more,through,unread,offset};
     }
 

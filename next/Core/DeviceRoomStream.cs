@@ -217,8 +217,22 @@ internal sealed partial class DeviceImport
             if(sender=="" || (sender==phone)!=text.FromMe)return null;
             var name=file?WahaClient.MediaName(DirectClient.WireText(packet,"name"),DirectClient.WireText(packet,"mime")):"";
             var body=file?SeatOnline.FileBody(name,text.Body):text.Body;
+            bool mentionsMe=false;
+            string quotedOwnId="";
+            if(!text.FromMe && direct?.Engine==DirectClient.Primary)
+            {
+                mentionsMe=packet.TryGetProperty("mentionsMe",out var mention) && mention.ValueKind==JsonValueKind.True;
+                // Use the verified subscription's JID, never a quoted address.
+                // A malformed optional field cannot discard a valid message.
+                string key;
+                try { key=DirectClient.WireText(packet,"quotedOwnId",160); }
+                catch(InvalidOperationException) { key=""; }
+                if(key!="" && key!=text.Id && !key.Any(c=>c=='@' || char.IsControl(c) || char.IsWhiteSpace(c)) &&
+                    !(key.Length==64 && key.All(char.IsAsciiHexDigitUpper)))
+                    quotedOwnId=WahaClient.RoomKey(group,true,key);
+            }
             return body.Length>16000?null:new(WahaClient.RoomKey(group,text.FromMe,text.Id),body,text.FromMe,text.At,sender,
-                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name);
+                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name,MentionsMe:mentionsMe,QuotedOwnId:quotedOwnId);
         }
 
         static WahaClient.Message? DeviceText(JsonElement packet)=>DeviceText(packet,false) is { } row

@@ -32,6 +32,7 @@ public static class MaintenanceChecks
         """,account)==1,"合成同步进度");
 
     internal static string PreviousSchema(int version) =>
+        (version<14 ? "DROP TABLE as_group_quote; DROP TABLE as_group_reply;" : "") +
         (version<13 ? "DROP TABLE wa_waiting_portrait;" : "") +
         (version<12 ? "DROP TABLE wa_waiting_copy; DROP TABLE wa_waiting_unread; DROP TABLE wa_waiting_draft; DROP TABLE wa_waiting_delivery; DROP TABLE wa_waiting_media; DROP TABLE wa_fill_source;" : "") +
         (version<11 ? "DROP TABLE wa_reaction; DROP TABLE wa_incoming;" : "") +
@@ -413,6 +414,7 @@ public static class MaintenanceChecks
             Ensure(sql.Id("PRAGMA user_version")==DesktopSession.SchemaVersion && sql.Id("SELECT count(*) FROM as_draft_file")==0 &&
                 sql.Id("SELECT count(*) FROM crm_duplicate")==0 &&
                 sql.Id("SELECT count(*) FROM seat_link")==0 &&
+                sql.Id("SELECT count(*) FROM as_group_reply")==0 && sql.Id("SELECT count(*) FROM as_group_quote")==0 &&
                 sql.Id("SELECT count(*) FROM seat_media")==0 &&
                 sql.Id("SELECT count(*) FROM ws_recency WHERE thread=1 AND stamp='' AND message=0")==1 &&
                 sql.Id("SELECT count(*) FROM wa_pending_ack")==0 && sql.Id("SELECT count(*) FROM wa_change")==0 &&
@@ -487,6 +489,48 @@ public static class MaintenanceChecks
         AddPortrait(sql,"A");
         Run(db,"restore",new{id,preview=Preview(db,id),confirm=Confirm});
         Ensure(WaitingRestored(sql,portable:false) && sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0,"v12 备份恢复待关联资料并清除新版头像");
+    }
+
+    private static void Version13Snapshot(string file,string password)
+    {
+        string backup;
+        using(var previous=DesktopSession.Connect(file,password,true))
+        {
+            Run(previous,"account",new {code="S",role="support",operation="bind",binding="本机客服",scope="all"});
+            var sql=new ModuleDb(previous);
+            sql.Exec(PreviousSchema(13));
+            sql.Exec("""
+                INSERT INTO as_room(id,account,generation,name,draft) VALUES(1,'S',1,'原会话','待发内容');
+                INSERT INTO as_room_message(id,room,outgoing,sender,body,stamp)
+                    VALUES(1,1,0,'组员','@客服','2026-01-01 13:00');
+                """);
+            backup=Run(previous,"backup").Text("id");
+        }
+        using var db=DesktopSession.Connect(file,password,false);
+        var live=new ModuleDb(db);
+        Ensure(live.Id("PRAGMA user_version")==DesktopSession.SchemaVersion &&
+            live.Id("SELECT count(*) FROM as_group_reply")==0 && live.Id("SELECT count(*) FROM as_group_quote")==0 &&
+            live.Id("SELECT count(*) FROM as_room WHERE draft='待发内容' AND last_read=0")==1,
+            "v13 升级保留群草稿和未读，不用正文生成待回复");
+        string path=Directory.GetFiles(Path.GetDirectoryName(file)!,Path.GetFileName(file)+".v13-*.db").Single();
+        using(var original=new SqliteConnection(new SqliteConnectionStringBuilder
+            {DataSource=path,Password=password,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString()))
+        {
+            original.Open();
+            var saved=new ModuleDb(original);
+            Ensure(saved.Id("PRAGMA user_version")==13 &&
+                saved.Id("SELECT count(*) FROM sqlite_schema WHERE name GLOB 'as_group_*'")==0 &&
+                saved.Id("SELECT count(*) FROM as_room_message WHERE body='@客服'")==1,
+                "升级前加密副本保留 v13 结构与群消息");
+        }
+        live.Exec("INSERT INTO as_group_reply(message,reason,owner) VALUES(1,'manual','负责人')");
+        string current=Run(db,"backup").Text("id");
+        Run(db,"restore",new {id=backup,preview=Preview(db,backup),confirm=Confirm});
+        Ensure(live.Id("SELECT count(*) FROM as_group_reply")==0 &&
+            live.Id("SELECT count(*) FROM as_room_message WHERE body='@客服'")==1,"恢复 v13 清除后续群任务，原消息仍在");
+        Run(db,"restore",new {id=current,preview=Preview(db,current),confirm=Confirm});
+        Ensure(live.Id("SELECT count(*) FROM as_group_reply WHERE message=1 AND owner='负责人'")==1,
+            "v14 加密备份保存群待回复负责人");
     }
 
     private static void Disk()
@@ -677,6 +721,7 @@ public static class MaintenanceChecks
             Maintenance.Close(target);
             Version4Snapshot(Path.Combine(folder.FullName,"prior.db"),localKey);
             Version12Snapshot(Path.Combine(folder.FullName,"waiting.db"),localKey);
+            Version13Snapshot(Path.Combine(folder.FullName,"groups.db"),localKey);
         }
         finally {folder.Delete(true);}
     }

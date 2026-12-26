@@ -41,6 +41,7 @@ import './chat.css'
 import './web-workbench.css'
 import {InboxBar,LiveBoard,SendingBubble,useReadingPosition,useInboxKeys,intakeStamp} from './live-inbox.jsx'
 import {useWaitingReplies} from './waiting-replies.jsx'
+import {GroupReplyActions} from './group-reply-actions.jsx'
 import './live-inbox.css'
 import {receptionState,syncingHistory} from './reception-state.mjs'
 
@@ -2326,8 +2327,10 @@ function ChatInbox(props) {
   const [overview,setOverview]=useState(()=>!Object.keys(target||{}).length)
   const [board,redraw]=useState(0)
   const waitingFirst=useRef(new Set())
-  const replies=useWaitingReplies(active&&!props.demo&&!trial,[props.revision,JSON.stringify(props.chatUnread)].join('/')+intakeStamp(props.connections,'assistant')+intakeStamp(props.connections,'third'))
+  const replies=useWaitingReplies(active&&!props.demo&&!trial,[props.revision,props.peerRevision,JSON.stringify(props.chatUnread),...Object.keys(boxNames).map(k=>intakeStamp(props.connections,k))].join('/'))
   const [roomId,setRoomId]=useState(0)
+  const [roomAnchor,setRoomAnchor]=useState(0)
+  function selectRoom(id,anchor=0){setRoomId(id);setRoomAnchor(anchor)}
   const thirdLink=useRef(null)
   const memory=useRef({})
   const positions=useRef(new Map())
@@ -2377,7 +2380,7 @@ function ChatInbox(props) {
   function clearSelection(){
     requested.current=null
     props.clearChat()
-    setRoomId(0)
+    selectRoom(0)
     setUnlinked(null)
     setDrawer('')
     setJump(null)
@@ -2407,6 +2410,8 @@ function ChatInbox(props) {
       else if(target.role==='third'&&target.synced){thirdLink.current=null;setLocalThird(false)}
       if(target.synced||target.account)delete memory.current[target.role]
       switchTo(target.role,target.account)
+      if(['support','vip'].includes(target.role)&&target.account&&target.roomId&&target.roomAnchor)
+        selectRoom(target.roomId,target.roomAnchor)
       if(['third','assistant'].includes(target.role)&&target.waitingReply&&target.waitingReply.account===target.account){
         if(target.role==='third')setLocalThird(false)
         setUnlinked({...target.waitingReply,role:target.role});setDrawer('')
@@ -2521,11 +2526,11 @@ function ChatInbox(props) {
       }else{
         if(key==='third'){setLocalThird(true);thirdLink.current=null}
         switchTo(key,row?.account||account)
-        if(row)setRoomId(row.id)
+        if(row)selectRoom(row.id,row.groupTask?row.messageId:0)
       }
     }}/>
   </div>
-  if(!privateBox)return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk positions={positions} thirdLink={thirdLink} {...{notes,quotes,panels,drawer,setDrawer,role,id:roomId,setId:setRoomId,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
+  if(!privateBox)return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk positions={positions} thirdLink={thirdLink} {...{notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class="chat-workspace">{inboxBar}
   <div ref={panels} class={'chat chat-private '+drawer+(collapsed||unlinked||paused||!current?' collapsed':'')} style={{
     '--people-size':options.peopleWidth?options.peopleWidth+'px':null,
@@ -3111,7 +3116,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   </Modal>
 }
 
-function RoomDesk({thirdLink,positions,id,setId,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
+function RoomDesk({thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
   const [name,setName]=useState(null)
   const [query,setQuery]=useState('')
   const [data,setData]=useState(null)
@@ -3228,7 +3233,7 @@ function RoomDesk({thirdLink,positions,id,setId,switchTo,chatUnread,refresh:refr
       </Modal>}
     </aside>
     {catalog&&active&&seat?.enabled&&row?.ticket===catalog.ticket&&<SeatDirectory row={row} initial={catalog.initial} open={open} close={()=>setCatalog(null)}/>}
-    {id&&seat?<RoomThread go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id} {...{role,account,id,notify,refresh,reload,setDrawer,row,directory,manage,revision}}
+    {id&&seat?<RoomThread go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id+'-'+roomAnchor} {...{role,account,id,roomAnchor,notify,refresh,reload,setDrawer,row,directory,manage,revision}}
       liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled} deleted={seat.deleted}/>:
       <div class="empty-chat"><h2>{boxNames[role]}</h2>
         <p>{row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
@@ -3248,8 +3253,10 @@ function RoomDesk({thirdLink,positions,id,setId,switchTo,chatUnread,refresh:refr
   </div>
 }
 
-function RoomThread({go,positions,notes,quotes,role,account,id,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread}) {
-  const [view,setView]=useState({query:'',offset:0})
+function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread}) {
+  // Load a task directly at its source. Never render a live page first,
+  // even if the question is on the most recent page.
+  const [view,setView]=useState(()=>roomAnchor?{query:'',anchor:roomAnchor,pinned:true}:{query:'',offset:0})
   const [preview,setPreview]=useState(0)
   useEffect(()=>setPreview(0),[view])
   const {results,hit,...params}=view
@@ -3560,6 +3567,9 @@ function RoomThread({go,positions,notes,quotes,role,account,id,notify,refresh,en
           title="在线引用回复" aria-label="在线引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
         <time>{highlight(m.sender,page.view.query)} · {m.time}{m.outgoing&&m.delivery&&<strong class="seat-delivery"><Receipt delivery={m.delivery}/></strong>}
           {page.view.query&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}</time>
+        {!trial&&enabled&&page.enabled&&m.canMarkReply&&<GroupReplyActions {...{role,account,id,notify}}
+          message={m} generation={page.generation} disabled={busy||!current}
+          refresh={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
       </div>)}
       {submitting&&latest&&<SendingBubble account={account} body={attachment?caption:text} file={attachment?.filename}/>}
       {current&&unreadOnly&&enabled&&page.enabled&&pending.length>0&&<button class="link older" disabled={busy} onClick={readPending}>

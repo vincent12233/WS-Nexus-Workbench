@@ -2,7 +2,8 @@ import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
 import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw} from './icons.js'
-import {call} from './api.js'
+import {call,trial} from './api.js'
+import {groupRow,taskKey,reasonLabel} from './group-replies.mjs'
 import './groups-art.css'
 import {boxNames} from './data.js'
 import {receptionState,syncingHistory} from './reception-state.mjs'
@@ -38,13 +39,15 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
     <div class="inbox-bar live-channels" role="group" aria-label="收件箱快捷切换">
       {channels.map(([key,name],i)=>{
         const Icon=icons[key]
+        const mentions=replies?.counts?.reduce((n,r)=>n+(r.role===key?r.mentions||0:0),0)||0
         const devices=connections?.rows.filter(row=>row.role===key)||[]
         const health=receptionState(connections,key)
         const status=health.label||(devices.length?devices.length+' 个连接':'')
         const detail=health.description?' · '+health.description:''
-        return <button key={key} data-role={key} data-issue={health.alert} aria-label={'切换到'+name} aria-description={(chatUnread[key]||0)+' 条未读'+detail}
+        return <button key={key} data-role={key} data-issue={health.alert} aria-label={'切换到'+name} aria-description={(chatUnread[key]||0)+' 条未读'+(mentions?' · '+mentions+' 条 @我待回复':'')+detail}
           title={name+detail+' · Alt + '+(i+1)} aria-pressed={!overview&&role===key} onClick={()=>{if(overview||role!==key)switchTo(key)}}>
           <span class="live-icon"><Icon/></span><strong>{name}</strong><Count n={chatUnread[key]}/>
+          {mentions>0&&<span class="live-mentions" title={mentions+' 条 @我待回复'}>@{mentions}</span>}
           {overview&&<span class="live-enter">{status}<ChevronRight/></span>}
         </button>
       })}
@@ -88,8 +91,8 @@ export function LiveBoard(props){
   </div>
 }
 
-const rowKey=row=>[row.account,row.local?'local':row.unlinked?'waiting':'thread',row.unlinked?row.phone:row.threadId||row.id].join('/')
-const defaults={account:'',query:'',unreadOnly:false,waitingOnly:false,pages:[[0,0]]}
+const rowKey=row=>row.groupTask?taskKey(row):[row.account,row.local?'local':row.unlinked?'waiting':'thread',row.unlinked?row.phone:row.threadId||row.id].join('/')
+const defaults={account:'',query:'',unreadOnly:false,waitingOnly:false,taskFilter:'open',pages:[[0,0]]}
 
 // A background delivery often changes just one of hundreds of previews.
 // The bridge returns fresh DTOs, including a short answer array on contacts.
@@ -129,9 +132,11 @@ class Conversation extends Component {
       <span class="live-row-text">
         <span class="live-title">{c.pinned&&<Pin/>}<strong title={title}>{title}</strong>
           <b title={labels[role]+' '+c.account}>{c.account}</b><InboxTime stamp={c.last}/></span>
+        {c.groupTask&&<span class="live-task-info"><strong>{reasonLabel[c.reason]}</strong><span>{c.sender||'群成员'}</span>
+          <span>{c.owner?'负责 · '+c.owner:'未认领'}</span></span>}
         <span class="live-meta">
           {(c.unlinked||c.local)&&<span>{c.local?'本地':'待关联'}</span>}
-          <Preview row={c} draft={c.draft||c.hasDraft} peer={group?c.sender||'群成员':'对方'}/>
+          {c.groupTask?<small dir="auto">{c.preview||'附件或其他内容'}</small>:<Preview row={c} draft={c.draft||c.hasDraft} peer={group?c.sender||'群成员':'对方'}/>}
           {c.minutes!=null?<WaitingChip row={c}/>:<Count n={count}/>}
         </span>
       </span>
@@ -161,7 +166,7 @@ function ReceptionHint({role,account,connections}){
     empty?'手机未返回可用私聊消息。':'尚未收到可展示的私聊消息。'}</small>
 }
 
-function Column({role,name,accounts,thirdAccounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory,waitingFirst}){
+function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory,waitingFirst}){
   const personal=role==='assistant'||role==='third',group=role==='vip'||role==='support'
   // The toolbar total opens these columns once on their waiting list.
   const [params,setParams]=useState(()=>{
@@ -169,7 +174,8 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
     delete memory.current[role]
     return {...defaults,waitingOnly:true}
   })
-  const {query,account,unreadOnly,waitingOnly,pages}=params
+  const {query,account,unreadOnly,waitingOnly,taskFilter,pages}=params
+  const tasks=group&&waitingOnly
   const cursor=pages.at(-1)
   const [result,setResult]=useState(null)
   const [error,setError]=useState('')
@@ -182,7 +188,7 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
   const refresh=useRef()
   const snapshot=useRef()
   const ready=result?.params===params
-  const visible=result&&result.params.account===account&&result.params.unreadOnly===unreadOnly&&result.params.waitingOnly===waitingOnly?result:null
+  const visible=result&&result.params.account===account&&result.params.unreadOnly===unreadOnly&&result.params.waitingOnly===waitingOnly&&result.params.taskFilter===taskFilter?result:null
   const select=useRef()
   select.current=ready?onSelect:()=>{}
   const day=new Date().toDateString()
@@ -204,12 +210,13 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
         again=false
         try{
           const term=/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim()
-          const data=waitingOnly?await loadWaiting({role,account,query:term},cursor[0]):
+          const data=tasks?await call('assistant.groupReplies',{role,account,query:query.trim(),offset:cursor[0],filter:taskFilter}):
+            waitingOnly?await loadWaiting({role,account,query:term},cursor[0]):
             personal?await loadPrivate({account,role,recentFirst:true,includeLocal:role==='third',unreadOnly,query:term,category:''},snapshot.current,cursor):
             await call('assistant.rooms',{role,account,allAccounts:!account,query:query.trim(),filter:unreadOnly?'unread':'',offset:cursor[0]})
           if(!live)return
           const old=new Map(previous.map(row=>[rowKey(row),row]))
-          const rows=(personal?data.rows:data.rooms).map(row=>{
+          const rows=(tasks?data.rows.map(groupRow):personal?data.rows:data.rooms).map(row=>{
             const prior=old.get(rowKey(row))
             return sameRow(prior,row)?prior:row
           })
@@ -231,7 +238,7 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
             if(row)anchor.current={key:row.dataset.key,y:row.getBoundingClientRect().top-top,scroll:pane.scrollTop}
           }
           setError('')
-          setResult({params,rows,accounts:data.accounts,counts:data.counts,next:data.next?data.next:[cursor[0]+rows.length,0],more:data.more})
+          setResult({params,rows,accounts:data.accounts,counts:data.counts,open:data.open,overdue:data.overdue,done:data.done,next:data.next?data.next:[cursor[0]+rows.length,0],more:data.more})
         }catch(e){if(live){setError(e.message);setResult(null)}}
       }while(live&&again)
       busy=false
@@ -274,15 +281,15 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
       return ()=>{if(list.current)memory.current[role]={params,scroll:list.current.scrollTop}}
     }
   },[ready])
-  const options=role==='assistant'?accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>({code:a.name.slice(3)})):result?.accounts||(waitingOnly&&thirdAccounts)||[]
-  const behind=waitingOnly&&visible?.counts?disconnected(visible.counts,connections,role,account):[]
+  const options=role==='assistant'?accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>({code:a.name.slice(3)})):result?.accounts||(waitingOnly&&role==='third'&&thirdAccounts)||[]
+  const behind=personal&&waitingOnly&&visible?.counts?disconnected(visible.counts,connections,role,account):[]
   const Icon=icons[role]
   return <section class="live-column" onKeyDown={move} data-role={role} aria-label={name}>
     <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
-      placeholder={group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>
+      placeholder={tasks?'搜索群名、发言人或负责人':group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>
     <div class="live-filter">
-      {['全部','未读',...(personal?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
-        title={i===2?'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2})}>{label}</button>)}
+      {['全部','未读',...(personal||!demo&&!trial?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
+        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
       {ready&&(fresh||pages.length>1)&&<button class="live-new" onClick={()=>{
         if(pages.length>1)patch({})
         else {list.current.scrollTop=0;setFresh(false)}
@@ -293,6 +300,15 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
         {options.map(a=><option key={a.code} value={a.code}>{a.nickname||labels[role]} {a.code}</option>)}
       </select>
     </div>
+    {tasks&&<div class="live-task-filter">
+      <select aria-label={name+'待回复筛选'} value={taskFilter} onChange={e=>patch({taskFilter:e.currentTarget.value})}>
+        <option value="open">待处理 {visible?.open??''}</option>
+        <option value="mention">@我</option><option value="quote">引用我</option><option value="manual">手动标记</option>
+        <option value="overdue">已超时 {visible?.overdue??''}</option><option value="done">已处理 {visible?.done??''}</option>
+      </select>
+      <button class="link" aria-pressed={taskFilter==='overdue'} title="等待 15 分钟超时，满 1 小时标记紧急"
+        data-late={visible?.overdue>0} onClick={()=>patch({taskFilter:taskFilter==='overdue'?'open':'overdue'})}>超时 {visible?.overdue??'—'}</button>
+    </div>}
     {behind.length>0&&<p class="live-behind" role="status">{labels[role]} {behind.join('、')} 未连接，按已收到的消息计算，请核对手机。</p>}
     <div class="live-rows" ref={list} aria-busy={!ready&&!error} inert={!ready&&!error} onScroll={e=>{
       const scroll=e.currentTarget.scrollTop
@@ -303,7 +319,7 @@ function Column({role,name,accounts,thirdAccounts,connections,contacts,total,wai
       {!visible&&!error&&<p class="empty">正在加载…</p>}
       {visible&&!error&&!visible.rows.length&&<div class="live-empty">
         <span class="live-icon"><Icon/></span>
-        {visible.params.query?'没有匹配的会话':waitingOnly?'近 24 小时暂无待回复':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
+        {visible.params.query?'没有匹配的会话':tasks?taskFilter==='open'?'暂无群聊待回复':'暂无符合条件的群消息':waitingOnly?'近 24 小时暂无待回复':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
         {personal&&!visible.params.query&&!unreadOnly&&!waitingOnly&&<ReceptionHint {...{role,account,connections}}/>}
         {account||visible.params.query||unreadOnly||waitingOnly?<button class="link" onClick={()=>patch(defaults)}>清除筛选并显示全部</button>:
           <button class="link" onClick={()=>patch({})}>刷新会话</button>}

@@ -6,7 +6,7 @@ namespace Nexus;
 // One window owns one serial request stream and one non-pooled SQLCipher connection.
 public sealed class DesktopSession : IDisposable
 {
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -44,7 +44,8 @@ public sealed class DesktopSession : IDisposable
         9 => ChangeSchema + "\nPRAGMA user_version=10;\n" + Upgrade(10),
         10 => ReactionSchema + "\nPRAGMA user_version=11;\n" + Upgrade(11),
         11 => Workspace.WaitingSchema + "\nPRAGMA user_version=12;\n" + Upgrade(12),
-        12 => WaitingPortraitSchema + "\nPRAGMA user_version=13;",
+        12 => WaitingPortraitSchema + "\nPRAGMA user_version=13;\n" + Upgrade(13),
+        13 => Assistant.GroupReplySchema + "\nPRAGMA user_version=14;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -378,6 +379,8 @@ public sealed class DesktopSession : IDisposable
         try
         {
             connection.Open();
+            // Apply the same phone normalization as group history imports to local senders.
+            connection.CreateFunction<string,string>("group_reply_phone",SeatHistory.Digits,isDeterministic:true);
             using var cmd = connection.CreateCommand();
             cmd.CommandText = "PRAGMA cipher_version";
             if (cmd.ExecuteScalar() is not string { Length: > 0 })
@@ -407,7 +410,8 @@ public sealed class DesktopSession : IDisposable
                 Workspace.Schema, Registry.Schema, Customers.Schema, Maintenance.Schema, Business.Schema,
                 Groups.Schema, Assistant.Schema, Automation.Schema, Desk.Schema, Analytics.Schema, MixedImport.Schema,
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
-                SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema, $"PRAGMA user_version={SchemaVersion};");
+                SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
+                Assistant.GroupReplySchema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

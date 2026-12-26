@@ -6,7 +6,7 @@ const fields={image:'imageMessage',document:'documentMessage',audio:'audioMessag
 const incoming={imageMessage:['image','image','图片.jpg','image/jpeg'],documentMessage:['document','document','附件','application/octet-stream'],
     audioMessage:['audio','audio','语音.ogg','audio/ogg'],videoMessage:['document','video','视频.mp4','video/mp4'],
     ptvMessage:['document','ptv','视频.mp4','video/mp4'],stickerMessage:['image','sticker','贴图.webp','image/webp']};
-export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead){
+export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead,groupContext){
     const pending=new Map();
     let processing,busy=false;
     function offer(item,phone,notify=false,archived=false,history=false,room){
@@ -22,7 +22,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
             if(!Number.isSafeInteger(size) || size<1 || size>limit){issue('size');return;}
             const ack=room?undefined:privateAck(item);
             const info=room?{...room,id:k.id,at,outgoing:false}:{phone,key:k.id,outgoing:k.fromMe,ack,archived,history:history||undefined,reactions:item.desktopReactions};
-            const row={...info,notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
+            const row={...info,...(room && groupContext?.(item,msg.contextInfo)),notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
                 mime:(msg.mimetype||mime).slice(0,120),caption:typeof msg.caption==='string'?msg.caption.slice(0,16000):''};
             if(!permits(row))return;
             for(const {row:prior} of pending.values()){

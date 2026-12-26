@@ -31,7 +31,7 @@ internal static class SeatHistory
         return new {rows,more};
     }
 
-    static string Digits(string sender)
+    internal static string Digits(string sender)
     {
         var phone=Registry.PhoneKey(sender.Replace(".",""));
         if(phone.Any(c=>!char.IsAscii(c) && char.IsDigit(c)))

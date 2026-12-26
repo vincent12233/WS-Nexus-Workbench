@@ -11,6 +11,7 @@ function setup(){
     const history=desktopHistory({
         connectionId,onDemand:6,emit:(state,body)=>results.push({state,...body}),active:()=>true,
         groupChat:true,selected:(room,grant)=>room===jid && grant===token,
+        ownMember:({identity})=>identity==='1002@lid',
         archive:{permits:(room,alias,at)=>room===jid && at>=1729000000},allowed:async()=>true
     });
     const socket={fetchMessageHistory:async()=>info.peerDataRequestSessionId};
@@ -33,6 +34,18 @@ test('history returns one bounded page of authorized text even with extra, invis
     assert.deepEqual(results.map(r=>[r.state,r.result,r.texts.length]),[['desktop-history','returned',50]]);
     assert.deepEqual(results[0].texts.map(row=>row.id),Array.from({length:50},(_,i)=>'valid'+i));
     assert(!history.allow(info));
+});
+
+test('manual room history carries the same scoped attention signals as live text',async()=>{
+    const {history,results,socket}=setup();
+    await history.command(command,socket);
+    const contextInfo={mentionedJid:['1002@lid'],participant:'1002:4@lid',stanzaId:'mine',remoteJid:jid};
+    const make=(id,ctx)=>({key:{remoteJid:jid,id,fromMe:false,participant:'1001@lid'},messageTimestamp:1729999999,
+        message:{extendedTextMessage:{text:id,contextInfo:ctx}}});
+    await history.receive({...info,messages:[make('reply',contextInfo),make('foreign',{...contextInfo,remoteJid:'123456@g.us'}),
+        make('invalid',{participant:'1002@lid',stanzaId:[],mentionedJid:'1002@lid'})]},socket);
+    assert.deepEqual(results[0].texts.map(row=>[row.id,row.mentionsMe,row.quotedOwnId]),[
+        ['reply',true,'mine'],['foreign',undefined,undefined],['invalid',undefined,undefined]]);
 });
 
 test('a delayed phone reply belongs to the expired operation, never to automatic archive replay',async t=>{

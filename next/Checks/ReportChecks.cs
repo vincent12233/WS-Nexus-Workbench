@@ -260,6 +260,7 @@ public static class ReportChecks
                sql.Id("SELECT count(*) FROM wa_incoming")!=0 || sql.Id("SELECT count(*) FROM wa_reaction")!=0 ||
                sql.Id("SELECT count(*) FROM wa_waiting_draft")!=0 || sql.Id("SELECT count(*) FROM wa_waiting_delivery")!=0 ||
                sql.Id("SELECT count(*) FROM wa_waiting_portrait")!=0 ||
+               sql.Id("SELECT count(*) FROM as_group_reply")!=0 || sql.Id("SELECT count(*) FROM as_group_quote")!=0 ||
                sql.Id("SELECT count(*) FROM wa_waiting_media")!=0 || sql.Id("SELECT count(*) FROM wa_fill_source")!=0 ||
                sql.Id("SELECT count(*) FROM seat_link")!=0 || sql.Id("SELECT count(*) FROM seat_seen")!=0 ||
                sql.Id("SELECT count(*) FROM seat_delivery")!=0 ||
@@ -283,6 +284,7 @@ public static class ReportChecks
             var missing=Path.Combine(root,$"incomplete-{version}.db");
             using(var broken=DesktopSession.Connect(missing,secret,true))
                 new ModuleDb(broken).Exec(MaintenanceChecks.PreviousSchema(version)+(version switch {
+                    14=>"DROP INDEX as_group_quote_target;",
                     13=>"DROP TABLE wa_waiting_portrait;",12=>"DROP INDEX wa_waiting_block;",11=>"DROP TABLE wa_reaction;",10=>"DROP TABLE wa_change;",9=>"DROP TABLE seat_media;",
                     8=>"DROP INDEX ws_chronology;",7=>"DROP INDEX seat_pending;",_=>"DROP TABLE ws_visit;"
                 }));
@@ -297,6 +299,7 @@ public static class ReportChecks
             verify.Open();
             var saved=new ModuleDb(verify);
             if(saved.Id("PRAGMA user_version")!=version ||
+                version<14 && saved.Id("SELECT count(*) FROM sqlite_schema WHERE name IN ('as_group_reply','as_group_quote')")!=0 ||
                 version<13 && saved.Id("SELECT count(*) FROM sqlite_schema WHERE name='wa_waiting_portrait'")!=0 ||
                 version<12 && saved.Id("SELECT count(*) FROM sqlite_schema WHERE name GLOB 'wa_waiting_*' OR name='wa_fill_source'")!=0 ||
                 version<11 && saved.Id("SELECT count(*) FROM sqlite_schema WHERE name IN ('wa_incoming','wa_reaction')")!=0 ||
