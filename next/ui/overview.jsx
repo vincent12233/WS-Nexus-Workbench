@@ -9,6 +9,7 @@ import {
 import { NativeSelect, NativeSelectOption, Badge } from './ui.jsx'
 import { RowPortrait, portraitKey, waitingInitials } from './chat-portrait.jsx'
 import { WaitingChip, deliveryIssues, disconnected, overdue, useWaitingList, waitLabel } from './waiting-replies.jsx'
+import {GroupPicture} from './group-picture.jsx'
 import {taskKey,reasonLabel} from './group-replies.mjs'
 import './overview.css'
 
@@ -101,7 +102,7 @@ function Waiting({go,openChat,connections,demo,waiting,display}) {
     {waiting.error&&<p role="alert" class="attention">待回复读取失败，{waiting.ready?'以下结果可能不完整':'稍后自动重试'}：{waiting.error}</p>}
     {behind.length>0&&<p class="waiting-behind" role="status">{behind.join('、')} 未连接，按已收到的消息计算，请核对手机。</p>}
     {waiting.rows.map(row=><button class="waiting-row" key={row.groupTask?taskKey(row):row.role+row.account+row.phone+row.threadId} onClick={()=>open(row)}>
-      {(row.unlinked?row.portraitId>0:row.hasPhoto)?<RowPortrait key={portraitKey(row)} contact={row}/>:
+      {row.groupTask?<GroupPicture group={row} className="avatar"/>:(row.unlinked?row.portraitId>0:row.hasPhoto)?<RowPortrait key={portraitKey(row)} contact={row}/>:
         row.unlinked?waitingInitials(row.phone):<Avatar contact={row}/>}
       <span><strong>{row.name}<Tag>{channels[row.role]||'助理'} {row.account}</Tag>{row.unlinked&&<Tag>待关联</Tag>}</strong>
         <small dir="auto">{row.groupTask&&reasonLabel[row.reason]+' · '}{row.replyIssue?deliveryIssues[row.replyIssue]:row.change==='revoke'?'对方撤回了一条消息':row.preview||'附件或其他内容'}</small></span>

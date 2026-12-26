@@ -193,31 +193,36 @@ func (g *groupReceiver) pushName(e *events.Message) {
 }
 
 func groupPhoto(ctx context.Context, raw string) string {
+	return base64.StdEncoding.EncodeToString(groupPhotoBytes(ctx, raw))
+}
+
+const groupPhotoLimit = 512 * 1024
+
+func groupPhotoBytes(ctx context.Context, raw string) []byte {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
-		return ""
+		return nil
 	}
 	host := strings.ToLower(u.Hostname())
 	if !strings.HasSuffix(host, ".whatsapp.net") && !strings.HasSuffix(host, ".whatsapp.com") && !strings.HasSuffix(host, ".fbcdn.net") {
-		return ""
+		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return ""
+		return nil
 	}
 	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer resp.Body.Close()
-	const limit = 512 * 1024
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > limit {
-		return ""
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > groupPhotoLimit {
+		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit || !strings.HasPrefix(http.DetectContentType(data), "image/") {
-		return ""
+	data, err := io.ReadAll(io.LimitReader(resp.Body, groupPhotoLimit+1))
+	if err != nil || len(data) > groupPhotoLimit || !strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return nil
 	}
-	return base64.StdEncoding.EncodeToString(data)
+	return data
 }

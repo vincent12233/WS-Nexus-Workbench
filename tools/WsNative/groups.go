@@ -40,6 +40,7 @@ func groupLabel(title string) bool {
 type groupWatch struct {
 	jid, token, queueID string
 	people              map[string]*groupPeer
+	nextPicture         time.Time
 }
 
 type groupReceiver struct {
@@ -56,6 +57,9 @@ type groupReceiver struct {
 	cancelRead                                context.CancelFunc
 	profile                                   *groupProfile
 	profileCount                              int
+	pictures                                  bool
+	pictureQueue                              []*groupWatch
+	picture                                   *groupPictureJob
 	sent                                      map[string]bool
 	sending                                   *groupOutgoing
 	recent                                    []string
@@ -112,6 +116,10 @@ func (g *groupReceiver) event(ev any) {
 		g.snapshot(e)
 	case groupCard:
 		g.profileDone(e)
+	case groupPictureResult:
+		g.pictureDone(e)
+	case *events.Picture:
+		g.pictureChanged(e)
 	case groupArchive:
 		g.archiveDone(e)
 	case groupSubmission:
@@ -212,6 +220,7 @@ func (g *groupReceiver) acceptDirectory(e groupDirectory) {
 		out["groups"] = rows
 	}
 	g.s.emit("directory", out)
+	g.nextPicture()
 }
 
 func (g *groupReceiver) revoke(w *groupWatch) {
@@ -231,6 +240,9 @@ func (g *groupReceiver) revoke(w *groupWatch) {
 	}
 	if g.profile != nil && g.profile.watch == w {
 		g.cancelProfile()
+	}
+	if g.picture != nil && g.picture.watch == w {
+		g.cancelPicture()
 	}
 }
 
@@ -292,6 +304,7 @@ func (g *groupReceiver) watch(cmd Object) {
 		}
 	}
 	g.watches, g.members, g.changes, g.profiles = next, members, changes, profiles
+	g.watchPictures(list, flag(cmd, "pictures"))
 	if g.s.cfg.GroupChat {
 		g.seatWatch()
 		return

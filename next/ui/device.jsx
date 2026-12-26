@@ -630,6 +630,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {r.readIssue&&<small role="status" class="sync-issue">部分已读回传未确认，请核对手机。</small>}
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
+          {seat&&r.archiveWaiting&&<small role="status">正在重试群归档核对。请保持手机联网，核对完成前暂停群收发。</small>}
           {personal&&!r.archiveWaiting&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}
           {!compact&&hint&&<small>{hint}</small>}
           {canResume&&<small><label><input type="checkbox" checked={!!r.autoResume} disabled={busy}

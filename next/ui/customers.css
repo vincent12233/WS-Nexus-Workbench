@@ -59,6 +59,12 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-photo img { max-width: 100%; max-height: 52dvh; cursor: zoom-in; user-select: none }
 .crm-photo:fullscreen img { max-height: 100dvh }
 .crm-photo.zoom img { max-width: none; max-height: none; cursor: grab }
+.crm-photo[data-scale] { grid-template: minmax(0,1fr) / minmax(0,1fr) }
+.crm-photo[data-scale=fit] img, .crm-photo[data-scale=double] img { width: 100%; height: 100%; object-fit: contain }
+.crm-photo[data-scale=double] img { width: 200%; height: 200% }
+.crm-portrait-button { border-radius: 50% }
+.crm-portrait-button[data-photo] { cursor: zoom-in }
+.crm-portrait-button[data-photo]:hover { box-shadow: 0 0 0 2px var(--accent) }
 .crm-col { justify-content: space-between; font-size: 13px; min-height: 36px }
 .crm-col input[type=number] { width: 76px }
 .crm-view { display: inline-flex; gap: 4px; margin: 0 8px 12px 0; background: var(--rail); border-radius: 6px; padding-left: 10px }
@@ -207,7 +213,10 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
     appearance: none; background: var(--paper); border: 1px solid color-mix(in srgb,var(--border) 86%,var(--quiet)); border-radius: 4px;
   }
 }
-.crm-board-list .crm-name { gap: 12px }
+.crm-board-list td[data-field=name] { --face-gap: 12px }
+.crm-board-list :is(.crm-portrait-button,.crm-name) { display: inline-flex; vertical-align: middle }
+.crm-board-list .crm-portrait-button { margin-right: var(--face-gap) }
+.crm-board-list .crm-name { max-width: calc(100% - 39px - var(--face-gap)) }
 .crm-board-list .crm-name:not([data-color]),.crm-board-list .crm-name[data-color=""] { color: var(--ink) }
 .crm-board-list tr.crm-current .crm-row-acts button:first-child { color: var(--accent) }
 .crm-name > span:last-child,.crm-id-line { min-width: 0 }
@@ -308,7 +317,7 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
   .crm-board-list table[data-standard=false] :is(td,th):last-child { box-shadow: -1px 0 var(--rule) }
 }
 @container crm-board (max-width: 940px) {
-  .crm-board-list .crm-name { gap: 8px }
+  .crm-board-list td[data-field=name] { --face-gap: 8px }
   .crm-board-list .crm-name .crm-gold .glyph { display: none }
   .crm-board-list .crm-when[data-late] small { display: none }
   .crm-board > .module-tabs { padding-inline: 14px; gap: 19px }

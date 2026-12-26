@@ -63,9 +63,9 @@ internal sealed partial class GroupSync
                 }
                 if(status!="WORKING" || device.Connection=="" || device.Me!=phone)return Progress();
                 connection=device.Connection;
-                Begin();
+                Begin(db);
             }
-            else if(phase is "waiting" or "reconnecting" && Environment.TickCount64>=deadline)Begin();
+            else if(phase is "waiting" or "reconnecting" && Environment.TickCount64>=deadline)Begin(db);
 
             if(ScopeChanged)
             {
@@ -90,6 +90,24 @@ internal sealed partial class GroupSync
                     continue;
                 }
                 if(changes.Count!=0)SaveEvents(db);
+                if(kind=="group-picture")
+                {
+                    var jid=packet.Text("jid");
+                    if(watches.GetValueOrDefault(jid)==packet.Text("token") && watchVersions.TryGetValue(jid,out var version)
+                        && GroupPictures.Decode(packet) is {} photo)
+                    {
+                        using var tx=db.BeginTransaction();
+                        var sql=new ModuleDb(db,tx);
+                        Validate(sql);
+                        if(device.Connection==connection && sql.Id("""
+                            SELECT 1 FROM ws_group WHERE account='' AND generation=$p0 AND external_id=$p1
+                            AND watched=1 AND version=$p2
+                            """,generation,jid,version)==1)
+                            Committed|=GroupPictures.Save(sql,"",generation,jid,photo);
+                        tx.Commit();
+                    }
+                    continue;
+                }
                 if(kind=="group-profile-name")
                 {
                     if(profiles)ReceiveName(db,packet);

@@ -121,7 +121,7 @@ internal sealed partial class DeviceImport
                     foreach(var group in headers)state.Catalog.Add(group.group,group);
                     int previous=state.Watching.Count;
                     bool renamed=RefreshTitles(db,state);
-                    AcceptCatalog(state);
+                    AcceptCatalog(new ModuleDb(db),state);
                     if(renamed)state.CatalogNotice+="已按原群编号更新群名，请核对发件对象。";
                     state.PlanChanged|=renamed || previous!=state.Watching.Count;
                     if(AutoResume && state.PlanChanged)
@@ -141,6 +141,19 @@ internal sealed partial class DeviceImport
                 if(!state.ByGroup.TryGetValue(packet.Text("jid"),out var grant)
                     || packet.Text("token")!=grant.Token)continue;
                 var kind=packet.Text("state");
+                if(kind=="group-picture")
+                {
+                    if(state.Connection==device.Connection && GroupPictures.Decode(packet) is {} photo)
+                    {
+                        using var save=db.BeginTransaction();
+                        var store=new ModuleDb(db,save);
+                        Validate(store);
+                        if(Current(state,grant) && state.Connection==device.Connection)
+                            Committed|=GroupPictures.Save(store,Account,access.Generation,grant.Group.group,photo);
+                        save.Commit();
+                    }
+                    continue;
+                }
                 bool file=kind!="group-text";
                 if(file && !grant.Media)continue;
                 if(kind=="group-media-error"){device.NoteMediaIssue();continue;}

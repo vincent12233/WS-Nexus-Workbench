@@ -320,10 +320,10 @@ internal sealed partial class GroupSync
                     }
                     else if(events)stream=new(client!,phone,cancel.Token);
                     Remember(db,args.Flag("resume"));
-                    Begin();
+                    Begin(db);
                     break;
                 case "groupSync.now" when Background:
-                    if(phase is "waiting" or "reconnecting" && (direct==null || connection!="" && direct.Connection==connection))Begin();
+                    if(phase is "waiting" or "reconnecting" && (direct==null || connection!="" && direct.Connection==connection))Begin(db);
                     break;
                 case "groupSync.retryProfiles":
                     return RetryProfiles(new ModuleDb(db),args);
@@ -392,7 +392,7 @@ internal sealed partial class GroupSync
             }
             if(stream?.Error is {} error)throw error;
             if(phase=="reconnecting" && Environment.TickCount64<deadline)return Progress();
-            if(phase=="reconnecting" || phase=="waiting" && (Environment.TickCount64>=deadline || NeedsRecovery))Begin();
+            if(phase=="reconnecting" || phase=="waiting" && (Environment.TickCount64>=deadline || NeedsRecovery))Begin(db);
             try
             {
                 if(stream!=null && phase!="directory")PollEvents(db,stream);
@@ -411,7 +411,8 @@ internal sealed partial class GroupSync
 
         bool NeedsRecovery=>stream is {Status:"live"} && stream.Interruptions>recoveredInterruptions;
 
-        void Begin()
+        Dictionary<string,Target> pictureTargets=new();
+        void Begin(SqliteConnection db)
         {
             // An events-only watch has no replacement roster. Preserve in-flight
             // joins on an ordinary refresh, never across a connection change.
@@ -437,7 +438,11 @@ internal sealed partial class GroupSync
             else
             {
                 directory.Clear();
-                request=client!.GroupHeaders(phone,0,cancel.Token);
+                pictureTargets=new ModuleDb(db).Rows("""
+                    SELECT id,external_id,version FROM ws_group WHERE account='' AND generation=$p0
+                        AND watched=1 AND external_id<>''
+                    """,r=>new Target(r.GetInt32(0),r.GetString(1),r.GetInt32(2)),generation).ToDictionary(t=>t.Key);
+                request=client!.GroupHeaders(phone,0,cancel.Token,pictureTargets.Keys.ToHashSet());
             }
         }
 
@@ -473,7 +478,17 @@ internal sealed partial class GroupSync
                         foreach(var row in headers.Rows)
                             if(!directory.TryAdd(row.group,row.title))
                                 throw new InvalidOperationException("群编号重复，分页可能已变化，未写入本轮目录。");
-                        request=client!.GroupHeaders(phone,offset,cancel.Token);
+                        if(headers.Pictures!=null)
+                        {
+                            using var save=db.BeginTransaction();
+                            var store=new ModuleDb(db,save);
+                            Validate(store);
+                            foreach(var (jid,photo) in headers.Pictures)
+                                if(pictureTargets.TryGetValue(jid,out var pictureTarget) && Watched(store,pictureTarget))
+                                    Committed|=GroupPictures.Save(store,"",generation,jid,photo);
+                            save.Commit();
+                        }
+                        request=client!.GroupHeaders(phone,offset,cancel.Token,pictureTargets.Keys.ToHashSet());
                         return Progress();
                     }
                     SaveDirectory(db);
@@ -691,6 +706,9 @@ internal sealed partial class GroupSync
                 if(members || direct!=null)foreach(var item in enabled)queue.Enqueue(item);
             }
             if(direct!=null && direct.Connection!=connection)return;
+            foreach(var jid in sql.Rows("SELECT jid FROM as_group_picture WHERE account='' AND generation=$p0",
+                r=>r.GetString(0),generation))
+                if(!directory.ContainsKey(jid))Committed|=GroupPictures.Save(sql,"",generation,jid,"");
             tx.Commit();
             absentGroups=known.Where(r=>r.key!=""&&!directory.ContainsKey(r.key)).Select(r=>r.id).ToArray();
             Committed|=changed>0 || channels>0;

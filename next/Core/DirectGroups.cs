@@ -36,7 +36,7 @@ internal sealed partial class DirectClient
         selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles);
         object selectionRows=Engine==Native && queueId!=null
             ? rows.Select(x=>new {x.jid,x.token,x.media,queueId=queueId(x.jid)}).ToArray() : rows;
-        _=WriteGroups(new {action="watch-groups",connectionId,groups=selectionRows,members,events,sendFiles,profiles},connectionId);
+        _=WriteGroups(new {action="watch-groups",connectionId,groups=selectionRows,members,events,sendFiles,profiles,pictures=rows.Length>0},connectionId);
         return true;
     }
 
@@ -137,6 +137,7 @@ internal sealed partial class DirectClient
     {
         if(kind=="directory")return true;
         if(!Selected(Connection,WireText(data,"jid"),WireText(data,"token")))return false;
+        if(kind=="group-picture")return true;
         if(role!="monitor")return kind is "group-text" or "group-media-offer" or "group-media" or "group-media-error";
         return kind switch {
             "roster"=>selection?.Members==true,

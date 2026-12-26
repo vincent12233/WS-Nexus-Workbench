@@ -32,7 +32,7 @@ public static class MaintenanceChecks
         """,account)==1,"合成同步进度");
 
     internal static string PreviousSchema(int version) =>
-        (version<14 ? "DROP TABLE as_group_quote; DROP TABLE as_group_reply;" : "") +
+        (version<14 ? "DROP TABLE as_group_quote; DROP TABLE as_group_reply; DROP TABLE as_group_picture;" : "") +
         (version<13 ? "DROP TABLE wa_waiting_portrait;" : "") +
         (version<12 ? "DROP TABLE wa_waiting_copy; DROP TABLE wa_waiting_unread; DROP TABLE wa_waiting_draft; DROP TABLE wa_waiting_delivery; DROP TABLE wa_waiting_media; DROP TABLE wa_fill_source;" : "") +
         (version<11 ? "DROP TABLE wa_reaction; DROP TABLE wa_incoming;" : "") +
@@ -415,6 +415,7 @@ public static class MaintenanceChecks
                 sql.Id("SELECT count(*) FROM crm_duplicate")==0 &&
                 sql.Id("SELECT count(*) FROM seat_link")==0 &&
                 sql.Id("SELECT count(*) FROM as_group_reply")==0 && sql.Id("SELECT count(*) FROM as_group_quote")==0 &&
+                sql.Id("SELECT count(*) FROM as_group_picture")==0 &&
                 sql.Id("SELECT count(*) FROM seat_media")==0 &&
                 sql.Id("SELECT count(*) FROM ws_recency WHERE thread=1 AND stamp='' AND message=0")==1 &&
                 sql.Id("SELECT count(*) FROM wa_pending_ack")==0 && sql.Id("SELECT count(*) FROM wa_change")==0 &&
@@ -510,6 +511,7 @@ public static class MaintenanceChecks
         var live=new ModuleDb(db);
         Ensure(live.Id("PRAGMA user_version")==DesktopSession.SchemaVersion &&
             live.Id("SELECT count(*) FROM as_group_reply")==0 && live.Id("SELECT count(*) FROM as_group_quote")==0 &&
+            live.Id("SELECT count(*) FROM as_group_picture")==0 &&
             live.Id("SELECT count(*) FROM as_room WHERE draft='待发内容' AND last_read=0")==1,
             "v13 升级保留群草稿和未读，不用正文生成待回复");
         string path=Directory.GetFiles(Path.GetDirectoryName(file)!,Path.GetFileName(file)+".v13-*.db").Single();

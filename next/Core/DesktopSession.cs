@@ -45,7 +45,7 @@ public sealed class DesktopSession : IDisposable
         10 => ReactionSchema + "\nPRAGMA user_version=11;\n" + Upgrade(11),
         11 => Workspace.WaitingSchema + "\nPRAGMA user_version=12;\n" + Upgrade(12),
         12 => WaitingPortraitSchema + "\nPRAGMA user_version=13;\n" + Upgrade(13),
-        13 => Assistant.GroupReplySchema + "\nPRAGMA user_version=14;",
+        13 => Assistant.GroupReplySchema + "\n" + GroupPictures.Schema + "\nPRAGMA user_version=14;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -411,7 +411,7 @@ public sealed class DesktopSession : IDisposable
                 Groups.Schema, Assistant.Schema, Automation.Schema, Desk.Schema, Analytics.Schema, MixedImport.Schema,
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
                 SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
-                Assistant.GroupReplySchema, $"PRAGMA user_version={SchemaVersion};");
+                Assistant.GroupReplySchema, GroupPictures.Schema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

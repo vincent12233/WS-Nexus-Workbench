@@ -82,7 +82,7 @@ internal sealed partial class DeviceImport
             historyMissingNumbers=direct?.HistoryMissingNumbers,historyNumberConflict=direct?.HistoryNumberConflict,
             historyWaitSeconds=direct?.HistoryWaitSeconds,directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
-            archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
+            archiveWaiting=direct?.ArchiveWaiting==true && rooms?.Watching.Count!=0,archiveLimited=direct?.ArchiveLimited??false,
             autoRead=AutoRead,readIssue,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
             readPending=Volatile.Read(ref readPending),readUnconfirmed=Interlocked.Read(ref readUnconfirmed),
             autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",

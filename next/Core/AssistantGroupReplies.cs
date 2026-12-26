@@ -169,12 +169,13 @@ public static partial class Assistant
         int total=totals.Sum(x=>x.total);
         var rows=limit==0 || offset>=total ? [] : sql.Rows($"""
             SELECT r.id,m.id,a.code,a.role,r.generation,coalesce(l.jid,''),r.name,coalesce(l.title,''),
-                m.sender,substr(m.body,1,240),m.stamp,q.reason,q.owner,q.done,q.version,{GroupReplyAge} AS age
+                m.sender,substr(m.body,1,240),m.stamp,q.reason,q.owner,q.done,q.version,{GroupReplyAge} AS age,
+                {GroupPictures.SeatKey}
             {scope} AND {selection}
             ORDER BY q.done,CASE WHEN age>=60 THEN 2 WHEN age>={GroupReplyTimeout} THEN 1 ELSE 0 END DESC,
                 a.role='vip' DESC,m.stamp,m.id LIMIT $p6 OFFSET $p7
             """,r=>new {id=r.GetInt32(0),messageId=r.GetInt32(1),account=r.GetString(2),role=r.GetString(3),
-                generation=r.GetInt64(4),jid=r.GetString(5),name=r.GetString(6),title=r.GetString(7),
+                generation=r.GetInt64(4),jid=r.GetString(5),name=r.GetString(6),title=r.GetString(7),picture=r.IsDBNull(16)?null:r.GetString(16),
                 sender=r.GetString(8),text=r.GetString(9),time=r.GetString(10),reason=r.GetString(11),owner=r.GetString(12),
                 done=r.GetBoolean(13),version=r.GetInt32(14),ageMinutes=r.GetInt32(15),
                 overdue=!r.GetBoolean(13) && r.GetInt32(15)>=GroupReplyTimeout},role,account,id,owner,reason,query,limit,offset);

@@ -19,7 +19,8 @@ internal sealed partial class WahaClient
         var photo=MemberPhoto(row);
         return new(identity,phone,role,name==""?null:name,photo==""?null:photo);
     }
-    internal sealed record Headers(GroupHeader[] Rows,int Count);
+    internal sealed record Headers(GroupHeader[] Rows,int Count,
+        [property:JsonIgnore] Dictionary<string,string>? Pictures=null);
     internal sealed record Roster(GroupMember[] Rows,int Skipped);
     internal sealed class RosterUnavailable(bool retry,string message):Failure(message)
     {
@@ -54,12 +55,36 @@ internal sealed partial class WahaClient
         return serial=="" || serial==full ? full : "";
     }
 
-    internal Task<Headers> GroupHeaders(string me,int offset,CancellationToken token)=>Read(async ct=>{
+    // The picture endpoint normally returns a remote URL. Never follow one or
+    // expose it to the UI. Only an explicit empty picture can clear a cached image.
+    static string? InlineGroupPicture(JsonElement row)
+    {
+        const int limit=512*1024;
+        foreach(var key in new[]{"picture","photo","profilePictureURL","profilePictureUrl"})
+        {
+            var value=Field(row,key);
+            if(value.ValueKind==JsonValueKind.Object)value=Field(value,"url");
+            if(value.ValueKind==JsonValueKind.Null)return "";
+            if(value.ValueKind!=JsonValueKind.String)continue;
+            var source=value.GetString()!;
+            if(source=="")return "";
+            if(source.Length>4*((limit+2)/3)+24 ||
+                !(source.StartsWith("data:image/png;base64,",StringComparison.OrdinalIgnoreCase)
+                || source.StartsWith("data:image/jpeg;base64,",StringComparison.OrdinalIgnoreCase)))continue;
+            try { return ContactImage(source[(source.IndexOf(',')+1)..],source[5..source.IndexOf(';')],limit); }
+            catch(Exception ex) when(ex is FormatException or InvalidOperationException) { }
+        }
+        return null;
+    }
+
+    internal Task<Headers> GroupHeaders(string me,int offset,CancellationToken token,
+        IReadOnlySet<string>? pictureGroups=null)=>Read(async ct=>{
         await RequireSameSession(me,ct).ConfigureAwait(false);
         string path=FormattableString.Invariant($"{session}/groups?exclude=participants&limit=100&offset={offset}&sortBy=id&sortOrder=asc");
         using var doc=await Get(path,4*1024*1024,ct).ConfigureAwait(false);
         var root=doc.RootElement;
         var rows=new List<GroupHeader>();
+        Dictionary<string,string>? pictures=null;
         var count=0;
         void Add(JsonElement item,string key="")
         {
@@ -72,6 +97,8 @@ internal sealed partial class WahaClient
             if(key!=""&&key!=id || !GroupsCatalog.GroupId(id) || title.Length is 0 or >120 ||
                title==id || title.Any(char.IsControl))return;
             rows.Add(new(id,GroupsCatalog.Title(title)));
+            if(pictureGroups?.Contains(id)==true && InlineGroupPicture(item) is {} image)
+                (pictures??=new(StringComparer.Ordinal))[id]=image;
         }
         if(root.ValueKind==JsonValueKind.Array)
             foreach(var item in root.EnumerateArray())Add(item);
@@ -80,7 +107,7 @@ internal sealed partial class WahaClient
         else throw InvalidResponse();
         if(count>100 || count>0 && rows.Count==0)throw new InvalidOperationException("没有可核实的分页群目录，请检查 WAHA 版本。");
         await RequireSameSession(me,ct).ConfigureAwait(false);
-        return new Headers(rows.ToArray(),count);
+        return new Headers(rows.ToArray(),count,pictures);
     },token);
 
     async Task<JsonDocument> RosterPage(string me,string group,CancellationToken ct)

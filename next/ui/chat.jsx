@@ -17,6 +17,7 @@ import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShort
 import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
 import { fillPhrase } from './phrases.js'
 import { useDevicePortraits } from './device-portraits.jsx'
+import { GroupPicture } from './group-picture.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/tabler/check'
 import DoubleCheck from '~icons/tabler/checks'
@@ -3198,7 +3199,7 @@ function RoomDesk({thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,r
       </div>
       <div class="chat-matches" inert={!ready} aria-busy={!ready}>
       {rooms?.map(r=><button key={r.id} class="person" aria-current={r.id===id?'true':null} onClick={()=>ready&&pick(r.id)}>
-        <span class="avatar" aria-hidden="true">{privateChat?<User/>:<Users/>}</span>
+        {privateChat?<span class="avatar" aria-hidden="true"><User/></span>:<GroupPicture group={r} className="avatar"/>}
         <span><span class="chat-row-title"><strong>{r.title||r.name}</strong><InboxTime stamp={r.last}/></span>
           {r.jid&&<small title={r.jid}>
             {r.deliveryWarning?<b class="draft-label">{r.needsReview?'待核对':'发送失败'}</b>:
@@ -3241,7 +3242,7 @@ function RoomDesk({thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,r
       </div>}
     {!!id&&seat&&<aside class="live-info">
       <header>{privateChat?'会话资料':'群聊资料'}</header>
-      <div class="live-identity">{privateChat?<User/>:<Users/>}<strong>{room?.title||room?.name||'#'+id}</strong>
+      <div class="live-identity">{privateChat?<User/>:<GroupPicture group={room} className=""/>}<strong>{room?.title||room?.name||'#'+id}</strong>
         <small>{boxNames[role]} · {account}</small></div>
       <dl>
         <dt>接收状态</dt><dd>{!seat.enabled?'已停用':row?.watching.includes(id)?pending||'接收中':'仅本机'}</dd>
@@ -3528,6 +3529,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
   return <section class="chat-center" onKeyDown={navigate} {...fileDrop(canAttach,stageFiles)}>
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
+      {role!=='third'&&page?.picture&&<GroupPicture group={page} className=""/>}
       <h2 title={page?.title}>{page?.title||page?.name}</h2><span class="status">{account} · #{id}</span><small>未关联客户档案</small>
       {role!=='third'&&page&&<SeatHistory {...{role,account,id,notify}} name={page.name} readOnly={!enabled||!page.enabled}
         done={()=>{show();refresh()}}/>}

@@ -82,6 +82,7 @@ internal sealed partial class DeviceImport
             public readonly Dictionary<int,Subscription> Watching=new();
             public readonly Queue<Subscription> Queue=new();
             public readonly Dictionary<string,Subscription> ByGroup=new();
+            public Dictionary<string,Subscription> PictureGrants=new();
             public string Connection="",Request="";
             public long Deadline;
             public long RefreshAt;
@@ -151,6 +152,7 @@ internal sealed partial class DeviceImport
                 if(!state.Watching.ContainsKey(id))throw Changed();
                 // Fail closed if saving the reduced allowlist fails.
                 if(AutoResume)ClearPlan(db);
+                GroupPictures.Save(new ModuleDb(db),Account,access.Generation,state.Watching[id].Group.group,"");
                 state.Watching.Remove(id);
                 if(AutoResume)Remember(db,true);
                 if(history?.Scope.Id==id)CancelHistory();
@@ -263,7 +265,8 @@ internal sealed partial class DeviceImport
         {
             if(!state.Ready)
             {
-                request=client!.GroupHeaders(phone,offset,cancel.Token);
+                if(offset==0)state.PictureGrants=state.Watching.Values.ToDictionary(g=>g.Group.group);
+                request=client!.GroupHeaders(phone,offset,cancel.Token,state.PictureGrants.Keys.ToHashSet());
                 return;
             }
             while(state.Queue.TryPeek(out var grant))
@@ -287,7 +290,7 @@ internal sealed partial class DeviceImport
             Complete();
         }
 
-        void AcceptCatalog(RoomState state)
+        void AcceptCatalog(ModuleDb sql,RoomState state)
         {
             state.Ready=true;
             state.RetryAt=0;
@@ -297,6 +300,7 @@ internal sealed partial class DeviceImport
             foreach(var grant in state.Watching.Values.ToArray())
             {
                 if(state.Catalog.GetValueOrDefault(grant.Group.group)==grant.Group)continue;
+                GroupPictures.Save(sql,Account,access.Generation,grant.Group.group,"");
                 state.Watching.Remove(grant.Id);
                 state.CatalogNotice="部分群已改名或不在最新目录中，已暂停这些群，请重新核对。";
                 Committed=true;
@@ -318,8 +322,19 @@ internal sealed partial class DeviceImport
                     invalid+=page.Count-page.Rows.Length;
                     if(before==state.Catalog.Count || offset>10000)
                         throw new InvalidOperationException("群目录重复或超过一万条，已停止接收，请核对本机服务。");
+                    if(page.Pictures!=null)
+                    {
+                        using var tx=db.BeginTransaction();
+                        var store=new ModuleDb(db,tx);
+                        Validate(store);
+                        foreach(var (jid,photo) in page.Pictures)
+                            if(state.PictureGrants.TryGetValue(jid,out var owner) && Current(state,owner) &&
+                                state.Catalog.GetValueOrDefault(jid)==owner.Group)
+                                Committed|=GroupPictures.Save(store,Account,access.Generation,jid,photo);
+                        tx.Commit();
+                    }
                 }
-                else AcceptCatalog(state);
+                else AcceptCatalog(sql,state);
             }
             else if(request is Task<WahaClient.Page<WahaClient.RoomMessage>> messages)
             {

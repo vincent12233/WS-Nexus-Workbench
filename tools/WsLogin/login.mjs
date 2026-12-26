@@ -12,7 +12,7 @@ import {findTargetGroup,joinedDirectory} from './directory.mjs';
 import {randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupSignals,groupText} from './desktop-history.mjs';
-import {deviceContacts,portraitData,monitorProfiles} from './contact.mjs';
+import {deviceContacts,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
 import {privateChannel,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
@@ -26,7 +26,7 @@ let draining;
 const emit=(state,fields={})=>{
     const source=inboxIdentity(auth?.state.creds.me,socket?.user);
     const ready=process.stdout.write('WSN1 '+JSON.stringify({state,...fields,sourceIdentity:source,connectionId:desktopConnection??fields.connectionId})+'\n');
-    if(!ready && (state==='private-media' || state==='group-media' || state==='private-batch' || state==='private-directory' || state==='desktop-reaction' || state==='desktop-change'))
+    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='desktop-reaction' || state==='desktop-change'))
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
 let identifyOwner=false;
@@ -102,7 +102,7 @@ function connect(restore){
     const chats=new Map();
     // Only an explicit customer-center grant permits list changes on this socket.
     let known,followCustomers=false;
-    const inbox=privateMode || groupChat;
+    const inbox=privateMode || groupChat,roomInbox=desktopGroups && groupChat;
     const archive=archiveGate(auth.archive(),auth.saveArchive,undefined,desktopPrivate,
         desktopPrivate?unclassifiedPeer:undefined);
     const inboxReady=()=>archive.ready || !!archiveGrant && active();
@@ -111,38 +111,57 @@ function connect(restore){
         return number && archiveGrant?.covers('+'+number) && !selfAddress(peer) && !selfAddress(alias);
     }
     let groupFiles=false;
-    let archiveWork,archiveRetry,finishArchiveAttempt,conversationList;
+    let archiveWork,archiveRetry,finishArchiveAttempt,conversationList,refreshAfterKey=false;
+    let roomArchiveTimer,roomRetried=false,roomEpoch=0;
     const firstArchiveAttempt=new Promise(resolve=>{finishArchiveAttempt=resolve;});
     const transportLive=()=>!stopped && socket===current;
     async function syncArchive(){
         if(!inbox || archive.ready || !transportLive() || (desktopGroups && !watchSelection.size))return;
         if(archiveWork)return archiveWork;
         clearTimeout(archiveRetry);
+        const epoch=roomEpoch;
+        const authorized=()=>live() && (!roomInbox || epoch===roomEpoch && watchSelection.size>0);
         archiveWork=(async()=>{
             try{
-                const blocked=await archiveSnapshot(current,auth.state,live);
-                if(!live())return;
+                const blocked=await archiveSnapshot(current,auth.state,authorized);
+                if(!authorized())return;
                 archive.snapshot(blocked,desktopGroups?jid=>jid.endsWith('@g.us'):undefined);emit('archive-ready');
                 if(desktopGroups && groupChat && watchSelection.size){
+                    clearTimeout(roomArchiveTimer);roomArchiveTimer=undefined;
                     finishMonitorPreview?.(true);
                     resumeOffline();
+                    void Promise.resolve().then(()=>pictures?.refresh()).catch(()=>{});
                 }
                 void conversationList?.resume();
                 if(!archiveGrant && canSync())void requestDirectory(true);
             }catch{
-                if(live()){
+                if(authorized()){
                     if(!archiveGrant)emit('archive-wait');
-                    archiveRetry=setTimeout(()=>void syncArchive(),30000);archiveRetry.unref();
+                    // The previous key can be stale. A replacement may be in
+                    // this batch even when the device already has a key ID.
+                    if(roomInbox && watchSelection.size)finishMonitorPreview?.(true);
+                    // Two 20-second index queries fit in the 45-second room
+                    // window with one short retry. Then retain the normal pace.
+                    const delay=roomInbox && !roomRetried?4000:30000;
+                    if(roomInbox)roomRetried=true;
+                    archiveRetry=setTimeout(()=>void syncArchive(),delay);archiveRetry.unref();
                 }
             }
-        })().finally(()=>{archiveWork=undefined;finishArchiveAttempt();});
+        })().finally(()=>{
+            if(epoch!==roomEpoch)return;
+            archiveWork=undefined;finishArchiveAttempt();
+            if(refreshAfterKey){refreshAfterKey=false;void syncArchive();}
+        });
         return archiveWork;
     }
     async function allowed(jid,alt,at){
         if(desktopPrivate && (selfAddress(jid) || selfAddress(alt)))return false;
         archive.link(jid,alt);
+        const epoch=roomEpoch;
         if(!inboxReady())await (archiveWork??firstArchiveAttempt);
-        if(!transportLive())return false;
+        // A chat update may arrive with the key, before the full index.
+        // It cannot authorize group traffic while archive verification waits.
+        if(!transportLive() || roomInbox && (epoch!==roomEpoch || !archive.ready))return false;
         if(archive.needsAlias(jid)){
             try{
                 const mapping=current.signalRepository.lidMapping;
@@ -456,8 +475,12 @@ function connect(restore){
         }
         return pages.get(raw).batch;
     }
+    let roomPeerJid;
     function ignoreJid(jid){
         if(monitorActions)return true; // Member changes use the separate raw notification listener.
+        // Baileys 7 checks the envelope sender synchronously before queuing
+        // an offline node. This one call admits no other traffic from self.
+        if(roomPeerJid && jid===roomPeerJid){roomPeerJid=undefined;return false;}
         // The SDK checks the phone's address before decoding the actual peer.
         const approved=known??restore?.known;
         if((approved || history?.expecting) && selfAddress(jid))return false;
@@ -495,12 +518,12 @@ function connect(restore){
     // Hold the preview request until the initial scope is confirmed. An
     // opted-in registration can also receive encrypted self-sync envelopes
     // directly, before this preview. Never decrypt those before start.
-    const pending=[];
+    const pending=[],heldPhone=[];
     let offlineTimer,awaitingGrant=desktopPrivate && !restore,overflow=false;
-    // A fresh room or monitor socket has no watches until the host checks the directory.
-    // Hold only the preview until the first watch. Member notices remain independent.
+    // The directory has no watches yet, including during room renewal.
+    // Keep preview handling separate from message and receipt admission.
     let finishMonitorPreview;
-    if(desktopGroups && !restore){
+    if(desktopGroups && (!restore || roomInbox)){
         const preview='CB:ib,,offline_preview';
         const listeners=current.ws.rawListeners(preview);
         if(listeners.length){
@@ -534,12 +557,18 @@ function connect(restore){
     // Hold them before SDK decode/ack, including on private reconnects (a burst
     // must not exhaust concurrent customer checks) and while the first selected
     // rooms are waiting for an archive snapshot that may need a retry.
-    const roomInbox=desktopGroups && groupChat;
-    let renewedRooms;
+    function passRoomControl(listener,node){
+        const from=node.attrs.from;
+        if(!active() || !watchSelection.size || !selfAddress(from))return;
+        roomPeerJid=from;
+        try{return listener.call(current.ws,node);}
+        finally{roomPeerJid=undefined;}
+    }
+    let renewedRooms,observeRoomReceipt;
     if(restore || awaitingGrant || roomInbox){
         const preview='CB:ib,,offline_preview';
-        const events=restore?[preview,'CB:message','CB:receipt']:
-            roomInbox?['CB:message','CB:receipt']:
+        const events=roomInbox?['CB:message','CB:receipt']:
+            restore?[preview,'CB:message','CB:receipt']:
             awaitingGrant && requestHistory?[preview,'CB:message']:[preview];
         let bytes=0;
         for(const event of events)for(const listener of current.ws.rawListeners(event)){
@@ -548,8 +577,26 @@ function connect(restore){
             current.ws.on(event,node=>{
                 if(overflow || !transportLive())return;
                 const attrs=node.attrs;
-                const token=roomInbox && !archive.ready && watchSelection.get(attrs?.from);
-                if(!awaitingGrant && !restore && !token)return listener.call(current.ws,node);
+                // Baileys routes a linked-device receipt to its recipient
+                // group. Keep its evidence on the same grant as the raw frame.
+                const receipt=roomInbox && event==='CB:receipt';
+                const room=receipt && selfAddress(attrs?.from) && typeof attrs.recipient==='string' &&
+                    attrs.recipient.endsWith('@g.us')?attrs.recipient:attrs?.from;
+                const deliver=()=>{
+                    if(receipt)observeRoomReceipt?.(node);
+                    return listener.call(current.ws,node);
+                };
+                // A first pairing may send the phone's encrypted app-state
+                // key before the directory. Keep the envelope opaque until
+                // the current socket has an actual room grant. Private echoes
+                // (recipient), group frames and unencrypted nodes never qualify.
+                const control=roomInbox && event==='CB:message' && attrs?.category==='peer' &&
+                    !attrs.recipient && !attrs.participant && selfAddress(attrs.from) &&
+                    Array.isArray(node.content) && node.content.some(part=>part?.tag==='enc' &&
+                        ArrayBuffer.isView(part.content) && part.content.byteLength>0);
+                if(control && active() && watchSelection.size)return passRoomControl(listener,node);
+                const token=roomInbox && !archive.ready && watchSelection.get(room);
+                if(!control && !awaitingGrant && !restore && !token)return deliver();
                 const registration=awaitingGrant && event==='CB:message';
                 if(event===preview){
                     if(heldPreview)return;
@@ -559,28 +606,33 @@ function connect(restore){
                         !node.content?.some?.(part=>part.tag==='enc' && ArrayBuffer.isView(part.content)))
                         return listener.call(current.ws,node);
                 }else if(roomInbox){
-                    if(!token && !restore?.rooms?.has(attrs?.from))return listener.call(current.ws,node);
+                    if(!control && !token && !restore?.rooms?.has(room))return deliver();
                 }else if(!attrs?.from || ignoreJid(attrs.from))return listener.call(current.ws,node);
                 // SDK listeners acknowledge an ignored frame immediately.
                 // Do not feed them a partial, unapproved batch on overflow.
                 // Disconnect without acknowledging it so the phone can retry.
+                let size=0;
                 if(Array.isArray(node.content))for(const part of node.content)
-                    if(ArrayBuffer.isView(part.content))bytes+=part.content.byteLength;
-                if(pending.length>=1024 || bytes>16*1024*1024){
+                    if(ArrayBuffer.isView(part?.content))size+=part.content.byteLength;
+                bytes+=size;
+                if(pending.length+heldPhone.length>=1024 || bytes>16*1024*1024){
                     overflow=true;
-                    pending.length=0;
+                    pending.length=heldPhone.length=0;
                     void current.end(new Error('offline batch exceeded pending grant limit'));
                     return;
                 }
-                pending.push(()=>{
+                const queue=control?heldPhone:pending;
+                queue.push(()=>{
+                    bytes-=size;
+                    if(control)return passRoomControl(listener,node);
                     if(!active() || registration && (!canSync() || !selfAddress(attrs.from)))return;
                     // Pre-directory frames belong to the first renewal only.
                     // Archive initialization can span multiple watch changes.
                     if(roomInbox && event!==preview){
-                        const grant=token || renewedRooms?.get(attrs.from);
-                        if(!grant || watchSelection.get(attrs.from)!==grant)return;
+                        const grant=token || renewedRooms?.get(room);
+                        if(!grant || watchSelection.get(room)!==grant)return;
                     }
-                    listener.call(current.ws,node);
+                    deliver();
                 });
             });
         }
@@ -1254,6 +1306,8 @@ function connect(restore){
         for(const [key,event] of notices)if(watchSelection.get(event.jid)!==event.token)notices.delete(key);
     }
     const profiles=desktopGroups && !groupChat?monitorProfiles(current,{emit,selected,own:ownMember}):null;
+    const pictures=desktopGroups?groupPictures(current,{emit,
+        selected:(jid,token)=>selected(jid,token) && (!groupChat || archive.ready && archive.permits(jid))}):null;
     let haveDirectory=false;
 
     let identity,lastDirectoryRequest,readMembers=!desktopGroups,watchEvents=!desktopGroups;
@@ -1281,7 +1335,32 @@ function connect(restore){
     }
     function reconcile(){
         if(desktopGroups && groupChat){
-            if(watchSelection.size)void syncArchive();
+            if(!watchSelection.size){
+                if(roomArchiveTimer){
+                    // The last watch was revoked. Its query may finish after
+                    // a new grant, but cannot publish or clear that grant.
+                    ++roomEpoch;archiveWork=undefined;refreshAfterKey=false;
+                    clearTimeout(roomArchiveTimer);roomArchiveTimer=undefined;
+                    clearTimeout(archiveRetry);roomRetried=false;
+                    finishMonitorPreview?.(true);
+                    resumeOffline();
+                }
+            }else if(active() && !overflow){
+                // The watch can arrive moments before the directory timeout.
+                // Start the archive deadline here, never extend it on a refresh.
+                if(!archive.ready && !roomArchiveTimer){
+                    clearTimeout(offlineTimer);
+                    roomArchiveTimer=setTimeout(()=>{
+                        if(active() && watchSelection.size && !archive.ready)
+                            void current.end(new Error('archive not ready for offline batch'));
+                    },45000).unref();
+                }
+                // Request only after a watch. Group messages and receipts
+                // remain queued until the verified archive index is ready.
+                for(const deliver of heldPhone.splice(0))deliver();
+                if(!auth.state.creds.myAppStateKeyId)finishMonitorPreview?.(true);
+                void syncArchive();
+            }
             return;
         }
         for(const [jid,slot] of slots){
@@ -1333,6 +1412,7 @@ function connect(restore){
                         watchSelection.delete(jid);
                         slots.delete(jid);
                     }
+                    if(roomInbox && !watchSelection.size && roomArchiveTimer)reconcile();
                     profiles?.prune(watchSelection,profiles.enabled);
                     pruneNotices();
                     history?.recheck();
@@ -1422,6 +1502,7 @@ function connect(restore){
     }
     const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
+        listenRoomReceipts:listener=>{observeRoomReceipt=listener;},
         groupChat,watch:jid=>watchSelection.get(jid),selected});
     if(groupChat)current.ev.on('messages.upsert',async ({messages,type})=>{
         const received=type==='notify' || type==='append';
@@ -1539,12 +1620,13 @@ function connect(restore){
             if(restore?.rooms && !renewedRooms)renewedRooms=new Map(next);
             pruneNotices();
             profiles?.prune(next,cmd.profiles===true && (readMembers || watchEvents));
+            pictures?.watch(cmd.pictures===true?next:[]);
             files?.recheck();
             history?.recheck();
             reconcile();
             // Do not acknowledge the offline batch while the archive gate would
             // reject every group. A revoked selection must still drain out of scope.
-            if(!groupChat || next.size && archive.ready)finishMonitorPreview?.(true);
+            if(!groupChat || next.size && archive.ready || restore?.rooms && !next.size)finishMonitorPreview?.(true);
             if(!groupChat || !next.size || archive.ready)resumeOffline();
         }
     };
@@ -1599,8 +1681,9 @@ function connect(restore){
         auth.save(data);
         // Pairing can deliver the index key in the first offline batch. Recheck
         // immediately so a pending index need not wait for the retry timer.
-        if(desktopPrivate && !awaitingGrant && active() && data.myAppStateKeyId && !archive.ready){
-            if(archiveWork)archiveWork=archiveWork.then(syncArchive);
+        if((desktopPrivate && !awaitingGrant || roomInbox && watchSelection.size) &&
+            active() && data.myAppStateKeyId && !archive.ready){
+            if(archiveWork)refreshAfterKey=true;
             else void syncArchive();
         }
     });
@@ -1619,7 +1702,7 @@ function connect(restore){
                 if(!identity || restore && restore.identity!==identity){fail('session-error');return;}
                 // Directory-only sessions may never grant a watch. Let the
                 // SDK finish bootstrap with the ordinary empty-scope filter.
-                if(finishMonitorPreview)offlineTimer=setTimeout(()=>{
+                if(finishMonitorPreview && !restore)offlineTimer=setTimeout(()=>{
                     if(groupChat && live()){
                         if(watchSelection.size && !archive.ready){
                             void current.end(new Error('archive not ready for offline batch'));
@@ -1653,6 +1736,7 @@ function connect(restore){
             if(!privateMode && (targetTitle || allGroups)){void syncGroups();directoryTimer=setInterval(()=>void syncGroups(true),300000);directoryTimer.unref();}
         }
         if(update.connection==='close'){
+            pictures?.close();
             finishMonitorPreview?.(false);
             pendingRead?.cancel();
             finishArchiveAttempt();
@@ -1669,8 +1753,8 @@ function connect(restore){
             files?.clear();
             contacts?.reset();
             profiles?.close();
-            clearTimeout(offlineTimer);
-            pending.length=0;
+            clearTimeout(offlineTimer);clearTimeout(roomArchiveTimer);
+            pending.length=heldPhone.length=0;
             if(desktopGroups && groupChat && watchSelection.size)restore={identity,rooms:new Set(watchSelection.keys())};
             if(desktopPrivate && (known || discover || chats.size))restore??={identity,known,followCustomers,discover,disputed};
             if(desktopGroups)watchSelection.clear();

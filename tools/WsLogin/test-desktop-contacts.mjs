@@ -1,7 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {deviceContacts} from './contact.mjs';
+import {deviceContacts,groupPictures} from './contact.mjs';
+
+test('group picture downloads recheck the live token and never visit untrusted links',async t=>{
+    const group='123456789@g.us',gate=Promise.withResolvers(),packets=[],downloads=[];
+    let url=gate.promise;
+    const socket={ev:new EventEmitter(),profilePictureUrl:async()=>url};
+    const helper=groupPictures(socket,{selected:()=>true,emit:(state,data)=>packets.push({state,...data})});
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    t.mock.method(globalThis,'fetch',async (link,options)=>{
+        downloads.push(link.hostname);
+        assert.equal(options.redirect,'error');
+        return new Response(Buffer.alloc(512*1024+1));
+    });
+    helper.watch([[group,'old']]);
+    helper.watch([]);
+    gate.resolve('https://pps.whatsapp.net/old');
+    await tick();
+    for(const candidate of ['https://example.org/pic','https://pps.whatsapp.net.invalid/pic',
+        'https://user:pass@pps.whatsapp.net/pic','http://pps.whatsapp.net/pic','https://pps.whatsapp.net/too-big']){
+        url=candidate;
+        helper.watch([[group,'fresh']]);
+        await tick();
+    }
+    assert.deepEqual(downloads,['pps.whatsapp.net']);
+    assert.deepEqual(packets,[]);
+    url=undefined;
+    helper.refresh();await tick();
+    assert.deepEqual(packets,[{state:'group-picture',jid:group,token:'fresh',data:''}]);
+    helper.watch([[group,'fresh']]);await tick();
+    assert.equal(packets.length,1);
+    helper.watch([[group,'renewed']]);await tick();
+    assert.deepEqual(packets.slice(1),[{state:'group-picture',jid:group,token:'renewed',data:''}]);
+    helper.close();
+});
 
 const connectionId='current',request='1'.repeat(32),phone='+12025550123';
 const ask={connectionId,request,offset:0},portrait={connectionId,request,phone,photo:true};

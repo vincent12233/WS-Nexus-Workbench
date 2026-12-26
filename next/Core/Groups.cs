@@ -269,6 +269,10 @@ public static partial class Groups
                     AND ($p0=0 OR external_id<>'')
                     """,watch,stamp,generation,row.Int("id"),row.Int("version"))!=1)
                     throw new InvalidOperationException("群组已变化或缺少群编号，本批未修改。请刷新后再试。");
+                if(!watch)sql.Exec("""
+                    DELETE FROM as_group_picture WHERE account='' AND generation=$p0
+                      AND jid=(SELECT external_id FROM ws_group WHERE id=$p1)
+                    """,generation,row.Int("id"));
                 count++;
             }
             sql.Log(watch?"批量恢复监测":"批量暂停监测",count+" 个群");
@@ -306,6 +310,7 @@ public static partial class Groups
                     synced=SyncProfiles(id,previous);
                 }
             }
+            if(!watched)GroupPictures.Save(sql,"",generation,key,"");
             sql.Log("登记本地群组",name);
             return new {id,synced};
         }
@@ -966,7 +971,7 @@ public static partial class Groups
                 """;
             var fields = $"""
                 g.id,g.name,g.external_id AS externalId,g.alias,g.channel,g.watched,g.notify,g.policy,g.updated,g.observed,g.version,
-                {MemberCount} AS members,{PendingCount} AS pending,
+                {MemberCount} AS members,{PendingCount} AS pending,{GroupPictures.MonitorKey} AS picture,
                 (SELECT count(*) FROM ws_group_event e WHERE e.group_id=g.id AND e.notice=1 AND {EventVisible}) AS notices,
                 coalesce((SELECT max(e.stamp) FROM ws_group_event e WHERE e.group_id=g.id AND {EventVisible}),g.updated) AS recent
                 """;

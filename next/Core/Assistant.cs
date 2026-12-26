@@ -65,7 +65,7 @@ public static partial class Assistant
     public static object Run(SqliteConnection db,string action,JsonElement args)
     {
         using var tx=db.BeginTransaction(deferred:action is "assistant.rooms" or "assistant.replyQueue" or "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists"
-            || action=="assistant.groupReplies" && args.Text("op") is "" or "list");
+            || action=="assistant.groupPicture" || action=="assistant.groupReplies" && args.Text("op") is "" or "list");
         var sql = new ModuleDb(db,tx);
         var thread = args.Int("threadId");
         if(action is "assistant.file" or "assistant.message") Workspace.RequireIdentity(sql,args);
@@ -75,6 +75,7 @@ public static partial class Assistant
             "assistant.seatHistory" => SeatHistory.Run(sql,args),
             "assistant.room" => Room(sql,args),
             "assistant.groupReplies" => GroupReplies(sql,args),
+            "assistant.groupPicture" => GroupPictures.Read(sql,args),
             "assistant.settings" => Settings(sql,PrivateInboxRole(args)),
             "assistant.defaults" => Defaults(sql,args),
             "assistant.replyFile" => ReplyFile(sql,args,thread),
@@ -155,7 +156,8 @@ public static partial class Assistant
                 r.account,CASE WHEN m.outgoing=0 THEN m.sender ELSE coalesce((
                     SELECT i.sender FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id
                     WHERE i.room=r.id AND i.outgoing=0
-                    ORDER BY i.stamp DESC,si.quiet IS {SeatOnline.Backfill},i.id DESC LIMIT 1),'') END
+                    ORDER BY i.stamp DESC,si.quiet IS {SeatOnline.Backfill},i.id DESC LIMIT 1),'') END,
+                {GroupPictures.SeatKey}
             FROM as_room r JOIN maintenance_account a ON r.account=a.code
             {SeatOnline.Join}
             LEFT JOIN as_room_message m ON m.id=(
@@ -173,7 +175,7 @@ public static partial class Assistant
             """,r=>new {id=r.GetInt32(0),name=r.GetString(1),draft=r.GetBoolean(2),preview=r.GetString(3),
                 time=r.GetString(4),unread=r.GetInt32(5),jid=r.GetString(6),title=r.GetString(7),
                 outgoing=r.GetBoolean(12),delivery=r.GetBoolean(12)?RoomDelivery(r,13):"",last=r.GetString(16),
-                account=r.GetString(17),sender=r.GetString(18),
+                account=r.GetString(17),sender=r.GetString(18),picture=r.IsDBNull(19)?null:r.GetString(19),
                 deliveryWarning=SeatOnline.Warning(r.GetString(8),r.GetString(9),r.GetBoolean(10),r.GetString(11)),needsReview=r.GetString(8) is "sending" or "unknown"},
                 role,account,args.Text("query"),filter,offset);
         bool more=rooms.Count>200;
@@ -208,13 +210,14 @@ public static partial class Assistant
         var room=sql.Rows($"""
             SELECT r.name,r.draft,r.generation=a.generation AND a.enabled AND a.scope='all' AND a.binding<>'' AND a.transport<>'deleted',r.last_read,
                 coalesce(l.jid,''),coalesce(l.title,''),coalesce(d.phase,''),coalesce(d.stamp,''),coalesce(substr(d.digest,1,5)='file:',0),
-                coalesce(substr(d.operation,34),''),r.generation
+                coalesce(substr(d.operation,34),''),r.generation,{GroupPictures.SeatKey}
             FROM as_room r JOIN maintenance_account a ON r.account=a.code
             {SeatOnline.Join}
             WHERE r.id=$p0 AND a.code=$p1 AND a.role=$p2
             """,r=>new { name=r.GetString(0),draft=r.GetString(1),enabled=r.GetBoolean(2),last=r.GetInt64(3),
                 jid=r.GetString(4),title=r.GetString(5),deliveryWarning=SeatOnline.Warning(r.GetString(6),r.GetString(7),r.GetBoolean(8),r.GetString(9)),
-                needsReview=r.GetString(6) is "sending" or "unknown",needsFileReview=r.GetBoolean(8),generation=r.GetInt64(10) },id,account,role)
+                needsReview=r.GetString(6) is "sending" or "unknown",needsFileReview=r.GetBoolean(8),generation=r.GetInt64(10),
+                picture=r.IsDBNull(11)?null:r.GetString(11) },id,account,role)
             .SingleOrDefault()??throw new InvalidOperationException("找不到本账号的会话。");
         if(!room.enabled && op is "draft" or "record")
             throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
@@ -319,7 +322,7 @@ public static partial class Assistant
         bool more=messages.Count>50;
         if(more) messages.RemoveAt(50);
         if(!unreadOnly)messages.Reverse();
-        return new {room.name,room.enabled,room.generation,room.jid,room.title,room.deliveryWarning,room.needsReview,room.needsFileReview,
+        return new {room.name,room.enabled,room.generation,room.jid,room.title,room.picture,room.deliveryWarning,room.needsReview,room.needsFileReview,
             draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,more,through,unread,offset};
     }
 
