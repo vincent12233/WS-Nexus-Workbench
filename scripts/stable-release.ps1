@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,16 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.3.2') {
+        if ($version -ceq '0.3.3') {
+            $changes = @(
+                '在「消息工作台 → 同步中心」按账号查看私聊、客服群和 VIP 群的连接、补收、发送待核对记录和手机已读状态。切换账号或查看状态不会自动打开首条会话。'
+                '主设备直连在重连和核对已选群归档期间暂存部分来信，恢复后重新核实接收范围。开启自动恢复后，可重放本机加密暂存的实时文字，重复消息不增加未读。设备未提供的消息仍需在手机核对。'
+                '发送中断后不会自动重发。主设备直连的普通文字可按原会话、消息编号、内容和有效回执核对。若状态仍不明，请先在手机确认发送结果。'
+                '改进连续阅读和首次扫码后的手机已读同步。启用后，在前台手动打开会话并读到底，可对授权范围内能核实的可见来信提交已读，对方可能看到蓝勾。已提交不代表手机已更新。锁定或断线后请在「连接详情」重新启用已读同步。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+                '如需回退，请再次备份并完全退出，双击完整解压包内的 Rollback.cmd。仅在上一次安装有记录且资料库结构相同时可切回旧程序。回退不会降级资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.3.2') {
             $changes = @(
                 '切换消息工作台、收件箱或账号时不会自动打开第一条会话。手动选择会话后再阅读，保留草稿和阅读位置。'
                 '已授权的主设备直连账号首次配对可选「扫码登录 WhatsApp」，自动核对本人号码。快捷模式默认请求全部可用私聊和历史（含归档），开启后台接收、解锁后恢复、本次手动发送和手机已读同步。只接收部分私聊时请用手动设置。客服和 VIP 仍需选群。'
