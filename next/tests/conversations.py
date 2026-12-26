@@ -64,6 +64,8 @@ def check(context, home, create):
                 page.screenshot(path=shots / "customer-files.png")
             page.keyboard.press("Escape")
             find(".page-switch select").select_option("chat")
+            expect(chat.locator(".compose")).to_have_count(0)
+            choose_contact("发起会话")
             click(chat, "会话工具")
             click(dialog, "批量准备草稿")
             dialog.locator("input[type=file]").set_input_files(
@@ -107,6 +109,8 @@ def check(context, home, create):
             select_box(4)
             expect(dock).to_contain_text("请选择客户")
             select_box(1)
+            expect(dock).to_contain_text("请选择客户")
+            choose_contact("附件甲")
             expect(dock).to_contain_text("附件甲")
             dock.get_by_title("收起资料").click()
             chat.get_by_title("切换收件箱").click()
@@ -135,6 +139,7 @@ def check(context, home, create):
             expect(chat.locator(".compose")).to_have_count(0)
             current.select_option("T2")
             expect(chat.locator(".person")).to_have_count(1)
+            expect(chat.locator(".compose")).to_have_count(0)
             page.keyboard.press("Control+l")
             expect(find("input[name=password]")).to_be_visible()
         else:

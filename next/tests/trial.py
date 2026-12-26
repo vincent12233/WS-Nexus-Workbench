@@ -82,6 +82,7 @@ def exercise(context):
     click(b,"确认撤销")
     expect(b.locator(".ledger tbody tr")).to_have_count(0)
     b.locator(".page-switch select").select_option("chat")
+    b.locator(".chat-private .person").click()
     expect(b.locator(".messages")).to_contain_text("下周二方便回访")
     b.locator('[data-page=customers]').click()
     customers=b.locator('[data-screen=customers]')

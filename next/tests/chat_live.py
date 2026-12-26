@@ -68,6 +68,8 @@ def check(context, home):
         page.locator(".live-focus").click()
         expect(rows).to_have_count(3)
         expect(rows).to_contain_text(["当前会话", "尚未建档", "补收会话"])
+        expect(messages).to_have_count(0)
+        rows.first.click()
         expect(messages).to_contain_text("最新来信")
         online = chat.get_by_role("button", name="在线发送", exact=True)
         draft.fill("等列表更新")

@@ -145,6 +145,9 @@ def check(context, home, items):
             expect(total).to_have_text(str(before-2), timeout=12000)
             # Reading history in another channel does not mark these private arrivals read.
             page.keyboard.press("Alt+2")
+            expect(page.locator(".chat-seats")).to_be_visible()
+            expect(messages).to_have_count(0)
+            page.locator(".chat-seats .person").filter(has_text="孟买交流 02").click()
             expect(messages).to_contain_text("周末也可以参加吗？")
             for _ in range(2):
                 private(call, 0, 56, "收到一次")
@@ -167,6 +170,9 @@ def check(context, home, items):
             record(call, target, "Aarav", "切换期间的新消息")
             assert verify(call) == before
             page.keyboard.press("Alt+2")
+            expect(page.locator(".chat-seats")).to_be_visible()
+            expect(messages).to_have_count(0)
+            page.locator(".chat-seats .person").filter(has_text="孟买交流 02").click()
             expect(messages).to_contain_text("切换期间的新消息")
             expect(messages).to_have_class("messages scrolled-away")
             assert messages.evaluate("el=>el.scrollTop") < 8

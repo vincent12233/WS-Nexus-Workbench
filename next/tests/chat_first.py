@@ -1,4 +1,4 @@
-"""A second arrival must not steal the first conversation of an initially empty inbox."""
+"""An inbox stays unselected until a user opens a conversation, even on first arrival."""
 import shutil
 from tempfile import TemporaryDirectory
 
@@ -30,6 +30,17 @@ def check(context, home):
         with workspace(home) as peer:
             receive(peer, "0960001000", "30", "上午可以吗？")
             page.evaluate("window.dispatchEvent(new Event('focus'))")
+            expect(rows.first).to_contain_text("上午可以吗？", timeout=12000)
+            expect(rows.first.get_by_label("未读 1")).to_be_visible()
+            page.keyboard.press("Alt+2")
+            expect(page.locator(".chat-seats")).to_be_visible()
+            page.keyboard.press("Alt+1")
+            expect(rows.first).to_contain_text("上午可以吗？")
+            expect(chat.locator(".person[aria-current]")).to_have_count(0)
+            expect(messages).to_have_count(0)
+            expect(draft).to_have_count(0)
+            assert peer("workspace.snapshot")["contacts"][0]["unread"]
+            rows.first.click()
             expect(messages).to_contain_text("上午可以吗？", timeout=12000)
             draft.fill("上午十点可以。")
             expect(rows.first.locator(".draft-label")).to_be_visible()
@@ -54,6 +65,13 @@ def check(context, home):
             expect(draft).to_have_value("")
             expect(rows.first.get_by_label("未读 1")).to_have_count(0)
             assert not peer("workspace.snapshot")["contacts"][0]["unread"]
+            page.locator(".page-switch select").select_option("home")
+            receive(peer, "0960002000", "32", "还在吗？")
+            page.locator(".page-switch select").select_option("chat")
+            expect(rows.first).to_contain_text("还在吗？", timeout=12000)
+            expect(messages).to_have_count(0)
+            expect(rows.first.get_by_label("未读 1")).to_be_visible()
+            assert peer("workspace.snapshot")["contacts"][0]["unread"]
             rows.last.click()
             expect(draft).to_have_value("上午十点可以。")
         assert not errors, errors

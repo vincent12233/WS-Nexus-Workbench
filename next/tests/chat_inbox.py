@@ -47,6 +47,8 @@ def check(context, home):
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text("请问何时开课")
         choose("清除筛选")
+        expect(chat.locator(".messages")).to_have_count(0)
+        rows.filter(has_text="客户中心甲").click()
         expect(rows).to_have_count(2)
         expect(chat.locator(".messages")).to_contain_text("已折叠的来信")
         expect(chat.get_by_text("新建客户", exact=True)).to_have_count(0)

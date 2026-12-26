@@ -43,6 +43,7 @@ def screen(home, call, runtime, browser):
         page.get_by_role("button", name="解锁并进入").click()
         page.locator("nav [data-page=chat]").click()
         page.locator(".live-focus").click()
+        page.locator(".chat-private .person").first.click()
         messages = page.locator(".chat-private .message")
         expect(messages).to_have_count(2)
         draft = page.get_by_label("回复草稿", exact=True)

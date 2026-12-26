@@ -99,6 +99,8 @@ def check(context, home, runtime):
         history = peer("workspace.thread", threadId=original["threadId"])
         assert history["messages"][-1]["text"] == "取消后仍可接收"
         page.locator(".page-switch select").select_option("chat")
+        expect(chat.locator(".messages")).to_have_count(0)
+        chat.locator(".person").filter(has_text="测试联系人").click()
         expect(chat.locator(".messages")).to_contain_text("取消后仍可接收")
         expect(chat.locator(".compose")).to_contain_text("账号已删除，仅可查看历史")
         expect(chat.get_by_role("button", name="在线发送")).to_have_count(0)
