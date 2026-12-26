@@ -176,7 +176,9 @@ internal sealed partial class DeviceImport
                 if(useDevice)
                 {
                     phone=args.Text("me",24);
-                    if(!ValidPhone(phone))throw new InvalidOperationException("请填写带国家区号的本人号码。");
+                    bool identify=args.Flag("identifyOwner") && args.Flag("consent") && engine==DirectClient.Primary &&
+                        phone=="" && access.Phone=="" && webPhone==null && args.Text("scope")==(access.IsSeat?"rooms":"all");
+                    if(!identify && !ValidPhone(phone))throw new InvalidOperationException("请填写带国家区号的本人号码。");
                     contact=access.IsSeat?null:Scope(args,phone);
                     followCustomers=args.Text("scope")=="customers";
                     CheckAccess(db);
@@ -184,7 +186,7 @@ internal sealed partial class DeviceImport
                     source="device";
                     receiveMedia=args.Flag("media")&&access.Media;
                     direct=new DirectClient(db,Account,access.Generation,phone,receiveMedia,contact?.Phone??"",role:Role,requestHistory:requestHistory,engine:engine,
-                        verifyUnconfirmed:args.Flag("verifyUnconfirmed") && args.Flag("consent") && !requestHistory);
+                        identifyOwner:identify,verifyUnconfirmed:args.Flag("verifyUnconfirmed") && args.Flag("consent") && !requestHistory);
                 }
                 else
                 {
@@ -253,7 +255,7 @@ internal sealed partial class DeviceImport
             suggestFill=Role=="assistant" && args.Flag("suggestFill");
             FillWhenLinked=suggestFill && !existing && !follow && args.Flag("fillWhenLinked");
             bool autoRead=args.Flag("autoRead");
-            if(autoRead && (direct==null || access.IsSeat || !background || !args.Flag("send")))throw Changed();
+            if(autoRead && (direct==null || access.IsSeat && Native || !background || !args.Flag("send")))throw Changed();
             send=args.Flag("send");
             sendFiles=args.Flag("sendFiles");
             if(sendFiles && (!access.IsSeat || !send))throw Changed();
@@ -278,7 +280,8 @@ internal sealed partial class DeviceImport
                         .ToDictionary(t=>t.Phone,t=>(t.Thread,t.Customer));
                     if(known.Count==0)throw new InvalidOperationException("上次授权的私聊已不在接收范围，请重新选择。");
                 }
-                if(autoRead)readAfter=sql.Id("SELECT coalesce(max(id),0) FROM as_pending");
+                if(direct!=null)readAfter=sql.Id(access.IsSeat?"SELECT coalesce(max(id),0) FROM as_room_message":
+                    "SELECT coalesce(max(id),0) FROM as_pending");
                 sql.Exec("""
                     INSERT INTO wa_identity(account,generation,phone,session,port,stamp) VALUES($p0,$p1,$p2,$p3,$p4,$p5)
                     ON CONFLICT(account) DO UPDATE SET generation=$p1,phone=$p2,session=$p3,port=$p4,stamp=$p5
@@ -288,7 +291,7 @@ internal sealed partial class DeviceImport
                     (access.IsSeat?(Role=="vip"?"VIP ":"客服 ")+Account+" · 群目录及逐个授权的群聊":
                         (Role=="third"?"三方 ":"助理 ")+Account+(contact!=null?" · 指定一位联系人":followCustomers?" · 跟随客户中心":known!=null?" · 仅本机已有私聊":" · 全部可用私聊"))+
                     (background?" · 锁定后继续后台接收":interval==0?" · 单次":$" · 每 {minutes} 分钟")+
-                    (includeArchived?" · 含已归档私聊":"")+(receiveMedia?" · 允许媒体":"")+(send?" · 允许逐条确认发送":"")+(autoRead?" · 前台自动回传可见私聊来信已读":"")+
+                    (includeArchived?" · 含已归档私聊":"")+(receiveMedia?" · 允许媒体":"")+(send?" · 允许逐条确认发送":"")+(autoRead?" · 前台自动回传可见来信已读":"")+
                     (profileNames?" · 补齐客户显示名":"")+(portraits?" · 自动采集会话头像":"")+(suggestFill?" · 对照客户中心生成补档建议":"")+(FillWhenLinked?" · 关联后自动补空":"")+
                     (live?" · WAHA 实时通知":"")+(sendFiles?" · 允许发送群附件":""));
                 tx.Commit();
@@ -680,7 +683,19 @@ internal sealed partial class DeviceImport
             var device=direct!;
             device.Revive(db);
             ExpireHistory();
-            status=device.CheckedStatus(phone);
+            // Never bind from the UI or the QR payload. Only the verified online event
+            // carries the owner. Recheck duplicates and current generation before ready.
+            if(phone=="")
+            {
+                status=device.Status;
+                if(status=="WORKING")
+                {
+                    phone=device.Me;
+                    if(!ValidPhone(phone))throw Changed();
+                    Validate(sql);
+                }
+            }
+            else status=device.CheckedStatus(phone);
             if(status!="SCAN_QR_CODE")lastDeviceCode=null;
             if(status is "FAILED" or "REVOKED")
                 throw new InvalidOperationException(device.Error.Length==0?"设备已退出，请重新配对。":device.Error);
@@ -997,6 +1012,20 @@ internal sealed partial class DeviceImport
             var bare=rest[(rest.IndexOf('_')+1)..];
             return sql.Rows("WITH candidate(owner,peer,token,jid,longJid) AS (VALUES ($p0,$p1,$p2,$p3,$p4)) "+Workspace.ExternalIds,
                 r=>r.GetString(0),access.Account,peer,bare,rest,rest.Replace("@c.us_","@s.whatsapp.net_",StringComparison.Ordinal));
+        }
+
+        public void EnableMessaging(SqliteConnection db,JsonElement args)
+        {
+            if(!Background || phase!="online" || direct==null || Native || direct.ArchiveWaiting ||
+                direct.Status!="WORKING" || direct.Me!=Phone || args.Int("approval",-1)!=ApprovalVersion ||
+                !args.Flag("confirm") || args.Text("account",30)!=Account || args.Text("role",20)!=Role ||
+                args.Int("generation",-1)!=access.Generation || AutoRead || Sending!=null)throw Changed();
+            CheckAccess(db);
+            new ModuleDb(db).Log("授权逐条发送与前台已读回传",Role+" · "+Account);
+            if(cancelSend.IsCancellationRequested){cancelSend.Dispose();cancelSend=new();}
+            send=true;
+            readIssue=false;
+            readConnection=direct.Connection;
         }
 
         public void EnableSend(SqliteConnection db,JsonElement args)

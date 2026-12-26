@@ -1,4 +1,4 @@
-# WS Nexus 0.3.1 工作台源码与操作手册
+# WS Nexus 0.3.2 工作台源码与操作手册
 
 [0.2.27 工作台与发布候选验收](../docs/next/recovery-0.2.27.md) · [0.2.25 私聊在线回应](../docs/next/reactions-0.2.25.md) · [0.2.24 在线编辑和撤回私聊](../docs/next/outbound-0.2.24.md) · [0.2.23 私聊编辑与撤回同步](../docs/next/changes-0.2.23.md) · [0.2.22 实时接收与断线补收](../docs/next/receive-0.2.22.md) · [0.2.21 在线收发与客户同步](../docs/next/link-0.2.21.md) · [0.2.20 消息采集与引用回复](../docs/next/response-0.2.20.md) · [0.2.19 群附件、引用和断线补收](../docs/next/relay-0.2.19.md) · [0.2.18 消息收发和稳定性](../docs/next/online-0.2.18.md) · [0.2.17 多语言补档和 Windows 验收](../docs/next/online-0.2.17.md) · [0.2.16 旧库私聊、群名册和锁定接收](../docs/next/online-0.2.16.md) · [0.2.15 独立号码迁移](../docs/next/online-0.2.15.md) · [0.2.14 旧库业务明细](../docs/next/online-0.2.14.md) · [0.2.13 旧库客户迁移与备份校验](../docs/next/online-0.2.13.md) · [0.2.12 私聊接收与群名册](../docs/next/online-0.2.12.md) · [0.2.11 私聊翻译与智能补档](../docs/next/online-0.2.11.md) · [0.2.10 通讯录与会话头像](../docs/next/online-0.2.10.md) · [0.2.9 补收、回执与联系人](../docs/next/online-0.2.9.md) · [0.2.8 设备直连与安装](../docs/next/online-0.2.8.md) · [0.2.7 群聊、监控和资料升级](../docs/next/online-0.2.7.md) · [63 项开发对照](../docs/next/parity-0.2.16.md) · [Windows 正式版与安装说明](../README.md)。
 
@@ -16,7 +16,7 @@
 
 ## 消息工作台操作说明
 
-以下操作适用于 0.3.1 源码中的桌面工作台。可下载版本见 [GitHub 正式发布页](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)。已有 v13 资料库无需迁移。
+以下操作适用于 0.3.2 源码中的桌面工作台。可下载版本见 [GitHub 正式发布页](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)。已有 v13 资料库无需迁移。
 
 点击四栏顶部的「关联设备」，选定账号后使用设备直连或内置备用 Whatsmeow，两种方式均可在应用内扫码。群组监控在「同步群组」中单独选择。接收不依赖旧版网页窗口。请先阅读[两种连接的操作说明与数据范围](../docs/next/whatsapp-connections-0.2.38.md)。
 

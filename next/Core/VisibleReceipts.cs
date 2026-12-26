@@ -36,12 +36,52 @@ internal sealed partial class DeviceImport
         return local;
     }
 
+    internal object ReadRoomVisible(SqliteConnection db,JsonElement args)
+    {
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        var job=jobs.GetValueOrDefault(args.Text("readTicket",32));
+        Action? afterCommit=null;
+        var local=Assistant.Room(sql,args,()=>{
+            if(job!=null && job.Account==args.Text("account",30) && job.Role==args.Text("role",20))
+                afterCommit=job.CaptureRoomRead(sql,args);
+        });
+        tx.Commit();
+        afterCommit?.Invoke();
+        return local;
+    }
+
     sealed partial class Job
     {
         string readConnection="";
         long readAfter;
         volatile bool readIssue;
         bool AutoRead=>send && Background && direct!=null && readConnection!="" && direct.Connection==readConnection;
+
+        internal Action? CaptureRoomRead(ModuleDb sql,JsonElement args)
+        {
+            int room=args.Int("id"),last=args.Int("last"),approval=args.Int("readApproval",-1);
+            if(!AutoRead || rooms==null || Native || direct!.ArchiveWaiting || approval!=ApprovalVersion ||
+                !rooms.Watching.TryGetValue(room,out var grant) || !Current(rooms,grant) ||
+                !args.TryGetProperty("readIds",out var selected) || selected.ValueKind!=JsonValueKind.Array ||
+                selected.GetArrayLength() is <1 or >50 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
+                    !e.TryGetInt64(out var n) || n<=0))return null;
+            try {Validate(sql);}
+            catch(InvalidOperationException){return null;}
+            string jid=grant.Group.group,prefix="false_"+jid+"_";
+            if(SeatOnline.Read(sql,rooms.Seat,room).Jid!=jid)return null;
+            var keys=sql.Rows("""
+                SELECT s.external FROM seat_seen s JOIN as_room_message m ON m.id=s.message AND m.room=s.room
+                JOIN as_room r ON r.id=m.room WHERE s.room=$p0 AND m.id>$p1 AND m.id>r.last_read
+                AND m.id<=$p2 AND m.outgoing=0 AND s.quiet=0 AND m.id IN (SELECT value FROM json_each($p3))
+                AND EXISTS(SELECT 1 FROM as_room_message WHERE room=$p0 AND id=$p2)
+                AND NOT EXISTS(SELECT 1 FROM crm_excluded e WHERE e.phone=m.sender OR '+'||e.phone=m.sender)
+                ORDER BY m.id
+                """,r=>r.GetString(0),room,readAfter,last,selected.GetRawText())
+                .Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).Select(x=>x[prefix.Length..])
+                .Where(x=>x.Length is >0 and <=140).ToArray();
+            return keys.Length==0?null:()=>ReportVisible(jid,approval,keys,grant.Token);
+        }
 
         internal string[] ReadKeys(ModuleDb sql,JsonElement args,bool waiting,string peer,int approval)
         {
@@ -86,13 +126,13 @@ internal sealed partial class DeviceImport
             }
         }
 
-        public void ReportVisible(string peer,int approval,string[] keys)
+        public void ReportVisible(string peer,int approval,string[] keys,string? roomToken=null)
         {
             if(!AutoRead || approval!=ApprovalVersion)return;
             _=Report(direct!,readConnection,cancelSend.Token);
             async Task Report(DirectClient client,string connection,CancellationToken token)
             {
-                if(await client.ReportVisible(connection,peer,keys,token))
+                if(await client.ReportVisible(connection,peer,keys,token,roomToken))
                     Interlocked.Add(ref readSubmitted,keys.Length);
                 else if(!token.IsCancellationRequested)readIssue=true;
             }
@@ -103,7 +143,7 @@ internal sealed partial class DeviceImport
 internal sealed partial class DirectClient
 {
     // Reading must never occupy the text/media send slot or replace LastSubmission.
-    sealed record ReadRequest(string Connection,string Phone,string First,TaskCompletionSource<bool> Result);
+    sealed record ReadRequest(string Connection,string Phone,string First,TaskCompletionSource<bool> Result,string? RoomToken);
     readonly ConcurrentDictionary<string,ReadRequest> reading=new();
 
     // The helper permits one privacy check per socket. Manual receipts share this
@@ -113,8 +153,11 @@ internal sealed partial class DirectClient
     bool CompleteRead(string kind,JsonElement data)
     {
         if(!reading.TryGetValue(PacketKey(data,"id"),out var request))return false;
-        request.Result.TrySetResult(kind=="private-read" && request.Connection==Connection &&
-            data.Text("connectionId")==request.Connection && data.Text("phone")==request.Phone &&
+        bool match=request.RoomToken==null ? kind=="private-read" && data.Text("phone")==request.Phone :
+            kind=="group-read" && data.Text("jid")==request.Phone && data.Text("token")==request.RoomToken &&
+            Selected(request.Connection,request.Phone,request.RoomToken);
+        request.Result.TrySetResult(match && request.Connection==Connection &&
+            data.Text("connectionId")==request.Connection &&
             PacketKey(data,"originalId")==request.First);
         return true;
     }
@@ -134,26 +177,32 @@ internal sealed partial class DirectClient
         }
     }
 
-    internal async Task<bool> ReportVisible(string connection,string peer,string[] keys,CancellationToken token)
+    internal async Task<bool> ReportVisible(string connection,string peer,string[] keys,CancellationToken token,string? roomToken=null)
     {
-        if(!PrivateSocket || reading.Count>=8 || !active || archiveWaiting || Connection!=connection ||
-            !Includes(peer) || keys.Length is <1 or >50)return false;
+        bool Allowed()=>roomToken==null ? PrivateSocket && Includes(peer) :
+            role is "support" or "vip" && Engine==Primary && Selected(connection,peer,roomToken);
+        if(reading.Count>=8 || !active || archiveWaiting || Connection!=connection ||
+            !Allowed() || keys.Length is <1 or >50)return false;
         int approval=ApprovalVersion;
         bool acquired=false;
         var id=Guid.NewGuid().ToString("N").ToUpperInvariant();
         var response=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if(!reading.TryAdd(id,new(connection,peer,keys[0],response)))return false;
+        if(!reading.TryAdd(id,new(connection,peer,keys[0],response,roomToken)))return false;
         try
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
             using var activeRead=CancellationTokenSource.CreateLinkedTokenSource(token,timeout.Token);
-            using var attempt=TrackRead(peer,keys,activeRead);
+            using var attempt=roomToken==null?TrackRead(peer,keys,activeRead):null;
             await receiptGate.WaitAsync(activeRead.Token);
             acquired=true;
-            if(approval!=ApprovalVersion || !active || archiveWaiting || Connection!=connection || !Includes(peer))return false;
-            await Write(new {action="desktop-read",id,connectionId=connection,phone=peer,
-                originalId=keys[0],additionalIds=keys[1..]},connection,activeRead.Token,timeout.Token);
+            if(approval!=ApprovalVersion || !active || archiveWaiting || Connection!=connection || !Allowed())return false;
+            object command=roomToken==null
+                ? new {action="desktop-read",id,connectionId=connection,phone=peer,syncChat=Engine==Primary,
+                    originalId=keys[0],additionalIds=keys[1..]}
+                : new {action="group-read",id,connectionId=connection,jid=peer,token=roomToken,
+                    originalId=keys[0],additionalIds=keys[1..]};
+            await Write(command,connection,activeRead.Token,timeout.Token);
             return await AwaitRead(response.Task,connection,id,activeRead.Token);
         }
         catch {return false;} // Never resubmit a read whose outcome is unknown.

@@ -246,6 +246,7 @@ internal sealed partial class DeviceImport(object serial)
                     try { job.Remember(db,args.Flag("resume")); }
                     catch { Remove(db,job); throw new InvalidOperationException("无法保存本机接收设置，已停止连接。"); }
                     break;
+                case "device.enableMessaging": job.EnableMessaging(db,args); revision++; break;
                 case "device.enableSend": job.EnableSend(db,args); revision++; break;
                 case "device.now": job.Wake(db); break;
                 case "device.retryArchive": job.RetryArchive(db,args); break;

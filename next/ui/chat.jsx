@@ -3400,10 +3400,10 @@ function RoomThread({go,positions,notes,quotes,role,account,id,notify,refresh,en
       reading=true
       if(deferred)return show()
       const last=Math.max(...pending.map(m=>m.id))
-      request({op:'read',last}).then(refresh).catch(e=>{reading=false;notify(e.message)})
+      request({op:'read',last,...(watching?visibleReceipts(row,el):{})}).then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
     return watchReading(read,el)
-  },[page,current,enabled,backfill.active,deferred,active,preview])
+  },[page,current,enabled,backfill.active,deferred,active,preview,watching,row?.autoRead,row?.approval,row?.ticket])
   async function readPending() {
     setBusy(true)
     try {

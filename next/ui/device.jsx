@@ -147,7 +147,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         const data=await call('device.poll',{ticket:job.ticket})
         if(!watching||op.current!==job)return
         if(!pairingVisible()||performance.now()>=deadline)return hide()
-        if(data.phase==='ready')return show(data)
+        if(data.phase==='ready')return job.quick?finishQuick(job,data):show(data)
         if(direct&&data.phase==='code'){
           // An unchanged code is omitted from polls. Keep the current
           // image only while the device is still offering that code.
@@ -181,7 +181,10 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
       }
       job.ticket=data.ticket
       if(data.phase==='code'&&!pairingVisible())throw Error('配对码已隐藏，请重新核对。')
-      if(data.phase==='ready')job.showPairing=false
+      if(data.phase==='ready'){
+        job.showPairing=false
+        if(job.quick)return finishQuick(job,data)
+      }
       if(data.phase==='offline'&&data.status==='SCAN_QR_CODE'&&consumePairing(job)){
         show({phase:'loadingCode'})
         return step(job,'code',{ticket:job.ticket,confirm:true})
@@ -191,7 +194,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
       if(action==='start'&&data.background){
         op.current=null
         changed()
-        const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可直接回复。':'可在会话中授权回复。'
+        const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':data.send?'同步期间可直接回复。':'可在会话中授权回复。'
         notify(seat?'正在读取群目录，请选择要接收的群聊':label+' '+account+' 已开启后台接收。'+hint,true)
         if(seat||fromChat&&!stayOnBoard)leave('chat',{role:row.role,synced:fromChat})
         else leave()
@@ -207,6 +210,27 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         if(data.phase==='offline')warn(direct?'需要扫码，请在下方确认后显示配对码。':offline[data.status]||'无法确认会话身份，请检查本机服务。')
       }
     }catch(e){if(op.current===job)fail(e)}
+  }
+  // One foreground action grants the advertised defaults, never web pairing,
+  // unconfirmed credentials, media, contact enrichment or an unselected group.
+  const quickAvailable=direct&&!backup&&config.installed&&!webLogin&&!simple&&!config.remembered&&
+    (seat||row.role==='assistant'||row.role==='third')
+  function quickLogin(){
+    if(!quickAvailable||op.current||!pairingVisible())return
+    const defaults=seat?{role:row.role,scope:'rooms'}:
+      {role:row.role,scope:'all',includeArchived:true,requestHistory:true}
+    const job=op.current={showPairing:true,quick:defaults}
+    warn('');show({phase:'checking'})
+    step(job,'probe',{...connection,...defaults,manage:true,consent:true,me:config.phone||'',identifyOwner:!config.phone})
+  }
+  function finishQuick(job,data){
+    if(op.current!==job)return
+    if(!pairingVisible()||!valid(data.phone)||config.phone&&config.phone!==data.phone||data.storeDisabled)
+      return fail(new Error('未能在前台确认扫码身份，请重新检查设备连接。'))
+    const grants=job.quick
+    job.quick=null
+    show({...data,phase:'syncing'})
+    return step(job,'start',{...grants,ticket:job.ticket,confirm:true,interval:0,background:true,resume:true,send:true,autoRead:true})
   }
   function probe(event){
     event.preventDefault()
@@ -265,7 +289,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     if(webLogin&&(!webLogin.current(me)||me!==progress.phone))return fail(new Error('网页登录已变化，请重新核对本人号码。'))
     show({...progress,phase:'syncing'})
     step(job,'start',{ticket:job.ticket,confirm,...(webLogin?{webPhone:me}:{}),...scope,interval,background,profileNames:names,resume:canResume&&resume,...(canCollect?{portraits}:{}),
-      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,...(autoRead&&send&&direct&&!simple&&!seat&&background?{autoRead:true}:{}),sendFiles:!backup&&seat&&send&&sendFiles})
+      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,...(autoRead&&send&&direct&&!simple&&(!seat||!backup)&&background?{autoRead:true}:{}),sendFiles:!backup&&seat&&send&&sendFiles})
   }
   function chooseConnection(choice){
     const transport=choice==='waha'?'waha':'device'
@@ -349,6 +373,11 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <button class="btn" onClick={authorize}>检查{label}授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
         <ConnectionPicker config={config} choose={chooseConnection}/>
+        {quickAvailable&&<div class="mt-stack">
+          <button class="btn primary" type="button" onClick={quickLogin}>扫码登录 WhatsApp</button>
+          <small class="mt-hint">自动识别本人号码{config.phone?'并核对原绑定':''}。扫码同意{seat?'读取群目录，选群后才收消息':'接收全部私聊（含归档）并请求历史'}，保持后台接收，允许手动发送，读到底时同步手机已读。对方可能看到蓝勾。锁定后仅接收。</small>
+          <strong>手动设置（可选）</strong>
+        </div>}
         {paired&&<button type="button" class="btn" onClick={reconnect}>重新连接</button>}
         {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>通过电脑网络连接 WhatsApp。请用手机的“已关联设备”扫码。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'设备直连暂不可用。请安装含设备组件的完整程序，或选择内置备用。'}</p>:<>
@@ -406,8 +435,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
         {!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setAutoRead(false);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 点击发送或回车直接发出</label>}
-        {!simple&&direct&&!seat&&background&&send&&<label>
-          <input type="checkbox" checked={autoRead} onChange={e=>{setAutoRead(e.currentTarget.checked);approve(false)}}/> 本次连接自动回传私聊已读
+        {!simple&&direct&&(!seat||!backup)&&background&&send&&<label>
+          <input type="checkbox" checked={autoRead} onChange={e=>{setAutoRead(e.currentTarget.checked);approve(false)}}/> 本次连接自动回传{seat?'群聊':'私聊'}已读
           <br/><span class="mt-hint">仅回传本次连接收到、前台读到底时可见的新来信。对方可能看到蓝钩。锁定、断线或停止后关闭。</span>
         </label>}
         {!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
@@ -553,6 +582,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
       const group=item.account===''
       await call((group?'groupSync.':'device.')+action,{account:item.account,ticket:item.ticket,
         ...(action==='autoResume'?{role:item.role,generation:item.generation,enabled:!item.autoResume,confirm:true}:{}),
+        ...(action==='enableMessaging'?{role:item.role,generation:item.generation,approval:item.approval,confirm:true}:{}),
         ...(action==='retryArchive'?{role:item.role,approval:item.approval,confirm:true}:{})})
       review(null)
       if(expand)expandScope({account:item.account,role:item.role,generation:item.generation,stoppedTicket:item.ticket})
@@ -594,7 +624,9 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {!compact&&direct&&r.account&&<small title="仅统计本次接收期间确实改变本机未读的消息。手机上的手工未读标记不计入。">本人已读同步 {r.readSynced||0} 条
             {r.readSubmitted>0&&<span title="设备已提交，手机显示以实际为准"> · 已自动回传 {r.readSubmitted} 条</span>}</small>}
           {r.unresolvedLids>0&&<small role="status" class="sync-issue">本轮有 {r.unresolvedLids} 个会话未核实号码，下一轮将重新检查。</small>}
-          {r.autoRead&&<small>已开启私聊已读回传。停止连接可关闭。</small>}
+          {direct&&r.account&&r.phase==='online'&&!r.autoRead&&!backupDevice(r)&&<button class="link" type="button"
+            disabled={busy||r.archiveWaiting} onClick={()=>run(r,'enableMessaging')}>启用手动发送和手机已读同步（对方可能看到蓝勾）</button>}
+          {r.autoRead&&<small>已开启{seat?'群聊':'私聊'}已读回传。停止连接可关闭。</small>}
           {r.readIssue&&<small role="status" class="sync-issue">部分已读回传未确认，请核对手机。</small>}
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
