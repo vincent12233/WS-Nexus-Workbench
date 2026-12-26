@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,19 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.40') {
+        if ($version -ceq '0.3.1') {
+            $changes = @(
+                '界面改用开源组件 Ant Design 和 Tabler 图标，统一浅色、深色主题和侧栏菜单。账号管理和资料核对改为卡片，次要操作收进「更多操作」，状态按含义着色。'
+                '接收更稳定。设备进程意外结束、网络或代理切换后自动重连，保留配对和授权。其他程序占用资料库或磁盘已满时保留未保存的消息，恢复后自动继续，并在顶栏下方说明原因。等待期间请勿强制退出，尚未保存的内容只在内存中。手机解除关联后仍需重新扫码。'
+                '助理私聊和三方私聊新增「待回复」，等待最久的客户排在最前，满 15 分钟标为橙色。只计算近 24 小时已收到的私聊，发送失败或待确认的回复不算已回复。账号未连接时请先核对手机。'
+                '新增「管理常用语」，可批量粘贴、复制到同一角色的其他账号，并支持客户姓名和助理名称占位。在私聊输入框输入 / 可查找常用语，按 Enter 只填入草稿，不发送。'
+                '翻译回复草稿时按会话建议目标语言。保存译文前在本机对照数字、链接和邮箱，有差异时须人工核对。译文的语气、人名和含义仍需自行检查。'
+                '「账号管理」新增「连接自检」和「导出运行日志」。运行日志只含时间、连接状态和错误代码，不含消息、姓名、号码或密钥，不会上传。'
+                '设备直连和内置备用 Whatsmeow 均为非官方多设备连接，使用电脑网络，无需 Docker。原配对、接收范围、排除号码和发送授权规则不变。历史补收和回执取决于设备提供的信息，发现缺口请对照手机。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+                '如需回退，请再次备份并完全退出，双击完整解压包内的 Rollback.cmd。仅在上一次安装有记录且资料库结构相同时可切回旧程序。回退不会降级资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.40') {
             $changes = @(
                 '四栏总览的助理私聊和三方私聊新增「待回复」，等待最久的客户排在最前，满 15 分钟标为橙色。工具栏显示总数和最久等待时间。设备直连、内置备用、WAHA 和网页登录的账号都计入，待关联号码也计入。只计算近 24 小时已收到的私聊，发送失败或待确认的回复不算已回复。账号未连接时请先核对手机。'
                 '翻译回复草稿时按会话建议目标语言。保存译文或替换草稿前，在本机对照数字、链接和邮箱，有差异时须人工核对。译文的语气、人名和含义仍需自行检查。'

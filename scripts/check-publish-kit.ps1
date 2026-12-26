@@ -35,7 +35,7 @@
     Verify
     # Inspect the generated launcher including the exact PowerShell command boundaries.
     $fields = @{
-        VERSION = '0.2.40'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
+        VERSION = '0.3.1'; COMMIT = $sha; ARTIFACT = $item.id; RUN = $job.id; DIGEST = $digest
         EXPIRES = '2030-01-01 00:00:00'; THUMBPRINT = $pin.Thumbprint
         CERTSHA = $pin.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
     }
