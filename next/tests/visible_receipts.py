@@ -16,8 +16,12 @@ from seat_online import wait
 SCRIPT = FAKE.replace("    if(assistant && ['send'", """
     if(assistant && q.action==='desktop-cancel-read')continue
     if(assistant && q.action==='desktop-read'){
-        if(['PAUSE','SLOW'].includes(q.originalId))continue
+        if(['PAUSE','SLOW','BLOCK'].includes(q.originalId))continue
         assert.equal(q.connectionId,connectionId)
+        if(q.originalId==='UNCERTAIN'){
+            emit('private-command-error',{id:q.id,dispatched:true})
+            continue
+        }
         emit('private-read',{id:q.id,phone:q.phone,originalId:q.originalId})
         continue
     }
@@ -139,6 +143,38 @@ def check(call, runtime, role, enable):
              latestPendingId=page["latestPendingId"], visible=latest)
         badge(call, role, 0)
         assert len(commands()) == 4, commands()
+        # One slow SDK check must not drop the ninth visible update. Locally
+        # rereading the same positions must not enqueue duplicate receipts.
+        device.private("gate", key="BLOCK")
+        badge(call, role, 1)
+        call("workspace.read", **selection())
+        block = wait(commands, lambda r: len(r) == 5)[-1]
+        burst = ["FAST" + str(i) for i in range(12)]
+        for key in burst:
+            device.private(key, key=key)
+            badge(call, role, 1)
+            args = selection()
+            call("workspace.read", **args)
+            call("workspace.read", **args)
+            badge(call, role, 0)
+        assert len(commands()) == 5
+        assert info().get("readPending") == 1 + len(burst), info()
+        device.emit("private-read", id=block["id"], phone=CONTACT, originalId="BLOCK")
+        drained = wait(info, lambda d: d["readPending"] == 0, timeout=6)
+        assert drained["readSubmitted"] == 7 + len(burst) and not drained["readIssue"], drained
+        assert sorted(key for cmd in commands()[5:] for key in [cmd["originalId"], *cmd["additionalIds"]]) == sorted(burst)
+        # A failed post-dispatch acknowledgement is visible even after the
+        # local unread badge clears. Never blindly resend it.
+        device.private("uncertain", key="UNCERTAIN")
+        badge(call, role, 1)
+        args = selection()
+        call("workspace.read", **args)
+        badge(call, role, 0)
+        failure = wait(info, lambda d: d["readIssue"])
+        assert failure["readUnconfirmed"] == 1 and failure["readSubmitted"] == drained["readSubmitted"]
+        call("workspace.read", **args)
+        assert [cmd["originalId"] for cmd in commands()].count("UNCERTAIN") == 1
+    command_count = len(commands())
     device.emit("reconnecting")
     device.emit("online")
     wait(info, lambda d: d["approval"] != row["approval"])
@@ -147,7 +183,7 @@ def check(call, runtime, role, enable):
     badge(call, role, 1)
     call("workspace.read", **(selection() | dict(readApproval=info()["approval"])))
     badge(call, role, 0)
-    assert len(commands()) == (4 if enable else 0), commands()
+    assert len(commands()) == command_count, commands()
     assert not device.commands("send")
     call("device.stop", **scope, ticket=ticket)
 

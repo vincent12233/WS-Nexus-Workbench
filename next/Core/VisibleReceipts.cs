@@ -55,6 +55,8 @@ internal sealed partial class DeviceImport
     {
         string readConnection="";
         long readAfter;
+        int readPending;
+        long readUnconfirmed;
         volatile bool readIssue;
         bool AutoRead=>send && Background && direct!=null && readConnection!="" && direct.Connection==readConnection;
 
@@ -129,12 +131,30 @@ internal sealed partial class DeviceImport
         public void ReportVisible(string peer,int approval,string[] keys,string? roomToken=null)
         {
             if(!AutoRead || approval!=ApprovalVersion)return;
+            // Bound outstanding work by message count rather than number of UI
+            // updates. A slow privacy check must not discard the ninth arrival.
+            // Only keys captured before the local commit can enter this queue.
+            if(Interlocked.Add(ref readPending,keys.Length)>512)
+            {
+                Interlocked.Add(ref readPending,-keys.Length);
+                Interlocked.Add(ref readUnconfirmed,keys.Length);
+                readIssue=true;
+                return;
+            }
             _=Report(direct!,readConnection,cancelSend.Token);
             async Task Report(DirectClient client,string connection,CancellationToken token)
             {
-                if(await client.ReportVisible(connection,peer,keys,token,roomToken))
-                    Interlocked.Add(ref readSubmitted,keys.Length);
-                else if(!token.IsCancellationRequested)readIssue=true;
+                try
+                {
+                    if(await client.ReportVisible(connection,approval,peer,keys,token,roomToken))
+                        Interlocked.Add(ref readSubmitted,keys.Length);
+                    else if(!token.IsCancellationRequested)
+                    {
+                        Interlocked.Add(ref readUnconfirmed,keys.Length);
+                        readIssue=true;
+                    }
+                }
+                finally {Interlocked.Add(ref readPending,-keys.Length);}
             }
         }
     }
@@ -177,13 +197,12 @@ internal sealed partial class DirectClient
         }
     }
 
-    internal async Task<bool> ReportVisible(string connection,string peer,string[] keys,CancellationToken token,string? roomToken=null)
+    internal async Task<bool> ReportVisible(string connection,int approval,string peer,string[] keys,CancellationToken token,string? roomToken=null)
     {
         bool Allowed()=>roomToken==null ? PrivateSocket && Includes(peer) :
             role is "support" or "vip" && Engine==Primary && Selected(connection,peer,roomToken);
-        if(reading.Count>=8 || !active || archiveWaiting || Connection!=connection ||
+        if(approval!=ApprovalVersion || !active || archiveWaiting || Connection!=connection ||
             !Allowed() || keys.Length is <1 or >50)return false;
-        int approval=ApprovalVersion;
         bool acquired=false;
         var id=Guid.NewGuid().ToString("N").ToUpperInvariant();
         var response=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -191,12 +210,16 @@ internal sealed partial class DirectClient
         try
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            // Use independent queue and SDK budgets. Never drain an old queue
+            // through a new connection, account grant or group subscription.
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
             using var activeRead=CancellationTokenSource.CreateLinkedTokenSource(token,timeout.Token);
             using var attempt=TrackRead(peer,keys,activeRead);
             await receiptGate.WaitAsync(activeRead.Token);
             acquired=true;
-            if(approval!=ApprovalVersion || !active || archiveWaiting || Connection!=connection || !Allowed())return false;
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            if(approval!=ApprovalVersion || !active || archiveWaiting || Connection!=connection || !Allowed() ||
+                keys.Any(key=>AmbiguousRead(peer,key) || AwaitingReadCheck(peer,key)))return false;
             object command=roomToken==null
                 ? new {action="desktop-read",id,connectionId=connection,phone=peer,syncChat=Engine==Primary,
                     originalId=keys[0],additionalIds=keys[1..]}

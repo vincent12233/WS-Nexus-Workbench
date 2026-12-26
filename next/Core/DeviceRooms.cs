@@ -14,6 +14,14 @@ internal sealed partial class DeviceImport
             string operation=args.Text("operation",32);
             if(!receipts.TryGetValue(operation,out var r)||r.Role!=role||r.Account!=account)
                 throw new InvalidOperationException("本次发送结果已失效，请核对手机与群聊记录。");
+            // A verified echo may have settled the operation since the original
+            // connection was lost, including before the UI's first poll.
+            if(r.Phase=="unknown" && new ModuleDb(db).Id("""
+                SELECT 1 FROM seat_delivery d JOIN seat_link l ON l.room=d.room
+                JOIN maintenance_account a ON a.code=l.account AND a.generation=l.generation
+                WHERE d.operation=$p0 AND d.phase='sent' AND l.account=$p1 AND a.role=$p2
+                """,operation,account,role)==1)
+                receipts[operation]=r=r with {Phase="sent",Error=""};
             return new {operation,r.Phase,r.Error};
         }
         if(!jobs.TryGetValue(args.Text("ticket",40),out var job) || !job.Background ||
@@ -199,7 +207,7 @@ internal sealed partial class DeviceImport
                 !state.Watching.TryGetValue(args.Int("id"),out var grant) || grant.Group.group!=args.Text("jid",64) ||
                 begin && (state.ApprovedVersion!=version || state.Approval=="" || state.Approval!=args.Text("operation",32)))throw Changed();
             state.Approval="";
-            var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",sendFiles);
+            var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",sendFiles,direct!=null);
             if(!begin){state.Approval=item.Operation;state.ApprovedVersion=version;}
             return item;
         }

@@ -1,7 +1,7 @@
 import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
-import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner} from './icons.js'
+import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw} from './icons.js'
 import {call} from './api.js'
 import './groups-art.css'
 import {boxNames} from './data.js'
@@ -18,8 +18,9 @@ function Count({n}){
   return n>0?<span class="live-count" title={n+' 条未读'} aria-label={'未读 '+n}>{n}</span>:null
 }
 
-export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting}){
+export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync}){
   const total=Object.values(chatUnread).reduce((a,b)=>a+b,0)
+  const warning=channels.some(([key])=>receptionState(connections,key).alert)
   return <>
     <header class="live-tools">
       <div class="live-mode">
@@ -29,6 +30,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
       <span class="live-total">未读 <b>{total}</b> 条</span>
       <WaitingTotal replies={replies} show={showWaiting}/>
       {!overview&&role==='third'&&<button class="link" onClick={switchThird}>{localThird?'在线私聊':'本机记录'}<ChevronRight/></button>}
+      {connect&&<button class="link sync-launch" data-alert={warning} title="消息同步中心" aria-label="消息同步中心" onClick={openSync}><RotateCcw/><span>同步中心</span></button>}
       {connect&&<button class="link" title="关联设备" aria-label="关联设备" onClick={connect}><Radio/><span>关联设备</span></button>}
       {webSwitch}
       <button class="link" title="管理账号" onClick={()=>go('accounts',{role,tab:'accounts'})}><Settings/><span>管理账号</span></button>

@@ -18,5 +18,5 @@
     "esbuild": "0.28.2",
     "unplugin-icons": "^24.0.1"
   },
-  "version": "0.3.2"
+  "version": "0.3.3"
 }

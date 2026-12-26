@@ -151,16 +151,44 @@ internal sealed partial class DirectClient : IDisposable
     internal int FilteredRows {get;private set;}
     internal bool ArchiveVerified=>includeArchived && !archiveWaiting && Connection!="" && verifiedArchive==Connection;
 
-    sealed class Pending(string target,string grant="",string text="",string originalId="",string control="",bool outgoing=true)
+    sealed class Pending(string target,string grant="",string text="",string originalId="",string control="",bool outgoing=true,
+        string sendConnection="",bool recoverText=false,string? submission=null)
     {
         internal readonly string Control=control;
         internal readonly bool Outgoing=outgoing;
-        internal readonly string Target=target, Grant=grant, Text=text, OriginalId=originalId, Id=Guid.NewGuid().ToString("N").ToUpperInvariant();
+        internal readonly string Target=target, Grant=grant, Text=text, OriginalId=originalId,
+            Id=submission??Guid.NewGuid().ToString("N").ToUpperInvariant();
         internal readonly TaskCompletionSource<WahaClient.Sent> Result=new(TaskCreationOptions.RunContinuationsAsynchronously);
         long echo;
         int? echoAck;
         bool reported;
-        internal bool HasEvidence=>reported || echo!=0;
+        long verifiedEcho;
+        int? verifiedAck;
+        internal bool HasEvidence=>reported || echo!=0 || verifiedAck>0;
+
+        // The reader processes these before the disconnect event. A receipt by itself
+        // cannot attest to the text, and a local SDK echo alone is not delivery.
+        internal void ObserveReceipt(string connection,string peer,string token,string id,int ack)
+        {
+            if(connection==sendConnection && peer==Target && token==Grant && id==Id)
+                verifiedAck=Workspace.MergeAck(verifiedAck,ack);
+        }
+
+        internal void Disconnected(string connection)
+        {
+            if(recoverText && connection==sendConnection && verifiedEcho>0)
+                Result.TrySetResult(new(Key(Target,true,Id),verifiedEcho,verifiedAck){EchoOnly=verifiedAck is not >0});
+            else Result.TrySetException(Unknown());
+        }
+
+        // A stale "pending" or server status cannot cancel an earlier failure.
+        // Only evidence of actual delivery or reading can supersede it.
+        internal void Complete(string id,long at,int? status)
+        {
+            var ack=Workspace.MergeAck(verifiedAck,status);
+            if(ack==-1)Result.TrySetException(Unknown());
+            else Result.TrySetResult(new(id,at,ack));
+        }
 
         static long SentTime(JsonElement data)=>data.TryGetProperty("at",out var value) &&
             value.ValueKind==JsonValueKind.Number && value.TryGetInt64(out long at) &&
@@ -180,6 +208,11 @@ internal sealed partial class DirectClient : IDisposable
             }
             echo=at;
             echoAck=Workspace.MergeAck(echoAck,Ack(data));
+            if(sendConnection!="" && WireText(data,"connectionId")==sendConnection)
+            {
+                verifiedEcho=at;
+                verifiedAck=Workspace.MergeAck(verifiedAck,Ack(data));
+            }
             if(reported)CompleteText();
         }
 
@@ -192,7 +225,7 @@ internal sealed partial class DirectClient : IDisposable
                 return;
             }
             if(Control=="media-send" && kind=="private-uploaded" && SentTime(data) is >0 and var at)
-                Result.TrySetResult(new(Key(Target,true,Id),at,null));
+                Complete(Key(Target,true,Id),at,Ack(data));
             else if(Control=="send" && kind=="private-sent")
             {
                 // Normally the helper emits the text first, then an id-only confirmation.
@@ -205,11 +238,7 @@ internal sealed partial class DirectClient : IDisposable
             else Result.TrySetException(Unknown());
         }
 
-        void CompleteText()
-        {
-            if(echoAck==-1)Result.TrySetException(Unknown());
-            else Result.TrySetResult(new(Key(Target,true,Id),echo,echoAck));
-        }
+        void CompleteText()=>Complete(Key(Target,true,Id),echo,echoAck);
 
         static async Task ExpireMissingEcho(TaskCompletionSource<WahaClient.Sent> result)
         {
@@ -464,13 +493,14 @@ internal sealed partial class DirectClient : IDisposable
     // The next connection gets its own approval, archive state and history.
     void Disconnected(string status)
     {
+        string previous=active && !archiveWaiting && !stop.IsCancellationRequested?Connection:"";
         TakeCustomerRequest();
         archiveWaiting=archiveLimited=false;
         verifiedArchive="";
         Volatile.Write(ref history,new());
         selection=null;
         state=new(status);
-        sending?.Result.TrySetException(Unknown());
+        sending?.Disconnected(previous);
         foreach(var request in reading.Values)request.Result.TrySetResult(false);
     }
 
@@ -886,7 +916,8 @@ internal sealed partial class DirectClient : IDisposable
             throw new InvalidOperationException("请重新核对账号、接收范围及发送对象。");
         if(attachment!=null && !media)throw new InvalidOperationException("请先授权媒体并重新连接。");
         if(attachment==null && string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("请填写回复。");
-        var pending=new Pending(peer,text:text,control:attachment==null?"send":"media-send");
+        var pending=new Pending(peer,text:text,control:attachment==null?"send":"media-send",
+            sendConnection:connection,recoverText:attachment==null && replyTo==null);
         string mime=attachment==null?"":WahaClient.Mime(filename);
         string kind=WahaClient.MediaKind(mime,text);
         var quote=replyTo==null?null:new {id=replyTo.Id,outgoing=replyTo.Outgoing,text=replyTo.Text};

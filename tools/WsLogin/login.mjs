@@ -315,12 +315,43 @@ function connect(restore){
         keys.set(key.id,{remoteJid,alias:alias && aliasId(alias),at});
     }:undefined;
     let pendingRead,privacyQuery;
+    // Only the privacy lookup is safe to retry. Do not let a canceled SDK query
+    // overwrite the privacy cache after a new request chose read vs read-self.
+    async function refreshReadPrivacy(granted,canceled){
+        if(privacyQuery)await Promise.race([privacyQuery.catch(()=>{}),canceled]);
+        for(let retry=0;;retry++){
+            if(!granted())throw Error('read canceled');
+            privacyQuery=current.fetchPrivacySettings(true).finally(()=>{privacyQuery=undefined;});
+            let privacy;
+            try{privacy=await Promise.race([privacyQuery,canceled]);}
+            catch(error){
+                if(retry || !granted())throw error;
+                await Promise.race([new Promise(resolve=>setTimeout(resolve,250)),canceled]);
+                continue;
+            }
+            if(!granted() || !['all','none'].includes(privacy?.readreceipts))throw Error('privacy unavailable');
+            return;
+        }
+    }
     // readMessages sends a receipt. markRead syncs the chat state with our own phone.
     // Only update the range ending at an actual verified inbound key, never wall-clock time.
-    async function syncRead(keys,entries,granted,mark){
+    async function syncRead(keys,entries,granted,mark,canceled){
+        if(!granted())throw Error('conversation changed');
         await current.readMessages(keys);
         if(!granted())throw Error('conversation changed');
         if(mark){
+            // On first pairing the SDK may already deliver texts while the app
+            // state key for chatModify is still arriving. Wait once, without
+            // replaying the receipt or guessing whether a failed patch landed.
+            if(!auth.state.creds.myAppStateKeyId){
+                const ready=Promise.withResolvers();
+                const changed=update=>{if(update.myAppStateKeyId)ready.resolve();};
+                const timer=setTimeout(ready.resolve,4000).unref();
+                current.ev.on('creds.update',changed);
+                try{await Promise.race([ready.promise,canceled]);}
+                finally{clearTimeout(timer);current.ev.off('creds.update',changed);}
+                if(!granted() || !auth.state.creds.myAppStateKeyId)throw Error('chat sync unavailable');
+            }
             const lastMessages=keys.map((key,i)=>({key,messageTimestamp:entries[i].at}))
                 .sort((a,b)=>a.messageTimestamp-b.messageTimestamp);
             await current.chatModify({markRead:true,lastMessages},keys[0].remoteJid);
@@ -352,8 +383,8 @@ function connect(restore){
         if(pendingRead && !pendingRead.stopped)throw Error('read in progress');
         if(!firstAttempt(id))return;
         pendingRead=request;
-        // The native host may lock without disconnecting. Race only preflight
-        // operations: once submitted, an SDK receipt cannot be recalled.
+        // A lock cannot recall a dispatched receipt, but must still cancel
+        // the subsequent chat patch, even if readMessages is in flight.
         const timer=setTimeout(request.cancel,20000).unref();
         const checked=async operation=>{
             const result=await Promise.race([operation,canceled.promise]);
@@ -362,22 +393,17 @@ function connect(restore){
         };
         try{
             if(alias && privateNumber(await checked(lookup(alias)))!==phone.slice(1))throw Error('conversation changed');
-            // An earlier canceled lookup can still write to the SDK's shared
-            // privacy cache. Drain it before refreshing read vs read-self.
-            if(privacyQuery)await checked(privacyQuery.catch(()=>{}));
-            if(!granted())throw Error('conversation changed');
-            privacyQuery=current.fetchPrivacySettings(true).finally(()=>{privacyQuery=undefined;});
-            const privacy=await checked(privacyQuery);
-            if(!['all','none'].includes(privacy?.readreceipts))throw Error('privacy unavailable');
+            await refreshReadPrivacy(granted,canceled.promise);
             if(alias && privateNumber(await checked(lookup(alias)))!==phone.slice(1))throw Error('conversation changed');
             if(!granted())throw Error('conversation changed');
+            cmd.dispatched=true;
+            await syncRead(keys,entries,granted,cmd.syncChat===true,canceled.promise);
+            if(!granted())throw Error('conversation changed');
+            emit('private-read',{id,phone,originalId});
         }finally{
             clearTimeout(timer);
             if(pendingRead===request)pendingRead=undefined;
         }
-        cmd.dispatched=true;
-        await syncRead(keys,entries,granted,cmd.syncChat===true);
-        emit('private-read',{id,phone,originalId});
     }
     const history=desktopChat?desktopHistory({connectionId,emit,active,groupChat,includes,selected,
         allowed,archive,includeArchived,onDemand:ht.ON_DEMAND,withReactions,remember,onRead}):null;
@@ -472,7 +498,7 @@ function connect(restore){
     const pending=[];
     let offlineTimer,awaitingGrant=desktopPrivate && !restore,overflow=false;
     // A fresh room or monitor socket has no watches until the host checks the directory.
-    // Delay the batch request, never a member notification or message body.
+    // Hold only the preview until the first watch. Member notices remain independent.
     let finishMonitorPreview;
     if(desktopGroups && !restore){
         const preview='CB:ib,,offline_preview';
@@ -498,14 +524,22 @@ function connect(restore){
         if(awaitingGrant){
             if(!active() || !(known || canSync() || chats.size))return;
             awaitingGrant=false;
-        }else if(!restore)return;
+        }else if(!restore && !pending.length)return;
+        if(restore)clearTimeout(offlineTimer);
         restore=undefined;
-        clearTimeout(offlineTimer);
         for(const deliver of pending.splice(0))deliver();
+        renewedRooms=undefined;
     }
-    if(restore || awaitingGrant){
+    // The server can push individual frames without waiting for the preview.
+    // Hold them before SDK decode/ack, including on private reconnects (a burst
+    // must not exhaust concurrent customer checks) and while the first selected
+    // rooms are waiting for an archive snapshot that may need a retry.
+    const roomInbox=desktopGroups && groupChat;
+    let renewedRooms;
+    if(restore || awaitingGrant || roomInbox){
         const preview='CB:ib,,offline_preview';
-        const events=restore?.rooms?[preview,'CB:message','CB:receipt']:
+        const events=restore?[preview,'CB:message','CB:receipt']:
+            roomInbox?['CB:message','CB:receipt']:
             awaitingGrant && requestHistory?[preview,'CB:message']:[preview];
         let bytes=0;
         for(const event of events)for(const listener of current.ws.rawListeners(event)){
@@ -513,8 +547,9 @@ function connect(restore){
             current.ws.off(event,listener);
             current.ws.on(event,node=>{
                 if(overflow || !transportLive())return;
-                if(!awaitingGrant && !restore)return listener.call(current.ws,node);
                 const attrs=node.attrs;
+                const token=roomInbox && !archive.ready && watchSelection.get(attrs?.from);
+                if(!awaitingGrant && !restore && !token)return listener.call(current.ws,node);
                 const registration=awaitingGrant && event==='CB:message';
                 if(event===preview){
                     if(heldPreview)return;
@@ -523,7 +558,9 @@ function connect(restore){
                     if(attrs?.category!=='peer' || attrs.recipient || attrs.participant || !selfAddress(attrs.from) ||
                         !node.content?.some?.(part=>part.tag==='enc' && ArrayBuffer.isView(part.content)))
                         return listener.call(current.ws,node);
-                }else if(!restore?.rooms?.has(attrs?.from))return listener.call(current.ws,node);
+                }else if(roomInbox){
+                    if(!token && !restore?.rooms?.has(attrs?.from))return listener.call(current.ws,node);
+                }else if(!attrs?.from || ignoreJid(attrs.from))return listener.call(current.ws,node);
                 // SDK listeners acknowledge an ignored frame immediately.
                 // Do not feed them a partial, unapproved batch on overflow.
                 // Disconnect without acknowledging it so the phone can retry.
@@ -537,6 +574,12 @@ function connect(restore){
                 }
                 pending.push(()=>{
                     if(!active() || registration && (!canSync() || !selfAddress(attrs.from)))return;
+                    // Pre-directory frames belong to the first renewal only.
+                    // Archive initialization can span multiple watch changes.
+                    if(roomInbox && event!==preview){
+                        const grant=token || renewedRooms?.get(attrs.from);
+                        if(!grant || watchSelection.get(attrs.from)!==grant)return;
+                    }
                     listener.call(current.ws,node);
                 });
             });
@@ -1352,12 +1395,8 @@ function connect(restore){
         const timer=setTimeout(()=>request.cancel(),20000).unref();
         try{
             const keys=ids.map((id,i)=>({remoteJid:jid,id,fromMe:false,participant:entries[i].participant}));
-            if(privacyQuery)await Promise.race([privacyQuery.catch(()=>{}),canceled.promise]);
-            if(!granted())throw Error('read canceled');
-            privacyQuery=current.fetchPrivacySettings(true).finally(()=>{privacyQuery=undefined;});
-            const privacy=await Promise.race([privacyQuery,canceled.promise]);
-            if(!granted() || !['all','none'].includes(privacy?.readreceipts))throw Error('read unavailable');
-            await Promise.race([syncRead(keys,entries,granted,true),canceled.promise]);
+            await refreshReadPrivacy(granted,canceled.promise);
+            await Promise.race([syncRead(keys,entries,granted,true,canceled.promise),canceled.promise]);
             if(!granted())throw Error('read canceled');
             emit('group-read',{jid,token,id,originalId});
         }finally{clearTimeout(timer);if(pendingRead===request)pendingRead=undefined;}
@@ -1496,6 +1535,7 @@ function connect(restore){
                 if(files)mediaRooms=new Set(cmd.groups.filter(row=>row.media===true).map(row=>row.jid));
             }
             watchSelection=next;
+            if(restore?.rooms && !renewedRooms)renewedRooms=new Map(next);
             pruneNotices();
             profiles?.prune(next,cmd.profiles===true && (readMembers || watchEvents));
             files?.recheck();

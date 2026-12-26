@@ -87,6 +87,12 @@ def linked(call, runtime):
     device.emit("private-sent", id=key)
     uncertain(result, "failed status")
 
+    result, key = submit("early failure")
+    device.emit("desktop-ack", id=key, phone=CONTACT, outgoing=True, ack=-1)
+    device.private("early failure", key=key, outgoing=True, ack=0)
+    device.emit("private-sent", id=key)
+    uncertain(result, "early failure")
+
     result, key = submit("contradiction")
     device.private("contradiction", key=key, outgoing=True)
     device.emit("private-command-error", id=key, dispatched=False)
@@ -109,6 +115,55 @@ def linked(call, runtime):
     uncertain(result, "another caption")
     assert read()["draftFile"]["filename"] == "note.txt"
     assert not call("device.list")["errors"]
+    call("device.stop", ticket=ticket)
+
+
+def interrupted(call, runtime):
+    target = seed_private(call)
+    device = HistoryDevice(runtime).profile(SELF)
+    scope = dict(scope="single", peer=CONTACT)
+    ticket = call("device.probe", **grant(call), **scope, me=SELF, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", **scope, ticket=ticket, background=True, send=True, confirm=True)
+
+    def read():
+        return call("workspace.thread", **target)
+
+    def available():
+        return call("send.available", account="A", peer=CONTACT)["available"]
+
+    for index, text in enumerate(("early receipt", "inline receipt", "unconfirmed")):
+        state = read()
+        call("workspace.draft", **target, expectedDraft=state["draft"], text=text)
+        proof = dict(target, generation=state["generation"], expectedDraft=text, lastId=state["lastId"])
+        operation = call("send.prepare", **proof)["operation"]
+        result = call("send.start", **proof, operation=operation, confirm=True)
+        key = until(lambda: device.commands("send")[index:])[0]["id"]
+        device.emit("desktop-ack", phone=OTHER, id=key, outgoing=True, ack=4)
+        if index == 0:
+            device.emit("desktop-ack", phone=CONTACT, id=key, outgoing=True, ack=3)
+        device.private(text, key=key, outgoing=True, ack=2 if index == 1 else 0)
+        # The socket closes before the helper's final private-sent event.
+        device.emit("reconnecting")
+        wait(available, lambda ready: not ready)
+        device.emit("online")
+        wait(available, bool)
+        wait_for_result(call, result, "unknown" if index == 2 else "sent")
+        saved = read()
+        assert len(device.commands("send")) == index + 1
+        if index == 2:
+            assert saved["draft"] == text and saved["deliveryWarning"]
+            call("send.prepare", **dict(proof, lastId=saved["lastId"]), expect_error="阻止重复发送")
+            # The phone can send just the ACK after reconnecting. The earlier
+            # matching echo must still be available, without replaying the send.
+            device.emit("desktop-ack", phone=CONTACT, id=key, outgoing=True, ack=2)
+            saved = wait(read, lambda state: not state["deliveryWarning"], timeout=5)
+            assert not saved["draft"] and len(saved["messages"]) == index + 1
+            assert saved["messages"][-1]["delivery"] == "已送达" and len(device.commands("send")) == 3
+            assert not wait_for_result(call, result, "sent")["error"]
+        else:
+            assert not saved["draft"] and not saved["deliveryWarning"] and len(saved["messages"]) == index + 1
+            assert saved["messages"][-1]["delivery"] == ("已读" if index == 0 else "已送达")
     call("device.stop", ticket=ticket)
 
 
@@ -137,7 +192,7 @@ def unlinked(call, runtime):
 
 if __name__ == "__main__":
     with temporary_device(HELD) as runtime:
-        for check in (linked, unlinked):
+        for check in (linked, unlinked, interrupted):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 check(call, runtime)
     print("PASS private text echo, confirmation order, upload type, unknown outcomes and pending third-party draft safety")

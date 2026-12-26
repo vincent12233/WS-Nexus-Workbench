@@ -165,6 +165,7 @@ internal sealed partial class DeviceImport(object serial)
         if(action.StartsWith("device.book",StringComparison.Ordinal))return BookAction(db,action,args);
         if(action.StartsWith("device.contact",StringComparison.Ordinal))return ContactAction(db,action,args);
         if(action=="device.resume")return Resume(db,args);
+        if(action=="device.syncOverview")return SyncOverview(new ModuleDb(db));
         if(action=="device.list") return new {
             revision,rows=jobs.Values.Where(j=>j.Background||j.Restoring).Select(j=>j.Progress()).ToArray(),
             errors=errors.Select(p=>new {account=p.Key,role=p.Value.Role,error=p.Value.Error}).ToArray()

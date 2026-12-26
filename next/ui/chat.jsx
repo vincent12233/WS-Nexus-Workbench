@@ -32,6 +32,7 @@ import AudioIcon from '~icons/tabler/wave-sine'
 import DocumentIcon from '~icons/tabler/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
+import { SyncCenter } from './sync-center.jsx'
 import { DeviceContact } from './device-contact.jsx'
 import { useDeviceHistory } from './device-history.jsx'
 import { InlineTranslation, copyTranslation, useTranslationTasks } from './inline-translation.jsx'
@@ -2320,6 +2321,8 @@ export function Chat(props) {
 
 function ChatInbox(props) {
   const {contacts,person,active,openChat,target} = props
+  const [syncOpen,setSyncOpen]=useState(false)
+  useEffect(()=>{if(!active)setSyncOpen(false)},[active])
   const [overview,setOverview]=useState(()=>!Object.keys(target||{}).length)
   const [board,redraw]=useState(0)
   const waitingFirst=useRef(new Set())
@@ -2502,7 +2505,10 @@ function ChatInbox(props) {
   }
   const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,switchTo}} connections={props.connections} toggle={value=>{if(value!==overview){clearSelection();setOverview(value)}}} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
-    chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting}/>
+    chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>
+    {syncOpen&&active&&<SyncCenter connections={props.connections} notify={props.notify} close={()=>setSyncOpen(false)}
+      go={(...args)=>{setSyncOpen(false);props.go(...args)}} connect={()=>{setSyncOpen(false);connect(true)}}
+      inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
     {connecting&&active&&<ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>}</>
   if(overview)return <div class="chat-workspace live-overview">{inboxBar}
     <LiveBoard key={board} {...props} {...{Preview,InboxTime,memory,waitingFirst}} loadPrivate={inbox} onSelect={(key,row,account)=>{

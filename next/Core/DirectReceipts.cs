@@ -30,6 +30,7 @@ internal sealed partial class DirectClient
             // A direct group receipt only tells us that at least one member received or read it.
             ack=SeatOnline.DirectAck(ack);
         }
+        sending?.ObserveReceipt(connection,target,token,id,ack);
         return acknowledgements.Writer.WriteAsync(new(connection,target,token,id,ack),stop.Token);
     }
 

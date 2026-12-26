@@ -8,8 +8,16 @@ from device import CONTACT, OTHER, SELF as MOBILE, account, grant, jid, message,
 from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
 from direct_groups import FAKE, Fixture, bind, open_seat
-from seat_online import FIRST, SECOND, SELF, draft, review, Server, connect, settled, wait, watch
+from seat_online import FIRST, SECOND, SELF, VIP, draft, review, Server, connect, settled, wait, watch
 from send_live import wait_for_result
+
+EARLY_FAILURE = FAKE.replace("if(text==='refuse'||text==='interrupt')", """
+        if(text==='early failure'){
+            emit('desktop-ack',{jid,token,id,outgoing:true,ack:-1})
+            emit('group-text',{jid,token,id,outgoing:true,submitted:true,author:'我',body:text,at:Math.floor(Date.now()/1000),ack:0})
+            continue
+        }
+        if(text==='refuse'||text==='interrupt')""")
 
 
 def pending(home, runtime):
@@ -303,6 +311,14 @@ def groups(call, runtime):
     ack(2)
     wait(delivery, lambda label: label == "已有成员已读")
     assert len(device.commands("group-send")) == 1
+    proof = review(call, draft(call, room, "early failure"))
+    call("seat.send", **proof)
+    assert wait(lambda: call("seat.poll", **proof), lambda r: r["phase"] != "sending")["phase"] == "unknown"
+    saved = call("assistant.room", **room)
+    assert saved["draft"] == "early failure" and saved["needsReview"]
+    call("seat.send", **review(call, proof), expect_error="阻止重发")
+    call("seat.resolve", **review(call, proof), verified="failed")
+    assert len(device.commands("group-send")) == 2
     call("device.stop", **seat)
 
     # WAHA's aggregate status still supersedes a partial member receipt.
@@ -318,12 +334,86 @@ def groups(call, runtime):
         call("device.stop", **seat)
 
 
+def interrupted_group(call, runtime, code, role, phone, early):
+    def unconfirmed():
+        return next(row["unconfirmed"] for row in call("device.syncOverview")["rows"]
+                    if row["role"] == role and row["account"] == code)
+
+    bind(call, code, role)
+    device = Fixture(runtime)
+    seat = open_seat(call, device, code, role, phone, send=True)
+    room = watch(call, seat, FIRST)
+    proof = review(call, draft(call, room, "interrupt"))
+    call("seat.send", **proof)
+    assert wait(lambda: call("seat.poll", **proof), lambda r: r["phase"] != "sending")["phase"] == "unknown"
+    assert unconfirmed() == 1
+    command, = device.commands("group-send")
+    key = command["id"]
+    call("seat.send", **review(call, proof), expect_error="阻止重发")
+    call("device.stop", **seat)
+
+    # A fresh helper has no in-memory knowledge of the dispatched operation.
+    seat = open_seat(call, device, code, role, phone, send=True)
+    room = watch(call, seat, FIRST, room["id"])
+    watch(call, seat, SECOND)
+    until(lambda: SECOND in device.watch())
+
+    def page():
+        return call("assistant.room", **room)
+
+    def echo(jid, key, status):
+        device.incoming(jid, "interrupt", id=key, outgoing=True, author="我", ack=status)
+
+    def ack(status):
+        device.emit("desktop-ack", jid=FIRST, token=device.watch()[FIRST], id=key, outgoing=True, ack=status)
+
+    echo(SECOND, key, 3)
+    echo(FIRST, "OTHER-DEVICE", 3)
+    saved = wait(page, lambda p: len(p["messages"]) == 1)
+    assert saved["needsReview"] and saved["draft"] == "interrupt"
+    if early:
+        draft(call, room, "newer draft")
+        ack(3)
+        echo(FIRST, key, 0)
+    else:
+        echo(FIRST, key, 0)
+        ack(-1)
+        ack(1)
+        saved = wait(page, lambda p: len(p["messages"]) == 2 and p["messages"][-1]["delivery"] == "平台报告失败")
+        assert saved["needsReview"] and saved["draft"] == "interrupt"
+        ack(3)
+    saved = wait(page, lambda p: len(p["messages"]) == 2 and p["messages"][-1]["delivery"] == "已有成员已读")
+    assert not saved["needsReview"] and not saved["deliveryWarning"], saved
+    assert unconfirmed() == 0
+    assert call("seat.poll", **proof)["phase"] == "sent"
+    assert saved["draft"] == ("newer draft" if early else "")
+    assert not device.commands("group-send") and not call("device.list")["errors"]
+
+    # A positive receipt for the right id cannot bless conflicting content.
+    if not early:
+        proof = review(call, draft(call, room, "interrupt"))
+        call("seat.send", **proof)
+        assert wait(lambda: call("seat.poll", **proof), lambda r: r["phase"] != "sending")["phase"] == "unknown"
+        command, = device.commands("group-send")
+        device.incoming(FIRST, "different", id=command["id"], outgoing=True, author="我", ack=3)
+        saved = wait(page, lambda p: len(p["messages"]) == 3)
+        assert saved["needsReview"] and saved["draft"] == "interrupt" and unconfirmed() == 1
+        proof["through"] = saved["through"]
+        call("seat.send", **review(call, proof), expect_error="阻止重发")
+        call("seat.resolve", **review(call, proof), verified="failed")
+        assert unconfirmed() == 0 and len(device.commands("group-send")) == 1
+    call("device.stop", **seat)
+
+
 if __name__ == "__main__":
     pending_waha()
-    with temporary_device(FAKE) as runtime, TemporaryDirectory() as home:
+    with temporary_device(EARLY_FAILURE) as runtime, TemporaryDirectory() as home:
         pending(home, runtime)
         with TemporaryDirectory() as linked, workspace(linked, create=True) as call:
             private(call, runtime)
             groups(call, runtime)
             assert not call("device.list")["errors"]
+        with TemporaryDirectory() as interrupted, workspace(interrupted, create=True) as call:
+            interrupted_group(call, runtime, "S", "support", SELF, False)
+            interrupted_group(call, runtime, "V", "vip", VIP, True)
     print("Private and anonymous group receipts passed, including early delivery, stale scopes and WAHA handoff.")
