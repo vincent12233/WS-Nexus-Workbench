@@ -85,12 +85,20 @@ export default function makeSocket(config){
     });
     let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
     let privacy='all',mappedPeer=peer;
+    if(!process.env.MOCK_PREVIEW)config.auth.creds.myAppStateKeyId='available';
     globalThis.fetch=async(url,options)=>{
         if(url.href!=='https://pps.whatsapp.net/synthetic' || options.redirect!=='error')throw Error('unexpected address');
         mark('profile-download');
         return new Response(Buffer.from('synthetic thumbnail'));
     };
     function trigger(event){
+        if(event?.privateBurst){
+            ws.emit('CB:ib,,offline_preview',{});
+            for(let i=0;i<event.privateBurst;i++)
+                ws.emit('CB:message',{attrs:{from:peer,id:'in-'+i,offline:i%2===0}});
+            mark('burst-end');
+            return;
+        }
         if(event?.roomBurst){
             ws.emit('CB:ib,,offline_preview',{});
             for(let i=0;i<event.roomBurst;i++){
@@ -208,6 +216,8 @@ export default function makeSocket(config){
         }
         if(event==='delay-roster'){delayRoster=true;mark('delayed');return;}
         if(event?.privacy){privacy=event.privacy;mark('privacy-set');return;}
+        if(event==='missing-key'){delete config.auth.creds.myAppStateKeyId;mark(event);return;}
+        if(event==='key-arrived'){ev.emit('creds.update',{myAppStateKeyId:'available'});mark(event);return;}
         if(event && Object.hasOwn(event,'mappedPeer')){mappedPeer=event.mappedPeer;mark('mapping-set');return;}
         if(event==='proceed')return release();
         if(event==='fail-archive')return release(false);
@@ -310,11 +320,18 @@ export default function makeSocket(config){
     async fetchPrivacySettings(force){
         if(force!==true)throw Error('cached privacy');
         mark('privacy-refresh');
+        if(privacy==='transient'){privacy='none';throw Error('timeout');}
         if(privacy==='failure')throw Error('private settings unavailable');
         if(privacy==='pending'){await new Promise(r=>{release=r});return {readreceipts:'none'};}
         return {readreceipts:privacy};
     },
-    async chatModify(mod,jid){mark('sync-chat '+jid+' '+mod.lastMessages.at(-1).key.id);},
+    async chatModify(mod,jid){
+        if(!config.auth.creds.myAppStateKeyId)throw Error('App state key not present!');
+        if(mod.markRead!==true || mod.lastMessages.some((m,i,a)=>m.key.remoteJid!==jid ||
+            i && m.messageTimestamp<a[i-1].messageTimestamp))throw Error('invalid range');
+        mark('sync-chat '+jid+' '+mod.lastMessages.at(-1).key.id);
+        if(mod.lastMessages[0].key.id==='unknown-sync')throw Error('lost reply');
+    },
     async readMessages(keys){
         mark('read '+JSON.stringify(keys));
         if(keys[0].id==='reject')throw Error('read failed');
@@ -551,6 +568,34 @@ test('first room login holds the offline request until an actual watch',{timeout
     assert.equal(calls.filter(x=>x==='offline-request').length,1);
 });
 
+test('direct room frames survive a failed archive snapshot under the original watch only',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,packets}=await run(t,true,false,{clock:true});
+    watch([{jid,token}]);await until('archive-query');
+    simulate('fail-archive');await until('archive-wait');
+    simulate({roomBurst:2});await until('burst-end');await directory();
+    const received=()=>packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]);
+    assert.deepEqual(received(),[]);
+    simulate({advance:30000});await until('archive-query');
+    simulate('proceed');await until('archive-ready');await directory();
+    assert.deepEqual(received(),[['in-0',token],['in-1',token]]);
+});
+
+test('a replacement watch cannot inherit frames held for the previous grant',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,packets}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    simulate('reconnect');await until('online');
+    simulate({roomBurst:1});await until('burst-end');
+    await directory();
+    watch([{jid,token:'b'.repeat(32)}]);await until('archive-query');
+    simulate({roomBurst:2});await until('burst-end');
+    const fresh='c'.repeat(32);
+    watch([{jid,token:fresh}]);await directory();
+    simulate('proceed');await until('archive-ready');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text' || p.state==='desktop-ack'),[]);
+    simulate({roomBurst:1});await until('burst-end');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]),[['in-0',fresh]]);
+});
+
 test('room reads use exact current participant keys and reject stale watches',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,write}=await run(t,true);
     watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
@@ -563,6 +608,20 @@ test('room reads use exact current participant keys and reject stale watches',{t
     watch([{jid,token:'b'.repeat(32)}]);await directory();
     read('B');await until('group-read-error');await directory();
     assert.equal(calls.filter(s=>s.startsWith('read ')).length,1);
+});
+
+test('room reads recover a single privacy failure and preserve each sender in a mixed batch',{timeout:10000},async t=>{
+    const {until,watch,simulate,calls,write}=await run(t,true);
+    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    const keys=['12025550101@s.whatsapp.net','12025550102@s.whatsapp.net'].map((participant,i)=>({
+        remoteJid:jid,id:'inbound'+i,fromMe:false,participant}));
+    simulate({upsert:keys.map((key,i)=>({key,messageTimestamp:1730000001-i,message:{conversation:key.id}}))});
+    await until('group-text');await until('group-text');
+    simulate({privacy:'transient'});await until('privacy-set');
+    write({action:'group-read',id:'D'.repeat(32),jid,token,originalId:keys[0].id,additionalIds:[keys[1].id]});
+    assert.equal((await until('group-read','group-read-error')).state,'group-read');
+    assert.deepEqual(calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5))),[keys]);
+    assert.deepEqual(calls.filter(s=>s.startsWith('sync-chat ')),['sync-chat '+jid+' inbound0']);
 });
 
 test('group media requires a current watch, mapped sender and per-file approval',{timeout:10000},async t=>{
@@ -1473,6 +1532,42 @@ test('first private login checks the archive again when the phone sends its app-
         'initial','offline-12025550101@s.whatsapp.net','offline-12025550103@s.whatsapp.net']);
 });
 
+test('private reconnect keeps a burst larger than the customer check limit until reauthorization',{timeout:10000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private');
+    const grant=async()=>{write(allPrivate);write(readBook);await until('desktop-book');};
+    await grant();
+    simulate('reconnect');const online=await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    simulate({privateBurst:240});await until('burst-end');
+    assert.deepEqual(archiveRows(packets),[]);
+    assert(!calls.includes('offline-request'));
+    await grant();
+    simulate({upsert:[]});await until('flushed');
+    const rows=packets.filter(p=>p.state==='private-text');
+    assert.equal(rows.length,240);
+    assert.deepEqual(rows.map(p=>p.key),Array.from({length:240},(_,i)=>'in-'+i));
+    assert(rows.every(p=>p.connectionId===online.connectionId && p.notify));
+});
+
+test('private reconnect refuses overflow and rechecks the renewed roster before decoding',{timeout:10000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private');
+    const grant=async phone=>{
+        write({action:'sync-settings',known:[phone]});
+        write(readBook);await until('desktop-book');
+    };
+    await grant('+12025550101');
+    simulate('reconnect');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    simulate({privateBurst:1100});await until('retry-unacked');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    simulate({privateBurst:2});await until('burst-end');
+    assert(!calls.includes('offline-request'));
+    assert(!calls.some(s=>s.startsWith('ignored-in-')));
+    await grant('+12025550102');
+    assert.deepEqual(calls.filter(s=>s.startsWith('ignored-in-')),['ignored-in-0','ignored-in-1']);
+    assert.deepEqual(archiveRows(packets),[]);
+});
+
 for(const scope of ['known','customers','single','all'])test('private reconnect renews '+scope+' before append and notify',{timeout:10000},async t=>{
     const {until,write,simulate,packets,calls}=await run(t,'private');
     const phone='+12025550101',from=phone.slice(1)+'@s.whatsapp.net';
@@ -2116,6 +2211,37 @@ test('desktop read batches require one exact conversation and a fresh privacy de
     const aborted=await until('private-command-error','private-read');
     assert.deepEqual([aborted.id,aborted.dispatched],[pending,false]);
     assert.equal(sent().length,2);
+});
+
+test('locking during receipt dispatch prevents subsequent phone chat updates',{timeout:6000},async t=>{
+    const {until,write,simulate,calls}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    simulate({upsert:[privateRow('delayed')]});await until('flushed');
+    const id='C'.repeat(32),phone='+12025550101';
+    write({action:'desktop-read',phone,id,originalId:'delayed',syncChat:true});
+    await until('read '+JSON.stringify([{remoteJid:directPeer,id:'delayed',fromMe:false}]));
+    write({action:'desktop-cancel-read',id});write(readBook);await until('desktop-book');
+    simulate('proceed');
+    const result=await until('private-read','private-command-error');
+    assert.deepEqual([result.state,result.id,result.dispatched],['private-command-error',id,true]);
+    assert(!calls.some(s=>s.startsWith('sync-chat ')));
+});
+
+test('phone chat updates wait for the pairing key without replaying a dispatched read',{timeout:9000},async t=>{
+    const {until,write,simulate,calls}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    simulate({upsert:[privateRow('first'),privateRow('unknown-sync')]});await until('flushed');
+    simulate('missing-key');await until('missing-key');
+    const read=(id,originalId)=>write({action:'desktop-read',phone:'+12025550101',id:id.repeat(32),originalId,syncChat:true});
+    read('A','first');
+    await until('read '+JSON.stringify([{remoteJid:directPeer,id:'first',fromMe:false}]));
+    simulate('key-arrived');
+    assert.equal((await until('private-read','private-command-error')).state,'private-read');
+    read('B','unknown-sync');
+    const failure=await until('private-read','private-command-error');
+    assert.deepEqual([failure.state,failure.dispatched],['private-command-error',true]);
+    assert.equal(calls.filter(s=>s.startsWith('read ')).length,2);
+    assert.deepEqual(calls.filter(s=>s.startsWith('sync-chat ')),['sync-chat '+directPeer+' first','sync-chat '+directPeer+' unknown-sync']);
 });
 
 test('canceling a read during privacy lookup stops only that command and leaves the socket receiving',{timeout:6000},async t=>{

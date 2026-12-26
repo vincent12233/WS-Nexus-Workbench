@@ -42,7 +42,11 @@ internal static class SeatOnline
     {
         // Filenames cannot contain ':'. Keep the v7 key for standalone files and
         // bind a caption by hash without weakening the file-only duplicate key.
-        internal string PendingKey=>Bytes==null?Operation:Operation+":"+Filename+(Text==""?"":":"+Hash(Text));
+        // Only plain direct messages can be verified from a text echo. Save the
+        // device id before dispatch, plus the exact draft hash (including spaces).
+        internal string? Submission {get;init;}
+        internal string PendingKey=>Submission!=null?Operation+":device:"+Submission+":"+Hash(Draft):
+            Bytes==null?Operation:Operation+":"+Filename+(Text==""?"":":"+Hash(Text));
         internal string Body=>Bytes==null?Text:FileBody(Filename,Text);
         internal object Preview()=>new {id=Id,jid=Jid,title=Title,text=Text,operation=Operation,unconfirmedAt=UnconfirmedAt,
             filename=Filename,originalFilename=OriginalFilename,size=Bytes?.Length??0,sha256=Bytes==null?"":Digest[5..],
@@ -134,7 +138,9 @@ internal static class SeatOnline
     // A whole-message delivery/read status has priority over one recipient's receipt.
     internal const int MemberReceived=5,MemberRead=6;
     internal static int DirectAck(int status)=>status switch { 2=>MemberReceived, 3 or 4=>MemberRead, _=>status };
-    internal static int UpdateAck(ModuleDb sql,int room,string external,int ack)=>sql.Exec($"""
+    internal static int UpdateAck(ModuleDb sql,int room,string external,int ack)
+    {
+        int changed=sql.Exec($"""
         UPDATE seat_seen SET ack=$p2 WHERE room=$p0 AND external=$p1
             AND EXISTS (SELECT 1 FROM as_room_message WHERE id=seat_seen.message AND outgoing=1)
             AND (ack IS NULL OR ($p2=-1 AND ack IN (0,1)) OR
@@ -143,6 +149,45 @@ internal static class SeatOnline
                 (ack={MemberReceived} AND $p2={MemberRead}))
             AND ack IS NOT $p2
         """,room,external,ack);
+        if(changed>0 && ack>0)ConfirmEcho(sql,room,external);
+        return changed;
+    }
+
+    // Either the echo or the receipt can arrive first, even after a restart.
+    // The room, sender, current seat generation, device id, text and positive
+    // stored ACK must all agree. Never infer success from repeated words.
+    static void ConfirmEcho(ModuleDb sql,int room,string external)
+    {
+        if(!Guid.TryParseExact(external.AsSpan(external.LastIndexOf('_')+1),"N",out _))return;
+        var row=sql.Rows("""
+            SELECT d.operation,d.digest,s.message,m.body,r.draft,l.account,l.generation,a.role
+            FROM seat_delivery d INDEXED BY seat_pending
+            JOIN seat_link l ON l.room=d.room
+            JOIN as_room r ON r.id=l.room AND r.account=l.account AND r.generation=l.generation
+            JOIN maintenance_account a ON a.code=l.account AND a.generation=l.generation
+            JOIN seat_seen s ON s.room=l.room AND s.external=$p1 AND s.ack BETWEEN 1 AND 6
+            JOIN as_room_message m ON m.id=s.message AND m.room=l.room AND m.outgoing=1 AND m.sender=l.account
+            WHERE d.room=$p0 AND d.phase IN ('sending','unknown') AND d.phase='unknown'
+              AND a.role IN ('support','vip') AND a.enabled=1 AND a.scope='all' AND a.binding<>''
+              AND d.digest NOT GLOB 'file:*' AND substr(d.operation,33,8)=':device:'
+              AND s.external='true_'||l.jid||'_'||substr(d.operation,41,32)
+              AND NOT EXISTS(SELECT 1 FROM seat_media WHERE message=s.message)
+              AND NOT EXISTS(SELECT 1 FROM seat_delivery WHERE message=s.message)
+            """,r=>new {op=r.GetString(0),digest=r.GetString(1),id=r.GetInt64(2),text=r.GetString(3),
+                draft=r.GetString(4),account=r.GetString(5),generation=r.GetInt64(6),role=r.GetString(7)},
+            room,external).SingleOrDefault();
+        if(row==null || Hash(row.text)!=row.digest)return;
+        sql.Exec("""
+            UPDATE seat_delivery SET phase='sent',digest='',message=$p1,operation=substr(operation,1,32)
+            WHERE operation=$p0 AND phase='unknown'
+            """,row.op,row.id);
+        if(row.op.EndsWith(":"+Hash(row.draft),StringComparison.Ordinal))
+            sql.Exec("UPDATE as_room SET draft='' WHERE id=$p0 AND draft=$p1",room,row.draft);
+        sql.Exec("""
+            DELETE FROM ws_recovered_draft WHERE token=$p0 AND target=$p1 AND account=$p2 AND generation=$p3 AND kind=$p4
+            """,row.op[..32],room,row.account,row.generation,row.role);
+        sql.Log("核实群聊回复","已通过手机回显和平台回执确认上次群聊发送");
+    }
 
     // Values 0 and 1 represent live and quiet arrivals. A requested older page
     // also stays quiet, but sorts behind the original preview on same-second ties.
@@ -205,6 +250,7 @@ internal static class SeatOnline
                 link.Id,row.Id,latest,row.FromMe?row.Ack:null,backfill?Backfill:liveAfter==0 || row.At<liveAfter?1:0);
             if(row.Bytes!=null)
                 sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,$p1,$p2)",latest,row.Filename,row.Bytes);
+            if(row.FromMe && row.Ack>0)ConfirmEcho(sql,link.Id,row.Id);
             added++;
         }
         // Skip already quiet pages in subsequent inbox counts without reading past
@@ -266,7 +312,7 @@ internal static class SeatOnline
     sealed record Approval(string Operation,string Fingerprint,long Expires);
     static readonly ConditionalWeakTable<SqliteConnection,Dictionary<Seat,Approval>> Approvals=new();
 
-    internal static Outbound Prepare(SqliteConnection db,Seat seat,JsonElement args,bool begin=false,bool resolve=false,bool sendFiles=false)
+    internal static Outbound Prepare(SqliteConnection db,Seat seat,JsonElement args,bool begin=false,bool resolve=false,bool sendFiles=false,bool direct=false)
     {
         var approvals=Approvals.GetOrCreateValue(db);
         approvals.Remove(seat,out var approval);
@@ -307,7 +353,7 @@ internal static class SeatOnline
             WHERE room=$p0 AND digest=$p1 AND phase IN ('sending','unknown')
             """,r=>new {key=r.GetString(0),stamp=r.GetString(1),name=r.GetString(2)},link.Id,digest).SingleOrDefault();
         string fingerprint=Hash(new {seat,link.Id,link.Jid,link.Title,draft,through,filename,digest,text,quoteId,replyTo,prior=prior?.key});
-        var original=prior?.name.Split(':',2);
+        var original=attached?prior?.name.Split(':',2):null;
         if(attached && original!=null)
         {
             // Manual verification describes the original attempt, never a freshly edited draft.
@@ -351,6 +397,8 @@ internal static class SeatOnline
             else
             {
                 if(prior!=null)throw new InvalidOperationException("发送结果尚未确认，已阻止重发。请在手机核对。");
+                if(direct && !attached && replyTo==null)
+                    item=item with {Submission=Guid.NewGuid().ToString("N").ToUpperInvariant()};
                 sql.Exec("INSERT INTO seat_delivery(operation,room,digest,phase) VALUES($p0,$p1,$p2,'sending')",
                     item.PendingKey,item.Id,digest);
             }
@@ -385,6 +433,8 @@ internal static class SeatOnline
         sql.Log("在线群聊回复",phase switch {
             "sent"=>"已提交，送达及阅读以平台回执为准","failed"=>"未发出，保留草稿",_=>"结果未确认，已阻止重复发送"
         });
+        if(phase=="unknown" && item.Submission!=null)
+            ConfirmEcho(sql,item.Id,WahaClient.RoomKey(item.Jid,true,item.Submission));
         tx.Commit();
     }
 }

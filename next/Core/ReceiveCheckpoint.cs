@@ -16,6 +16,7 @@ internal sealed partial class DeviceImport
     {
         Guid receiveEpoch=Guid.NewGuid();
         bool replayPending;
+        int replayed,replayDuplicates;
         object BatchScope()=>new {purpose="inbound-text-v1",access,receiveEpoch};
         string BatchPath(SqliteConnection db)=>CheckpointFile(DirectClient.Folder(db,Account,access.Generation));
 
@@ -42,13 +43,18 @@ internal sealed partial class DeviceImport
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
+            int inserted=0,duplicates=0,filtered=0,conflicts=0;
+            int before=linked+pending;
+            int priorDuplicates=duplicate;
             if(rooms==null)
             {
                 foreach(var group in batch.Private.GroupBy(x=>x.Phone))
                 {
                     if(!Allowed(sql,group.Key))continue;
                     var rows=group.Select(x=>x.Message).Where(x=>!x.Archived || includeArchived).ToArray();
-                    if(rows.Length!=0)SavePage(sql,new(group.Key[1..]+"@c.us",group.Key,null),new(rows,rows.Length,0,0,""));
+                    if(rows.Length==0)continue;
+                    visited.Add(group.Key);
+                    SavePage(sql,new(group.Key[1..]+"@c.us",group.Key,null),new(rows,rows.Length,0,0,""));
                 }
             }
             else
@@ -61,13 +67,33 @@ internal sealed partial class DeviceImport
                     if(link.Jid!=group.Key.Jid)continue;
                     // Save uses the original external ID and rechecks current exclusions.
                     var count=SeatOnline.Save(sql,rooms.Seat,link,group.Select(x=>x.Message),grant.Since,
-                        onConflict:_=>direct.GroupGap=true);
-                    linked+=count.added;
-                    duplicate+=count.duplicate;
-                    added=linked;
+                        onConflict:id=>{
+                            direct.GroupGap=true;
+                            direct.ReadConflict(link.Jid,id);
+                            conflicts++;
+                        });
+                    inserted+=count.added;
+                    duplicates+=count.duplicate;
+                    filtered+=count.skipped;
                 }
             }
             tx.Commit();
+            // Report the same committed totals as the live drain. A crash
+            // between commit and unlink replays a duplicate, never a new arrival.
+            if(rooms==null)completed=visited.Count;
+            else
+            {
+                NoteRoomConflicts(rooms,conflicts);
+                linked+=inserted;
+                duplicate+=duplicates;
+                skipped+=filtered;
+                liveReceived+=inserted;
+                if(inserted>0)lastLive=Now;
+            }
+            added=linked+pending;
+            replayed+=added-before;
+            replayDuplicates+=duplicate-priorDuplicates;
+            if(added>before)lastComplete=Now;
             Committed=true;
             File.Delete(path);
             replayPending=false;

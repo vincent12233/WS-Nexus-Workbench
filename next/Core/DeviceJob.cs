@@ -76,7 +76,7 @@ internal sealed partial class DeviceImport
             notice=direct?.GroupGap==true?"部分群消息未确认写入，请对照手机。"+rooms?.Notice:rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
-            excluded,rounds,lastComplete,added,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
+            excluded,rounds,lastComplete,added,replayed,replayDuplicates,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
             includeArchived,archivedReceived,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
             historyAttempt=direct?.HistoryAttempt,historyProgress=direct?.HistoryProgress,historyGap=direct?.HistoryGap,
             historyMissingNumbers=direct?.HistoryMissingNumbers,historyNumberConflict=direct?.HistoryNumberConflict,
@@ -84,6 +84,7 @@ internal sealed partial class DeviceImport
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
             autoRead=AutoRead,readIssue,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
+            readPending=Volatile.Read(ref readPending),readUnconfirmed=Interlocked.Read(ref readUnconfirmed),
             autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
@@ -283,6 +284,19 @@ internal sealed partial class DeviceImport
                 }
                 if(direct!=null)readAfter=sql.Id(access.IsSeat?"SELECT coalesce(max(id),0) FROM as_room_message":
                     "SELECT coalesce(max(id),0) FROM as_pending");
+                // The per-account lease excludes a live sender in another window.
+                // Only a verified new session can retire an interrupted dispatch.
+                // Keep both the draft and the duplicate guard until resolved.
+                sql.Exec(access.IsSeat?"""
+                    UPDATE seat_delivery SET phase='unknown'
+                    WHERE phase IN ('sending','unknown') AND phase='sending'
+                      AND room IN (SELECT room FROM seat_link WHERE account=$p0 AND generation=$p1)
+                    """:"""
+                    UPDATE wa_delivery SET phase='unknown'
+                    WHERE phase IN ('sending','unknown') AND phase='sending' AND account=$p0;
+                    UPDATE wa_waiting_delivery SET phase='unknown'
+                    WHERE phase IN ('sending','unknown') AND phase='sending' AND account=$p0 AND generation=$p1
+                    """,Account,access.Generation);
                 sql.Exec("""
                     INSERT INTO wa_identity(account,generation,phone,session,port,stamp) VALUES($p0,$p1,$p2,$p3,$p4,$p5)
                     ON CONFLICT(account) DO UPDATE SET generation=$p1,phone=$p2,session=$p3,port=$p4,stamp=$p5

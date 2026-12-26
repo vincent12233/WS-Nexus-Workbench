@@ -7,7 +7,11 @@ internal sealed partial class DeviceImport
 {
     sealed record Transfer(string Operation,Task<WahaClient.Sent> Task,
         Action<SqliteConnection,string,WahaClient.Sent?> Persist,int Room,bool PrivateReply);
-    sealed record Receipt(string Account,string Role,string Ticket,string Phase,string Error);
+    sealed record Receipt(string Account,string Role,string Ticket,string Phase,string Error)
+    {
+        // Local outbox correlation only. Never serialize the device id to the UI.
+        internal string? DeliveryKey {get;init;}
+    }
     readonly Dictionary<string,Receipt> receipts=new();
     (string Ticket,int Version,string Sender)? approvedConnection;
 
@@ -31,6 +35,12 @@ internal sealed partial class DeviceImport
             var ticket=args.Text("ticket",40);
             if(!receipts.TryGetValue(ticket,out var receipt)||receipt.Role!=role||receipt.Account!=account)
                 throw new InvalidOperationException("本次发送信息已失效，请先核对手机和会话记录。");
+            if(receipt.Phase=="unknown" && receipt.DeliveryKey is {} key && new ModuleDb(db).Id("""
+                SELECT 1 FROM wa_delivery d JOIN maintenance_account a ON a.code=d.account
+                WHERE d.operation=$p0 AND d.account=$p1 AND a.role=$p2 AND d.phase='sent'
+                  AND d.operation GLOB 'device:'||a.generation||':*'
+                """,key,account,role)==1)
+                receipts[ticket]=receipt=receipt with {Phase="sent",Error="",DeliveryKey=null};
             return receipt;
         }
         if(action=="send.available")
@@ -69,11 +79,13 @@ internal sealed partial class DeviceImport
         }
         var item=Workspace.PrepareSend(db,args,true);
         var previous=job.Submission;
-        return StartTransfer(job,item.Operation,()=>job.Send(item,serial,db),(connection,phase,result)=>
-            Workspace.FinishSend(connection,item,phase,result?.Id??"",result?.At??0,result?.Ack,
+        return StartTransfer(job,item.Operation,()=>job.Send(item,serial,db),(connection,phase,result)=>{
+            var key=Workspace.FinishSend(connection,item,phase,result?.Id??"",result?.At??0,result?.Ack,
                 job.Submission==previous?null:job.Submission,
                 (sql,external)=>job.ApplyEarlyChange(sql,item.Phone,external,result!.Id),
-                job.SuggestFill?item.Generation:null,job.FillWhenLinked),privateReply:true);
+                job.SuggestFill?item.Generation:null,job.FillWhenLinked);
+            if(key!=null)receipts[item.Operation]=receipts[item.Operation] with {DeliveryKey=key};
+        },privateReply:true);
     }
 
     Receipt StartTransfer(Job job,string operation,Func<Task<WahaClient.Sent>> send,
@@ -103,11 +115,11 @@ internal sealed partial class DeviceImport
             {
                 result=transfer.Task.GetAwaiter().GetResult();
                 job.CheckAccess(db);
-                phase="sent";error="";
+                if(!result.EchoOnly){phase="sent";error="";}
             }
             catch(WahaClient.Uncertain e){error=e.Message;}
             catch(InvalidOperationException e) when(result==null){phase="failed";error=e.Message;}
-            catch(Exception){ /* Loss of authority or cancellation is not proof of non-delivery. */ }
+            catch(Exception){ result=null; /* Loss of authority or cancellation is not proof of non-delivery. */ }
         }
         try { transfer.Persist(db,phase,result); }
         catch
@@ -117,7 +129,7 @@ internal sealed partial class DeviceImport
             // An unfinished record also blocks duplicates after process termination.
             try { transfer.Persist(db,phase,null); } catch { }
         }
-        receipts[transfer.Operation]=new(job.Account,job.Role,transfer.Operation,phase,error);
+        receipts[transfer.Operation]=receipts[transfer.Operation] with {Phase=phase,Error=error};
         revision++;
     }
 }

@@ -121,7 +121,7 @@ internal sealed partial class DirectClient
             file=new {kind,name=item.Filename,mime,data=item.Bytes};
         }
         var quote=reply==null?null:new {id=reply.Id,outgoing=reply.Outgoing,sender=reply.Outgoing?self:reply.Sender,text=reply.Text};
-        var pending=new Pending(jid,token,item.Body);
+        var pending=new Pending(jid,token,item.Body,sendConnection:connectionId,submission:item.Submission);
         return Submit(pending,new {action="group-send",connectionId,jid,token,text,file,quote,id=pending.Id},connectionId,cancellation);
     }
 
@@ -182,7 +182,7 @@ internal sealed partial class DirectClient
             WireText(data,"body",16000)==item.Text &&
             data.TryGetProperty("at",out var stamp) && stamp.ValueKind==JsonValueKind.Number &&
             stamp.TryGetInt64(out long at) && at>=1_230_768_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400)
-            item.Result.TrySetResult(new("true_"+item.Target+"_"+item.Id,at,null));
+            item.Complete("true_"+item.Target+"_"+item.Id,at,Ack(data) is int ack?SeatOnline.DirectAck(ack):null);
         else item.Result.TrySetException(Unknown());
         return false;
     }

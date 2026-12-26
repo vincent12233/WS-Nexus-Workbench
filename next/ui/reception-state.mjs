@@ -31,3 +31,28 @@ export function receptionState(connections,role){
   if(rows.some(r=>r.historySync==='scheduled'))return {alert:false,label:'历史待补收',description:'已安排自动补收手机历史'}
   return {alert:false,label:'',description:''}
 }
+
+// Account bindings can change between a desktop poll and the outbox snapshot.
+// A socket from the previous generation is never a usable route for this one.
+export function syncAccounts(accounts,connections){
+  const live=new Map(connections.rows.filter(r=>r.account).map(r=>[r.account,r]))
+  const failures=new Map(connections.errors.filter(e=>e.account).map(e=>[e.account,e]))
+  return accounts.map(a=>{
+    const row=live.get(a.account),error=failures.get(a.account)
+    const device=row?.role===a.role&&row.generation===a.generation?row:null
+    const stopped=!device&&error?.role===a.role?error:null
+    const room=a.role==='support'||a.role==='vip'
+    const connected=!!device&&['online','syncing','waiting'].includes(device.phase)
+    const ready=connected&&!device.archiveWaiting&&(!room||device.catalogReady&&device.watching?.length>0)
+    const canSend=!!(ready&&device.send)
+    const health=receptionState({rows:device?[device]:[],errors:stopped?[stopped]:[]})
+    const status=stopped?'已停止':!device?'未连接':device.phase==='reconnecting'?'重连中':
+      device.archiveWaiting?'核对归档':room&&!device.catalogReady?'读取群目录':room&&!ready?'未选群':
+      device.recovering?'补收中':device.phase==='waiting'?'轮询中':device.phase==='syncing'?'同步中':connected?'已连接':'正在连接'
+    const outgoing=[a.unconfirmed>0&&a.unconfirmed+' 条待核对',a.sending>0&&a.sending+' 条发送中'].filter(Boolean).join(' · ')
+    const receipts=[device?.readSubmitted>0&&'已提交 '+device.readSubmitted,device?.readPending>0&&'处理中 '+device.readPending,
+      device?.readUnconfirmed>0?'未确认 '+device.readUnconfirmed:device?.readIssue&&'待核对'].filter(Boolean).join(' · ')
+    return {...a,device,room,stopped,status,connected,canSend,outgoing,receipts,health,
+      alert:health.alert||a.unconfirmed>0||device?.readUnconfirmed>0||device?.unresolvedLids>0}
+  })
+}

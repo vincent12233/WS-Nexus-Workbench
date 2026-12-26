@@ -202,12 +202,17 @@ def check(call, mode):
         op = call('send.prepare', **payload)['operation']
         receipt = call('send.start', **payload, confirm=True, operation=op)
         wait_for_result(call, receipt, expected)
+        summary, = call('device.syncOverview')['rows']
+        assert summary['account'] == 'A' and summary['sending'] == 0
+        assert summary['unconfirmed'] == (1 if expected == 'unknown' else 0), summary
+        assert CONTACT not in str(summary) and 'interrupt' not in str(summary)
         if body == 'test clip':
             video = call('workspace.thread', **target)['messages'][-1]
             assert video['filename'] == 'clip.mp4' and video['text'] == body, video
 
     call('device.stop', ticket=ticket)
     assert call('device.info', **access)['remembered']
+    assert call('device.syncOverview')['rows'][0]['unconfirmed'] == 1
     # Network loss is distinct from a phone unlink. A retry must be able to
     # restore the same verified identity without showing a new QR.
     mode.write_text('offline')

@@ -19,7 +19,8 @@ SCRIPT = FAKE.replace(
     "    }else if(q.action==='group-profile'){", """
     }else if(q.action==='group-read'){
         assert.equal(watch.get(q.jid),q.token)
-        emit('group-read',{id:q.id,jid:q.jid,token:q.token,originalId:q.originalId})
+        emit(q.originalId==='THIRD'?'group-read-error':'group-read',
+             {id:q.id,jid:q.jid,token:q.token,originalId:q.originalId})
     }else if(q.action==='group-profile'){""")
 
 
@@ -57,6 +58,18 @@ def room_read(call, runtime, account, role, number):
     device.incoming(FIRST, "after rename", id="AFTER")
     page = wait(lambda: call("assistant.room", **room), lambda r: len(r["messages"]) == 3)
     assert page["title"] == "Updated"
+    device.incoming(FIRST, "three", id="THIRD")
+    device.incoming(FIRST, "four", id="FOURTH")
+    page = wait(lambda: call("assistant.room", **room), lambda r: len(r["messages"]) == 5)
+    ids = [m["id"] for m in page["messages"][-2:]]
+    options.update(last=ids[-1], readIds=ids)
+    call("assistant.room", **options)
+    call("assistant.room", **options)
+    failure = wait(lambda: call("device.list")["rows"][0], lambda row: row["readIssue"])
+    assert failure["readPending"] == 0 and failure["readUnconfirmed"] == 2 and failure["readSubmitted"] == 1
+    first, failed = device.commands("group-read")
+    assert failed["originalId"] == "THIRD" and failed["additionalIds"] == ["FOURTH"]
+    assert failed["token"] == first["token"] and failed["jid"] == FIRST
     call("device.stop", **seat)
 
 
@@ -88,6 +101,18 @@ def private_ui(browser, home, runtime):
         settings = until(lambda: fixture.commands("sync-settings"))
         assert settings[0]["discover"]
         expect(page.get_by_alt_text("本机会话配对码")).to_have_count(0)
+        fixture.emit("archive-ready")
+        page.get_by_role("button", name="消息同步中心", exact=True).click()
+        center = page.get_by_role("dialog", name="消息同步中心")
+        row = center.locator('[data-sync-account="A"]')
+        expect(row).to_contain_text("已授权发送", timeout=15000)
+        expect(row).to_contain_text("回传已开启")
+        row.get_by_role("button", name="连接详情").click()
+        expect(row.locator(".device-row")).to_be_visible()
+        row.get_by_role("button", name="会话列表").click()
+        expect(center).to_have_count(0)
+        expect(page.locator(".chat-center .messages")).to_have_count(0)
+        assert not fixture.commands("send") and not fixture.commands("desktop-read")
         assert not errors, errors
     finally:
         page.close()

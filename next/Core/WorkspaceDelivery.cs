@@ -384,7 +384,7 @@ public static partial class Workspace
             sql.Exec("DELETE FROM as_draft_file WHERE thread=$p0 AND token=$p1",thread,token);
     }
 
-    internal static void FinishSend(SqliteConnection db,Outbound item,string outcome,string external="",long at=0,int? ack=null,
+    internal static string? FinishSend(SqliteConnection db,Outbound item,string outcome,string external="",long at=0,int? ack=null,
         string? submission=null,Action<ModuleDb,string>? onSaved=null,long? fillGeneration=null,bool fillWhenLinked=false)
     {
         if(outcome is not ("sent" or "failed" or "unknown"))throw new ArgumentException("发送结果无效。");
@@ -439,10 +439,22 @@ public static partial class Workspace
             if(waiting)ClearWaitingDraft(sql,item.Account,item.Phone,item.Generation,item.Draft,item.FileToken);
             else ClearDraft(sql,item.ThreadId,item.Draft,item.FileToken);
         }
+        else if(outcome=="unknown" && submission!=null && external==DirectClient.Key(item.Phone,true,submission) &&
+            item.ReplyTo==null && item.Bytes==null && at>0 && ack is not >0 && item.MatchesRecipient(sql))
+        {
+            // Keep the verified outgoing echo as an observation. The outbox and
+            // draft stay intact until a positive receipt arrives for this id.
+            var stamp=DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture);
+            external="wa:"+external;
+            Assistant.Receive(sql,item.Account,item.Phone,external,stamp,true,item.Text);
+            UpdateAck(sql,item.Account,item.Phone,external,ack??0);
+            onSaved?.Invoke(sql,external);
+        }
         if(waiting && outcome!="unknown")sql.Exec("DELETE FROM wa_waiting_delivery WHERE operation=$p0",item.Operation);
         sql.Log("单条在线回复",outcome switch {
             "sent"=>"已提交，送达及阅读以平台回执为准", "failed"=>"未发出，保留草稿", _=>"结果未确认，已阻止重复发送"
         },waiting?null:item.ThreadId);
         tx.Commit();
+        return !waiting && outcome=="unknown" && submission!=null?operation:null;
     }
 }

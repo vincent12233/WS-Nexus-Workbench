@@ -6,6 +6,9 @@ internal sealed partial class WahaClient
 {
     internal sealed record Sent(string Id,long At,int? Ack)
     {
+        // A direct device can echo the exact text but lose its connection
+        // before either the submission confirmation or a positive ACK.
+        internal bool EchoOnly {get;init;}
         public override string ToString()=>"WAHA receipt";
     }
     internal sealed class Uncertain(string message):Failure(message);
