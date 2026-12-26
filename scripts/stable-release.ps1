@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,17 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.3.1') {
+        if ($version -ceq '0.3.2') {
+            $changes = @(
+                '切换消息工作台、收件箱或账号时不会自动打开第一条会话。手动选择会话后再阅读，保留草稿和阅读位置。'
+                '已授权的主设备直连账号首次配对可选「扫码登录 WhatsApp」，自动核对本人号码。快捷模式默认请求全部可用私聊和历史（含归档），开启后台接收、解锁后恢复、本次手动发送和手机已读同步。只接收部分私聊时请用手动设置。客服和 VIP 仍需选群。'
+                '工作台在前台读到底后，向手机同步本次连接可核实的可见来信已读位置，对方可能看到蓝勾。锁定或断线后请在「在线连接」重新启用发送与已读同步。历史导入等无法核实的消息可能只在本机标为已读。'
+                '改进私聊接收、客服及 VIP 群聊离线补收和群改名后的接收。开启自动恢复时，主连接会加密暂存已校验、待入库的实时文字批次。此项保护不含附件、历史分页或未送达设备的消息。'
+                '设备直连和内置备用 Whatsmeow 均为非官方连接，使用电脑网络，无需 Docker。排除号码继续生效。历史、投递和回执以设备实际提供的信息为准，发现缺口请核对手机。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+                '如需回退，请再次备份并完全退出，双击完整解压包内的 Rollback.cmd。仅在上一次安装有记录且资料库结构相同时可切回旧程序。回退不会降级资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.3.1') {
             $changes = @(
                 '界面改用开源组件 Ant Design 和 Tabler 图标，统一浅色、深色主题和侧栏菜单。账号管理和资料核对改为卡片，次要操作收进「更多操作」，状态按含义着色。'
                 '接收更稳定。设备进程意外结束、网络或代理切换后自动重连，保留配对和授权。其他程序占用资料库或磁盘已满时保留未保存的消息，恢复后自动继续，并在顶栏下方说明原因。等待期间请勿强制退出，尚未保存的内容只在内存中。手机解除关联后仍需重新扫码。'
