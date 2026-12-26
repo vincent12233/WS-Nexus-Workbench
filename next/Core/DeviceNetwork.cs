@@ -6,8 +6,18 @@ namespace Nexus;
 // to the desktop environment, a workspace, logs or command line arguments.
 internal static class DeviceNetwork
 {
-    internal static void Configure(IDictionary<string,string?> env,bool native,
+    // Returns the route that these settings select, to notice a later switch of VPN or proxy.
+    internal static string Configure(IDictionary<string,string?> env,bool native,
         Func<(string? Servers,string? Bypass)>? readSettings=null)
+    {
+        Apply(env,native,readSettings);
+        return string.Join('\n',new[]{"https_proxy","HTTPS_PROXY","no_proxy","NO_PROXY"}
+            .Select(key=>env.TryGetValue(key,out var value)?value:""));
+    }
+
+    internal static string Current(bool native)=>Configure(new System.Diagnostics.ProcessStartInfo().Environment,native);
+
+    static void Apply(IDictionary<string,string?> env,bool native,Func<(string? Servers,string? Bypass)>? readSettings)
     {
         foreach(var key in env.Keys.Where(k=>k.StartsWith("NODE_",StringComparison.OrdinalIgnoreCase)).ToArray())
             env.Remove(key);

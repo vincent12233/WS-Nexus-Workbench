@@ -104,20 +104,17 @@ internal sealed partial class DeviceImport
     sealed partial class Job
     {
         ReceivePlan? plan;
-        long deadline;
         public bool Restoring=>plan!=null;
         public bool AutoResume {get;private set;}
         public void BeginResume(ReceivePlan saved)
         {
             AutoResume=true;
             plan=saved;
-            deadline=Environment.TickCount64+60_000;
+            direct!.KeepRunning();
         }
         public void Restore(SqliteConnection db)
         {
-            // A paired engine owns its socket retry loop during a long outage.
-            if(direct!.Status=="RECONNECTING")deadline=Environment.TickCount64+60_000;
-            else if(Environment.TickCount64>=deadline)throw new InvalidOperationException("自动连接超时，请重新核对设备。");
+            // The device keeps trying during a long outage and restarts a helper that is stuck.
             Poll(db);
             if(phase=="offline")throw new InvalidOperationException("请重新扫码连接设备。");
             if(phase!="ready")return;

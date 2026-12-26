@@ -141,7 +141,7 @@ function Capture({row,connection,errors,close,go,notify,refresh,webLogin,status}
     try{
       await call('device.autoResume',{...binding(row),ticket:connection.ticket,confirm:true,enabled})
       window.dispatchEvent(new Event('nexus-devices'))
-      notify(enabled?'下次解锁将按当前范围恢复接收':'已关闭自动恢复，本次接收继续')
+      notify(enabled?'下次解锁将按当前范围恢复接收':'已关闭自动恢复，本次接收继续',true)
       close()
     }catch(e){notify(e.message)}finally{wait(false)}
   }
@@ -227,7 +227,7 @@ function QuickReplies({row,identity,sender,initialPhone,close,notify,manage,mana
       await navigator.clipboard.writeText(body)
       if(panel.current!==current)return
       if(overlay)close()
-      notify('已复制，请在网页版核对收件人后粘贴')
+      notify('已复制，请在网页版核对收件人后粘贴',true)
     }catch{if(panel.current===current)warn('请选中文字手动复制。')}
     finally{if(panel.current===current)wait(false)}
   }
@@ -378,7 +378,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
     if(target===row)setSide('')
     try{
       await call('web.forget',{...view,confirm:true})
-      notify('已清除 '+title(target)+' 的本机网页登录。请另在手机上检查关联设备。')
+      notify('已清除 '+title(target)+' 的本机网页登录。请另在手机上检查关联设备。',true)
     }catch(e){notify(e.message)}
   }
   async function translate(match){

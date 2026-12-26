@@ -6,7 +6,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 from roster_ui import group_chat_ui
 
-from desktop import connect, shots
+from desktop import connect, more_action, shots
 
 
 def check(context, home):
@@ -121,7 +121,7 @@ def check(context, home):
         expect(first).to_contain_text("待核对")
         click("转入智能补档核对", first)
         expect(first).to_contain_text("已转核对")
-        click("继续核对更早一段", first)
+        more_action(first, "继续核对更早一段")
         expect(assistant).to_contain_text("接续请求 #")
         click("外发预览", assistant)
         expect(dialog).to_contain_text("早期内容")
@@ -149,7 +149,7 @@ def check(context, home):
         click("标记已核对", first)
         click("写入原消息译文", first)
         expect(first).to_contain_text("已写译文")
-        click("查看原会话", first)
+        more_action(first, "查看原会话")
         expect(find(".messages")).to_contain_text("合成译文")
         page.get_by_label("回复草稿").fill("Draft only")
         click("会话工具")
@@ -164,7 +164,7 @@ def check(context, home):
         expect(first).to_contain_text("已写草稿")
         click("还原原草稿", first)
         expect(first).to_contain_text("已还原")
-        click("查看原会话", first)
+        more_action(first, "查看原会话")
         expect(page.get_by_label("回复草稿")).to_have_value("Draft only")
         expect(find(".message")).to_have_count(14)
         assert not errors, errors

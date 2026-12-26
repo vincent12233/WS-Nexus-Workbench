@@ -1,14 +1,7 @@
-/* Desktop reception screens share the compact rail and current-page header.
-   Preserve the user's expanded, top, narrow and docked layout preferences. */
+/* Message, customer and group pages use the full stage on a tinted ground. */
 .shell[data-reception] {
-  --nav-width:84px;
-  --bar-height:66px;
   --gutter:20px;
   --work-bg:light-dark(#f2f5f7,var(--rail));
-}
-.shell[data-reception]:not(.dark,.berry) {
-  --accent:#007f70; --selected:#e5f7f2; --ink:#172e39;
-  --body:#3e5460; --quiet:#657985; --rule:#e1e8eb; --rail:#f4f7f9;
 }
 [data-reception] .stage, [data-reception] .screen[data-screen=chat] { background:var(--work-bg) }
 [data-reception] .screen:is([data-screen=groups],[data-screen=customers]) {
@@ -18,40 +11,7 @@
   width:100%; max-width:none; height:100%; margin:0; padding:0;
   border:0; box-shadow:none; background:none; border-radius:0;
 }
-@media(min-width:921px){
-  .shell[data-reception].layout-compact:not(.drawer-on) .sidebar {
-    --nav:#0e292f; --rule:#29454c; --body:#c2d0d4;
-    background:var(--nav); padding-inline:12px
-  }
-  .layout-compact[data-reception] .sidebar .brand {min-height:85px}
-  .layout-compact[data-reception] .sidebar .brand svg {width:40px;height:40px}
-  .layout-compact[data-reception] .sidebar nav {scrollbar-width:none;scrollbar-gutter:auto}
-  .layout-compact[data-reception] .sidebar .nav-item {height:61px; margin:8px auto; max-width:60px; gap:5px; border-radius:13px; letter-spacing:.3px}
-  .layout-compact[data-reception] .nav-item[aria-current] {background:#154842;color:#65f3cf}
-  .layout-compact[data-reception] .nav-item[aria-current]::before {left:-12px;top:16px;height:30px}
-  .layout-compact[data-reception] .nav-item [data-slot] {background:#ef665b;color:#fff;right:3px;top:4px}
-  .layout-compact[data-reception] .nav-bottom {border:0;padding-bottom:12px}
-  .layout-compact[data-reception] .profile {height:auto;gap:22px;padding-block:10px}
-  .layout-compact[data-reception] .profile .avatar {width:36px;height:36px}
-  .layout-compact[data-reception] .profile svg:last-child {display:block;order:-1;width:21px;height:21px}
-  [data-reception] .bar {gap:12px;padding:0 25px}
-  [data-reception] .bar .workspace-name,[data-reception] .page-switch svg:first-child {display:none}
-  [data-reception] .bar .current-page {background:transparent;color:var(--ink);order:-1}
-  [data-reception] .page-switch {font-size:22px;gap:10px;padding:0;font-weight:670}
-  [data-reception] .page-switch svg {color:var(--quiet)}
-  [data-reception] .bar .quick {width:30px;height:32px;padding:0;justify-content:center;border:none;background:none;color:var(--body)}
-  [data-reception] .bar .quick :is(span,kbd) {display:none}
-  [data-reception] .bar .icon {color:var(--body)}
-  [data-reception] .bar .demo-label {margin-right:0}
-  [data-reception] .bar .device-indicator {margin-left:auto}
-  [data-reception] .bar .device-indicator~.demo-label {margin-left:0}
-}
 @media(max-width:920px) {
   [data-reception] .screen:is([data-screen=groups],[data-screen=customers]) {padding:6px}
   [data-reception] .device-indicator span {display:none}
-}
-@media(max-height:790px) {
-  .layout-compact[data-reception] .sidebar .nav-item {height:49px;margin:2px auto}
-  .layout-compact[data-reception] .sidebar .brand {min-height:58px}
-  [data-reception].shell {--bar-height:54px}
 }

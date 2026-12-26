@@ -53,7 +53,7 @@ def check(context, home, runtime):
         switch.select_option("accounts")
         device.private("已建档实时来信", phone=CONTACT, key="new-linked")
         expect(page.locator("nav [data-page=chat]")).to_have_attribute("aria-description", "2 条未读消息")
-        click("会话", page.locator("[data-screen=accounts] tr").filter(has_text="测试设备-A"))
+        click("会话", page.locator("[data-screen=accounts] .account-card").filter(has_text="测试设备-A"))
         expect(people.get_by_label("搜索会话")).to_have_value("")
         expect(people.locator(".person")).to_have_count(2)
         expect(people.locator(".person").filter(has_text="已建档实时来信")).to_be_visible()

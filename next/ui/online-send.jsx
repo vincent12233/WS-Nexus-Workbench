@@ -117,7 +117,7 @@ export function useReplyTransfers({refresh,notify},quotes) {
       setPending(list=>list.filter(t=>t!==transfer))
       const outcome=sent?'已提交给平台，送达和已读以回执为准。':
         result.phase==='failed'?'未发出，草稿已保留。':'发送结果未确认，请先在手机核对，勿重复发送。'
-      notify((item.proof.role==='third'?'三方 ':'助理 ')+account+' · '+name+'，'+outcome+(result.error||''))
+      notify((item.proof.role==='third'?'三方 ':'助理 ')+account+' · '+name+'，'+outcome+(result.error||''),sent)
       refresh().catch(e=>notify(e.message))
     })
   }

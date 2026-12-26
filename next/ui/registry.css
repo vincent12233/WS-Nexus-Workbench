@@ -7,9 +7,6 @@
 }
 .number-actions label { gap: 4px; cursor: pointer }
 .number-actions input { accent-color: var(--accent) }
-.registry .number-actions .link { color: var(--accent) }
-.registry .number-actions .link + .link { color: var(--alert) }
-.registry .number-actions .link:hover { text-decoration: underline }
 .registry .ledger select { color: var(--ink); background: var(--paper) }
 .registry .ledger footer, .number-form footer { justify-content: flex-end; margin-top: 16px }
 .number-form > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
@@ -20,7 +17,6 @@
 .registry .records th { z-index: 1 }
 .registry .records tbody tr:not(.warning):is(:hover,:focus-within) { background: var(--rail) }
 .registry .records tbody tr:has(input[type=checkbox]:checked):not(.warning) { background: var(--selected) }
-.registry .records .number-actions .link { min-height: 24px }
 .registry .issue { overflow-wrap: anywhere }
 .registry .phone-text small { display: block; color: var(--quiet); font-size: 12px; font-weight: 400; letter-spacing: 0 }
 .registry .change-detail { max-width: 190px; white-space: normal; overflow-wrap: anywhere; color: var(--body); font-size: 12px }

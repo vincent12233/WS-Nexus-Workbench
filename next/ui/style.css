@@ -19,7 +19,7 @@ body { font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", Geist, "Microsoft Ya
   --radius-sm: 7px; --radius: 9px; --radius-lg: 15px; --radius-dialog: 14px;
   --shadow-float: 0 2px 6px #1017350d, 0 14px 42px #10173521;
   --veil: #11172b52; --fast: 120ms; --enter: 160ms;
-  --control: 34px; --bar-height: 60px; --nav-width: 80px; --nav-wide: 216px;
+  --control: 34px; --bar-height: 58px; --nav-width: 80px; --nav-wide: 216px;
   --page-top: 24px; --gutter: clamp(18px, 1.7vw, 32px);
   accent-color: var(--accent);
   display: grid; grid-template-columns: var(--nav-width) minmax(0, 1fr); height: 100dvh; background: var(--paper); color: var(--ink);
@@ -76,6 +76,7 @@ input:focus, textarea:focus, select:focus { outline: none }
 :where(.shell *:hover) { scrollbar-color: color-mix(in srgb,var(--quiet) 60%,transparent) transparent }
 ::placeholder { color: var(--quiet) }
 .glyph { width: 20px; height: 20px; flex-shrink: 0; pointer-events: none }
+.glyph [stroke-width="2"] { stroke-width: 1.75 }
 [data-slot=badge] { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; white-space: nowrap; border-radius: 6px; gap: 4px; padding: 3px 8px }
 [data-slot=badge] svg { width: 16px; height: 16px }
 [data-variant=outline] { border: 1px solid var(--border) }
@@ -91,6 +92,7 @@ input:focus, textarea:focus, select:focus { outline: none }
 .primary:enabled:active { background: color-mix(in srgb,var(--accent) 76%,var(--ink)) }
 .primary:focus-visible { outline-color: var(--focus); outline-offset: 2px }
 .attention { color: var(--alert) }
+.success { color: var(--accent) }
 .avatar { width: 36px; height: 36px; object-fit: cover; border-radius: 50%; flex-shrink: 0 }
 .find { background: var(--rail); padding: 0 11px; height: var(--control); border: 1px solid transparent; border-radius: var(--radius); color: var(--quiet); font-size: 13px }
 .find input { width: 100%; color: var(--ink) }
@@ -116,9 +118,8 @@ nav h4 { font-size: 0; border-top: 1px solid var(--rule); margin: 12px 10px }
 .nav-item { --icon: var(--body) }
 .nav-item:not([aria-current],[data-page=more]) svg { color: var(--icon) }
 .nav-item [data-slot] { position: absolute; top: 1px; right: 1px; color: #301524; background: #ffab84; min-width: 16px; padding: 0 4px; box-shadow: 0 0 0 2px var(--nav); font-size: 11px; font-weight: 600; line-height: 16px; border-radius: 10px }
-.nav-item[aria-current] { background: color-mix(in srgb,var(--nav-active) 32%,#ffffff09); color: var(--ink); font-weight: 600 }
-.nav-item[aria-current]::before { content: ""; position: absolute; left: 0; width: 3px; height: 20px; border-radius: 2px; background: var(--lilac) }
-.nav-item[aria-current]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--nav-active) 46%,#ffffff0a) }
+.nav-item[aria-current] { background: var(--lilac); color: #0c2329; font-weight: 600 }
+.nav-item[aria-current]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--lilac) 88%,white) }
 .nav-item:enabled:active { background: var(--pressed) }
 .layout-compact:not(.drawer-on) nav { margin-inline: -10px; padding-inline: 0; scrollbar-gutter: stable both-edges }
 .layout-compact:not(.drawer-on) .nav-item { max-width: 58px; margin-inline: auto }
@@ -130,8 +131,8 @@ nav h4 { font-size: 0; border-top: 1px solid var(--rule); margin: 12px 10px }
 .nav-toggle .compact-label { display: none }
 .brand .workspace-name { min-width: 0; padding: 0; margin: 0; border: none; white-space: nowrap }
 .brand svg { flex: none }
-.nav-toggle nav h4 { display: block; font-size: 12px; border: none; margin: 20px 12px 6px }
-.nav-toggle .nav-item, .nav-toggle .profile { flex-direction: row; justify-content: start; font-size: 14px; gap: 12px; height: 42px; padding-inline: 12px; border-radius: 8px }
+.nav-toggle nav h4 { display: block; font-size: 13px; border: none; margin: 16px 12px 6px }
+.nav-toggle .nav-item, .nav-toggle .profile { flex-direction: row; justify-content: start; font-size: 14px; gap: 12px; height: 41px; margin: 2px 0; padding-inline: 12px; border-radius: 10px }
 .nav-toggle .nav-item svg { width: 20px; height: 20px }
 .nav-toggle .nav-item [data-slot], .nav-toggle .profile svg { position: static; margin-left: auto; box-shadow: none }
 .nav-toggle .profile { height: 56px }
@@ -146,10 +147,13 @@ main { min-height: 0; display: grid; grid-template-rows: var(--bar-height) minma
 .subnav button[aria-pressed=true] { font-weight: 600 }
 .subnav button[aria-pressed=true]::after { content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; border-radius: 2px; background: var(--signal) }
 .demo-label { margin-left: auto; font-size: 12px; color: var(--quiet); margin-right: 12px }
-.quick { color: var(--quiet); background: var(--rail); height: var(--control); padding-inline: 10px; font-size: 13px; width: 142px; border-radius: var(--radius) }
+.quick { color: var(--quiet); border: 1px solid var(--border); height: var(--control); padding-inline: 12px; font-size: 13px; width: 212px; border-radius: var(--radius) }
 .quick svg { width: 17px }
 kbd { font: 11px/1.4 "Segoe UI", Geist, sans-serif; padding: 2px 5px; margin-left: auto; border-radius: 4px; border: 1px solid var(--border); background: var(--paper); white-space: nowrap }
-.palette svg { width: 26px }
+.family { flex: none; margin-left: 8px }
+.more-actions .btn { padding-inline: 8px }
+.ant-dropdown-menu-item .glyph { width: 17px; height: 17px; margin-right: 10px }
+.ant-dropdown .ant-dropdown-menu { min-width: 148px }
 .badge { position: relative }
 .badge::after { content: ''; background: var(--warm); border: 2px solid var(--paper); width: 6px; height: 6px; border-radius: 50%; position: absolute; right: 4px; top: 4px }
 .stage { min-height: 0 }
@@ -444,7 +448,7 @@ tr.warning td:first-child { border-left: 3px solid var(--warm); padding-left: 9p
 @media(max-width:600px) {
   .shell { --gutter: 16px }
   .bar { padding: 0 6px; gap: 2px }
-  .bar>.icon:last-child, .subnav small { display: none }
+  .bar>.icon:last-child, .bar>.family, .subnav small { display: none }
   .bar .icon, .bar .quick { width: 32px; padding: 0 }
   .page-heading h1 { font-size: 23px }
   .shell { --page-top: 18px }

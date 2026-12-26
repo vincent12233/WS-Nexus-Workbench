@@ -61,7 +61,8 @@ internal sealed partial class DirectClient : IDisposable
     internal static string Preferred(SqliteConnection db,string account,long generation)=>
         File.Exists(Path.Combine(Folder(db,account,generation),"whatsmeow.default"))?Native:Primary;
 
-    readonly Process child=new();
+    // Replaced only by Revive, once the previous reader has finished.
+    volatile Process child=new();
     readonly FileStream lease;
     readonly CancellationTokenSource stop=new();
     readonly SemaphoreSlim writer=new(1,1);
@@ -81,7 +82,9 @@ internal sealed partial class DirectClient : IDisposable
     internal int HistoryQueued=>historyPages.Reader.Count;
     internal bool PacketsReady=>inbox.Reader.TryPeek(out _) || historyPages.Reader.TryPeek(out _) ||
         historyOffers.Reader.TryPeek(out _) || directory.Reader.TryPeek(out _);
-    readonly string self,identity,scope,role;
+    readonly string self,identity,scope,role,account;
+    readonly long generation;
+    readonly bool monitorActions;
     readonly bool offeredMedia;
     volatile IReadOnlySet<string>? known;
     bool followCustomers;
@@ -243,17 +246,14 @@ internal sealed partial class DirectClient : IDisposable
             || role is not ("assistant" or "third") && (media || peer!=""))
             throw new InvalidOperationException("请核对当前账号用途和接收范围。");
         this.role=role;
+        this.account=account;
+        this.generation=generation;
+        this.monitorActions=monitorActions;
         Engine=engine;
         bool native=engine==Native;
         if(!Available(engine))throw new InvalidOperationException(native?"此安装包未包含内置备用连接组件，请使用完整版。":"此安装包缺少设备组件或 Node.js 22 以上运行环境。");
         if(!Phone(expectedMe) || peer!=""&&(!Phone(peer)||peer==expectedMe))
             throw new ArgumentException("请核对本机号码和联系人号码，均需包含 + 和国家区号。");
-        // Pin both handles through process start. A missing bundled runtime never falls back to the system one.
-        using var script=File.OpenRead(native?NativePath:Script);
-        using var node=native||NodeDigest==null?null:File.OpenRead(Node);
-        if(Convert.ToHexString(SHA256.HashData(script))!=(native?NativeDigest:Digest) ||
-            node!=null && Convert.ToHexString(SHA256.HashData(node))!=NodeDigest)
-            throw new InvalidOperationException("设备组件校验失败，请重新安装完整程序。");
         self=expectedMe;
         scope=peer;
         offeredMedia=media;
@@ -281,36 +281,54 @@ internal sealed partial class DirectClient : IDisposable
                 """,account,generation,self)!=1 &&
                 (!verifyUnconfirmed || sql.Id("SELECT 1 FROM wa_identity WHERE account=$p0",account)!=0))
                 throw new InvalidOperationException("本机有未确认的旧配对，未读取。请核对本人号码，或清除本机配对后重新扫码。");
-            var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
-            var key=HMACSHA256.HashData(owner,JsonSerializer.SerializeToUtf8Bytes(new {purpose=native?"whatsmeow-v1":"direct-v1",account,generation}));
-            CryptographicOperations.ZeroMemory(owner);
-            try
-            {
-                var start=new ProcessStartInfo(native?NativePath:Node){
-                    WorkingDirectory=folder,CreateNoWindow=true,UseShellExecute=false,
-                    RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
-                    StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=new UTF8Encoding(false)
-                };
-                if(!native)start.ArgumentList.Add(Script);
-                DeviceNetwork.Configure(start.Environment,native);
-                child.StartInfo=start;
-                child.Start();
-                child.ErrorDataReceived+=(_,_)=>{};
-                child.BeginErrorReadLine();
-                child.StandardInput.AutoFlush=true;
-                // The registration flag negotiates history with the phone.
-                // Discovery and decoding still require a separate verified start.
-                child.StandardInput.WriteLine(native
-                    ?JsonSerializer.Serialize(new {key,me=self,desktopPrivate=PrivateSocket,desktopGroups=!PrivateSocket,
-                        groupChat=role is "support" or "vip",monitorActions,privateHistoryWindow=HistoryWindow,requestHistory})
-                    :PrivateSocket
-                    ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow,requestHistory})
-                    :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
-                _=Task.Run(ReadLoop);
-            }
-            finally { CryptographicOperations.ZeroMemory(key); }
+            Launch(db,requestHistory);
         }
         catch { Dispose();throw; }
+    }
+
+    void Launch(SqliteConnection db,bool requestHistory)
+    {
+        bool native=Engine==Native;
+        // Pin both handles through process start. A missing bundled runtime never falls back to the system one.
+        using var script=File.OpenRead(native?NativePath:Script);
+        using var node=native||NodeDigest==null?null:File.OpenRead(Node);
+        if(Convert.ToHexString(SHA256.HashData(script))!=(native?NativeDigest:Digest) ||
+            node!=null && Convert.ToHexString(SHA256.HashData(node))!=NodeDigest)
+            throw new InvalidOperationException("设备组件校验失败，请重新安装完整程序。");
+        var owner=(byte[])new ModuleDb(db).Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
+        var key=HMACSHA256.HashData(owner,JsonSerializer.SerializeToUtf8Bytes(new {purpose=native?"whatsmeow-v1":"direct-v1",account,generation}));
+        CryptographicOperations.ZeroMemory(owner);
+        try
+        {
+            var start=new ProcessStartInfo(native?NativePath:Node){
+                WorkingDirectory=Path.GetDirectoryName(preference)!,CreateNoWindow=true,UseShellExecute=false,
+                RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+                StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=new UTF8Encoding(false)
+            };
+            if(!native)start.ArgumentList.Add(Script);
+            route=DeviceNetwork.Configure(start.Environment,native);
+            var process=new Process{StartInfo=start};
+            var previous=child;
+            child=process;
+            previous.Dispose();
+            startedAt=Environment.TickCount64;
+            routeAt=startedAt+5000;
+            network=false;
+            process.Start();
+            process.ErrorDataReceived+=(_,_)=>{};
+            process.BeginErrorReadLine();
+            process.StandardInput.AutoFlush=true;
+            // The registration flag negotiates history with the phone.
+            // Discovery and decoding still require a separate verified start.
+            process.StandardInput.WriteLine(native
+                ?JsonSerializer.Serialize(new {key,me=self,desktopPrivate=PrivateSocket,desktopGroups=!PrivateSocket,
+                    groupChat=role is "support" or "vip",monitorActions,privateHistoryWindow=HistoryWindow,requestHistory})
+                :PrivateSocket
+                ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow,requestHistory})
+                :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
+            reader=Task.Run(()=>ReadLoop(process));
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
     }
 
     HistoryState History=>Volatile.Read(ref history);
@@ -392,7 +410,7 @@ internal sealed partial class DirectClient : IDisposable
                 connectionId=id,includeArchived,historyMedia=media},id,stop.Token);
             else await Write(new {action="add",phone=scope,connectionId=id,includeArchived},id,stop.Token);
         }
-        catch { if(state.Connection==id)Fail("设备接收设置未生效，请重新连接。"); }
+        catch { if(state.Connection==id)Abandon("设备接收设置未生效，请重新连接。"); }
     }
 
     void Fail(string reason,string status="FAILED")
@@ -404,11 +422,24 @@ internal sealed partial class DirectClient : IDisposable
         if(!stop.IsCancellationRequested)stop.Cancel();
     }
 
-    async Task ReadLoop()
+    // The next connection gets its own approval, archive state and history.
+    void Disconnected(string status)
+    {
+        TakeCustomerRequest();
+        archiveWaiting=archiveLimited=false;
+        verifiedArchive="";
+        Volatile.Write(ref history,new());
+        selection=null;
+        state=new(status);
+        sending?.Result.TrySetException(Unknown());
+        foreach(var request in reading.Values)request.Result.TrySetResult(false);
+    }
+
+    async Task ReadLoop(Process process)
     {
         try
         {
-            while(await child.StandardOutput.ReadLineAsync(stop.Token) is { } line)
+            while(await process.StandardOutput.ReadLineAsync(stop.Token) is { } line)
             {
                 if(!line.StartsWith("WSN1 ",StringComparison.Ordinal))continue;
                 if(line.Length>12*1024*1024)throw new InvalidDataException();
@@ -424,24 +455,27 @@ internal sealed partial class DirectClient : IDisposable
                 }
                 if(kind is "connecting" or "paired" or "reconnecting")
                 {
-                    TakeCustomerRequest();
-                    archiveWaiting=archiveLimited=false;
-                    verifiedArchive="";
-                    Volatile.Write(ref history,new());
-                    selection=null;
-                    state=new(kind=="reconnecting"?"RECONNECTING":"STARTING");
-                    sending?.Result.TrySetException(Unknown());
-                    foreach(var request in reading.Values)request.Result.TrySetResult(false);
+                    Disconnected(kind=="reconnecting"?"RECONNECTING":"STARTING");
                     continue;
                 }
                 if(kind=="identity-mismatch"){Fail("扫码账号与登记的本人号码不一致，未开始接收。");return;}
                 if(kind=="revoked"){Fail("关联已在手机上解除，请重新配对。","REVOKED");return;}
                 if(kind=="offline")
-                {Fail("无法连接 WhatsApp。请检查电脑网络和代理设置，保留原配对后重试。");return;}
+                {network=true;Interrupted("无法连接 WhatsApp。请检查电脑网络和代理设置，保留原配对后重试。");return;}
+                if(kind=="banned")
+                {Fail("WhatsApp 已临时限制此账号。请在手机上查看提示，解除后再重新连接。");return;}
+                if(kind=="outdated")
+                {Fail("WhatsApp 已不接受当前版本的设备组件，请更新程序后重新连接。");return;}
                 if(kind=="replaced")
                 {Fail("此连接已被另一台设备替换。请检查是否在别处启动了同一连接。");return;}
                 if(kind is "store-error" or "session-error" or "failed")
-                {Fail("设备会话不可用，请核对手机关联和本机配对。");return;}
+                {
+                    const string problem="设备会话不可用，请核对手机关联和本机配对。";
+                    // An invalid identity or scope is final. A crash or a locked file may be gone next time.
+                    if(kind=="session-error")Fail(problem);
+                    else Interrupted(problem);
+                    return;
+                }
                 if(data.Text("sourceIdentity")!=identity)
                 {Fail("手机登录身份与本人号码不符，接收和发送均已停止。");return;}
                 if(kind=="online")
@@ -452,6 +486,7 @@ internal sealed partial class DirectClient : IDisposable
                     verifiedArchive="";
                     Volatile.Write(ref history,new());
                     approvalVersion++;
+                    onlineAt=Environment.TickCount64;
                     state=new("WORKING",Connection:id);
                     if(active && PrivateSocket)await Configure();
                     continue;
@@ -576,11 +611,11 @@ internal sealed partial class DirectClient : IDisposable
                 else if(kind is "desktop-change" or "desktop-reaction" or "private-text" or "private-media-offer" or "private-media" or "private-media-error")
                     await inbox.Writer.WriteAsync((data.Clone(),ArchiveVerified && Connection==packetConnection),stop.Token);
             }
-            Fail("设备进程已结束，请重新连接。");
+            Interrupted("设备进程已结束，请重新连接。");
         }
         catch(OperationCanceledException) when(stop.IsCancellationRequested){}
-        catch { if(!stop.IsCancellationRequested)Fail("设备进程未能返回有效状态，请重新连接。"); }
-        finally { Terminate(); }
+        catch { if(!stop.IsCancellationRequested)Interrupted("设备进程未能返回有效状态，请重新连接。"); }
+        finally { Terminate(process); }
     }
 
     internal static string Key(string phone,bool outgoing,string id)=>(outgoing?"true_":"false_")+phone[1..]+"@c.us_"+id;
@@ -665,7 +700,7 @@ internal sealed partial class DirectClient : IDisposable
     {
         if(connection=="" || Connection!=connection)return;
         try { await Write(new {action="desktop-history-drained",connectionId=connection},connection,stop.Token); }
-        catch { if(!stop.IsCancellationRequested && connection==Connection)Fail("设备历史接收中断，请重新连接。"); }
+        catch { if(!stop.IsCancellationRequested && connection==Connection)Abandon("设备历史接收中断，请重新连接。"); }
     }
 
     internal IReadOnlyList<(string Phone,WahaClient.Message Message)> Poll(
@@ -786,7 +821,7 @@ internal sealed partial class DirectClient : IDisposable
     async Task Fetch(string token,bool allow,string connection)
     {
         try {await Write(new {action="media-fetch",token,allow},connection,stop.Token);}
-        catch { if(!stop.IsCancellationRequested && connection==Connection && Status=="WORKING")Fail("设备附件接收中断，请重新连接。"); }
+        catch { if(!stop.IsCancellationRequested && connection==Connection && Status=="WORKING")Abandon("设备附件接收中断，请重新连接。"); }
     }
 
     internal Task<WahaClient.Sent> Send(string expectedMe,string peer,string text,string filename,
@@ -859,9 +894,10 @@ internal sealed partial class DirectClient : IDisposable
         }
     }
 
-    void Terminate()
+    void Terminate()=>Terminate(child);
+    static void Terminate(Process process)
     {
-        try { if(!child.HasExited){child.Kill();child.WaitForExit(500);} }
+        try { if(!process.HasExited){process.Kill();process.WaitForExit(500);} }
         catch(Exception e) when(e is InvalidOperationException or Win32Exception) { }
     }
 

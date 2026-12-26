@@ -4,17 +4,12 @@
   --panel-pad: clamp(16px, 1.45vw, 24px);
 }
 .shell .quick { border: var(--panel-edge) }
-.shell .nav-item[aria-current] { color: var(--lilac); background: var(--hover) }
-.shell .nav-item[aria-current]::before { background: currentColor }
 .screen:has(>.overview), .overview { background: var(--rail) }
 /* Overview rows share a single ordering context, including user-sorted cards. */
 .nav-toggle { --nav-wide: 204px }
 .nav-toggle .sidebar { padding-inline: 14px }
 .nav-toggle .nav-item { height: 39px; margin-block: 2px }
 .nav-toggle nav h4 { margin: 18px 10px 7px; letter-spacing: .08em }
-.nav-toggle .nav-item[aria-current] { background: var(--lilac); color: var(--nav) }
-.nav-toggle .nav-item[aria-current]::before { content: none }
-.nav-toggle .nav-item[aria-current]:hover { background: var(--lilac) }
 .overview {
   padding: var(--page-top) var(--gutter);
   gap: 18px;
@@ -24,9 +19,9 @@
 .overview>.page-heading { order: -2; grid-column: 1/-1; flex-wrap: wrap }
 .overview>.page-heading h1 { font-size: 25px }
 .overview .overview-main,.overview>aside.updates { display: contents }
-.headline-stats { order: -1; grid-column: 1/-1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 18px }
+.headline-stats { order: -1; grid-column: 1/-1; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 16px }
 .headline-stats .metrics { display: contents }
-.headline-stats .metrics>div,.review-total {
+.headline-stats .metrics>div,.review-total,.waiting-total {
   position: relative;
   padding: 18px 20px;
   background: var(--paper);
@@ -53,10 +48,38 @@
 .headline-stats .metrics strong button::after { content: ''; position: absolute; inset: 0 }
 .headline-stats .metrics>div:has(button:hover,button:focus-visible) { border-color: var(--signal) }
 .headline-stats .metrics strong button:hover { color: var(--accent) }
-.headline-stats .review-total { display: grid; gap: 4px; background: var(--nav); color: white; --tone: var(--lilac) }
-.review-total b { font-size: 36px; line-height: 1.25; font-weight: 550 }
-.review-total>svg { position:absolute; right:23px; bottom:17px; color:var(--lilac) }
-.headline-stats .review-total:hover { background: var(--graph) }
+.headline-stats :is(.review-total,.waiting-total) { display: grid; gap: 4px; align-content: start; text-align: left; white-space: nowrap }
+.headline-stats :is(.review-total,.waiting-total)>span { color: var(--body); font-size: 14px }
+.headline-stats .review-total { --tone: light-dark(#995100,#ffca76) }
+.headline-stats .review-total:hover { border-color: var(--signal); background: var(--paper) }
+.headline-stats .waiting-total { --tone: var(--lilac); border-color: transparent; color: white; background: linear-gradient(135deg,var(--nav) 35%,color-mix(in srgb,var(--nav) 62%,var(--signal))); background-origin: border-box }
+.headline-stats .waiting-total:hover { background-image: linear-gradient(135deg,var(--nav),color-mix(in srgb,var(--nav) 48%,var(--signal))) }
+.headline-stats .waiting-total :is(span,small) { color: #e4f0ef }
+.headline-stats .waiting-total svg { background: #ffffff1f }
+.headline-stats .waiting-total[data-late=true] small { color: #ffc3a5; font-weight: 600 }
+:is(.review-total,.waiting-total) b { font-size: 36px; line-height: 1.25; font-weight: 550 }
+:is(.review-total,.waiting-total) small { font-size: 12px }
+.overview .waiting header, .overview .waiting-row>span, .waiting-row strong { min-width: 0 }
+.overview .waiting header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px }
+.overview .waiting header .link { margin-left: auto; color: var(--accent) }
+.overview .waiting h2 { display: flex; align-items: center; gap: 8px }
+.overview .waiting h2 svg { color: var(--accent) }
+.waiting-row { display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); margin-inline: -8px; padding: 11px 8px; text-align: left; border-radius: var(--radius) }
+.waiting-row+.waiting-row { border-top: var(--panel-edge); border-radius: 0 }
+.waiting-row>:first-child { flex: none; width: 40px; height: 40px }
+.waiting-row>span:nth-child(2) { flex: 1 }
+.waiting-row strong { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600 }
+.waiting-row strong .ant-tag { margin: 0; font-weight: 400; color: var(--body) }
+.waiting-row small:not(.live-wait) { display: block; margin-top: 3px; font-size: 13px; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.waiting-row .live-wait { font-size: 12px; padding: 3px 10px; background: var(--rail); border-radius: 12px; color: var(--body); white-space: nowrap }
+.waiting-row .live-wait[data-late=true] { color: var(--alert); background: var(--tint) }
+.waiting-row>svg { width: 16px; color: var(--quiet) }
+.waiting-behind { margin: 4px 0 8px; font-size: 13px; color: var(--alert) }
+.overview .events { grid-column: 1/-1 }
+@container (min-width: 760px) {
+  .events .recent { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 40px }
+  .events .recent .axis::before { display: none }
+}
 .overview .trend { margin: 0; padding: var(--panel-pad) var(--panel-pad) 44px }
 .overview .trend-key { margin: 0; border: 0; padding: 0; gap: 12px }
 .overview .chart { height: clamp(158px,21vh,262px); margin-right: 18px }
@@ -64,7 +87,7 @@
 .overview .connections header { flex-wrap: wrap; margin-bottom: 10px }
 .overview .gap-note { margin: 0 0 8px; padding: 9px 10px; text-align: left }
 .overview .connection { grid-template-columns: 28px 52px 54px minmax(0,1fr) 84px 14px; gap: 5px }
-.overview :is(.desk-summary,.desk-agenda,.inbox,.events,.trend) { min-width: 0; container-type: inline-size }
+.overview :is(.desk-summary,.desk-agenda,.waiting,.inbox,.events,.trend) { min-width: 0; container-type: inline-size }
 .overview .desk-agenda,.overview .desk-summary { grid-column: 1/-1 }
 .overview .desk-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 20px }
 .desk-summary>:is(header,.desk-counters,.desk-demo-note,.desk-visit) { grid-column: 1/-1 }
@@ -75,13 +98,13 @@
   .review time { grid-column: 3; grid-row: 1 }
   .review .diff { margin: 0; grid-column: 2; grid-row: 1 }
 }
-.overview :is(.connections,.desk-summary,.desk-agenda,.inbox,.events), .trend {
+.overview :is(.connections,.desk-summary,.desk-agenda,.waiting,.inbox,.events), .trend {
   background-color: var(--paper);
   border: var(--panel-edge);
   border-radius: var(--radius-lg);
   box-shadow: var(--panel-shadow);
 }
-.overview :is(.connections,.desk-summary,.desk-agenda,.inbox,.events) { padding: var(--panel-pad); margin: 0 }
+.overview :is(.connections,.desk-summary,.desk-agenda,.waiting,.inbox,.events) { padding: var(--panel-pad); margin: 0 }
 
 .overview .review { padding-block: 15px }
 .overview .review+.review { border-top: var(--panel-edge); border-radius: 0 }
@@ -102,14 +125,15 @@
 .tone-studio .guide { --border: var(--rule) }
 @media (max-width: 1060px) {
   .overview { grid-template-columns: minmax(0,1fr) }
-  .headline-stats { gap: 10px }
+  .headline-stats { gap: 10px; grid-template-columns: repeat(6,minmax(0,1fr)) }
+  .headline-stats>button { grid-column: span 3 }
+  .headline-stats .metrics>div { grid-column: span 2 }
   .headline-stats span svg { padding: 5px; top: 10px; right: 10px; width: 17px; height: 17px }
-  .headline-stats .metrics>div,.headline-stats .review-total { padding: 12px }
+  .headline-stats .metrics>div,.headline-stats>button { padding: 12px }
 }
 @media (max-width: 760px) {
   .overview { display: grid; gap: 12px }
   .overview .desk-summary { display: block }
-  .headline-stats { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .overview>.page-heading { gap: 8px }
   .overview>.page-heading .module-actions { margin-left: 0 }
 }
@@ -117,7 +141,7 @@
   .trend-key { gap: 8px }
   .trend-key h2 { font-size: 14px }
   .trend-key span::before { width: 11px }
-  .overview :is(.connections,.desk-summary,.desk-agenda,.inbox,.events) { padding: 12px }
+  .overview :is(.connections,.desk-summary,.desk-agenda,.waiting,.inbox,.events) { padding: 12px }
 }
 
 /* Separate the work surface from navigation without nesting scroll containers. */

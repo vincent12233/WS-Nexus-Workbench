@@ -233,7 +233,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go,reconnect=
     try {
       await api('forget',{...grant,transport:'device',engine:deviceEngine(config),confirm:true})
       setConfig({...config,remembered:false})
-      notify('已清除专用号在本机的配对资料')
+      notify('已清除专用号在本机的配对资料',true)
       show({phase:'setup'})
     }catch(e){fail(e)}
   }

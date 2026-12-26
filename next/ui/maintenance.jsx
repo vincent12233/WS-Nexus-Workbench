@@ -1,8 +1,15 @@
 import { ConnectionPicker } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
-import { Page, Tabs, Modal, Empty, Pager, exportCsv, csvText, downloadFile } from './modules.jsx'
-import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus } from './icons.js'
+import { Page, Tabs, Modal, Empty, Pager, Status, exportCsv, csvText, downloadFile } from './modules.jsx'
+import { Tag } from 'antd'
+import { MoreActions } from './library/more-actions.jsx'
+import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus, Monitor, Messages, Support, Crown, Partner,
+  Shield, Review, FileUp } from './icons.js'
+import Pencil from '~icons/tabler/pencil'
+import Pause from '~icons/tabler/player-pause'
+import Trash from '~icons/tabler/trash'
+import FileDown from '~icons/tabler/file-download'
 import { call, trial } from './api.js'
 import { ActiveConnections, DeviceImport } from './device.jsx'
 import { fileData } from './customers.jsx'
@@ -12,6 +19,7 @@ import './maintenance.css'
 const api = (name,args)=>call('maintenance.'+name,args)
 const summary = {customers:'客户',accounts:'账号',threads:'助理会话',messages:'助理消息',rooms:'其他会话',roomMessages:'其他消息',pending:'未关联消息',reviews:'补档记录',events:'群事件',entries:'业务记录',tasks:'跟进',registry:'手机号登记',draftFiles:'附件草稿',duplicates:'重复行核对',draftCopies:'冲突草稿'}
 const roles = {monitor:'监控号',assistant:'普通助理',support:'客服',vip:'VIP 群聊',third:'三方'}
+const roleIcons={monitor:Monitor,assistant:Messages,support:Support,vip:Crown,third:Partner}
 const seatRole=role=>role==='support'||role==='vip'
 const ranges = {monitor:'所有可用群组',assistant:'全部私聊，归档按本次授权',support:'仅客服群聊',vip:'仅 VIP 群聊',third:'三方私聊，归档按本次授权'}
 const kinds = {manual:'手动快照',auto:'自动快照',before:'恢复前保护副本',reset:'清空前副本'}
@@ -119,7 +127,7 @@ function Backups(props) {
       <div class="toolbar">
         <button class="btn primary" disabled={busy || data.unavailable} onClick={()=>run(async()=>{
           await api('backup')
-          notify('已生成快照并通过校验')
+          notify('已生成快照并通过校验',true)
           await refresh()
         })}><Lock/>{busy?'正在备份…':'立即备份'}</button>
         {!demo && <>
@@ -135,9 +143,9 @@ function Backups(props) {
       {data.unavailable ? error('当前备份目录不可用。原有副本保留，请检查权限或切换目录。') :
       <Grid data={data} headers={['时间','来源','容量','校验标识','操作']} empty="还没有快照。先备份当前工作区。"
         row={r=><tr key={r.id}><td>{r.stamp}</td><td>{kinds[r.kind]}</td><td>{r.size?size(r.size):'内存'}</td>
-          <td><code title={r.digest}>{r.digest.slice(0,10)}</code></td><td><div class="mt-actions">
-            {!data.memory && <button class="link" onClick={()=>show({type:'verify',id:r.id,label:kinds[r.kind]+' · '+r.stamp})}>仅校验</button>}
-            <button class="link" onClick={()=>show({type:'local',id:r.id,stamp:r.stamp})}>校验与预览</button>
+          <td><code title={r.digest}>{r.digest.slice(0,10)}</code></td><td><div class="row-actions">
+            {!data.memory && <button class="btn" onClick={()=>show({type:'verify',id:r.id,label:kinds[r.kind]+' · '+r.stamp})}>仅校验</button>}
+            <button class="btn" onClick={()=>show({type:'local',id:r.id,stamp:r.stamp})}>校验与预览</button>
           </div></td></tr>}/>}
     </section>
     <Schedule {...props} data={data} security={()=>show({type:"password"})} startMaintenance={()=>show({type:"reset"})}/>
@@ -154,7 +162,7 @@ function Schedule({data,notify,refresh,demo,startMaintenance,security}) {
   const changed=minutes!==data.minutes || Number(copies)!==data.copies
   const retry=()=>run(async()=>{
     const result=await api('tick')
-    notify(result.created?'已生成自动快照':result.busy?'另一个窗口正在备份':'当前计划无需重复备份')
+    notify(result.created?'已生成自动快照':result.busy?'另一个窗口正在备份':'当前计划无需重复备份',!result.busy)
     await refresh()
   })
   return <aside class="module-side">
@@ -176,7 +184,7 @@ function Schedule({data,notify,refresh,demo,startMaintenance,security}) {
       {problem}
       <button class="btn" disabled={busy || !changed || !copies} onClick={()=>run(async()=>{
         await api('schedule',{minutes,copies:Number(copies)})
-        notify('自动备份设置已保存')
+        notify('自动备份设置已保存',true)
         await refresh()
       })}>保存设置</button>
       <label class="field">当前工作区编号<code>{data.origin}</code></label>
@@ -237,7 +245,7 @@ function Transfer({modal,close,lock,notify,refresh,demo}) {
     close()
     if (demo) await refresh()
     else await lock({flush:false,disconnect:true})
-    notify('已恢复并保存回退副本。所有账号和后台接收均已暂停。')
+    notify('已恢复并保存回退副本。所有账号和后台接收均已暂停。',true)
   })
   return <Modal title={title} close={()=>{if (!busy) close()}} wide={!!plan}>
     <div class="mt-stack">
@@ -324,7 +332,7 @@ function UpgradeSummary({report,close}) {
       <Grid data={{rows:report.副本清单}} headers={['升级前格式','文件尾号','修改时间','容量','操作']}
         empty="本机资料库目录中没有找到旧版副本。"
         row={item=><tr key={item.标识}><td>v{item.版本}</td><td><code>{item.文件尾号}</code></td><td>{item.修改时间}</td><td>{size(item.容量)}</td>
-          <td><button class="link" onClick={()=>select({original:item.标识,label:'升级前副本 · v'+item.版本+' · '+item.文件尾号+' · '+item.修改时间})}>仅校验</button></td></tr>}/>
+          <td><div class="row-actions"><button class="btn" onClick={()=>select({original:item.标识,label:'升级前副本 · v'+item.版本+' · '+item.文件尾号+' · '+item.修改时间})}>仅校验</button></div></td></tr>}/>
       {selected&&<VerifyCopy item={selected} close={()=>select(null)}/>}
       <p class="mt-hint">{report.说明} 请保留原件，使用对应旧版在独立目录打开副本。</p>
       <div class="form-actions">
@@ -349,14 +357,17 @@ function Health(props) {
       <span class={'status'+(ok?'':' attention')}>{ok?'完整性检查通过':'发现异常，请保留原文件'}</span>
       <span class="mt-hint">{data.stamp} · 格式 v{data.version} · {size(data.bytes)}</span>
       <button class="btn" onClick={()=>rerun(stamp+1)}><RotateCcw/>重新检查</button>
-      <button class="btn" onClick={()=>download(data,'资料库诊断')}>导出诊断</button>
-      <button class="btn" disabled={busy} onClick={()=>run(async()=>download(await api('upgradeReport'),'升级报告'))}>下载升级报告</button>
-      <button class="btn" disabled={busy} onClick={()=>run(async()=>download(await api('importReport'),'导入报告'))}>下载导入报告</button>
+      <MoreActions label="更多操作 · 检查报告" disabled={busy} items={[
+        ['copies','查看升级前副本',Vault,()=>run(async()=>showReport(await api('upgradeReport')))],
+        null,
+        ['health','导出诊断',FileDown,()=>download(data,'资料库诊断')],
+        ['upgrade','下载升级报告',FileDown,()=>run(async()=>download(await api('upgradeReport'),'升级报告'))],
+        ['import','下载导入报告',FileDown,()=>run(async()=>download(await api('importReport'),'导入报告'))]
+      ]}/>
     </div>
     {report && props.active && <UpgradeSummary report={report} close={()=>showReport(null)}/>}
     {problem}
-    <p class="mt-hint">结构校验{data.integrity?'通过':'失败'} · 外键异常 {data.missing} · 最近消息关联异常 {data.stale}　
-      <button class="link" disabled={busy} onClick={()=>run(async()=>showReport(await api('upgradeReport')))}>查看升级前副本</button></p>
+    <p class="mt-hint">结构校验{data.integrity?'通过':'失败'} · 外键异常 {data.missing} · 最近消息关联异常 {data.stale}</p>
     {data.upgrades.map(item=><p key={item.current} class="mt-hint">{item.stamp} · {item.operation} · v{item.previous}{item.previous!==item.current?' → v'+item.current:''}{item.operation==='升级'?'　升级前的副本请用原版单独打开。':''}</p>)}
     <div class="mt-compare">{Object.entries(summary).map(([key,label])=>
       <div key={key}>{label}<strong>{data.summary[key]}</strong></div>)}</div>
@@ -372,9 +383,9 @@ function Health(props) {
         <td><button class="link" onClick={()=>props.go('groups',{tab:'events',customerId:r.id})}>{r.events}</button></td>
         <td><button class="link" onClick={()=>props.go('business',{customerId:r.id})}>{r.entries}</button></td>
         <td><button class="link" onClick={()=>props.go('tasks',{customerId:r.id})}>{r.tasks}</button></td>
-        <td><div class="mt-actions">
-          <button class="link" onClick={()=>props.go('customers',{customerId:r.id})}>客户档案</button>
-          {r.threadId>0 && <button class="link" onClick={()=>props.openChat(r.threadId)}>最近会话</button>}
+        <td><div class="row-actions">
+          <button class="btn" onClick={()=>props.go('customers',{customerId:r.id})}>客户档案</button>
+          {r.threadId>0 && <button class="btn" onClick={()=>props.openChat(r.threadId)}>最近会话</button>}
         </div></td>
       </tr>}/>
   </>
@@ -495,9 +506,9 @@ function Logs(props) {
       <td>{r.stamp || '未记录时间'}<small>{logAccount(r)}</small></td>
       <td>{logSource(r)}<small>#{r.id}</small></td>
       <td>{r.verb}</td>
-      <td><span class={/失败|异常|拒绝/.test(r.result)?'status attention':'status'}>{r.result}</span></td>
+      <td><Status value={r.result} tone={/失败|异常|拒绝/.test(r.result)?'waiting':undefined}/></td>
       <td class="mt-detail"><div class="mt-log-summary">{r.customer && r.customer+' · '}{r.detail}</div></td>
-      <td><button class="link" onClick={()=>show(r)}>详情</button></td>
+      <td><div class="row-actions"><button class="btn" onClick={()=>show(r)}>详情</button></div></td>
     </tr>}/>
     {selected && <LogDetail {...props} row={selected} close={()=>show(null)}/>}
   </>
@@ -519,7 +530,7 @@ function Retention(props) {
     const result=await api('clear',{...args,confirm,token:plan.token})
     ask(null)
     preview(null)
-    props.notify('已清理 '+result.messages+' 条原文和译文')
+    props.notify('已清理 '+result.messages+' 条原文和译文',true)
     await props.refresh()
   })
   if (!accounts || accounts.error) return <Loading data={accounts}/>
@@ -611,7 +622,7 @@ function AccountRows(props) {
     const result=await api('account',{code:row.code,role:row.role,revision:row.revision,operation})
     // The legacy reconnect operation checks local permissions only.
     if(operation==='reconnect')setChecked(result)
-    else notify(message)
+    else notify(message,true)
     await refresh()
   })
   return <>
@@ -640,55 +651,62 @@ function AccountRows(props) {
       <button class="link" onClick={()=>setPendingPairings([])}>知道了</button>
     </div>}
     {problem}
-    <Grid data={{rows:filtered,pending:accounts.pending}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"
-      row={row=><tr key={row.code} aria-selected={row.code===selected}>
-        <td>{row.nickname && <strong>{row.nickname} · </strong>}{who(row.code)}<small>{row.binding || (row.revision?'历史记录':'本机记录')} · 第 {row.generation} 代</small></td>
-        <td>{roles[row.role]}<small>{(seatRole(row.role)||row.role==='monitor'?'偏好 ':'')+(row.transport==='device'?'内置扫码':'本机 WAHA')} · {row.threads} 会话</small>
-          {row.phoneTail&&<small title={'上次核对 · '+row.identifiedAt}>已核对尾号 {row.phoneTail}</small>}</td>
-        <td><span class={'status'+(status(row)==='已启用'?'':' attention')}>{status(row)}</span>
-          {row.role==='monitor'&&canConnect(row)&&<small>{monitor?.generation!==row.generation?'未启动后台同步':
-            monitor.phase==='reconnecting'?'正在重连':'后台同步中'}</small>}
-          <small>{row.stamp}</small></td>
-        <td>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled && <small>当前已停止</small>}</td>
-        <td><div class="mt-actions">
-          {(!row.revision || (row.role==='monitor' && !row.binding)) &&
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'bind'})}>登记绑定</button>}
-          {(!row.revision || !!row.binding) && <>
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'rename'})}>改名</button>
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'scope'})}>接收范围</button>
-            {row.enabled ?
-              <button class="link" disabled={busy} onClick={()=>show({row,operation:'pause'})}>停用</button> :
-              <button class="link" disabled={busy} onClick={()=>update(row,'resume','已启用本机账号，请核对接收授权')}>启用</button>}
-            {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
-              <button class="link" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
-            {!!row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)&&<>
-              {canConnect(row)&&<button class="link" disabled={busy}
-                onClick={()=>row.role==='monitor'?props.go('groups',{sync:true}):setDevice(row)}>{connectionLabel(row)}</button>}
-              {canConnect(row)&&row.phoneTail&&(row.transport==='device'||seatRole(row.role)||row.role==='monitor')&&
-                <button class="link" disabled={busy} onClick={()=>row.role==='monitor'?
-                  props.go('groups',{sync:true,reconnect:true}):setDevice({...row,reconnect:true})}>重新连接</button>}
-              <button class="link" disabled={busy} title="只检查本机绑定和接收权限，不检测网络"
-                onClick={()=>update(row,'reconnect')}>检查本机配置</button>
-            </>}
-            {!props.demo&&!trial&&!!row.binding&&row.transport==='device'&&<button class="link" title="检查组件、代理和到 WhatsApp 的网络"
-              onClick={()=>check(row)}>连接自检</button>}
-            <button class="link" disabled={busy} onClick={()=>show({row,operation:'revoke'})}>撤权</button>
-          </>}
-          {['monitor','assistant'].includes(row.role) && <button class="link" onClick={()=>props.go('automation',{tab:'sync',account:row.code})}>接收核对</button>}
-          {row.role==='assistant'&&row.enabled&&row.scope==='all'&&<button class="link"
-            onClick={()=>props.go('enrich',{tab:'import',account:row.code})}>导入此助理私聊</button>}
-          {row.role!=='monitor' && <button class="link" onClick={()=>props.go('chat',{role:row.role,account:row.code,
-            synced:row.role==='third'&&props.connections.rows.some(r=>r.role==='third'&&r.account===row.code)})}>会话</button>}
-          <button class="link" onClick={()=>log(row.code)}><History/>日志</button>
-          <button class="link mt-delete" disabled={busy} title={'删除账号 · '+who(row.code)}
-            onClick={()=>show({row,operation:'delete'})}>删除</button>
-        </div>
-          {checked?.code===row.code&&checked.generation===row.generation&&checked.revision===row.revision&&
-            !props.connections.rows.some(r=>r.account===row.code)&&<small role="status" class="mt-config-result">
-              本机配置正常。{canConnect(row)&&<>点击「{connectionLabel(row)}」连接账号。</>}
-            </small>}
-        </td>
-      </tr>}/>
+    {filtered.length?<div class="account-cards" role="list" aria-label="本机账号" inert={!!accounts.pending} aria-busy={!!accounts.pending}>{filtered.map(row=>{
+      const live=props.connections.rows.find(r=>r.account===row.code&&(row.role!=='monitor'||r.generation===row.generation))
+      const failed=(props.connections.errors||[]).some(r=>r.account===row.code)
+      const Icon=roleIcons[row.role]
+      const named=!row.revision||!!row.binding
+      const canBind=!row.revision||(row.role==='monitor'&&!row.binding)
+      const idle=!!row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)
+      // Connection steps stay on the card. Occasional changes are in the menu.
+      const more=[
+        named&&['rename','改名',Pencil,()=>show({row,operation:'rename'})],
+        named&&['scope','接收范围',Shield,()=>show({row,operation:'scope'})],
+        named&&row.enabled&&['pause','停用',Pause,()=>show({row,operation:'pause'})],
+        ['monitor','assistant'].includes(row.role)&&['sync','接收核对',Review,()=>props.go('automation',{tab:'sync',account:row.code})],
+        row.role==='assistant'&&row.enabled&&row.scope==='all'&&['import','导入此助理私聊',FileUp,()=>props.go('enrich',{tab:'import',account:row.code})],
+        ['log','日志',History,()=>log(row.code)],
+        null,
+        named&&['revoke','撤权',Lock,()=>show({row,operation:'revoke'})],
+        ['delete','删除',Trash,()=>show({row,operation:'delete'}),{danger:true,title:'删除账号 · '+who(row.code)}]
+      ].filter(item=>item!==false)
+      return <article class="account-card" role="listitem" key={row.code} data-role={row.role} data-selected={row.code===selected}>
+        <header><span class="account-tile"><Icon/></span>
+          <span><h3>{row.nickname||roles[row.role]+(row.role==='monitor'?'':' '+who(row.code))}</h3>
+            <small>{row.nickname?roles[row.role]+' '+(row.role==='monitor'?'':who(row.code))+' · ':''}{row.binding||(row.revision?'历史记录':'本机记录')}</small></span>
+          {status(row)!=='已启用'?<Tag color="error">{status(row)}</Tag>:
+            props.demo||trial?<Tag color="success">已启用</Tag>:
+            failed&&!live?<Tag color="error">连接已停止</Tag>:!live?<Tag>{row.role==='monitor'?'未启动后台同步':'未连接'}</Tag>:
+            live.phase==='reconnecting'?<Tag color="warning">正在重连</Tag>:<Tag color="success">{row.role==='monitor'?'后台同步中':'已连接'}</Tag>}
+        </header>
+        <dl>
+          <div><dt>接收范围</dt><dd>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled&&'（当前已停止）'}</dd></div>
+          <div><dt>连接方式</dt><dd>{row.transport==='device'?'内置扫码':'本机 WAHA'}{row.phoneTail&&<span title={'上次核对 · '+row.identifiedAt}> · 尾号 {row.phoneTail}</span>}</dd></div>
+          <div><dt>会话</dt><dd>{row.threads} 个 · 第 {row.generation} 代{row.stamp&&' · '+row.stamp}</dd></div>
+        </dl>
+        {checked?.code===row.code&&checked.generation===row.generation&&checked.revision===row.revision&&idle&&
+          <small role="status" class="mt-config-result">
+            本机配置正常。{canConnect(row)&&<>点击「{connectionLabel(row)}」连接账号。</>}
+          </small>}
+        <footer>
+          {canBind&&<button class="btn" disabled={busy} onClick={()=>show({row,operation:'bind'})}>登记绑定</button>}
+          {named&&!row.enabled&&<button class="btn" disabled={busy} onClick={()=>update(row,'resume','已启用本机账号，请核对接收授权')}>启用</button>}
+          {idle&&canConnect(row)&&<button class="btn primary" disabled={busy}
+            onClick={()=>row.role==='monitor'?props.go('groups',{sync:true}):setDevice(row)}>{connectionLabel(row)}</button>}
+          {idle&&canConnect(row)&&row.phoneTail&&(row.transport==='device'||seatRole(row.role)||row.role==='monitor')&&
+            <button class="btn" disabled={busy} onClick={()=>row.role==='monitor'?
+              props.go('groups',{sync:true,reconnect:true}):setDevice({...row,reconnect:true})}>重新连接</button>}
+          {row.role!=='monitor'&&<button class="btn" onClick={()=>props.go('chat',{role:row.role,account:row.code,
+            synced:row.role==='third'&&!!live})}>会话</button>}
+          {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
+            <button class="btn" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
+          {!props.demo&&!trial&&!!row.binding&&row.transport==='device'&&<button class="btn" title="检查组件、代理和到 WhatsApp 的网络"
+            onClick={()=>check(row)}>连接自检</button>}
+          {idle&&<button class="btn" disabled={busy} title="只检查本机绑定和接收权限，不检测网络"
+            onClick={()=>update(row,'reconnect')}>检查本机配置</button>}
+          <MoreActions label={'更多操作 · '+who(row.code)} items={more} disabled={busy}/>
+        </footer>
+      </article>})}</div>:<Empty>没有符合条件的账号</Empty>}
     {checking&&<ConnectionCheck row={checking} label={roles[checking.role]+(checking.code&&' '+checking.code)} close={()=>check(null)}/>}
     {modal && <AccountForm {...props} {...modal} close={()=>show(null)}
       pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}
@@ -715,7 +733,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
       if (binding) filter({role:'',state:'',search:''})
       if (deleting&&result?.pairingCleared===false)pairingLeft(row.code)
       close()
-      notify(deleting?'已删除账号 '+who(row.code)+'，客户资料和历史会话已保留。':'已保存本机设置')
+      notify(deleting?'已删除账号 '+who(row.code)+'，客户资料和历史会话已保留。':'已保存本机设置',true)
       await refresh()
       if (deleting&&!demo&&!trial) window.dispatchEvent(new Event('nexus-devices'))
     })
@@ -774,7 +792,7 @@ function Excluded(props) {
     event.preventDefault()
     run(async()=>{
       await api('exclude',modal)
-      props.notify(modal.remove?'已解除排除':'已排除该号码')
+      props.notify(modal.remove?'已解除排除':'已排除该号码',true)
       show(null)
       apply({search:''})
       await props.refresh()
@@ -984,7 +1002,7 @@ function LocalSettings({mode,data,close,refresh,notify}) {
           newPassword:form.get('newPassword'),remove})
       }
       close()
-      notify(directory?'本机备份位置已更新':remove?'已取消独立维护密码':'已设置独立维护密码')
+      notify(directory?'本机备份位置已更新':remove?'已取消独立维护密码':'已设置独立维护密码',true)
       await refresh()
     })
   }

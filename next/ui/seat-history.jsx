@@ -82,7 +82,7 @@ function Import({role,account,id,name,notify,done,close,readOnly}) {
     lock(true);warn('')
     try {
       const result=await call('assistant.seatHistory',{...plan.data,op:'save',token:plan.token,confirm:confirmed})
-      notify('群聊新增 '+result.added+' 条，重复 '+result.duplicate+' 条，排除 '+result.skipped+' 条 · 批次 #'+result.batch)
+      notify('群聊新增 '+result.added+' 条，重复 '+result.duplicate+' 条，排除 '+result.skipped+' 条 · 批次 #'+result.batch,true)
       done();close()
     } catch(e){warn(e.message);review(null)} finally{lock(false)}
   }

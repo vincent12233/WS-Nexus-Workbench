@@ -18,18 +18,18 @@ import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
 import { fillPhrase } from './phrases.js'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
-import SingleCheck from '~icons/lucide/check'
-import DoubleCheck from '~icons/lucide/check-check'
-import Mic from '~icons/lucide/mic'
-import CircleQuestion from '~icons/lucide/circle-question-mark'
-import Smartphone from '~icons/lucide/smartphone'
-import Clock from '~icons/lucide/clock'
-import Paperclip from '~icons/lucide/paperclip'
-import Pencil from '~icons/lucide/pencil'
-import ImageIcon from '~icons/lucide/image'
-import VideoIcon from '~icons/lucide/video'
-import AudioIcon from '~icons/lucide/audio-lines'
-import DocumentIcon from '~icons/lucide/file-text'
+import SingleCheck from '~icons/tabler/check'
+import DoubleCheck from '~icons/tabler/checks'
+import Mic from '~icons/tabler/microphone'
+import CircleQuestion from '~icons/tabler/help-circle'
+import Smartphone from '~icons/tabler/device-mobile'
+import Clock from '~icons/tabler/clock-hour-4'
+import Paperclip from '~icons/tabler/paperclip'
+import Pencil from '~icons/tabler/pencil'
+import ImageIcon from '~icons/tabler/photo'
+import VideoIcon from '~icons/tabler/video'
+import AudioIcon from '~icons/tabler/wave-sine'
+import DocumentIcon from '~icons/tabler/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { DeviceContact } from './device-contact.jsx'
@@ -871,7 +871,7 @@ function RecoveryCopies({recover,canRestore,restored,notify,version}) {
       const result=await recover(op,{text:row.text,recoveryKey:row.token})
       if(op==='restore'){
         restored(row.text,result.draftFile);setCount(count-1);setPage(null)
-        notify('已找回草稿，未发送。')
+        notify('已找回草稿，未发送。',true)
       }else await open()
     }catch(e){setError(e.message)}
     finally{setBusy(false)}
@@ -1575,7 +1575,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     if(!mounted.current)return
     drafts.setAttachment(draftFile)
     setTool(null)
-    refresh().catch(()=>notify('附件已加入草稿，请稍后刷新列表。'))
+    refresh().catch(()=>notify('附件已加入草稿，请稍后刷新列表。',true))
   }
   function stageFiles(files) {
     if(trial||!files.length)return
@@ -1658,7 +1658,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
       if(result.phase==='resolved'){
         if(verified==='sent')setQuoted(null)
         setTool(null);setRestore('');operation.current=null
-        notify('已登记手机核对结果，没有发送消息。')
+        notify('已登记手机核对结果，没有发送消息。',true)
         try{
           const data=await request('thread')
           if(!mounted.current)return
@@ -1690,7 +1690,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
       if(!stored)return
       if(proof)setTool(null)
       operation.current=null
-      if(stored.repeated)notify('上次已保存，未重复记录。')
+      if(stored.repeated)notify('上次已保存，未重复记录。',true)
       if(!outgoing)setIncoming(null)
       if (!mounted.current) return refresh()
       if (outgoing) setRestore('')
@@ -1902,7 +1902,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         await call('device.enableSend',{...tool.enable,confirm:true})
         window.dispatchEvent(new Event('nexus-devices'))
         setTool(null)
-        notify('已开启回复，草稿未发送。点击发送或按回车直接发送。')
+        notify('已开启回复，草稿未发送。点击发送或按回车直接发送。',true)
       })}/>:
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>setTool(null)}
       manage={()=>{setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}/>:
@@ -2085,7 +2085,7 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
         await call('device.enableSend',{...tool.enable,confirm:true})
         window.dispatchEvent(new Event('nexus-devices'))
         setTool(null)
-        notify('已开启回复，草稿未发送。')
+        notify('已开启回复，草稿未发送。',true)
       })}/>:tool?.online&&<OnlineSend item={tool.online} busy={busy} submit={submit} close={()=>setTool(null)}/>}
   </>
 }
@@ -2167,7 +2167,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       if(stop.current)return
       await refresh()
       if(stop.current)return
-      notify(message)
+      notify(message,true)
       go('enrich',{threadId:linked,account})
     }catch(e){if(!stop.current)notify(e.message)}
     finally{if(!stop.current)setScanning(false)}
@@ -2365,7 +2365,7 @@ function ChatInbox(props) {
     if(result.messageId)setApplied(result)
     else translator.replace(result.value)
     translate(null)
-    props.notify(!result.value?'已移除译文':!result.messageId?'已替换草稿，未发送':translation?'译文已保存在原文下':'译文已保存，点「显示译文」查看')
+    props.notify(!result.value?'已移除译文':!result.messageId?'已替换草稿，未发送':translation?'译文已保存在原文下':'译文已保存，点「显示译文」查看',true)
     props.refresh().catch(e=>props.notify(e.message))
   }
   const requested=useRef()
@@ -2847,7 +2847,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
       setError('')
       if(tab==='verifyChange'){
         await call('send.changeResolve',{...original,operation:remote.pending,confirm:true,verified:'failed'})
-        notify('已解除本条消息的提交限制，未重新提交。')
+        notify('已解除本条消息的提交限制，未重新提交。',true)
       }else{
         const result=await sendOnce(review)
         if(result.phase!=='sent'){
@@ -2855,7 +2855,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
           setError(result.phase==='unknown'?'结果尚未确认。请先到手机核对，再打开这条消息的操作菜单。':result.error||'平台未接受本次变更。')
           return
         }
-        notify(seen?'已提交已读回执。对方是否看到蓝钩取决于隐私设置。':'平台已确认'+actionLabel+'。')
+        notify(seen?'已提交已读回执。对方是否看到蓝钩取决于隐私设置。':'平台已确认'+actionLabel+'。',true)
       }
       close()
       await afterChange(null,'metadata')
@@ -2866,11 +2866,11 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
       const updated=await call('assistant.message',{threadId,customerId,account,ids,op,value,...other})
       setMulti([]);close()
       if(op==='stage') {
-        notify('附件已加入 '+fileTarget.name+' 的回复草稿，未发送。')
+        notify('附件已加入 '+fileTarget.name+' 的回复草稿，未发送。',true)
         return openChat(fileTarget.threadId,true)
       }
       if(op==='forwardSelected') {
-        notify('已写入 '+targets.length+' 个会话的空白草稿，未发送')
+        notify('已写入 '+targets.length+' 个会话的空白草稿，未发送',true)
         if(targets.length===1){openChat(targets[0],true);return}
       }
       await afterChange(updated,['pinThread','forwardSelected'].includes(op)?'metadata':true)
@@ -2880,7 +2880,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
     run(async()=>{
       if(!navigator.clipboard) throw new Error('请选中文字后复制。')
       await navigator.clipboard.writeText(value)
-      setMulti([]);close();notify('已复制')
+      setMulti([]);close();notify('已复制',true)
     })
   }
   const put=value=>run(()=>{insert(value);close()})
@@ -3474,7 +3474,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,notify,refresh,en
       if(['sent','checked_sent','checked_failed'].includes(result.phase)){
         setReview(null)
         if(result.phase!=='checked_failed'){select(null);setQuoted(null)}
-        notify(result.phase==='sent'?'已提交群消息，送达和已读以平台回执为准。':'已登记手机核对结果，未发送消息。')
+        notify(result.phase==='sent'?'已提交群消息，送达和已读以平台回执为准。':'已登记手机核对结果，未发送消息。',true)
         const data=await request({})
         if(mounted.current){
           drafts.load(data.draft);setPage({...data,view})
@@ -3819,7 +3819,7 @@ function DraftPlan({threadId,customerId,role,account,draft,afterChange,notify,re
         lastId:contact.lastId,value:translation.trim()||body.trim(),file})
       setStatus(s=>({...s,[key]:'已存为草稿'}))
     } catch(e){setStatus(s=>({...s,[key]:e.message}));return}
-    await afterChange(null,'metadata').catch(()=>notify('已保存，请重新打开会话查看草稿。'))
+    await afterChange(null,'metadata').catch(()=>notify('已保存，请重新打开会话查看草稿。',true))
   }
   return <>
     <small>仅限{privateLabel(role)} {account} 的已读会话。请逐个核对，确认后只保存草稿，不会发送。</small>

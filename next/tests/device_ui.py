@@ -32,7 +32,7 @@ def check(context, home, mock):
     permission = dialog.get_by_label("我确认这是助理 A 的账号，同意读取全部可用的一对一文字")
     secret = dialog.get_by_label("访问密钥")
     coverage = page.locator(".as-coverage")
-    accounts = page.locator("[data-screen=accounts] tbody tr")
+    accounts = page.locator("[data-screen=accounts] .account-card")
 
     def click(name, scope=dialog):
         scope.get_by_role("button", name=name, exact=True).click()

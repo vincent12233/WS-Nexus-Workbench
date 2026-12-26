@@ -78,8 +78,8 @@ def check(context, home, create):
         expect(find(".sidebar [data-page=maintenance]")).to_have_count(1)
         expect(notices).to_have_count(1)
         expect(find(".overview .trend")).to_be_hidden()
-        expect(find(".overview .events")).to_have_css("order", "4")
-        expect(find(".desk-summary")).to_have_css("order", "1")
+        expect(find(".overview .events")).to_have_css("order", "5")
+        expect(find(".desk-summary")).to_have_css("order", "2")
         if not create:
             click("工作区设置")
             expect(dialog.get_by_label("无操作后自动锁定")).to_have_value("15")
@@ -90,8 +90,8 @@ def check(context, home, create):
             click("保存设置", dialog)
             expect(notices).to_have_count(0)
             expect(find(".sidebar [data-page=maintenance]")).to_have_count(1)
-            expect(find(".overview .events")).to_have_css("order", "3")
-            expect(find(".desk-summary")).to_have_css("order", "5")
+            expect(find(".overview .events")).to_have_css("order", "4")
+            expect(find(".desk-summary")).to_have_css("order", "6")
             expect(find(".overview .trend")).to_be_hidden()
         assert not errors, errors
     except Exception:

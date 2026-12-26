@@ -8,7 +8,7 @@ const translate=args=>call('assistant.inlineTranslation',args)
 const scope=({threadId,id,account})=>({threadId,customerId:id,account})
 
 export async function copyTranslation(value,notify) {
-  try {await navigator.clipboard.writeText(value);notify('已复制译文')}
+  try {await navigator.clipboard.writeText(value);notify('已复制译文',true)}
   catch {notify('无法访问剪贴板，请选中译文复制。')}
 }
 

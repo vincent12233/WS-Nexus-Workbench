@@ -44,7 +44,23 @@ input[type=checkbox],input[type=radio] { width: 16px; height: 16px; margin: 0 4p
 .module-side { padding: 20px; border-radius: var(--radius-lg); background: var(--rail); overflow-wrap: anywhere }
 .module-side h2 { margin-bottom: 16px }
 .status { border-radius: var(--radius-sm); padding: 3px 8px; background: var(--selected); color: var(--accent); font-size: 12px; white-space: nowrap }
-.status.attention { background: var(--tint); color: var(--alert) }
+.status:is(.attention,[data-tone=waiting]) { background: var(--tint); color: var(--alert) }
+.status[data-tone=moving] { background: none; box-shadow: inset 0 0 0 1px var(--border) }
+.status[data-tone=closed] { background: var(--rail); color: var(--quiet) }
+.row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px }
+:is(.row-actions,.number-actions) .btn { min-height: 0; height: 30px; padding: 0 10px }
+:is(.row-actions,.number-actions) .square { padding: 0 7px }
+.number-actions .remove { color: var(--alert) }
+.row-actions .more-actions .btn { padding: 0 6px }
+:is(.row-actions,.number-actions) .accent { color: var(--accent); border-color: var(--accent) }
+.module-table table:has(.row-actions) th:last-child { text-align: right }
+/* Row actions stay in reach when the table is wider than the window. */
+@container (min-width: 561px) {
+  :where(.module-table table:has(.row-actions) tbody) tr:where(:not(:hover,:focus-within,[aria-selected=true])) { background: var(--paper) }
+  .module-table table:has(.row-actions) :is(th,td):last-child { position: sticky; right: 0 }
+  .module-table table:has(.row-actions) th:last-child { z-index: 2 }
+  .module-table table:has(.row-actions) td:last-child { background: inherit }
+}
 .modal-wide { width: min(92vw,820px) }
 .customer-picker { position: relative; min-width: 0 }
 .picker-results { height:min(228px,48dvh); scrollbar-gutter:stable; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); overflow: auto; margin-top: 4px; padding: 4px }

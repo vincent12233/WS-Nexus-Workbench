@@ -16,7 +16,7 @@ internal sealed partial class DirectClient
     async Task WriteGroups(object command,string connectionId)
     {
         try {await Write(command,connectionId,stop.Token);}
-        catch {if(Connection==connectionId)Fail("设备未能更新群组范围，请重新连接。");}
+        catch {if(Connection==connectionId)Abandon("设备未能更新群组范围，请重新连接。");}
     }
 
     internal void RefreshGroups(string connectionId,string request)

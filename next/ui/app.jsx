@@ -1,10 +1,12 @@
 import { Component, render } from 'preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import {
+import { Segmented } from 'antd'
+import { Theme } from './library/theme.jsx'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { Palette, Groups as GroupsIcon, Device,
   OverviewIcon, Users, Messages, Contacts, Review, Phone, Search,
   PanelLeft, Sun, Moon, Bell, X, ChevronDown, ChevronRight, Settings, Radio,
   ArrowUpRight, Ellipsis, History, Lock, Notebook, CalendarCheck, ChartBars,
-  Vault, Robot, Shield, Layout, Files, Undo, Languages, Keyboard, RotateCcw
+  Vault, Robot, Shield, Layout, Files, Undo, Languages, Keyboard, RotateCcw, Check, CircleAlert
 } from './icons.js'
 import { avatarUrl, localPhoto, moduleTone } from './data.js'
 import { call, lockSession, trial, requestsInFlight } from './api.js'
@@ -31,13 +33,14 @@ import './modules.css'
 import './desk.css'
 import './workspace.css'
 import './reception.css'
+import {homeCards} from './home-cards.mjs'
 import {receptionState} from './reception-state.mjs'
 
 const pages = {
   home:[OverviewIcon,'运行总览',Overview,'今日待办 近期跟进 今日工作台 工作摘要'],
   chat:[Messages,'消息工作台',Chat,'助理私聊 群聊 普通 WS WhatsApp 私聊记录 会话总览 客服 VIP 三方 在线群目录'],
   phone:[Phone,'手机号登记',Registry,'独立号码台账 批量导入 设备'],
-  groups:[Users,'群组监控',Groups,'群目录 成员动态 专用 WS 成员名册 进退群 阅读统计 发言 身份核对 群发 开关群'],
+  groups:[GroupsIcon,'群组监控',Groups,'群目录 成员动态 专用 WS 成员名册 进退群 阅读统计 发言 身份核对 群发 开关群'],
   customers:[Contacts,'客户中心',Customers,'客户档案 运营名单 客户运营 主档 VIP 热聊 名单 快速录入 旧项目迁移 知客'],
   tasks:[CalendarCheck,'跟进中心',Tasks,'跟进任务 阶段看板 到期队列 回访记录'],
   business:[Notebook,'业务管理',Business,'业务流水 入金 台账 跟票 报名 开户 业务自述'],
@@ -49,7 +52,7 @@ const pages = {
   automation:[Robot,'自动化中心',Automation,'接收诊断 自动规则 AI 自动化 来信助手 多语言补档 接收核对 连续序号 缺号 接收批次 模板 后台任务'],
   governance:[Shield,'数据治理',Governance,'异常处理 重复合并 客户导入 封存 待复核 批次'],
   maintenance:[Vault,'数据中心',Maintenance,'加密备份 恢复 数据维护 换机 日志 清理 健康检查'],
-  accounts:[Radio,'账号管理',Accounts,'账号授权 排除范围 系统设置 账号与授权 全局排除 接收']
+  accounts:[Device,'账号管理',Accounts,'账号授权 排除范围 系统设置 账号与授权 全局排除 接收']
 }
 const primary=['home','chat','phone']
 const panels = {
@@ -59,17 +62,16 @@ const panels = {
   edit:[Contacts,'编辑客户',CustomerForm], account:[Radio,'同步记录',Account]
 }
 const routes={...pages,...panels}
-const sections=[['工作区','home','chat','groups'],['客户运营','customers','review','history'],['工具','phone','more']]
-const receptionSections=[
-  ['工作区','home','chat','customers','groups','tasks'],
-  ['管理','business','analytics','accounts','more']
-]
-const expandedSections=[
+// One menu for every page and layout. Pages that share a menu entry switch
+// through the tabs in the top bar.
+const navigation=[
   ['日常工作','home','chat','tasks','groups'],
   ['客户运营','customers','review','business','analytics'],
-  ['接收与管理','accounts','automation','phone','history','more']
+  ['系统管理','accounts','automation','phone','maintenance','more']
 ]
-const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多',analytics:'分析',tasks:'跟进',accounts:'账号',business:'业务'}
+const families=[['groups','notices'],['review','enrich'],['automation','assistant'],['maintenance','governance']]
+const familyOf=page=>families.find(keys=>keys.includes(page))
+const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多',analytics:'分析',tasks:'跟进',accounts:'账号',business:'业务',automation:'自动',maintenance:'数据'}
 
 class ModuleBoundary extends Component {
   // Deliver deactivation once, then keep hidden forms mounted without redrawing them on every navigation.
@@ -134,7 +136,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [connections,setConnections]=useState({rows:[],errors:[]})
   const [revision,bump]=useState(0)
   const [peerRevision,peerChanged]=useState(0)
-  const [options,setOptions]=useState({...defaults,...preferences.options})
+  const [options,setOptions]=useState({...defaults,...preferences.options,cards:homeCards(preferences.options.cards)})
   const initialPage=Object.hasOwn(pages,options.start)?options.start:defaults.start
   const [page,setPage]=useState(initialPage)
   const [focused,focusCustomer]=useState(0)
@@ -149,7 +151,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [wide,setWide]=useState(window.innerWidth>920)
   const [person,setPerson]=useState(initial.contacts[0]?.threadId || null)
   const [editing,setEditing]=useState(null)
-  const [notice,notify]=useState('')
+  const [notice,setNotice]=useState(null)
+  // Only an explicit true reads as success. Errors and requests stay highlighted.
+  const notify=useCallback((text,done)=>setNotice(text?{text,done:done===true}:null),[])
   const [changed,setChanged]=useState(false)
   const selected=useRef(person)
   const sequence=useRef(0)
@@ -381,7 +385,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         }
         if(other){
           if(settings.revision!==optionsRef.current.revision){
-            const next={...defaults,...settings.options}
+            const next={...defaults,...settings.options,cards:homeCards(settings.options.cards)}
             optionsRef.current=settings
             setOptions(next)
             setTabs(old=>[...new Set([...old,...next.pins.filter(k=>Object.hasOwn(pages,k))])])
@@ -438,16 +442,14 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   },[options.deferDue,data.trend.at(-1).day,alerts.dueDay])
   const reception=['chat','customers','groups'].includes(page)
   const health=receptionState(connections)
-  const [railOpen,setRailOpen]=useState(false)
-  const defaultRail=reception&&!railOpen&&options.layout==='left'
-  const expanded=drawer||wide&&options.layout==='left'&&!defaultRail
-  const navigation=expanded?expandedSections:reception&&options.layout!=='top'?receptionSections:sections
+  const expanded=drawer||wide&&options.layout==='left'
+  const family=familyOf(page)
   const pinned=options.pins.filter(k=>Object.hasOwn(pages,k)&&!navigation.some(group=>group.includes(k)))
   const item=key=>{
     const [Icon,label]=routes[key]
     const count=key==='chat'?(data.chatUnread?Object.values(data.chatUnread).reduce((a,b)=>a+b,0):unreadCount):key==='review'?pendingCount+factCount:0
     const status=count>0?(key==='chat'?count+' 条未读消息':count+' 项待核对'):undefined
-    return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':null}
+    return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':family?.[0]===key&&!pinned.includes(page)?'true':null}
       title={status?label+' · '+status:label} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
       <Icon/><span class="full-label">{label}</span><span class="compact-label">{short[key]||label.slice(0,2)}</span>
       {count>0&&<Badge variant="secondary">{key==='chat'?count:count>99?'99+':count}</Badge>}</button>
@@ -469,13 +471,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const toggleTheme=()=>change({dark:!dark})
   function toggleNav(){
     if(window.innerWidth<=920)return setDrawer(!drawer)
-    if(reception&&options.layout!=='top'){
-      setRailOpen(!expanded)
-      if(options.layout==='left')return
-    }
     configure({layout:expanded?'compact':'left'})
   }
-  return <div data-reception={reception||undefined} class={'shell layout-'+(defaultRail?'compact':options.layout)+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
+  return <div data-reception={reception||undefined} class={'shell layout-'+options.layout+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
     (drawer?' drawer-on':'')+(expanded?' nav-toggle':'')}>
     {drawer&&<button class="scrim" tabIndex={-1} aria-label="收起菜单" onClick={()=>setDrawer(false)}/>}
     <aside class="sidebar">
@@ -506,6 +504,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           {!primary.includes(page)&&<button class="icon close-page" title={'关闭'+pageTitle}
             aria-label={'关闭'+pageTitle} onClick={()=>closeTab(page)}><X/></button>}
         </div>
+        {family&&<Segmented className="family" aria-label="相关页面" value={page} onChange={go}
+          options={family.map(key=>({value:key,label:pages[key][1]}))}/>}
         {page!=='home'&&page!=='phone'&&<button class="icon dock-button" aria-pressed={!!options.dock} title="客户资料分屏" aria-label="客户资料分屏" onClick={toggleDock}><Layout/></button>}
         {modelAccount&&<button class="device-indicator" title="AI 任务运行中 · 查看或暂停" aria-label="查看运行中的 AI 任务"
           onClick={()=>go('automation',{tab:'ai',account:modelAccount})}><Robot/>AI</button>}
@@ -520,10 +520,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         <button class="demo-label" title={label+' · 工作区设置'} onClick={()=>go('settings')}>{trial?'试用':demo?'演示':label}</button>
         <button class="quick" aria-label="搜索" title="搜索客户或功能" aria-keyshortcuts="Control+K Meta+K" onClick={()=>go('search')}><Search/><span>搜索</span><Kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} K</Kbd></button>
         <button class="icon palette" onClick={()=>change({berry:!berry})} aria-label={paletteLabel} title={paletteLabel}>
-          <svg viewBox="0 0 28 24" aria-hidden="true">
-            <circle cx="9" cy="13" r="7" fill="var(--signal)"/>
-            <circle cx="18" cy="11" r="7" fill="var(--warm)" stroke="var(--paper)" stroke-width="1.5"/>
-          </svg>
+          <Palette/>
         </button>
         <button class="icon" onClick={toggleTheme} aria-label={themeLabel} title={themeLabel}>{dark?<Sun/>:<Moon/>}</button>
         <button class={'icon '+(pendingCount+factCount+alerts.due+alerts.notices+alerts.failed?'badge':'')}
@@ -539,10 +536,11 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       </div>
     </main>
     {options.dock&&<Dock {...context} inert={drawer} target={targets[page]}/>}
-    {notice&&!panel&&<button inert={drawer} class="notice" role="alert" onClick={()=>notify('')}>{notice}<X/></button>}
+    {notice&&!panel&&<button inert={drawer} class="notice" role={notice.done?'status':'alert'} data-done={notice.done} onClick={()=>notify('')}>
+      {notice.done?<Check/>:<CircleAlert/>}<span>{notice.text}</span><X/></button>}
     {Panel&&<Modal key={panel} wide={['more','search','settings'].includes(panel)}
       title={panels[panel][1]} close={close}>
-      {notice&&<p role="alert" class="attention">{notice}</p>}
+      {notice&&<p role={notice.done?'status':'alert'} class={notice.done?'success':'attention'}>{notice.text}</p>}
       <Panel {...context} layoutTask={layoutTask} webAvailable={webAvailable}/>
     </Modal>}
   </div>
@@ -588,10 +586,10 @@ function App() {
     </section>
   </main>
   if(maintenance) return <ResetWorkspace dark={appearance.dark} close={()=>setMaintenance(false)}/>
-  if(workspace)return <>
+  if(workspace)return <Theme dark={appearance.dark} berry={appearance.berry}>
     {trial&&<div class="trial-bar" title="云端临时处理，刷新、退出或闲置 30 分钟后清空">仅用虚构资料 · 刷新清空<button onClick={()=>lock()}>退出试用</button></div>}
     <Workbench key={workspace.session} {...workspace} lock={lock} appearance={appearance} setAppearance={setAppearance}/>
-  </>
+  </Theme>
   return <Entry initial={entry} open={open} dark={appearance.dark} toggle={()=>setAppearance({...appearance,dark:!appearance.dark})}/>
 }
 

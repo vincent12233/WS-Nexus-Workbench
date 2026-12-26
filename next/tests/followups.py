@@ -6,7 +6,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 from roster_ui import group_chat_ui
 
-from desktop import connect, shots
+from desktop import connect, more_action, shots
 
 
 PASSWORD = "local-synthetic-followup-812"
@@ -129,7 +129,7 @@ def run(context, directory, restart=False):
         click("登记并改期", dialog)
         expect(first).to_contain_text(TOMORROW)
         expect(first).to_contain_text("约好明日再确认")
-        click("任务历程", first)
+        more_action(first, "任务历程")
         expect(dialog).to_contain_text("回访后改期")
         click("关闭", dialog)
 

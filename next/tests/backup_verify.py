@@ -12,7 +12,7 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 import capture
 from capture import workspace, group_chat
-from desktop import connect, shots
+from desktop import connect, more_action, shots
 
 if not sys.platform.startswith("linux"):
     raise SystemExit("Requires Linux HOME/XDG isolation.")
@@ -171,7 +171,7 @@ def ui(ctx, home):
         click(dialog, "返回")
         page.set_viewport_size(dict(width=1280, height=800))
         click(page, "健康与档案")
-        click(page, "查看升级前副本")
+        more_action(page, "查看升级前副本", "更多操作 · 检查报告")
         summary = page.get_by_role("dialog", name="资料库升级记录")
         if old:
             click(summary, "仅校验")

@@ -9,11 +9,12 @@
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@noble/hashes": "^2.5.0",
+    "antd": "^6.7.5",
     "d3-shape": "^3.2.1",
     "preact": "^10.28.0"
   },
   "devDependencies": {
-    "@iconify-json/lucide": "1.2.168",
+    "@iconify-json/tabler": "^1.2.54",
     "esbuild": "0.28.2",
     "unplugin-icons": "^24.0.1"
   },

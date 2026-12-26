@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from roster_ui import group_chat_ui
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Page, expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
 html = (root / "ui/dist/WS-Nexus.html").read_text(encoding="utf-8")
@@ -15,6 +15,20 @@ bridge = root / "Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
 shots = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None
 if shots:
     shots.mkdir(parents=True, exist_ok=True)
+
+def more_action(scope, label, name="更多操作"):
+    """Choose an occasional action from the only matching menu in a row or page."""
+    page = scope if isinstance(scope, Page) else scope.page
+    expect(page.locator(".ant-dropdown:visible")).to_have_count(0)
+    scope.get_by_role("button", name=name, exact=name != "更多操作").click()
+    # A new menu is laid out at full size, collapses and then slides open, all still invisible.
+    # A script can press the item before the collapse and release behind it. A person cannot.
+    page.locator(".ant-dropdown:not([class*=ant-slide]):visible").get_by_role("menuitem", name=label, exact=True).click()
+
+
+def account_action(page, accounts, code, label):
+    more_action(accounts, label, "更多操作 · " + (code or "监控号"))
+
 
 def connect(context, tmp, secure=False):
     page = context.new_page()

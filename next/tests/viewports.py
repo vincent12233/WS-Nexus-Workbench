@@ -52,9 +52,11 @@ def exercise(context, tmp):
         print("Launch to overview %.0fms" % ((perf_counter()-start)*1000),flush=True)
         expect(find(".sidebar .full-label").first).to_be_visible()
         expect(find(".review-total b")).to_have_text("3")
-        trend = find(".trend").bounding_box()
-        sync = find(".connections").bounding_box()
-        assert sync["x"] > trend["x"] and abs(sync["y"] - trend["y"]) < 2
+        # Waiting replies lead beside account sync, with the trend and review below.
+        waiting, sync, trend, review = [find(f".overview {k}").bounding_box() for k in (".waiting", ".connections", ".trend", ".inbox")]
+        for left, right in ((waiting, sync), (trend, review)):
+            assert right["x"] > left["x"] and abs(right["y"] - left["y"]) < 2
+        assert trend["y"] >= waiting["y"] + waiting["height"]
         assert find(".gap-note").bounding_box()["y"] < find(".connection").first.bounding_box()["y"]
         shot("overview")
         click("更多模块")
@@ -129,6 +131,9 @@ def exercise(context, tmp):
                 expect(find(".current-page")).to_have_count(1)
                 expect(find(".page-switch span")).to_have_text(find(".page-switch option:checked").text_content())
                 expect(find(".screen:visible")).to_have_attribute("data-screen",key)
+                # Related pages share the bar where there is room, and leave it on phones.
+                related=key in ["groups","review","enrich","automation","assistant","maintenance","governance"]
+                expect(page.get_by_role("radiogroup",name="相关页面")).to_have_count(int(related and width>600))
                 page.wait_for_timeout(80)
                 over=page.evaluate("""()=>{
                     const els=document.querySelectorAll('.shell,main,.bar,.screen:not([hidden])')

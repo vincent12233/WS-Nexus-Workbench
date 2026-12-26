@@ -30,7 +30,7 @@ def check(context,home,runtime):
         click("更多模块",page)
         page.locator("[data-launch=accounts]").click()
         panel=page.locator("[data-screen=accounts]")
-        row=panel.locator("tr").filter(has_text="监控号")
+        row=panel.locator(".account-card").filter(has_text="监控号")
         expect(row).to_contain_text("未启动后台同步")
         assert not dev.commands("groups-refresh")
         page.evaluate("window.dispatchEvent(new Event('online'))")
@@ -69,7 +69,7 @@ def check_private(context,home,runtime):
         click("解锁并进入",page)
         click("更多模块",page)
         page.locator("[data-launch=accounts]").click()
-        row=page.locator("[data-screen=accounts] tr").filter(has_text="测试设备-A")
+        row=page.locator("[data-screen=accounts] .account-card").filter(has_text="测试设备-A")
         click("重新连接",row)
         dialog=page.locator("dialog[open]").last
         expect(dialog.get_by_label("下次解锁自动恢复接收")).to_be_checked()

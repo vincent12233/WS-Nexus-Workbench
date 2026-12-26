@@ -192,7 +192,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         op.current=null
         changed()
         const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可直接回复。':'可在会话中授权回复。'
-        notify(seat?'正在读取群目录，请选择要接收的群聊':label+' '+account+' 已开启后台接收。'+hint)
+        notify(seat?'正在读取群目录，请选择要接收的群聊':label+' '+account+' 已开启后台接收。'+hint,true)
         if(seat||fromChat&&!stayOnBoard)leave('chat',{role:row.role,synced:fromChat})
         else leave()
         return
@@ -251,7 +251,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
       try {
         await call('device.forget',{...connection,confirm:true})
         configure({...config,remembered:false})
-        notify('已清除这台电脑上的配对资料')
+        notify('已清除这台电脑上的配对资料',true)
         reset()
       } catch(e){fail(e)}
       return
@@ -556,7 +556,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         ...(action==='retryArchive'?{role:item.role,approval:item.approval,confirm:true}:{})})
       review(null)
       if(expand)expandScope({account:item.account,role:item.role,generation:item.generation,stoppedTicket:item.ticket})
-      else if(action==='stop')notify(group?'已停止监控号同步':'已停止'+label(item)+' 的在线连接')
+      else if(action==='stop')notify(group?'已停止监控号同步':'已停止'+label(item)+' 的在线连接',true)
     }catch(e){notify(e.message)}
     finally {changed();working(false)}
   }
