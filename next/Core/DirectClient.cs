@@ -84,6 +84,7 @@ internal sealed partial class DirectClient : IDisposable
     readonly Held<(string Phone,long At)> contacts;
     readonly List<Action> replies=[];
     internal int HistoryQueued=>pages.Count;
+    internal bool LiveReady=>live.Ready;
     internal bool PacketsReady=>live.Ready || pages.Ready || offers.Ready || contacts.Ready;
 
     // The rows are saved. Now the helper may send the next page or the approved files.
@@ -106,7 +107,10 @@ internal sealed partial class DirectClient : IDisposable
         contacts.Replay();
         replies.Clear();
     }
-    readonly string self,identity,scope,role,account,workspace;
+    // A fresh primary pairing can learn its owner once, before WORKING is published.
+    string self,identity;
+    readonly string scope,role,account,workspace;
+    static string OwnerDigest(string value)=>Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("WSNexus/inbox/1/"+value[1..])));
     readonly long generation;
     readonly bool monitorActions;
     readonly bool offeredMedia;
@@ -230,7 +234,7 @@ internal sealed partial class DirectClient : IDisposable
     {
         if(OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
         else Directory.CreateDirectory(folder,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-        foreach(var file in new[]{"device.lock","device.sealed","device.sealed.tmp","whatsmeow.default",
+        foreach(var file in new[]{"device.lock","incoming.sealed","device.sealed","device.sealed.tmp","whatsmeow.default",
                 "whatsmeow.sealed","whatsmeow.paired","whatsmeow.sealed-journal","whatsmeow.sealed-wal","whatsmeow.sealed-shm"})
             if(new FileInfo(Path.Combine(folder,file)).LinkTarget!=null)throw new InvalidOperationException("设备文件不能使用链接。");
         try{return File.Open(Path.Combine(folder,"device.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
@@ -252,6 +256,7 @@ internal sealed partial class DirectClient : IDisposable
         if(engine==null || (engine==Native)==File.Exists(marker))File.Delete(Path.Combine(folder,"receive.sealed"));
         if(engine is null or Primary)
         {
+            File.Delete(DeviceImport.CheckpointFile(folder));
             File.Delete(Path.Combine(folder,"device.sealed"));
             File.Delete(Path.Combine(folder,"device.sealed.tmp"));
             foreach(var file in Directory.EnumerateFiles(folder,"device.sealed.revoked-*"))File.Delete(file);
@@ -264,7 +269,7 @@ internal sealed partial class DirectClient : IDisposable
         }
     }
 
-    internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false,bool requestHistory=false,string engine=Primary,bool verifyUnconfirmed=false)
+    internal DirectClient(SqliteConnection db,string account,long generation,string expectedMe,bool media,string peer="",string role="assistant",bool monitorActions=false,bool requestHistory=false,string engine=Primary,bool verifyUnconfirmed=false,bool identifyOwner=false)
     {
         if(role is not ("assistant" or "third" or "support" or "vip" or "monitor") || (role=="monitor")!=(account=="")
             || role is not ("assistant" or "third") && (media || peer!=""))
@@ -281,12 +286,13 @@ internal sealed partial class DirectClient : IDisposable
         Engine=engine;
         bool native=engine==Native;
         if(!Available(engine))throw new InvalidOperationException(native?"此安装包未包含内置备用连接组件，请使用完整版。":"此安装包缺少设备组件或 Node.js 22 以上运行环境。");
-        if(!Phone(expectedMe) || peer!=""&&(!Phone(peer)||peer==expectedMe))
+        if(identifyOwner ? native || role=="monitor" || expectedMe!="" || peer!="" || verifyUnconfirmed :
+            !Phone(expectedMe) || peer!=""&&(!Phone(peer)||peer==expectedMe))
             throw new ArgumentException("请核对本机号码和联系人号码，均需包含 + 和国家区号。");
         self=expectedMe;
         scope=peer;
         offeredMedia=media;
-        identity=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("WSNexus/inbox/1/"+self[1..])));
+        identity=identifyOwner?"":OwnerDigest(self);
         var folder=Folder(db,account,generation);
         var sql=new ModuleDb(db);
         preference=Path.Combine(folder,"whatsmeow.default");
@@ -294,6 +300,8 @@ internal sealed partial class DirectClient : IDisposable
         try
         {
             var paired=HasSession(db,account,generation,engine);
+            if(identifyOwner && (paired || sql.Id("SELECT 1 FROM wa_identity WHERE account=$p0",account)!=0))
+                throw new InvalidOperationException("已有账号或配对，请核对原账号后再连接。");
             if(requestHistory && (!PrivateSocket || peer!="" || paired))
                 throw new InvalidOperationException("首次关联的授权已变化，请重新核对。");
             // A phone-side unlink retires the pairing independently of this workspace.
@@ -353,8 +361,8 @@ internal sealed partial class DirectClient : IDisposable
                 ?JsonSerializer.Serialize(new {key,me=self,desktopPrivate=PrivateSocket,desktopGroups=!PrivateSocket,
                     groupChat=role is "support" or "vip",monitorActions,privateHistoryWindow=HistoryWindow,requestHistory})
                 :PrivateSocket
-                ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow,requestHistory})
-                :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
+                ?JsonSerializer.Serialize(new {key,identifyOwner=self=="",desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow,requestHistory})
+                :JsonSerializer.Serialize(new {key,identifyOwner=self=="",desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
             reader=Task.Run(()=>ReadLoop(process));
             Note("helper.start");
         }
@@ -509,8 +517,20 @@ internal sealed partial class DirectClient : IDisposable
                     else Interrupted(problem);
                     return;
                 }
+                if(self=="")
+                {
+                    var owner=data.Text("owner",24);
+                    if(kind!="online" || !Phone(owner) || data.Text("sourceIdentity")!=OwnerDigest(owner))
+                    {
+                        Note("helper.rejected","reason=unverified-owner");
+                        Fail("无法核实扫码账号，请检查手机关联后重试。");
+                        return;
+                    }
+                    self=owner;
+                    identity=OwnerDigest(owner);
+                }
                 if(data.Text("sourceIdentity")!=identity)
-                {Fail("手机登录身份与本人号码不符，接收和发送均已停止。");return;}
+                {Note("helper.rejected","reason=identity-mismatch");Fail("手机登录身份与本人号码不符，接收和发送均已停止。");return;}
                 if(kind=="online")
                 {
                     var id=data.Text("connectionId");
@@ -587,6 +607,7 @@ internal sealed partial class DirectClient : IDisposable
                         NameHints.Writer.TryWrite((peer,ApprovalVersion));
                     continue;
                 }
+                if(kind is "group-read" or "group-read-error"){CompleteRead(kind,data);continue;}
                 if(kind is "private-read" or "private-command-error" && CompleteRead(kind,data))continue;
                 if(kind=="desktop-self-read"){await QueueSelfRead(data);continue;}
                 if(kind=="desktop-ack"){await QueueReceipt(data);continue;}

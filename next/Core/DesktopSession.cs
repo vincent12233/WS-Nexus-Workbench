@@ -324,6 +324,8 @@ public sealed class DesktopSession : IDisposable
                 var saved=Groups.Run(db,action,args);
                 groups.Changed();
                 return saved;
+            case "assistant.room" when usage!=null && args.Text("op")=="read" && args.TryGetProperty("readTicket",out _):
+                return device.ReadRoomVisible(db,args);
             case "workspace.read" or "assistant.waitingRead" when usage!=null && args.TryGetProperty("readTicket",out _):
                 return device.ReadVisible(db,args,action=="assistant.waitingRead");
             case "desk.version" when usage!=null:

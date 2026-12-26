@@ -66,6 +66,7 @@ internal sealed partial class DeviceImport
             if(state.Request!="" && device.Connection==connection && Environment.TickCount64>=state.Deadline)
                 RetryDeviceCatalog(state);
 
+            RecoverText(db);
             DrainRoomQueue(db,state);
         }
 
@@ -79,6 +80,28 @@ internal sealed partial class DeviceImport
             if(!direct!.PacketsReady)return true;
             nextCheck=0;
             return false;
+        }
+
+        // A verified directory can rename a group in place. Keep the subscription
+        // and any queued messages only for the exact bound JID, never a similar name.
+        bool RefreshTitles(SqliteConnection db,RoomState state)
+        {
+            var renamed=state.Watching.Values.Where(g=>state.Catalog.TryGetValue(g.Group.group,out var next)
+                && g.Group!=next).ToArray();
+            if(renamed.Length==0)return false;
+            using var tx=db.BeginTransaction();
+            var sql=new ModuleDb(db,tx);
+            Validate(sql);
+            foreach(var grant in renamed)
+            {
+                var link=SeatOnline.Read(sql,state.Seat,grant.Id);
+                if(link.Jid!=grant.Group.group || SeatOnline.Bind(sql,state.Seat,state.Catalog[link.Jid])!=grant.Id)throw Changed();
+            }
+            tx.Commit();
+            foreach(var grant in renamed)grant.Group=state.Catalog[grant.Group.group];
+            state.Approval="";
+            Committed=true;
+            return true;
         }
 
         void DrainRoomQueue(SqliteConnection db,RoomState state)
@@ -97,17 +120,20 @@ internal sealed partial class DeviceImport
                     state.Catalog.Clear();
                     foreach(var group in headers)state.Catalog.Add(group.group,group);
                     int previous=state.Watching.Count;
+                    bool renamed=RefreshTitles(db,state);
                     AcceptCatalog(state);
-                    state.PlanChanged|=previous!=state.Watching.Count;
+                    if(renamed)state.CatalogNotice+="已按原群编号更新群名，请核对发件对象。";
+                    state.PlanChanged|=renamed || previous!=state.Watching.Count;
                     if(AutoResume && state.PlanChanged)
                     {
-                        ClearPlan(db);
+                        // The journal rechecks every room against the fresh selection.
                         Remember(db,true);
                     }
                     state.PlanChanged=false;
                     // Until here a pass that could not be saved can read this answer again.
                     state.Request="";
                     SetDeviceWatches(state);
+                    RecoverText(db);
                     lastComplete=Now;
                     rounds++;
                     continue;
@@ -137,11 +163,16 @@ internal sealed partial class DeviceImport
             }
             if(batch.Count==0 || !device.CanSaveSeat)return;
 
+            var beforeCommit=new ModuleDb(db);
+            var checkpoint=AutoResume && !Native && !replayPending ? StageText(db,new([],batch
+                .Where(x=>x.Live && x.Message.Bytes==null && Current(state,x.Grant) &&
+                    (!x.Message.Sender.StartsWith('+') || !Maintenance.IsExcluded(beforeCommit,x.Message.Sender)))
+                .Select(x=>new PendingRoom(x.Grant.Id,x.Grant.Group.group,x.Message)).ToArray())):null;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
             long before=sql.Id("SELECT total_changes()");
-            int inserted=0,conflicts=0;
+            int inserted=0,conflicts=0,realtime=0;
             var deferred=receipts.Count==0?null:new HashSet<DirectClient.Acknowledgement>();
             foreach(var chunk in batch.GroupBy(p=>(p.Grant,p.Live)))
             {
@@ -154,12 +185,14 @@ internal sealed partial class DeviceImport
                     conflicts++;
                 });
                 inserted+=count.added;
+                if(chunk.Key.Live)realtime+=count.added;
                 skipped+=count.skipped;
                 duplicate+=count.duplicate;
             }
             if(!device.CanSaveSeat)return;
             bool changed=sql.Id("SELECT total_changes()")!=before;
             tx.Commit();
+            if(checkpoint!=null)File.Delete(checkpoint);
             if(received.Count>0)
                 device.CommitGroup(state.Connection,received.Where(x=>Current(state,x.Grant)).Select(x=>x.Id).ToArray());
             if(earlyReads.Count>0)
@@ -172,6 +205,7 @@ internal sealed partial class DeviceImport
             linked+=inserted;
             added=linked;
             lastComplete=Now;
+            if(realtime!=0){lastLive=lastComplete;liveReceived+=realtime;}
         }
 
         // History and live messages must agree on the ID and sender of a group message.

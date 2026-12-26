@@ -2324,7 +2324,7 @@ function ChatInbox(props) {
   const [board,redraw]=useState(0)
   const waitingFirst=useRef(new Set())
   const replies=useWaitingReplies(active&&!props.demo&&!trial,[props.revision,JSON.stringify(props.chatUnread)].join('/')+intakeStamp(props.connections,'assistant')+intakeStamp(props.connections,'third'))
-  const roomsSeen=useRef(new Map())
+  const [roomId,setRoomId]=useState(0)
   const thirdLink=useRef(null)
   const memory=useRef({})
   const positions=useRef(new Map())
@@ -2369,16 +2369,22 @@ function ChatInbox(props) {
     props.refresh().catch(e=>props.notify(e.message))
   }
   const requested=useRef()
-  const mailboxLink=(target?.role==='assistant'||target?.role==='third')&&target.account&&!target.waitingReply&&!target.customerId
-  const selected=person==null?contacts[0]:contacts.find(c=>c.threadId===person)
+  const selected=contacts.find(c=>c.threadId===person)
   const current=privateBox&&!unlinked&&selected?.role===role&&(!seats[role]||selected.account===seats[role])?selected:null
+  function clearSelection(){
+    requested.current=null
+    props.clearChat()
+    setRoomId(0)
+    setUnlinked(null)
+    setDrawer('')
+    setJump(null)
+  }
   function switchTo(next,account) {
     // A thread outside the workspace's first page may still be loading. A
     // newer explicit channel/account selection always supersedes that link.
-    requested.current=null
+    clearSelection()
     setOverview(false)
     setChoose(false);setRole(next);setPaused(false)
-    if(account!=null||next!==role)setUnlinked(null)
     const patch={chatInbox:next}
     if(account!=null){
       setSeats(old=>({...old,[next]:account}))
@@ -2398,13 +2404,11 @@ function ChatInbox(props) {
       else if(target.role==='third'&&target.synced){thirdLink.current=null;setLocalThird(false)}
       if(target.synced||target.account)delete memory.current[target.role]
       switchTo(target.role,target.account)
-      // Opening a mailbox is not a request to read its first contact.
-      if(mailboxLink)setPaused(true)
       if(['third','assistant'].includes(target.role)&&target.waitingReply&&target.waitingReply.account===target.account){
         if(target.role==='third')setLocalThird(false)
         setUnlinked({...target.waitingReply,role:target.role});setDrawer('')
       }
-    }
+    }else clearSelection()
   },[target])
   useLayoutEffect(()=>{
     if(!selected||requested.current!==selected.threadId)return
@@ -2440,7 +2444,6 @@ function ChatInbox(props) {
   },[active,role])
   useLayoutEffect(()=>{
     setDrawer('');setCollapsed(false)
-    if(!mailboxLink)setPaused(false)
   },[active,person,role])
   useLayoutEffect(()=>{setLogin(false)},[active,role])
   useLayoutEffect(()=>{
@@ -2480,8 +2483,8 @@ function ChatInbox(props) {
   const directory=()=>{setChoose(false);setBook(true)}
   const bookModal=book&&<Directory activeDraft={activeDraft} connections={!props.demo&&!trial?props.connections:null} accounts={props.accounts} seat={seats.assistant} close={()=>setBook(false)} go={props.go}
     enter={row=>{
-      setBook(false);setPaused(false);setDrawer('');setJump(row)
       if(seats.assistant&&seats.assistant!==row.account)switchTo('assistant',row.account)
+      setBook(false);setPaused(false);setDrawer('');setJump(row)
       openChat(row.threadId,true)
     }}/>
   const picker=choose&&<Modal title="切换收件箱" close={()=>setChoose(false)}>
@@ -2494,10 +2497,10 @@ function ChatInbox(props) {
   const privateAccounts=role==='third'?(props.thirdAccounts||[]).map(a=>({name:'三方 '+a.code})):props.accounts
   function showWaiting(){
     waitingFirst.current=new Set(replies.roles)
-    requested.current=null
+    clearSelection()
     setOverview(true);redraw(n=>n+1)
   }
-  const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,switchTo}} connections={props.connections} toggle={value=>{requested.current=null;setOverview(value)}} localThird={localThird}
+  const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,switchTo}} connections={props.connections} toggle={value=>{if(value!==overview){clearSelection();setOverview(value)}}} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
     chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting}/>
     {connecting&&active&&<ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>}</>
@@ -2511,12 +2514,12 @@ function ChatInbox(props) {
         else if(row)openChat(row.threadId)
       }else{
         if(key==='third'){setLocalThird(true);thirdLink.current=null}
-        if(row)roomsSeen.current.set(key+'/'+row.account,row.id)
         switchTo(key,row?.account||account)
+        if(row)setRoomId(row.id)
       }
     }}/>
   </div>
-  if(!privateBox)return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk positions={positions} thirdLink={thirdLink} {...{notes,quotes,panels,drawer,setDrawer,role,roomsSeen,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
+  if(!privateBox)return <div class="chat-workspace">{inboxBar}{picker}<RoomDesk positions={positions} thirdLink={thirdLink} {...{notes,quotes,panels,drawer,setDrawer,role,id:roomId,setId:setRoomId,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class="chat-workspace">{inboxBar}
   <div ref={panels} class={'chat chat-private '+drawer+(collapsed||unlinked||paused||!current?' collapsed':'')} style={{
     '--people-size':options.peopleWidth?options.peopleWidth+'px':null,
@@ -3102,9 +3105,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   </Modal>
 }
 
-function RoomDesk({thirdLink,positions,roomsSeen,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
-  const remembered=()=>role==='third'&&target?.customerId&&target.account===selected&&target===thirdLink.current?0:roomsSeen.current.get(role+'/'+selected)||0
-  const [id,setId]=useState(remembered)
+function RoomDesk({thirdLink,positions,id,setId,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
   const [name,setName]=useState(null)
   const [query,setQuery]=useState('')
   const [data,setData]=useState(null)
@@ -3125,14 +3126,21 @@ function RoomDesk({thirdLink,positions,roomsSeen,switchTo,chatUnread,refresh:ref
   const pending=row&&seatPending(row)
   const manage=()=>go('accounts',{role,code:account,tab:'accounts',connect:true})
   const directory=initial=>setCatalog({ticket:row.ticket,initial})
-  function pick(id){if(privateChat)thirdLink.current=null;roomsSeen.current.set(role+'/'+selected,id);setId(id);setDrawer('')}
+  // A pending create or directory request may finish after switching accounts.
+  const mounted=useRef(true)
+  useLayoutEffect(()=>()=>{mounted.current=false},[])
+  function pick(id){
+    if(!mounted.current)return
+    if(privateChat)thirdLink.current=null
+    setId(id);setDrawer('')
+  }
   function open(next){
     pick(next);setQuery('');setFilter('');setOffset(0);setCatalog(null)
     setReload(x=>x+1);refresh()
   }
   useEffect(()=>{
     let live=true
-    setId(remembered());setName(null);setCatalog(null);setQuery('');setOffset(0);setFilter('')
+    setName(null);setCatalog(null);setQuery('');setOffset(0);setFilter('')
     if(privateChat&&target?.customerId&&target.account===selected&&target===thirdLink.current) call('desk.people',{id:target.customerId}).then(rows=>{
       if(live)setQuery(rows[0]?.phone||'')
     }).catch(e=>notify(e.message))
@@ -3400,10 +3408,10 @@ function RoomThread({go,positions,notes,quotes,role,account,id,notify,refresh,en
       reading=true
       if(deferred)return show()
       const last=Math.max(...pending.map(m=>m.id))
-      request({op:'read',last}).then(refresh).catch(e=>{reading=false;notify(e.message)})
+      request({op:'read',last,...(watching?visibleReceipts(row,el):{})}).then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
     return watchReading(read,el)
-  },[page,current,enabled,backfill.active,deferred,active,preview])
+  },[page,current,enabled,backfill.active,deferred,active,preview,watching,row?.autoRead,row?.approval,row?.ticket])
   async function readPending() {
     setBusy(true)
     try {

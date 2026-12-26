@@ -4,7 +4,7 @@ import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypt
 import {BufferJSON,initAuthCreds,proto} from '@whiskeysockets/baileys';
 
 // Linked-device suffixes differ between sessions of the same WhatsApp account.
-export function inboxIdentity(...selfContacts) {
+export function inboxPhone(...selfContacts) {
     const numbers=new Set();
     for(const contact of selfContacts){
         for(const jid of [contact?.id,contact?.phoneNumber]){
@@ -12,7 +12,12 @@ export function inboxIdentity(...selfContacts) {
             if(match)numbers.add(match[1]);
         }
     }
-    return numbers.size===1?createHash('sha256').update('WSNexus/inbox/1/'+[...numbers][0]).digest('hex'):'';
+    return numbers.size===1?'+'+[...numbers][0]:'';
+}
+
+export function inboxIdentity(...selfContacts) {
+    const phone=inboxPhone(...selfContacts);
+    return phone?createHash('sha256').update('WSNexus/inbox/1/'+phone.slice(1)).digest('hex'):'';
 }
 
 // On Windows, antivirus and search indexing can briefly hold a file that was just written.

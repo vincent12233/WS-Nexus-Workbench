@@ -186,7 +186,7 @@ public static partial class Assistant
         return row.IsDBNull(index)?"":Workspace.DeliveryLabel(phase,row.IsDBNull(index+1)?null:row.GetInt32(index+1));
     }
 
-    static object Room(ModuleDb sql,JsonElement args)
+    internal static object Room(ModuleDb sql,JsonElement args,Action? capture=null)
     {
         string account=Required(args.Text("account",30)),role=SeatRole(args),op=args.Text("op");
         int id=args.Int("id");
@@ -241,6 +241,7 @@ public static partial class Assistant
         if(op=="read")
         {
             if(!room.enabled)return new {id};
+            capture?.Invoke();
             sql.Exec("""
                 UPDATE as_room SET last_read=max(last_read,$p1)
                 WHERE id=$p0 AND EXISTS(SELECT 1 FROM as_room_message WHERE room=$p0 AND id=$p1)

@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 
 const source=pathToFileURL(path.resolve(process.argv[2],'auth.mjs'));
-const {openAuth,inboxIdentity}=await import(source);
+const {openAuth,inboxIdentity,inboxPhone}=await import(source);
 // Exercise the pinned SDK locally. A working filter after login cannot
 // retroactively negotiate phone history in the original pairing request.
 const sdk=await import(pathToFileURL(createRequire(source).resolve('@whiskeysockets/baileys')));
@@ -21,6 +21,9 @@ for(const syncFullHistory of [false,true]){
 }
 console.log('PASS offline SDK registration with and without phone history');
 const phone={id:'12025550101:2@s.whatsapp.net'};
+assert.equal(inboxPhone({id:'12025550101:2@s.whatsapp.net'}),'+12025550101');
+assert.equal(inboxPhone(phone,{id:'12025550102@s.whatsapp.net'}),'');
+assert.equal(inboxPhone({id:'1001@lid'}),'');
 assert.equal(inboxIdentity(phone),inboxIdentity({id:'12025550101:9@s.whatsapp.net'}));
 assert.equal(inboxIdentity(phone,{id:'12025550102@s.whatsapp.net'}),'');
 assert.equal(inboxIdentity({id:'1001@lid'}),'');

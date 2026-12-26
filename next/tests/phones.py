@@ -29,6 +29,7 @@ def check(context, home, first):
         find(".page-switch select").select_option("chat")
         if not first:
             find(".live-focus").click()
+        find(".chat-private .person").filter(has_text="同号客户").click()
         expect(find(".identity h2")).to_have_text("同号客户")
         expect(find(".details dl")).to_contain_text("成都")
         click("查看主档", find(".details"))

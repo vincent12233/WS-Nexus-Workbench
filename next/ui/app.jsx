@@ -150,7 +150,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [account,setAccount]=useState('')
   const [drawer,setDrawer]=useState(false)
   const [wide,setWide]=useState(window.innerWidth>920)
-  const [person,setPerson]=useState(initial.contacts[0]?.threadId || null)
+  const [person,setPerson]=useState(0)
   const [editing,setEditing]=useState(null)
   const [notice,setNotice]=useState(null)
   // Only an explicit true reads as success. Errors and requests stay highlighted.
@@ -183,6 +183,10 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     }).catch(e=>{notify(e.message);return false})
     return saving.current
   }
+  function clearChat(){
+    selected.current=0
+    setPerson(0)
+  }
   async function refresh(accept) {
     const index=++sequence.current
     const current=await snapshot(selected.current)
@@ -190,8 +194,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     if(selected.current!==0&&!current.contacts.some(c=>c.threadId===selected.current)){
       // An archive or merge in a second window must not move the composer to
       // the first person in a freshly sorted inbox. Zero means reselect explicitly.
-      selected.current=selected.current?0:current.contacts[0]?.threadId||null
-      setPerson(selected.current)
+      clearChat()
     }
     setData(current);bump(i=>i+1)
     return true
@@ -208,7 +211,11 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     setPanel('')
     if(key!==page&&!back) setStack(list=>[...list.slice(-39),page])
     if(!tabs.includes(key)) setTabs(t=>t.includes(key)?t:[...t,key])
-    if(key==='chat'&&!target&&!back&&window.nexusWhatsAppWeb)target={}
+    if(key==='chat'&&!target&&!back&&(page!==key||window.nexusWhatsAppWeb)){
+      // Navigating to the mailbox does not request the previously opened conversation.
+      clearChat()
+      target={}
+    }
     if(target||!targets[key]) setTargets(all=>({...all,[key]:target||{}}))
     if(target?.customerId) focusCustomer(target.customerId)
     setPage(key)
@@ -463,7 +470,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [PageIcon]=pages[page]
   const tabTitle=key=>key==='customers'&&(!targets.customers?.tab||targets.customers.tab==='主档')?'客户主档':pages[key][1]
   const pageTitle=tabTitle(page)
-  const context={...data,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,lock,close,
+  const context={...data,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,clearChat,lock,close,
     options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing,legacyWeb}
   const label=trial?'临时试用':demo?'演示数据':'本机加密'
   const themeLabel=dark?'切换至浅色':'切换至深色'

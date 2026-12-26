@@ -21,6 +21,7 @@ def open_window(ctx,home,create=False):
     else:
         d(".page-switch select").select_option("chat")
         d(".live-focus").click()
+        d(".chat-private .person").click()
     expect(d(".identity h2")).to_have_text("客户甲")
     expect(d(".compose textarea")).to_be_enabled()
     p.evaluate("""() => {
@@ -36,6 +37,7 @@ def open_window(ctx,home,create=False):
 def switch_chat(p):
     p.locator(".page-switch select").select_option("home")
     p.locator(".page-switch select").select_option("chat")
+    p.locator(".chat-private .person").click()
     expect(p.locator(".compose textarea")).to_be_enabled()
 def draft(p):return p.locator(".compose textarea")
 def save(page, text):

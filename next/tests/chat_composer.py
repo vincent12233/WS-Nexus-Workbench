@@ -47,6 +47,7 @@ def check(context, home):
         page.get_by_role("button", name="解锁并进入").click()
         page.locator(".page-switch select").select_option("chat")
         page.locator(".live-focus").click()
+        page.locator(".chat-private .person").first.click()
         draft.fill("sample")
         with page.expect_file_chooser() as chooser:
             button("添加草稿附件").click()

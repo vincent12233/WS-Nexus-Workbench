@@ -99,6 +99,7 @@ def exercise(context, tmp):
                 expect(find(".inbox-bar")).to_be_visible()
                 expect(find(".live-column")).to_have_count(4)
                 find(".live-focus").click()
+                find(".chat-private .person").first.click()
                 expect(find(".decision")).to_be_visible()
                 assert find(".decision").bounding_box()["y"] < find(".details dl").bounding_box()["y"]
             shot("dark-"+key)

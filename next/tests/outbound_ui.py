@@ -45,6 +45,7 @@ def check(page, runtime):
     page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
     page.locator("nav [data-page=chat]").click()
     page.locator(".live-focus").click()
+    page.locator(".chat-private .person").first.click()
     chat = page.locator(".chat-private")
     messages = chat.locator(".message")
     expect(messages).to_have_count(2, timeout=10000)

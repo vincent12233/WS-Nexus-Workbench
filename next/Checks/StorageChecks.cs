@@ -88,8 +88,34 @@ public static class StorageChecks
         finally { Directory.Delete(folder,true); }
     }
 
+    static void InterruptedReceive()
+    {
+        string root=Directory.CreateTempSubdirectory("nexus-incoming-").FullName;
+        try
+        {
+            using var db=DesktopSession.Connect(":memory:","",true);
+            var scope=new {account="A",generation=1,epoch=Guid.NewGuid()};
+            var other=new {scope.account,scope.generation,epoch=Guid.NewGuid()};
+            var file=Path.Combine(root,"pending.sealed");
+            var page=new DeviceImport.TextBatch(
+                [new("+12025550102",new("one","synthetic-incoming",false,1730000000,Notify:true))],
+                [new(9,"123456789@g.us",new("two","synthetic-group",false,1730000000,"+12025550102"))]);
+            DeviceImport.SavePlan(db,scope,file,page);
+            Check(!System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains("synthetic"),"密文收件批次");
+            Check(DeviceImport.LoadPlan<DeviceImport.TextBatch>(db,other,file)==null,"不同授权不能恢复收件批次");
+            var replay=DeviceImport.LoadPlan<DeviceImport.TextBatch>(db,scope,file)!;
+            Check(replay.Private.Single()==page.Private.Single() && replay.Rooms.Single()==page.Rooms.Single(),"中断批次可恢复");
+            var bytes=File.ReadAllBytes(file);
+            bytes[^1]^=1;
+            File.WriteAllBytes(file,bytes);
+            Check(DeviceImport.LoadPlan<DeviceImport.TextBatch>(db,scope,file)==null,"损坏批次不恢复");
+        }
+        finally { Directory.Delete(root,true); }
+    }
+
     public static void Run()
     {
+        InterruptedReceive();
         Classify();
         Wait();
         Replay();

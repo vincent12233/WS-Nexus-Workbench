@@ -109,6 +109,7 @@ def check(context, tmp, first):
                         if i==1:
                             if palette=="indigo" and mode=="light":
                                 find(".live-focus").click()
+                            find(".chat-private .person").first.click()
                             expect(find(".messages")).to_contain_text("Mumbai")
                         if i==2:
                             expect(find(".flag")).to_have_count(6)
@@ -167,6 +168,7 @@ def check(context, tmp, first):
             expect(find(".shell.berry")).to_be_visible()
             tab(1)
             find(".live-focus").click()
+            find(".chat-private .person").first.click()
             expect(find(".compose textarea")).to_have_value("保留这份草稿")
             expect(find(".details dl")).to_contain_text("上海")
             click("查看主档")
@@ -188,6 +190,8 @@ def check(context, tmp, first):
             click("确认撤销")
             expect(find(".registry .subnav span")).to_have_text("0")
             tab(1)
+            expect(find(".messages")).to_have_count(0)
+            find(".chat-private .person").filter(has_text="助理 B").click()
             expect(find(".details dl")).to_contain_text("上海")
         assert not errors, errors
         assert (Path(tmp) / "WSNexus-Next/workspace.db").exists()

@@ -59,6 +59,7 @@ def check(context, home, mock):
         click("解锁并进入")
         page.locator(".page-switch select").select_option("chat")
         page.locator(".live-focus").click()
+        page.locator(".chat-private .person").first.click()
         ticket = online(api, mock)
         page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
         draft = chat.get_by_label("回复草稿", exact=True)
