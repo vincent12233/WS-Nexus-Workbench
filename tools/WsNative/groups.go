@@ -44,28 +44,27 @@ type groupWatch struct {
 }
 
 type groupReceiver struct {
-	issued                                    int64
-	gapReported                               bool
-	s                                         *session
-	ctx                                       context.Context
-	directory                                 string
-	catalog                                   map[string]string
-	watches                                   map[string]*groupWatch
-	members, changes, profiles                bool
-	waiting                                   []*groupWatch
-	reading                                   *groupWatch
-	cancelRead                                context.CancelFunc
-	profile                                   *groupProfile
-	profileCount                              int
-	pictures                                  bool
-	pictureQueue                              []*groupWatch
-	picture                                   *groupPictureJob
-	sent                                      map[string]bool
-	sending                                   *groupOutgoing
-	recent                                    []string
-	firstWatch, archiveReady, archiveChecking bool
-	pending                                   []groupPacket
-	archive                                   map[string]groupArchiveState
+	issued                     int64
+	gapReported                bool
+	s                          *session
+	ctx                        context.Context
+	directory                  string
+	catalog                    map[string]string
+	watches                    map[string]*groupWatch
+	members, changes, profiles bool
+	waiting                    []*groupWatch
+	reading                    *groupWatch
+	cancelRead                 context.CancelFunc
+	profile                    *groupProfile
+	profileCount               int
+	pictures                   bool
+	pictureQueue               []*groupWatch
+	picture                    *groupPictureJob
+	sent                       map[string]bool
+	sending                    *groupOutgoing
+	recent                     []string
+	firstWatch                 bool
+	pending                    []groupPacket
 }
 
 func newGroups(s *session) *groupReceiver {
@@ -73,7 +72,7 @@ func newGroups(s *session) *groupReceiver {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &groupReceiver{s: s, ctx: ctx, watches: make(map[string]*groupWatch), sent: make(map[string]bool), archive: make(map[string]groupArchiveState)}
+	return &groupReceiver{s: s, ctx: ctx, watches: make(map[string]*groupWatch), sent: make(map[string]bool)}
 }
 
 func (g *groupReceiver) command(cmd Object) bool {
@@ -120,8 +119,6 @@ func (g *groupReceiver) event(ev any) {
 		g.pictureDone(e)
 	case *events.Picture:
 		g.pictureChanged(e)
-	case groupArchive:
-		g.archiveDone(e)
 	case groupSubmission:
 		g.submitDone(e)
 	case *events.GroupInfo:
@@ -135,10 +132,6 @@ func (g *groupReceiver) event(ev any) {
 	case *events.Receipt:
 		if g.s.cfg.GroupChat {
 			g.receipt(e)
-		}
-	case *events.AppStateSyncError, *events.AppStateSyncComplete, *events.Archive, groupArchiveRetry:
-		if g.s.cfg.GroupChat {
-			g.archiveEvent(e)
 		}
 	}
 }

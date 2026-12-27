@@ -1,5 +1,6 @@
 import { ConnectionPicker } from './connection-picker.jsx'
 import { accountHealth, accountStatus } from './account-health.mjs'
+import { seatRole } from './reception-state.mjs'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
 import { Page, Tabs, Modal, Empty, Pager, Status, exportCsv, csvText, downloadFile } from './modules.jsx'
@@ -12,7 +13,8 @@ import Pause from '~icons/tabler/player-pause'
 import Trash from '~icons/tabler/trash'
 import FileDown from '~icons/tabler/file-download'
 import { call, trial } from './api.js'
-import { ActiveConnections, DeviceImport } from './device.jsx'
+import { ActiveConnections, DeviceImport, QuickSummary } from './device.jsx'
+import { pairingVisible } from './connection-picker.jsx'
 import { fileData } from './customers.jsx'
 import { ConnectionCheck } from './connection-check.jsx'
 import './maintenance.css'
@@ -21,7 +23,6 @@ const api = (name,args)=>call('maintenance.'+name,args)
 const summary = {customers:'客户',accounts:'账号',threads:'助理会话',messages:'助理消息',rooms:'其他会话',roomMessages:'其他消息',groupReplies:'群聊服务记录',pending:'未关联消息',reviews:'补档记录',events:'群事件',entries:'业务记录',tasks:'跟进',registry:'手机号登记',draftFiles:'附件草稿',duplicates:'重复行核对',draftCopies:'冲突草稿'}
 const roles = {monitor:'监控号',assistant:'普通助理',support:'客服',vip:'VIP 群聊',third:'三方'}
 const roleIcons={monitor:Monitor,assistant:Messages,support:Support,vip:Crown,third:Partner}
-const seatRole=role=>role==='support'||role==='vip'
 const ranges = {monitor:'所有可用群组',assistant:'全部私聊，归档按本次授权',support:'仅客服群聊',vip:'仅 VIP 群聊',third:'三方私聊，归档按本次授权'}
 const kinds = {manual:'手动快照',auto:'自动快照',before:'恢复前保护副本',reset:'清空前副本'}
 const categoryNames = {message:'消息',operation:'操作',group:'群组',system:'系统',connection:'连接',enriched:'补档',batch:'接收批次',request:'助手请求',rule:'规则执行',task:'跟进任务',ledger:'业务变更'}
@@ -423,8 +424,8 @@ function Logs(props) {
   const [selected,show]=useState(null)
   useEffect(()=>{
     if(props.target?.tab==='logs') {
-      const {category='',from='',to=''}=props.target
-      apply({...defaults,search:'',category,from,to})
+      const {category='',from='',to='',verb=''}=props.target
+      apply({...defaults,search:'',category,from,to,verb})
     }
   },[props.target])
   const {objectType,objectNumber,...filter}=args
@@ -572,11 +573,72 @@ function Retention(props) {
   </>
 }
 
+const quickRoles=[['assistant','普通助理','客户私聊'],['support','客服群聊','选群接收'],['vip','VIP 群聊','选群接收'],['third','三方','独立私聊']]
+
+export function AddWhatsApp(props){
+  const {close,go,refresh,notify,demo}=props
+  const [role,choose]=useState(quickRoles.some(([id])=>id===props.defaultRole)?props.defaultRole:'assistant')
+  const [device,open]=useState(null)
+  const [problem,warn]=useState('')
+  const [busy,working]=useState(false)
+  const attempt=useRef()
+  useLayoutEffect(()=>{
+    const revoke=()=>{if(attempt.current)attempt.current.visible=false}
+    window.addEventListener('blur',revoke)
+    document.addEventListener('visibilitychange',revoke)
+    return ()=>{
+      attempt.current=null
+      window.removeEventListener('blur',revoke)
+      document.removeEventListener('visibilitychange',revoke)
+    }
+  },[])
+  async function add(){
+    if(demo||trial||attempt.current||!pairingVisible())return
+    const job=attempt.current={visible:true}
+    working(true);warn('')
+    try{
+      const row=await call('desk.newWhatsApp',{role,confirm:true})
+      if(attempt.current!==job)return
+      open({...row,quickStart:job.visible&&pairingVisible()})
+      refresh().catch(e=>notify(e.message))
+    }catch(e){if(attempt.current===job)warn(e.message)}
+    finally{if(attempt.current===job){working(false);attempt.current=null}}
+  }
+  if(demo||trial)return null
+  if(device)return <DeviceImport {...props} row={device}/>
+  return <Modal title="添加 WhatsApp" close={()=>{if(!busy)close()}}>
+    <div class="mt-stack">
+      <strong>选择账号用途</strong>
+      <div class="wa-roles" role="group" aria-label="WhatsApp 账号用途">
+        {quickRoles.map(([value,label,note])=>{
+          const Icon=roleIcons[value]
+          return <button key={value} aria-pressed={role===value} aria-label={label} disabled={busy}
+            onClick={()=>{choose(value);warn('')}}><Icon/><span>{label}<small>{note}</small></span></button>
+        })}
+      </div>
+      <QuickSummary role={role}/>
+      <p class="mt-hint">点击扫码即同意上述范围，系统将登记独立编号。取消扫码后可在账号管理继续登录或删除该编号。</p>
+      {problem&&error(problem)}
+      <div class="form-actions">
+        <button class="link" disabled={busy} onClick={()=>{close();go('accounts',{tab:'accounts',newAccount:true,role})}}>手动登记或添加监控号</button>
+        <button class="btn primary" disabled={busy} onClick={add}>{busy?'正在登记…':'扫码登录 WhatsApp'}</button>
+      </div>
+    </div>
+  </Modal>
+}
+
 export function Accounts(props) {
   const [tab,change]=useTab(props.target,accountTabs)
+  // A deep link is a single foreground request. Returning from another tab
+  // must never repeat an already-consumed login or restore.
+  const opened=useRef(null)
   // Keep the pairing dialog mounted when a grant refreshes the account table.
   const [device,setDevice]=useState(null)
-  useEffect(()=>{if(!props.active||tab!=='accounts')setDevice(null)},[props.active,tab])
+  const [adding,add]=useState(false)
+  useEffect(()=>{
+    if(!props.active)opened.current=props.target
+    if(!props.active||tab!=='accounts'){setDevice(null);add(false)}
+  },[props.active,tab,props.target])
   const [selected,select]=useState(null)
   const [filters,filter]=useState({role:'',state:'',search:''})
   useEffect(()=>{
@@ -587,8 +649,9 @@ export function Accounts(props) {
   return <Page navigation={<Tabs items={accountTabs} value={tab} onChange={key=>{select(null);change(key)}}/>}
     class="mt" title="账号与接收" icon={Radio}
     actions={<button class="btn" onClick={()=>props.go('maintenance',{tab:'health'})}>工作区诊断</button>}>
-    {tab==='accounts' && <AccountRows {...props} setDevice={setDevice} filters={filters} filter={filter} selected={selected}
+    {tab==='accounts' && <AccountRows {...props} opened={opened} add={add} setDevice={setDevice} filters={filters} filter={filter} selected={selected}
       log={code=>{select(code);change('logs')}}/>}
+    {tab==='accounts'&&adding&&props.active&&<AddWhatsApp {...props} defaultRole={filters.role} close={()=>add(false)}/>}
     {tab==='accounts' && device && props.active && <DeviceImport {...props} authorizationOnly={device.authorizationOnly} row={device} close={()=>setDevice(null)}/>}
     {tab==='excluded' && <Excluded {...props}/>}
     {tab==='logs' && <Logs {...props} key={selected} selected={selected} back={()=>change('accounts')}/>}
@@ -596,19 +659,25 @@ export function Accounts(props) {
 }
 
 function AccountRows(props) {
-  const {filters,filter,log,selected,refresh,notify,setDevice}=props
+  const {filters,filter,log,selected,refresh,notify,setDevice,opened}=props
   const accounts=useQuery(props,'accounts',{},true)
   const [pendingPairings,setPendingPairings]=useState([])
   const [checked,setChecked]=useState(null)
   useEffect(()=>{if(!props.active)setChecked(null)},[props.active])
-  const opened=useRef(null)
   useEffect(()=>{
     const target=props.target
-    if(!props.active||props.demo||trial||!target?.connect||opened.current===target||!accounts?.rows||accounts.pending)return
+    if(!props.active||props.demo||trial||opened.current===target||!accounts?.rows||accounts.pending)return
+    if(target?.newAccount){
+      opened.current=target
+      show({operation:'bind',defaultRole:target.role})
+      return
+    }
+    if(!target?.connect)return
     opened.current=target
     const row=accounts.rows.find(r=>r.code===target.code&&r.role===target.role&&r.role!=='monitor')
-    if(!row?.binding||!row.enabled||row.scope!=='all')notify('请先绑定并启用账号，授权接收范围。')
-    else if(!props.connections.rows.some(r=>r.account===row.code))setDevice(row)
+    if(!row?.binding||!row.enabled||row.scope!=='all'||target.generation!=null&&target.generation!==row.generation||
+       target.revision!=null&&target.revision!==row.revision)notify('请先绑定并启用账号，授权接收范围。')
+    else if(!props.connections.rows.some(r=>r.account===row.code))setDevice({...row,reconnect:!!target.reconnect})
   },[props.active,props.target,accounts])
   const [modal,show]=useState(null)
   const [checking,check]=useState(null)
@@ -660,9 +729,14 @@ function AccountRows(props) {
       </select>
       {narrowed&&<button class="link" onClick={()=>filter({role:'',state:'',search:''})}>清除账号筛选</button>}
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
-      <button class="btn primary" disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
+      <button class={local?'btn primary':'btn'} disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
+      {!local&&<button class="btn primary" disabled={busy} onClick={()=>props.add(true)}><Radio/>添加 WhatsApp</button>}
     </div>
-    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理和三方账号分别接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。设备直连和内置备用均可在这里扫码，首次使用各自单独配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收，助理和三方账号可在私聊内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
+    <p class="mt-hint">{local?'示例工作区不连接设备。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊，客服和 VIP 逐群授权。'}</p>
+    {!local&&<details class="wa-explain"><summary>配对、锁定与发送权限</summary>
+      <p>设备直连和内置备用需分别配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收。解锁后，在线的主直连可重新授权发送和已读回传，其他连接请按提示重新授权或连接。完全退出应用后断开。</p>
+      <button class="link" onClick={()=>props.go('chat',{syncCenter:true})}>查看消息同步中心</button>
+    </details>}
     {!props.demo&&!trial&&<ActiveConnections {...props} expandScope={item=>{
       if(accounts.pending)return notify('正在同步账号，稍后请重试。')
       const row=accounts.rows.find(r=>r.code===item.account&&r.role===item.role&&r.generation===item.generation)
@@ -781,7 +855,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
           <option value="none">不接收</option><option value="all">{ranges[form.role]}</option>
         </select>
       </label>}
-      {stopping && <p class="mt-hint">将停止本机接收，取消待接入的助手请求并清除归档、媒体与模型授权。历史资料继续保留。</p>}
+      {stopping && <p class="mt-hint">{seatRole(form.role)?'将停止此账号的群聊收发。历史资料继续保留。':'将停止本机接收，取消待接入的助手请求并清除归档、媒体与模型授权。历史资料继续保留。'}</p>}
       {keepHistory && <label><input type="checkbox" checked={confirm} onChange={e=>check(e.target.checked)}/>
         我确认这是原助理 {row.code} 的同一账号。将沿用历史会话和待关联私聊。若更换账号，请取消并使用新编号。</label>}
       {operation==='revoke' && <label><input type="checkbox" checked={confirm} onChange={e=>check(e.target.checked)}/>

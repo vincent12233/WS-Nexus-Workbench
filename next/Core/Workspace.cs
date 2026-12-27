@@ -451,6 +451,7 @@ public static partial class Workspace
             if (Flag(args, "unreadOnly")) filters.Add("""
                 t.unread=1 AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')
                 """);
+            if (Flag(args, "pinnedOnly")) filters.Add("t.id IN(SELECT thread FROM as_pref WHERE pinned=1)");
             if (Flag(args, "pending")) filters.Add("t.id IN(SELECT thread FROM ws_review WHERE result IS NULL)");
             const string from = " FROM ws_thread t JOIN ws_customer c ON c.id=t.customer";
             string where = " WHERE "+string.Join(" AND ",filters);
@@ -781,7 +782,8 @@ public static partial class Workspace
             const string fields = $"""
                 SELECT m.id,m.body,m.translation,m.outgoing,m.stamp,coalesce(m.id=r.answer,0),
                     coalesce(a.star,0),coalesce(a.pin,0),coalesce(a.reaction,''),coalesce(a.filename,''),d.phase,d.ack,
-                    {QuoteExternal},p.phone,coalesce(ch.kind,''),coalesce(ch.preserved,0),{ReactionFields}
+                    {QuoteExternal},p.phone,coalesce(ch.kind,''),coalesce(ch.preserved,0),{ReactionFields},
+                    EXISTS(SELECT 1 FROM wa_waiting_unread u WHERE u.pending=p.id)
                 """;
             const string sql = fields+"\n"+"""
                 FROM ws_message m LEFT JOIN as_meta a ON a.message=m.id
@@ -796,7 +798,7 @@ public static partial class Workspace
                 id = r.GetInt32(0), text = r.GetString(1), translation = r.GetString(2),
                 outgoing = r.GetBoolean(3), time = r.GetString(4)[11..], day = r.GetString(4)[..10],
                 evidence = r.GetBoolean(5), star=r.GetBoolean(6), pin=r.GetBoolean(7),
-                myReaction=r.GetString(16), peerReaction=r.GetString(17),
+                myReaction=r.GetString(16), peerReaction=r.GetString(17),unreadLive=r.GetBoolean(18),
                 reaction=r.GetString(8), filename=r.GetString(9), change=r.GetString(14), preserved=r.GetBoolean(15),
                 canQuote=!r.IsDBNull(12) && r.GetString(9)=="" && DirectClient.ReferenceKey(r.GetString(12),r.GetString(13),r.GetBoolean(3))!=null,
                 delivery=r.IsDBNull(10)?null:DeliveryLabel(r.GetString(10),r.IsDBNull(11)?null:r.GetInt32(11))

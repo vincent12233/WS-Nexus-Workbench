@@ -50,7 +50,10 @@ internal sealed class AvatarWindow(Window owner, Action<int> reload)
             Clear();
             return;
         }
-        var version = epoch;
+        // Decode is asynchronous. A late result must not replace a newer
+        // customer, a refreshed image or a window cleared during locking.
+        if (customer != 0 && customer != id) Clear();
+        var version = ++epoch;
         var bytes = Convert.FromBase64String(data[(data.IndexOf(',')+1)..]);
         using var stream = new MemoryStream(bytes).AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(stream);
@@ -74,7 +77,7 @@ internal sealed class AvatarWindow(Window owner, Action<int> reload)
             popup.Closed += Closed;
         }
         customer = id;
-        popup.Content = Build(popup, source, decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
+        popup.Content = Build(popup, source, pixels.PixelWidth, pixels.PixelHeight);
         current?.Dispose();
         current = source;
         if (refresh) return;
@@ -123,7 +126,7 @@ internal sealed class AvatarWindow(Window owner, Action<int> reload)
             y = Math.Clamp(y,-dy,dy);
             Canvas.SetLeft(image,(w-image.Width)/2+x);
             Canvas.SetTop(image,(h-image.Height)/2+y);
-            ratio.Text = $"{scale*100:0.#}%";
+            ratio.Text = $"{width} × {height} px  ·  {scale*100:0.#}%";
         }
         void Reset(bool adapt)
         {
@@ -158,7 +161,12 @@ internal sealed class AvatarWindow(Window owner, Action<int> reload)
         full.MinWidth = 88;
         root.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Escape && child.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen) Toggle();
+            if (e.Key == VirtualKey.F11 ||
+                e.Key == VirtualKey.Escape && child.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                Toggle();
+                e.Handled = true;
+            }
         };
         view.SizeChanged += (_, e) =>
         {

@@ -112,7 +112,7 @@ app.MapPost("/trial/command", (HttpRequest request, JsonElement payload) =>
         if (action.StartsWith("session.",StringComparison.Ordinal) || action.StartsWith("device.",StringComparison.Ordinal) ||
             action.StartsWith("seat.",StringComparison.Ordinal) || action.StartsWith("legacy.",StringComparison.Ordinal) ||
             action.StartsWith("model.",StringComparison.Ordinal) || action.StartsWith("send.",StringComparison.Ordinal) ||
-            action.StartsWith("catalogBridge.",StringComparison.Ordinal) ||
+            action.StartsWith("catalogBridge.",StringComparison.Ordinal) || action.StartsWith("webAdmin.",StringComparison.Ordinal) ||
             action.StartsWith("groupSync.",StringComparison.Ordinal) || action.StartsWith("update.",StringComparison.Ordinal) ||
             action is "maintenance.prepareReset" or "maintenance.verifyBackup" or "maintenance.export" or "maintenance.directory" or "maintenance.password" ||
             action=="automation.feed" && input.TryGetProperty("folder",out var path) &&

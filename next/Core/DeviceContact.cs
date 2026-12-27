@@ -3,10 +3,30 @@ using Microsoft.Data.Sqlite;
 
 namespace Nexus;
 
+internal sealed record ContactResult(string name,string pushname,string photo,string note,string transport);
+
 internal sealed partial class DeviceImport
 {
     sealed record Lookup(string Ticket,string Account,string Peer,int Customer,int Thread,int Version,bool Photo,
-        Job Owner,int Approval,CancellationTokenSource Cancel,Task<object> Task);
+        Job Owner,int Approval,CancellationTokenSource Cancel,Task<object> Task,bool Portrait)
+    {
+        public string? Preview { get; private set; }
+        string readAt="";
+        long expiresAt;
+
+        // The original two-minute deadline never moves when the viewer reopens.
+        public object ReadPreview(string photo)
+        {
+            if(Preview==null)
+            {
+                Cancel.CancelAfter(TimeSpan.FromMinutes(2));
+                readAt=Now;
+                expiresAt=DateTimeOffset.UtcNow.AddMinutes(2).ToUnixTimeMilliseconds();
+                Preview=photo;
+            }
+            return new {photo=Preview,preview=Ticket,readAt,expiresAt};
+        }
+    }
     // Visible thumbnails use their own slot so scrolling cannot cancel an explicit check.
     Lookup? manualLookup,thumbnailLookup;
 
@@ -21,6 +41,7 @@ internal sealed partial class DeviceImport
     object ContactAction(SqliteConnection db,string action,JsonElement args)
     {
         var sql=new ModuleDb(db);
+        if(action=="device.contactSources")return ContactSources(db,sql,args);
         bool thumbnail=action=="device.contact"?args.Flag("thumbnail"):thumbnailLookup?.Ticket==args.Text("ticket",32);
         ref var lookup=ref (thumbnail?ref thumbnailLookup:ref manualLookup);
         void Check(string account,string peer,int customer,int thread,int version,bool photo)
@@ -41,7 +62,10 @@ internal sealed partial class DeviceImport
             var peer=args.Text("peer",24);
             int customer=args.Int("customerId"),thread=args.Int("threadId"),version=args.Int("version");
             bool photo=args.Flag("photo");
+            bool portrait=args.Flag("portrait");
+            if(portrait && (!photo || thumbnail || !args.TryGetProperty("connection",out _)))throw Changed();
             Check(account,peer,customer,thread,version,photo);
+            if(portrait)CheckPortrait(sql,account,customer,thread,version,peer);
             var owner=Online(db,account,args.Text("role",20,"assistant"),peer,false);
             if(thumbnail && !photo ||
                 (thumbnail || args.TryGetProperty("connection",out _)) &&
@@ -51,24 +75,55 @@ internal sealed partial class DeviceImport
             var cancel=CancellationTokenSource.CreateLinkedTokenSource(token);
             cancel.CancelAfter(TimeSpan.FromMinutes(1));
             lookup=new(Guid.NewGuid().ToString("N"),account,peer,customer,thread,version,photo,owner,owner.ApprovalVersion,
-                cancel,owner.LookupContact(peer,photo,thumbnail,cancel.Token));
+                cancel,owner.LookupContact(peer,photo,thumbnail,cancel.Token),portrait);
             return new {ticket=lookup.Ticket};
         }
         var job=lookup;
         if(job==null || job.Ticket!=args.Text("ticket",32) || job.Cancel.IsCancellationRequested)
             throw new InvalidOperationException("联系人查询已结束。");
         if(action=="device.contactCancel"){ StopContact(ref lookup);return new {cancelled=true}; }
-        if(action!="device.contactPoll")throw new ArgumentException("未知联系人操作。");
+        if(action=="device.contactSave")
+        {
+            if(!job.Portrait || job.Preview==null || !args.Flag("confirm") ||
+                args.Int("id")!=job.Customer || args.Int("version")!=job.Version)
+                throw new InvalidOperationException("请确认当前客户及本次查询的头像。");
+        }
+        else if(action!="device.contactPoll" && !(action=="device.contactValidate" && job.Preview!=null))
+            throw new ArgumentException("未知联系人操作。");
         try
         {
             var owner=Online(db,job.Account,job.Owner.Role,job.Peer,false);
             if(owner!=job.Owner || owner.ApprovalVersion!=job.Approval)throw Changed();
             Check(job.Account,job.Peer,job.Customer,job.Thread,job.Version,job.Photo);
+            if(job.Portrait)
+            {
+                if(owner.ContactToken(true).IsCancellationRequested)throw Changed();
+                CheckPortrait(sql,job.Account,job.Customer,job.Thread,job.Version,job.Peer);
+            }
         }
         catch { StopContact(ref lookup);throw; }
+        if(action=="device.contactValidate")
+        {
+            if(!args.Flag("reopen"))return new {valid=true};
+            if(args.Int("id")!=job.Customer || args.Int("version")!=job.Version || args.Text("account",30)!=job.Account)
+            {
+                StopContact(ref lookup);
+                throw Changed();
+            }
+            return job.ReadPreview(job.Preview!);
+        }
         if(!job.Task.IsCompleted)return new {ticket=job.Ticket};
-        try { return job.Task.GetAwaiter().GetResult(); }
-        finally { StopContact(ref lookup); }
+        bool hold=false;
+        try
+        {
+            if(action=="device.contactSave")return SavePortrait(db,job);
+            var result=job.Task.GetAwaiter().GetResult();
+            if(!job.Portrait || result is not ContactResult card || card.photo=="")return result;
+            var preview=job.ReadPreview(card.photo);
+            hold=true;
+            return preview;
+        }
+        finally { if(!hold)StopContact(ref lookup); }
     }
 }
 
@@ -97,6 +152,6 @@ internal sealed partial class WahaClient
                 else note=src==""?"设备未提供头像。":"设备仅提供外部链接，未加载头像。";
             }
             await RequireSameSession(me,ct).ConfigureAwait(false);
-            return new {name,pushname,photo=image,note,transport="waha"};
+            return new ContactResult(name,pushname,image,note,"waha");
         }, token);
 }

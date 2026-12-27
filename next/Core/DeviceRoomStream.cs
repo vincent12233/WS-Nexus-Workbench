@@ -206,6 +206,10 @@ internal sealed partial class DeviceImport
             bool changed=sql.Id("SELECT total_changes()")!=before;
             tx.Commit();
             if(checkpoint!=null)File.Delete(checkpoint);
+            if(gapEnabled && state.Connection==direct!.Connection)
+                foreach(var (grant,row,live) in batch)
+                    if(live && !row.FromMe && row.Bytes==null && Current(state,grant))
+                        TrackGap(grant.Group.group,row.Id,row.At,grant,row.Sender);
             if(received.Count>0)
                 device.CommitGroup(state.Connection,received.Where(x=>Current(state,x.Grant)).Select(x=>x.Id).ToArray());
             if(earlyReads.Count>0)

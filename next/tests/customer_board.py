@@ -54,6 +54,14 @@ def seed(call):
     assert row["multipleThreads"] and row["hasUnread"] and row["hasPhoto"] and "photo" not in row
     assert result["counts"]["待回复"] == 1 and result["counts"]["due"] == 8 and result["counts"]["异常"] == 1
     assert call("customers.portrait", id=owner, version=row["version"])["photo"] == photos[0]
+    # A MIME label or a small compressed file alone does not establish a valid portrait.
+    huge = bytearray(b64decode(solid_png()))
+    huge[16:20] = (32768).to_bytes(4, "big")
+    for invalid in ("data:image/jpeg;base64," + solid_png(), "data:image/png;base64,broken",
+                    "data:image/png;base64," + b64encode(huge).decode(),
+                    "data:image/png;base64," + b64encode(bytes(2*1024*1024+1)).decode()):
+        call("customers.save", id=owner, version=row["version"], photo=invalid, expect_error="头像")
+    assert call("customers.portrait", id=owner, version=row["version"])["photo"] == photos[0]
     assert not call("customers.portrait", id=owner, version=row["version"] - 1).get("photo")
     assert call("customers.list", section="待回复", directory=True)["total"] == 1
     assert call("customers.list", directory=True, q=f"#{owner}")["rows"][0]["id"] == owner
@@ -112,6 +120,8 @@ def check_portraits(page, call, owner, rows, side):
     viewer.get_by_role("button", name="放大查看 Arjun Kumar 的头像").press("Space")
     expect(dialogs).to_have_count(2)
     expect(image).to_have_attribute("src", "data:image/png;base64," + data)
+    expect(viewer).to_contain_text("160 × 160 px")
+    expect(viewer).to_contain_text("图片较小")
     assert image.evaluate("async img=>{await img.decode();return Math.min(img.width,img.height)>img.naturalWidth}")
     image.dblclick()
     expect(viewer.locator(".crm-photo.zoom")).to_have_count(1)

@@ -193,13 +193,15 @@ internal static class SeatOnline
         sql.Log("核实群聊回复","已通过手机回显和平台回执确认上次群聊发送");
     }
 
-    // Values 0 and 1 represent live and quiet arrivals. A requested older page
-    // also stays quiet, but sorts behind the original preview on same-second ties.
-    internal const int Backfill=2;
+    // seat_seen.quiet is an integer. 0 is live, 1 is quiet, 2 is quiet history.
+    // 3 is a live gap recovery tied with the reconnect boundary. Like 0 it can
+    // be unread and submit a visible receipt. Like 2 it sorts behind the live
+    // preview on same-second ties. A linked-device read changes 3 to 2.
+    internal const int Backfill=2,RecoveredTie=3;
 
     internal static (int added,int duplicate,int skipped) Save(ModuleDb sql,Seat seat,Link link,
         IEnumerable<WahaClient.RoomMessage> messages,long liveAfter,string? edge=null,long fullAt=0,bool backfill=false,
-        Action<string>? onConflict=null,ISet<string>? incomingDuplicates=null)
+        Action<string>? onConflict=null,ISet<string>? incomingDuplicates=null,long? gapEnd=null)
     {
         if(Read(sql,seat,link.Id).Jid!=link.Jid)throw Changed();
         int added=0,duplicate=0,skipped=0;
@@ -249,7 +251,7 @@ internal static class SeatOnline
                 if(needsReply)
                 {
                     long original=sql.Id("""
-                        SELECT message FROM seat_seen WHERE room=$p0 AND external=$p1 AND quiet=0
+                        SELECT message FROM seat_seen WHERE room=$p0 AND external=$p1 AND quiet IN (0,3)
                         """,link.Id,row.Id);
                     if(original>0)Assistant.QueueGroupReply(sql,original,link.Id,link.Jid,row);
                 }
@@ -261,8 +263,11 @@ internal static class SeatOnline
             latest=sql.Id("""
                 INSERT INTO as_room_message(room,outgoing,sender,body,stamp) VALUES($p0,$p1,$p2,$p3,$p4) RETURNING id
                 """,link.Id,row.FromMe,sender,row.Body,stamp);
+            bool quiet=liveAfter==0 || row.At<liveAfter;
+            int mode=backfill?Backfill:quiet?1:0;
+            if(row.At==gapEnd)mode=quiet || row.FromMe?Backfill:RecoveredTie;
             sql.Exec("INSERT INTO seat_seen(room,external,message,ack,quiet) VALUES($p0,$p1,$p2,$p3,$p4)",
-                link.Id,row.Id,latest,row.FromMe?row.Ack:null,backfill?Backfill:liveAfter==0 || row.At<liveAfter?1:0);
+                link.Id,row.Id,latest,row.FromMe?row.Ack:null,mode);
             if(row.Bytes!=null)
                 sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,$p1,$p2)",latest,row.Filename,row.Bytes);
             if(row.FromMe && row.Ack>0)ConfirmEcho(sql,link.Id,row.Id);
@@ -283,7 +288,7 @@ internal static class SeatOnline
     // records advance the unread count, even if an earlier page is saved later.
     const string Incoming = """
         FROM as_room_message i LEFT JOIN seat_seen s ON s.message=i.id
-        WHERE i.room=r.id AND i.id>r.last_read AND i.outgoing=0 AND coalesce(s.quiet,0)=0
+        WHERE i.room=r.id AND i.id>r.last_read AND i.outgoing=0 AND coalesce(s.quiet,0) IN (0,3)
         """;
     internal const string Unread = "(SELECT count(*) "+Incoming+")";
     internal const string Join = """
@@ -302,7 +307,7 @@ internal static class SeatOnline
         _=>""
     };
 
-    static string Hash(object input)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(input)));
+    internal static string Hash(object input)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(input)));
 
     // Preserve an in-flight original only if someone edits or clears it. Reuse the
     // encrypted, generation-scoped recovery list instead of retaining text in the outbox.

@@ -1,0 +1,29 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {unifiedFeed,feedKey} from './unified-feed.mjs'
+
+test('merge by recency, preserve accounts, skip overlaps and isolate errors',async()=>{
+  const row=(last,account='A')=>({id:1,account,last})
+  const pages=[]
+  const data=await unifiedFeed(['support','vip','third'],async(role,[offset])=>{
+    pages.push([role,offset])
+    if(role==='third')throw Error('offline')
+    if(role==='vip')return {rows:[row(2)]}
+    return offset?{rows:[row(3),row(1,'B')]}:{rows:[row(3)],more:true}
+  },10,false,()=>true)
+  assert.deepEqual(data.rows.map(feedKey),['support/A/thread/1','vip/A/thread/1','support/B/thread/1'])
+  assert.deepEqual(data.errors,[{role:'third',error:'offline'}])
+  assert.equal(data.more,false)
+  assert.deepEqual(pages.at(-1),['support',1])
+})
+
+test('wait queue uses oldest first and does not prefetch beyond the page',async()=>{
+  let calls=0
+  const data=await unifiedFeed(['assistant','support'],async role=>{
+    calls++
+    return {rows:[{id:2,minutes:role==='support'?19:10}],more:true}
+  },1,true,()=>true)
+  assert.equal(calls,2)
+  assert.equal(data.rows[0].role,'support')
+  assert.equal(data.more,true)
+})

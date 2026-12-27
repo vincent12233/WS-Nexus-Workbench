@@ -122,7 +122,49 @@ def disconnected_inbox(call, runtime):
     call("device.stop", ticket=ticket)
 
 
+def gap_edges(call, runtime):
+    target = seed_private(call)
+    device = HistoryDevice(runtime).profile(SELF)
+    ticket = call("device.probe", **grant(call), scope="customers", me=SELF, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", ticket=ticket, scope="customers", confirm=True, background=True)
+    first = until(lambda: device.commands("sync-settings"))[0]
+    device.emit("archive-ready")
+    info = lambda: call("device.poll", ticket=ticket)
+    row = wait(info, lambda r: r["phase"] == "online")
+    call("device.gapControl", **{k: row[k] for k in ("ticket", "account", "role", "generation", "approval")},
+         enabled=True, confirm=True)
+    at = int(time()) - 60
+    device.private("before", at=at, key="A")
+    wait(info, lambda r: r["linked"] == 1)
+    # The roster-bound inbox can only drain queued data after the new grant.
+    # Neither an old packet nor an untagged packet proves a new live boundary.
+    device.emit("burst", rows=[
+        dict(state="private-text", phone=CONTACT, key="B", body="queued", at=at+1, outgoing=False, notify=True),
+        dict(state="reconnecting")])
+    wait(info, lambda r: r["phase"] == "reconnecting")
+    device.emit("online")
+    renewed = until(lambda: device.commands("sync-settings")[1:])[0]
+    assert renewed["connectionId"] != first["connectionId"]
+    device.emit("archive-ready")
+    device.private("untagged", at=at+2, key="NOID", connectionId="")
+    row = wait(info, lambda r: r["linked"] == 3)
+    assert row["gap"]["waiting"] == 1 and not device.commands("desktop-history"), row["gap"]
+    device.private("after", at=at+4, key="C")
+    request = device.request()
+    assert request["anchor"]["key"] == "C" and request["connectionId"] == renewed["connectionId"]
+    device.reply(request, [dict(id=key, body=body, at=at+delta, outgoing=False) for key, body, delta in (
+        ("M", "missing", 3), ("NOID", "untagged", 2), ("B", "queued", 1), ("A", "before", 0))])
+    done = wait(info, lambda r: r["gap"]["checked"] == 1)
+    assert done["gap"]["added"] == 1 and len(device.commands("desktop-history")) == 1
+    assert [m["text"] for m in call("workspace.thread", **target)["messages"]] == [
+        "before", "queued", "untagged", "missing", "after"]
+    call("device.stop", ticket=ticket)
+
+
 if __name__ == "__main__":
+    with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
+        gap_edges(call, runtime)
     with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
         disconnected_inbox(call, runtime)
     with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:

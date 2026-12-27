@@ -1,5 +1,5 @@
 import { resumeReceiver } from './web-sessions.js'
-import {syncingHistory} from './reception-state.mjs'
+import {canRetryArchive,seatRole,syncingHistory,waitingForArchive} from './reception-state.mjs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Radio, History } from './icons.js'
@@ -7,10 +7,10 @@ import { Modal } from './modules.jsx'
 import { Authorize } from './assistant.jsx'
 import { ConnectionPicker, PairOnProbe, backupDevice, consumePairing, deviceName, deviceEngine, pairingVisible, usePairOnProbe } from './connection-picker.jsx'
 import './device-sync.css'
+import './quick-login.css'
 
 const actions={create:'创建并启动',start:'启动会话',restart:'重启会话',stop:'停止会话',logout:'退出登录',forget:'清除本机配对'}
 const changed=()=>window.dispatchEvent(new Event('nexus-devices'))
-const seatRole=role=>role==='support'||role==='vip'
 const roleName=role=>role==='vip'?'VIP':role==='support'?'客服':role==='third'?'三方':'助理'
 const eventState={connecting:'事件连接中',live:'变动接收中',retrying:'事件重连中',unavailable:'事件不可用'}
 const valid=n=>/^\+\d{7,15}$/.test(n)
@@ -30,6 +30,16 @@ export function DeviceImport(props) {
   const Setup=inline?PrivateDevice:DeviceSetup
   return <Setup key={row.role+'/'+row.code+'/'+row.generation+'/'+row.revision} {...props} row={row}
     switched={next=>reload({original:props.row,row:next})}/>
+}
+
+export function QuickSummary({role,bound=false}){
+  return <div class="wa-grants">
+    <strong>扫码后自动识别本人号码{bound?'，并核对原绑定':''}</strong>
+    <p>{seatRole(role)?'读取群目录，选群后才接收群聊文字，含已归档的群。':'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
+      后台接收，下次解锁自动恢复接收。</p>
+    <p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>
+    <small>不开启附件、AI、自动回复或群管理。</small>
+  </div>
 }
 
 // A grant can advance the maintenance revision. Resume setup only for the
@@ -88,6 +98,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   const [suggestFill,setSuggestFill]=useState(row.role==='assistant')
   const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
   const [operation,ask]=useState('')
+  const [manual,setManual]=useState(false)
+  const quickOnce=useRef(!!row.quickStart)
   const direct=config?.transport==='device'
   const backup=backupDevice(config)
   const connection=direct?{...access,transport:'device',engine:deviceEngine(config)}:access
@@ -122,6 +134,12 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   }
   useEffect(()=>{
     let active=true
+    const revoke=()=>{
+      quickOnce.current=false
+      if(op.current?.quick)op.current.foregroundLost=true
+    }
+    window.addEventListener('blur',revoke)
+    document.addEventListener('visibilitychange',revoke)
     call('device.info',access).then(info=>{
       if(!active)return
       if(method.engine&&(info.transport!=='device'||deviceEngine(info)!==method.engine))throw Error('接入方式已变化，请重新选择账号。')
@@ -131,7 +149,11 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
       configure(info.port||info.transport==='device'?info:{...info,port:3000,source})
       show({phase:'setup'})
     }).catch(e=>{if(active)fail(e)})
-    return ()=>{active=false;stop()}
+    return ()=>{
+      active=false;stop()
+      window.removeEventListener('blur',revoke)
+      document.removeEventListener('visibilitychange',revoke)
+    }
   },[method])
 
   useLayoutEffect(()=>{
@@ -216,7 +238,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   const quickAvailable=direct&&!backup&&config.installed&&!webLogin&&!simple&&!config.remembered&&
     (seat||row.role==='assistant'||row.role==='third')
   function quickLogin(){
-    if(!quickAvailable||op.current||!pairingVisible())return
+    if(!quickAvailable||blocked||op.current||!pairingVisible())return
     const defaults=seat?{role:row.role,scope:'rooms'}:
       {role:row.role,scope:'all',includeArchived:true,requestHistory:true}
     const job=op.current={showPairing:true,quick:defaults}
@@ -225,7 +247,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   }
   function finishQuick(job,data){
     if(op.current!==job)return
-    if(!pairingVisible()||!valid(data.phone)||config.phone&&config.phone!==data.phone||data.storeDisabled)
+    if(job.foregroundLost||!pairingVisible()||!valid(data.phone)||config.phone&&config.phone!==data.phone||data.storeDisabled)
       return fail(new Error('未能在前台确认扫码身份，请重新检查设备连接。'))
     const grants=job.quick
     job.quick=null
@@ -349,7 +371,13 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     }catch(e){if(op.current===job)fail(e)}
   }
   useEffect(()=>{
-    if(phase!=='setup'||!reconnectOnce.current)return
+    if(phase!=='setup')return
+    if(quickOnce.current){
+      quickOnce.current=false
+      if(!config.phone&&quickAvailable&&!blocked)quickLogin()
+      return
+    }
+    if(!reconnectOnce.current)return
     reconnectOnce.current=false
     if(paired)reconnect()
   },[phase])
@@ -372,13 +400,15 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         {config.paused?<button class="btn" onClick={()=>leave('automation',{tab:'feeds'})}>查看接收范围</button>:
           <button class="btn" onClick={authorize}>检查{label}授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
-        <ConnectionPicker config={config} choose={chooseConnection}/>
-        {quickAvailable&&<div class="mt-stack">
+        {quickAvailable&&!manual&&<div class="wa-fast">
+          <QuickSummary role={row.role} bound={!!config.phone}/>
           <button class="btn primary" type="button" onClick={quickLogin}>扫码登录 WhatsApp</button>
-          <small class="mt-hint">自动识别本人号码{config.phone?'并核对原绑定':''}。扫码同意{seat?'读取群目录，选群后才收消息':'接收全部私聊（含归档）并请求历史'}，保持后台接收，允许手动发送，读到底时同步手机已读。对方可能看到蓝勾。锁定后仅接收。</small>
-          <strong>手动设置（可选）</strong>
         </div>}
-        {paired&&<button type="button" class="btn" onClick={reconnect}>重新连接</button>}
+        {paired&&<button type="button" class="btn primary" onClick={reconnect}>重新连接</button>}
+        <ConnectionPicker config={config} choose={chooseConnection}/>
+        {quickAvailable&&<button type="button" class="link" aria-expanded={manual}
+          onClick={()=>{setManual(!manual);allow(false);approve(false)}}>{manual?'返回快捷扫码':'手动设置（可选）'}</button>}
+        {(!quickAvailable||manual)&&<>
         {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>通过电脑网络连接 WhatsApp。请用手机的“已关联设备”扫码。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'设备直连暂不可用。请安装含设备组件的完整程序，或选择内置备用。'}</p>:<>
             <small class="mt-hint">{backup?'内置备用仅收发文字。':''}{config.remembered?config.phone?'本机已保存此方式的配对。核对身份后即可尝试恢复。':'上次扫码后未完成确认。请填写原号码并核对本机配对，确认接收范围后再同步。':'两种接入方式分别配对，首次使用此方式需单独扫码。'}</small>
@@ -410,13 +440,14 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         {direct&&!simple&&!config.remembered&&<PairOnProbe key={me}/>}
         <div class="form-actions"><button class="btn primary" disabled={!!operation||!consent||!!webConflict||webLogin&&!valid(me)||direct&&(!valid(me)||invalidPeer(me))}>核对身份</button></div>
         </>}
+        </>}
       </form>)}
       {phase==='ready'&&!operation&&<>
         <p role="status">登录号码　<strong><bdi>{progress.phone}</bdi></strong>　·　{direct?deviceName(config):[progress.engine,config.source].filter(Boolean).join(' · ')}</p>
         {progress.storeDisabled&&<p role="alert" class="mt-error">此会话关闭了 NOWEB 消息存储。请先在本机 WAHA 开启 store，或改用 GOWS。</p>}
         {progress.engine==='NOWEB'&&!progress.storeDisabled&&<small class="mt-hint">请确认 WAHA 的 NOWEB 存储已开启，否则可能没有聊天记录。</small>}
         {webLogin&&<p class={webConflict?'mt-error':'mt-hint'} role="status">{webConflict?'网页版与采集号码不一致，已阻止接收。':webLogin.phone?'与网页版本人资料号码一致。':'与手动填写的网页版号码一致，请确认这是当前登录账号。'}</p>}
-        {seat?<p class="mt-hint">{backup?'逐群选择接收未归档群的新文字消息，断线期间可能漏收。':<>连接后可逐群选择是否接收附件。{direct?'接收未归档群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}</>}群成员不会自动加入客户主档。</p>:
+        {seat?<p class="mt-hint">{backup?'仅接收所选群的新文字消息，断线期间可能漏收。':<>连接后可逐群选择是否接收附件。{direct?'仅接收所选群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}</>}群成员不会自动加入客户主档。</p>:
           direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时'+label+' '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含授权范围内的实时附件和设备回传的历史附件')}。</p>:<>
           {picker}
           <label><input type="checkbox" checked={background} onChange={e=>{keep(e.currentTarget.checked);setLiveEvents(false);setSend(false);setAutoRead(false);approve(false)}}/> 保持在线连接 · 切换页面或锁定后继续接收</label>
@@ -440,7 +471,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <br/><span class="mt-hint">仅回传本次连接收到、前台读到底时可见的新来信。对方可能看到蓝钩。锁定、断线或停止后关闭。</span>
         </label>}
         {!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
-        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）{seat?'，只恢复逐群授权且编号和名称未变的群':range==='known'?'，不增加新会话':''}</label>}
+        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）{seat?'，只恢复已授权且群编号核对一致的群':range==='known'?'，不增加新会话':''}</label>}
         {row.role==='assistant'&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
           <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
         </label>}
@@ -533,7 +564,7 @@ function historyNotice(row){
 }
 
 export function archiveNotice(row){
-  if(row.archiveWaiting)return '收发已暂停，核对完成后自动恢复。'
+  if(waitingForArchive(row))return '收发已暂停，核对完成后自动恢复。'
   return ['assistant','third'].includes(row.role)&&row.archiveLimited?'正在后台核对归档，已按授权接收私聊。已标记为归档的会话仍需核实。':''
 }
 
@@ -602,7 +633,8 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
       const personal=['assistant','third'].includes(r.role)&&direct
       const canResume=direct&&!inChat&&!compact&&r.background&&
         (r.account?r.phase==='online':r.started&&r.phase!=='reconnecting')
-      const canRetry=r.canRetryArchive&&!r.knownOnly
+      const verifying=waitingForArchive(r)
+      const canRetry=canRetryArchive(r)&&!r.knownOnly
       const canExpand=expandScope&&['assistant','third'].includes(r.role)&&(r.knownOnly||r.followCustomers||r.peer)
       const reviewed=pending&&pending.ticket===r.ticket&&pending.approval===r.approval
       const confirming=canRetry&&reviewed&&!pending.expand
@@ -613,25 +645,24 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
       const waiting=r.phase==='waiting'
       const push=r.liveStatus==='live'
       const idle=personal&&r.phase==='online'&&!r.added&&!r.liveReceived&&!r.historyReceived&&!r.duplicate
-      const state=retry?(direct?'正在重连':r.waitSeconds+' 秒后重连'):r.archiveWaiting?'正在核对归档':r.recovering?'正在补收':push?'实时接收':waiting?'等待下轮':
+      const state=retry?(direct?'正在重连':r.waitSeconds+' 秒后重连'):verifying?'正在核对归档':r.recovering?'正在补收':push?'实时接收':waiting?'等待下轮':
         personal&&syncingHistory(r)?'同步历史中':idle?'已连接 · 等待消息':r.phase==='online'?'持续接收':'同步中'
       return <div class="device-row" data-private={personal} key={r.ticket}>
         <div class={'device-icon'+(retry?' issue':'')}><Radio/></div>
         <div class="device-id">
-          <strong>{label(r)}</strong>　<span class="sync-status" data-live={!retry&&!r.archiveWaiting&&(push||r.phase==='online')}>{state}</span>
+          <strong>{label(r)}</strong>　<span class="sync-status" data-live={!retry&&!verifying&&(push||r.phase==='online')}>{state}</span>
           {r.liveStatus&&!push&&<small>{r.liveStatus==='unavailable'?'实时通知不可用':r.liveStatus==='retrying'?'通知重连中':'正在连接通知'}，每 {r.interval} 秒检查一次</small>}
           <small>{direct?deviceName(r):r.engine?'WAHA · '+r.engine:'WAHA'} · {r.account?scope+(r.sendFiles?' · 可发送文字和附件':r.send?' · 可直接发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
           {!compact&&direct&&r.account&&<small title="仅统计本次接收期间确实改变本机未读的消息。手机上的手工未读标记不计入。">本人已读同步 {r.readSynced||0} 条
             {r.readSubmitted>0&&<span title="设备已提交，手机显示以实际为准"> · 已自动回传 {r.readSubmitted} 条</span>}</small>}
           {r.unresolvedLids>0&&<small role="status" class="sync-issue">本轮有 {r.unresolvedLids} 个会话未核实号码，下一轮将重新检查。</small>}
           {direct&&r.account&&r.phase==='online'&&!r.autoRead&&!backupDevice(r)&&<button class="link" type="button"
-            disabled={busy||r.archiveWaiting} onClick={()=>run(r,'enableMessaging')}>启用手动发送和手机已读同步（对方可能看到蓝勾）</button>}
+            disabled={busy||verifying} onClick={()=>run(r,'enableMessaging')}>启用手动发送和手机已读同步（对方可能看到蓝勾）</button>}
           {r.autoRead&&<small>已开启{seat?'群聊':'私聊'}已读回传。停止连接可关闭。</small>}
           {r.readIssue&&<small role="status" class="sync-issue">部分已读回传未确认，请核对手机。</small>}
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
-          {seat&&r.archiveWaiting&&<small role="status">正在重试群归档核对。请保持手机联网，核对完成前暂停群收发。</small>}
-          {personal&&!r.archiveWaiting&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}
+          {personal&&!verifying&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}
           {!compact&&hint&&<small>{hint}</small>}
           {canResume&&<small><label><input type="checkbox" checked={!!r.autoResume} disabled={busy}
             onChange={()=>run(r,'autoResume')}/> 下次解锁自动恢复接收（保持当前范围，不含发送）</label></small>}

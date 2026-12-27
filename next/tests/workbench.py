@@ -78,8 +78,17 @@ def exercise(context, tmp):
         assert find('[data-launch]').evaluate_all('a=>a.map(x=>x.dataset.launch)') == find('.page-switch option').evaluate_all('a=>a.map(x=>x.value)')
         snap('open')
         page.keyboard.press("Escape")
-        for key in ['customers','tasks','business','groups','governance','accounts','maintenance','automation','enrich','assistant','review','analytics']:
+        for key in ['customers','tasks','business','groups','governance','accounts','admin','maintenance','automation','enrich','assistant','review','analytics']:
             section=menu(key)
+            if key=='admin':
+                expect(section).to_contain_text('示例和试用工作区不会连接管理服务器')
+                expect(section.locator('input')).to_have_count(0)
+                expect(section.get_by_role('button',name='添加 WhatsApp')).to_have_count(0)
+                click('工作区设置')
+                prefs=page.get_by_role('dialog',name='工作区设置')
+                click('外观与布局',prefs)
+                expect(prefs.get_by_label('消息工作台默认视图')).to_have_value('unified')
+                click('取消',prefs)
             snap(key)
             print('opened',key,flush=True)
         expect(section.locator('.week-grid button')).to_have_count(8)
@@ -185,7 +194,7 @@ def exercise(context, tmp):
         expect(find('.connections')).to_be_hidden()
         for w,h in [(1280,720),(920,760),(390,844)]:
             page.set_viewport_size({'width':w,'height':h})
-            for key in ['home','customers','tasks','business','groups','automation','governance','accounts','maintenance','review','analytics','assistant','enrich']:
+            for key in ['home','customers','tasks','business','groups','automation','governance','accounts','admin','maintenance','review','analytics','assistant','enrich']:
                 find('.page-switch select').select_option(key)
                 page.wait_for_timeout(130)
                 page_width=find('.screen:visible').evaluate('(e)=>[e.scrollWidth,e.clientWidth]')
@@ -284,7 +293,8 @@ def exercise(context, tmp):
         page.keyboard.press('Enter')
         expect(find('.identity h2')).to_contain_text('Riya')
         page.keyboard.press('Escape')
-        expect(find('.screen:visible')).to_contain_text('请选择会话')
+        expect(find('.screen:visible .unified-welcome')).to_contain_text('选择会话开始处理')
+        expect(find('.messages:visible, .unified-list .live-row[aria-current]')).to_have_count(0)
         page.keyboard.press('Control+k')
         search.fill('1202')
         expect(find('.desk-hit .row').nth(1)).to_be_visible()
@@ -297,9 +307,10 @@ def exercise(context, tmp):
         page.keyboard.press('Control+PageUp')
         expect(find('[data-screen=home]')).to_be_visible()
         page.keyboard.press('Control+PageDown')
-        expect(find('.screen:visible')).to_contain_text('请选择会话')
+        expect(find('.screen:visible .unified-welcome')).to_contain_text('选择会话开始处理')
         expect(find('.chat-private .messages, .chat-private .person[aria-current]')).to_have_count(0)
-        find('.chat-private .person').filter(has_text='Riya').click()
+        expect(find('.unified-list .live-row[aria-current]')).to_have_count(0)
+        find('.unified-list .live-row').filter(has_text='Riya').click()
         expect(find('.identity h2')).to_contain_text('Riya')
         for name in ['客服群聊','VIP 群聊','三方私聊','助理私聊']:
             launch(name.replace(' ','').lower())

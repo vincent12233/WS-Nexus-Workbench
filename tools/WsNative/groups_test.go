@@ -192,23 +192,46 @@ func TestGroupChangesAndProfiles(t *testing.T) {
 	}
 }
 
-func TestGroupArchiveRecovery(t *testing.T) {
+func TestGroupTrafficWithoutArchiveSettings(t *testing.T) {
 	h := groupTest(t, true)
-	h.archiveReady = true
 	h.selectGroup(groupA, groupGrantA, false, false, false)
+	// App state may be missing entirely, or an older message may arrive
+	// after a phone-side archive change. Neither affects a room grant.
 	h.event(&events.AppStateSyncError{Name: appstate.WAPatchRegularLow})
-	h.event(groupSample(groupA))
-	if len(h.pending) != 1 || len(h.out) != 1 || h.out[0]["state"] != "archive-wait" {
-		t.Fatal("archive state unverified", h.out)
+	h.s.client = &whatsmeow.Client{}
+	h.event(&events.Archive{JID: groupJID(groupA), Action: &waSyncAction.ArchiveChatAction{Archived: new(true)}})
+	msg := groupSample(groupA)
+	msg.Info.Timestamp = time.Now().Add(-time.Hour)
+	h.event(msg)
+	r := &events.Receipt{MessageSource: msg.Info.MessageSource, MessageIDs: []string{msg.Info.ID}, Timestamp: time.Now(), Type: types.ReceiptTypeDelivered}
+	h.event(r)
+	r.Sender, r.IsFromMe = phoneJID(groupSelf), true
+	r.Type, r.MessageSender = types.ReceiptTypeReadSelf, phoneJID(groupMember)
+	h.event(r)
+	if len(h.pending) != 0 || len(h.out) != 3 || h.out[0]["state"] != "group-text" ||
+		h.out[1]["state"] != "desktop-ack" || h.out[1]["ack"] != 2 || h.out[2]["state"] != "desktop-self-read" {
+		t.Fatal("group traffic waited for archive sync", h.out)
+	}
+	for _, row := range h.out {
+		if row["token"] != groupGrantA || row["jid"] != groupA || row["id"] != msg.Info.ID {
+			t.Fatal("wrong room or grant", row)
+		}
 	}
 	h.selectGroup(groupA, groupGrantB, false, false, false)
 	h.event(&events.AppStateSyncComplete{Name: appstate.WAPatchRegularLow})
-	if len(h.pending) != 0 || len(h.out) != 3 || h.out[2]["state"] != "archive-ready" {
+	if len(h.pending) != 0 || len(h.out) != 3 {
 		t.Fatal("old message released after watch changed", h.out)
 	}
-	h.event(groupSample(groupA))
+	msg.Info.ID = "msg-2"
+	h.event(msg)
 	if len(h.out) != 4 || h.out[3]["state"] != "group-text" || h.out[3]["token"] != groupGrantB {
 		t.Fatal("new grant failed", h.out)
+	}
+	h.selectGroup("", "", false, false, false)
+	h.event(r)
+	h.event(msg)
+	if len(h.out) != 4 {
+		t.Fatal("traffic released after revocation", h.out)
 	}
 }
 
@@ -220,24 +243,24 @@ func TestGroupSelectionAndArchive(t *testing.T) {
 		t.Fatal("group text before approval")
 	}
 	h.selectGroup(groupA, groupGrantA, false, false, false)
-	if len(h.pending) != 1 || h.out[0]["state"] != "archive-wait" {
-		t.Fatal(h.out)
-	}
-	h.event(&events.AppStateSyncComplete{Name: appstate.WAPatchRegularLow})
-	if len(h.out) != 3 || h.out[2]["state"] != "group-text" || h.out[2]["jid"] != groupA || h.out[2]["token"] != groupGrantA {
+	if len(h.pending) != 0 || len(h.out) != 1 || h.out[0]["state"] != "group-text" || h.out[0]["jid"] != groupA || h.out[0]["token"] != groupGrantA {
 		t.Fatal(h.out)
 	}
 	h.selectGroup(groupB, groupGrantB, false, false, false)
 	h.event(groupSample(groupA))
 	h.event(&events.Archive{JID: groupJID(groupB), Action: &waSyncAction.ArchiveChatAction{Archived: new(true)}})
-	h.event(groupSample(groupB))
-	h.event(&events.Archive{JID: groupJID(groupB), Timestamp: time.Now(), Action: &waSyncAction.ArchiveChatAction{Archived: new(false)}})
-	h.event(groupSample(groupB))
-	if len(h.out) != 3 {
-		t.Fatal("old, archived or unselected content", h.out)
-	}
 	m := groupSample(groupB)
-	m.Info.Timestamp = m.Info.Timestamp.Add(2 * time.Second)
+	m.Info.ID = "archived"
+	h.event(m)
+	h.event(&events.Archive{JID: groupJID(groupB), Timestamp: time.Now(), Action: &waSyncAction.ArchiveChatAction{Archived: new(false)}})
+	m.Info.ID = "late"
+	m.Info.Timestamp = m.Info.Timestamp.Add(-time.Hour)
+	h.event(m)
+	if len(h.out) != 3 || h.out[1]["id"] != "archived" || h.out[2]["id"] != "late" ||
+		h.out[1]["token"] != groupGrantB || h.out[2]["token"] != groupGrantB {
+		t.Fatal("archive affected selection or delivery", h.out)
+	}
+	m = groupSample(groupB)
 	h.event(m)
 	h.selectGroup("", "", false, false, false)
 	h.event(m)
@@ -284,10 +307,51 @@ func TestGroupInitialCatalogAndIdentity(t *testing.T) {
 	}
 }
 
+func TestGroupFirstSelectionBounds(t *testing.T) {
+	h := groupTest(t, true)
+	// The room list is still loading. Keep a bounded window and report
+	// loss once, without releasing any text or receipts.
+	for i := range 129 {
+		m := groupSample(groupB)
+		if i == 0 || i == 1 {
+			m = groupSample(groupA)
+		}
+		m.Info.ID = fmt.Sprintf("early-%d", i)
+		h.event(m)
+	}
+	if len(h.pending) != 128 || len(h.out) != 1 || h.out[0]["state"] != "group-gap" ||
+		h.pending[0].fields["id"] != "early-1" {
+		t.Fatal("invalid preselection window", len(h.pending), h.out)
+	}
+	// Let the first selected message expire; neither the excluded room
+	// nor the expired entry may surface on a future change of selection.
+	h.pending[0].expires = time.Now().Add(-time.Second)
+	h.selectGroup(groupA, groupGrantA, false, false, false)
+	h.selectGroup(groupB, groupGrantB, false, false, false)
+	if len(h.pending) != 0 || len(h.out) != 1 {
+		t.Fatal("old content escaped its selection window", h.out)
+	}
+
+	h = groupTest(t, true)
+	for _, id := range []string{groupA, groupB} {
+		h.event(&events.Receipt{MessageSource: groupSample(id).Info.MessageSource, MessageIDs: []string{"msg-1"},
+			Timestamp: time.Now(), Type: types.ReceiptTypeRead})
+	}
+	if len(h.out) != 0 || len(h.pending) != 2 {
+		t.Fatal("receipt released before selection", h.out)
+	}
+	h.selectGroup(groupA, groupGrantA, false, false, false)
+	h.selectGroup(groupB, groupGrantB, false, false, false)
+	if len(h.pending) != 0 || len(h.out) != 1 || h.out[0]["state"] != "desktop-ack" ||
+		h.out[0]["jid"] != groupA || h.out[0]["token"] != groupGrantA {
+		t.Fatal("wrong preselection receipt", h.out)
+	}
+}
+
 func TestGroupReceiptsAndSend(t *testing.T) {
 	h := groupTest(t, true)
-	h.archiveReady = true
 	h.selectGroup(groupA, groupGrantA, false, false, false)
+	h.event(&events.Archive{JID: groupJID(groupA), Action: &waSyncAction.ArchiveChatAction{Archived: new(true)}})
 	e := &events.Receipt{MessageSource: groupSample(groupA).Info.MessageSource, MessageIDs: []string{"msg-1"}, Timestamp: time.Now(), Type: types.ReceiptTypeRead}
 	h.event(e)
 	e.Sender, e.IsFromMe = phoneJID(groupSelf), true
@@ -362,13 +426,15 @@ func TestGroupMonitorPermissions(t *testing.T) {
 
 func TestGroupArchiveBurst(t *testing.T) {
 	h := groupTest(t, true)
-	h.archiveReady = true
 	h.selectGroup(groupA, groupGrantA, false, false, false)
 	h.event(&events.AppStateSyncError{Name: appstate.WAPatchRegularLow})
 	for i := 0; i < 150; i++ {
 		m := groupSample(groupA)
 		m.Info.ID = fmt.Sprintf("MSG%04d", i)
 		h.event(m)
+	}
+	if len(h.out) != 150 || len(h.pending) != 0 {
+		t.Fatal("delivery stalled on app-state sync", len(h.out), len(h.pending))
 	}
 	h.event(&events.AppStateSyncComplete{Name: appstate.WAPatchRegularLow})
 	n := 0

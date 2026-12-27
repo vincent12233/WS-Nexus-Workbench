@@ -24,6 +24,7 @@ internal sealed partial class DeviceImport
         sealed record PageRequest(HistoryScope Scope,DirectClient.HistoryPoint Point,DirectClient.HistoryRequest Request,long Deadline)
         {
             internal readonly HashSet<DirectClient.SelfRead> HeldReads=[];
+            internal GapCheck? Recovery;
         }
         PageRequest? history;
 
@@ -34,14 +35,15 @@ internal sealed partial class DeviceImport
         {
             Validate(sql);
             var connection=direct!.Connection;
-            if(phase!="online" || connection=="" || direct.ArchiveWaiting)
-                throw new InvalidOperationException("请等待设备重连并核对归档状态。");
+            if(phase!="online" || connection=="")
+                throw new InvalidOperationException("请等待设备重新连接。");
             if(rooms is {} state)
             {
                 if(!Ready(state) || !state.Watching.TryGetValue(args.Int("id"),out var grant) ||
                     grant.Group.group!=args.Text("jid",64))throw Changed();
                 return new(connection,ApprovalVersion,grant.Id,grant.Group.group,grant.Token,0,0);
             }
+            if(direct.ArchiveWaiting)throw new InvalidOperationException("请等待设备核对私聊归档状态。");
             var peer=args.Text("phone",24);
             int thread=args.Int("threadId"),customer=args.Int("customerId"),version=args.Int("version",-1);
             if(!ValidPhone(peer) || peer==phone || !Allowed(sql,peer) ||
@@ -81,6 +83,7 @@ internal sealed partial class DeviceImport
         void CancelHistory()
         {
             if(history==null)return;
+            if(history.Recovery is {} gap && gap.State=="checking")gap.State="review";
             direct!.EndHistory(history.Request);
             history=null;
         }
@@ -107,12 +110,13 @@ internal sealed partial class DeviceImport
                 string anchor=point==null?"":HistoryAnchor(target,point);
                 if(action=="device.historyInfo")return new {anchor,anchorAt=point==null?"":LocalStamp(point.at)};
                 if(point==null || !args.Flag("confirm") || anchor!=args.Text("anchor",64))throw Changed();
+                if(history?.Recovery!=null)CancelHistory(); // An explicit request takes priority.
                 if(history!=null)throw new InvalidOperationException("此账号正在补收历史，请稍后再试。");
                 var request=direct!.RequestHistory(target.Connection,target.Target,target.Grant,point);
                 history=new(target,point,request,Environment.TickCount64+55_000);
                 return new {phase="waiting",operation=request.Id};
             }
-            if(history is not {} current || args.Text("operation",32)!=current.Request.Id)
+            if(history is not {} current || current.Recovery!=null || args.Text("operation",32)!=current.Request.Id)
                 throw new InvalidOperationException("本次补收已结束，请重新核对接收范围。");
             if(action=="device.historyCancel"){CancelHistory();return new {phase="cancelled"};}
             if(action!="device.historyPoll")throw new ArgumentException("没有此补收操作。");
@@ -130,6 +134,7 @@ internal sealed partial class DeviceImport
                 string result=data.ValueKind==JsonValueKind.Object?data.Text("result"):"error";
                 if(result!="returned")throw new InvalidOperationException(result switch {
                     "timeout"=>"手机没有及时返回历史记录，请检查手机网络后重试。",
+                    "unavailable" when rooms!=null=>"设备暂时无法提供这段群聊历史，请核对所选群和接收授权。",
                     "unavailable"=>"设备暂时无法提供这段历史，请核对授权及归档状态。",
                     _=>"设备未能读取历史记录，请稍后再试。"
                 });
@@ -138,7 +143,7 @@ internal sealed partial class DeviceImport
             finally {if(!waiting)CancelHistory();}
         }
 
-        object SaveHistory(SqliteConnection db,JsonElement args,PageRequest page,JsonElement data)
+        object SaveHistory(SqliteConnection db,JsonElement args,PageRequest page,JsonElement data,bool reached=false)
         {
             if(!data.TryGetProperty("texts",out var texts) || texts.ValueKind!=JsonValueKind.Array || texts.GetArrayLength()>50)
                 throw new InvalidOperationException("设备返回的历史记录范围不符，未保存。");
@@ -147,6 +152,8 @@ internal sealed partial class DeviceImport
             using var commands=sql.ReuseCommands();
             var target=HistoryTarget(sql,args);
             if(target!=page.Scope)throw Changed();
+            var gap=page.Recovery;
+            if(gap!=null && (!gapEnabled || GapTarget(sql,gap)!=target))throw Changed();
             bool group=rooms!=null;
             long before=sql.Id(group?"SELECT max(id) FROM as_room_message":"SELECT max(id) FROM ws_message");
             long previousChanges=sql.Id("SELECT total_changes()");
@@ -161,10 +168,10 @@ internal sealed partial class DeviceImport
                 var rows=texts.EnumerateArray().Select(row=>DeviceRoomMessage(row,link.Jid))
                     .OfType<WahaClient.RoomMessage>().Where(m=>m.At<=page.Point.at)
                     .Select(m=>WithEarlyRoomReceipts(m,target.Connection,target.Target,target.Grant,deferred));
-                var counts=SeatOnline.Save(sql,state.Seat,link,rows,0,backfill:true,onConflict:id=>{
+                var counts=SeatOnline.Save(sql,state.Seat,link,rows,gap==null?0:state.Watching[target.Id].Since,backfill:gap==null,onConflict:id=>{
                     direct!.ReadConflict(link.Jid,id);
                     conflicts++;
-                },incomingDuplicates:verified);
+                },incomingDuplicates:verified,gapEnd:gap?.End?.Point.at);
                 inserted=counts.added;
                 repeated=counts.duplicate;
             }
@@ -182,7 +189,7 @@ internal sealed partial class DeviceImport
                     try
                     {
                         saved=Assistant.Receive(sql,Account,peer,external,LocalStamp(row.At),
-                            row.FromMe,row.Body,archived,backfill:true,fillGeneration:suggestFill?access.Generation:null);
+                            row.FromMe,row.Body,archived,live:gap!=null,backfill:true,fillGeneration:suggestFill?access.Generation:null);
                     }
                     catch(Assistant.MessageConflict)
                     {
@@ -191,6 +198,12 @@ internal sealed partial class DeviceImport
                     }
                     ObserveOriginal(sql,peer,external,message);
                     if(saved==1)throw Changed(); // The original customer must still own this number.
+                    if(gap!=null && saved==2 && !message.FromMe)
+                    {
+                        // A missing live arrival must count without replacing the newer preview.
+                        sql.Exec("UPDATE ws_thread SET unread=1 WHERE id=$p0",target.Id);
+                        Workspace.CountIncoming(sql,target.Id);
+                    }
                     if(saved==0 && !message.FromMe)verified?.Add(message.Id);
                     Workspace.UpdateAck(sql,Account,peer,external,WithEarlyReceipts(message,deferred).Ack);
                     if(saved==2)inserted++;
@@ -204,6 +217,10 @@ internal sealed partial class DeviceImport
                 """,r=>(id:r.GetInt32(0),stamp:r.GetString(1)),before,target.Id);
             if(savedRows.Count!=inserted || direct!.Connection!=target.Connection || ApprovalVersion!=target.Approval)
                 throw Changed();
+            // The helper knows this page preceded the live anchor, but a
+            // second-resolution timestamp cannot prove order within that second.
+            if(group && gap?.End is {} end && savedRows.Any(r=>r.stamp==LocalStamp(end.Point.at)))
+                gap.Partial=true;
             // A canceled or rejected page drops its own embedded read hints.
             // Apply only verified duplicates after all conflicting keys are known.
             if(verified!=null)page.HeldReads.RemoveWhere(r=>!verified.Contains(group?
@@ -231,8 +248,20 @@ internal sealed partial class DeviceImport
             if(inserted>0 && args.Flag("continueHistory") && Oldest(sql,target) is {} next &&
                 (next.at<page.Point.at || !group && next.at==page.Point.at && next.key!=page.Point.key) && LocalStamp(next.at)==from)
                 nextAnchor=HistoryAnchor(target,next);
+            // Complete the durable reminder in the same commit as the last page.
+            // A crash before that commit leaves the original window actionable.
+            bool complete=gap is { Partial:false } && reached && ignored==0 && gapMarker!=0 && !gapLimited &&
+                gapChecks.Values.All(c=>c==gap || c.State=="checked");
+            if(complete)CloseGap(sql,gapMarker,false);
             bool changed=sql.Id("SELECT total_changes()")!=previousChanges;
             tx.Commit();
+            if(complete)gapMarker=0;
+            if(gap!=null)
+            {
+                gap.Inserted+=inserted;
+                gap.Partial|=ignored>0;
+                historyReceived+=inserted;
+            }
             readSynced+=updatedReads;
             if(deferred!=null)receipts.RemoveAll(deferred.Contains);
             linked+=inserted;

@@ -1,195 +1,71 @@
 package main
 
 import (
-	"context"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf16"
 
-	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
+// Only the first explicit selection can release packets received while
+// the desktop was still confirming the room directory.
 type groupPacket struct {
-	kind, jid string
-	grant     *groupWatch
-	fields    Object
-	at        int64
-	expires   time.Time
-}
-type groupArchive struct{ ok bool }
-type groupArchiveRetry struct{}
-type groupArchiveState struct {
-	archived bool
-	after    int64
+	kind    string
+	fields  Object
+	at      int64
+	expires time.Time
 }
 
 func (g *groupReceiver) seatWatch() {
 	if !g.firstWatch {
 		g.pruneQueue()
+		g.firstWatch = true
 	}
-	g.firstWatch = true
-	// Attach early live messages to the first explicit allowlist only.
-	// A subsequent unwatch or token change discards every held row.
-	keep := g.pending[:0]
-	for _, p := range g.pending {
-		w := g.watches[p.jid]
-		if w != nil && (p.grant == nil || p.grant == w) {
-			if p.grant == nil && !time.Now().Before(p.expires) {
-				g.warnGap()
-				continue
-			}
-			if p.kind == "group-text" && !g.archiveReady && g.stage(w, p.fields, p.at) {
-				continue
-			}
-			p.grant = w
-			keep = append(keep, p)
-		}
-	}
-	clear(g.pending[len(keep):])
-	g.pending = keep
-	if len(g.watches) == 0 {
-		return
-	}
-	if g.archiveReady {
-		g.flush()
-		return
-	}
-	if g.archiveChecking {
-		return
-	}
-	g.s.emit("archive-wait", Object{})
-	if g.s.client == nil {
-		return
-	}
-	g.archiveChecking = true
-	go func() {
-		ctx, cancel := context.WithTimeout(g.ctx, 20*time.Second)
-		defer cancel()
-		err := g.s.client.FetchAppState(ctx, appstate.WAPatchRegularLow, false, false)
-		g.s.enqueue(groupArchive{err == nil})
-	}()
-}
-
-func (g *groupReceiver) archiveEvent(ev any) {
-	switch e := ev.(type) {
-	case *events.Archive:
-		id := e.JID.String()
-		if !groupID.MatchString(id) || e.Action == nil {
-			return
-		}
-		state := g.archive[id]
-		state.archived = e.Action.GetArchived()
-		if !state.archived && !e.FromFullSync && e.Timestamp.Unix() > state.after {
-			state.after = e.Timestamp.Unix()
-		}
-		g.archive[id] = state
-	case *events.AppStateSyncError:
-		if e.Name == appstate.WAPatchRegularLow {
-			g.archiveReady = false
-			if g.firstWatch && !g.archiveChecking {
-				g.seatWatch()
-			}
-		}
-	case *events.AppStateSyncComplete:
-		if e.Name == appstate.WAPatchRegularLow && !g.archiveChecking {
-			g.archiveDone(groupArchive{true})
-		}
-	case groupArchiveRetry:
-		if !g.archiveReady && g.firstWatch {
-			g.seatWatch()
-		}
-	}
-}
-
-func (g *groupReceiver) archiveDone(e groupArchive) {
-	g.archiveChecking = false
-	g.archiveReady = e.ok
-	if !e.ok {
-		if len(g.watches) > 0 {
-			g.s.emit("archive-wait", Object{})
-			time.AfterFunc(30*time.Second, func() {
-				if g.ctx.Err() == nil {
-					g.s.enqueue(groupArchiveRetry{})
-				}
-			})
-		}
-		return
-	}
-	if g.firstWatch {
-		g.s.emit("archive-ready", Object{})
-		g.flush()
-	}
-}
-
-func (g *groupReceiver) permits(w *groupWatch, at int64) bool {
-	if !g.archiveReady || w == nil || g.watches[w.jid] != w || g.catalog[w.jid] == "" {
-		return false
-	}
-	state := g.archive[w.jid]
-	if state.archived || at > 0 && at <= state.after {
-		return false
-	}
-	if g.s.client != nil {
-		store := g.s.client.Store
-		if store == nil || store.ChatSettings == nil {
-			g.archiveDone(groupArchive{false})
-			return false
-		}
-		setting, err := store.ChatSettings.GetChatSettings(g.ctx, groupJID(w.jid))
-		if err != nil {
-			// A failed lookup is not evidence that this room is archived.
-			g.archiveDone(groupArchive{false})
-			return false
-		}
-		if setting.Archived {
-			return false
-		}
-	}
-	return true
-}
-
-func (g *groupReceiver) flush() {
+	// Replay previously granted rows before staging new arrivals, since
+	// inserting a live row advances the queue cursor.
 	g.replay()
 	pending := g.pending
 	g.pending = nil
 	for _, p := range pending {
-		if p.grant != nil && g.watches[p.jid] == p.grant {
-			g.deliver(p.kind, p.fields, p.at)
+		if g.watches[text(p.fields, "jid")] == nil {
+			continue
 		}
+		if !time.Now().Before(p.expires) {
+			g.warnGap()
+			continue
+		}
+		g.deliver(p.kind, p.fields, p.at)
 	}
 }
 
+// Room access follows the selected grant on this connection. Keeping the
+// watch identity check also rejects in-flight work after a grant is replaced.
+func (g *groupReceiver) permits(w *groupWatch) bool {
+	return g.s.cfg.GroupChat && g.firstWatch && w != nil && g.watches[w.jid] == w && g.catalog[w.jid] != ""
+}
+
 func (g *groupReceiver) deliver(kind string, fields Object, at int64) {
-	id := text(fields, "jid")
-	w := g.watches[id]
-	if g.firstWatch && w == nil {
-		return
-	}
-	if g.archiveReady && g.firstWatch {
-		allowed := g.permits(w, at)
-		if !allowed && g.archiveReady {
-			return
-		}
-	}
-	if w != nil && kind == "group-text" && g.stage(w, fields, at) {
-		return
-	}
-	if !g.firstWatch || !g.archiveReady {
-		// Before a grant, keep only a short in-memory window. Once granted,
-		// text goes to the sealed queue. Bound receipts and storage failures.
-		if (w == nil && len(g.pending) >= 128) || len(g.pending) >= 4096 {
+	if !g.firstWatch {
+		if len(g.pending) >= 128 {
 			g.warnGap()
 			g.pending[0] = groupPacket{}
 			g.pending = g.pending[1:]
 		}
-		g.pending = append(g.pending, groupPacket{kind, id, w, fields, at, time.Now().Add(90 * time.Second)})
-	} else {
-		fields["token"] = w.token
-		g.s.emit(kind, fields)
+		g.pending = append(g.pending, groupPacket{kind, fields, at, time.Now().Add(90 * time.Second)})
+		return
 	}
+	w := g.watches[text(fields, "jid")]
+	if !g.permits(w) {
+		return
+	}
+	if kind == "group-text" && g.stage(w, fields, at) {
+		return
+	}
+	fields["token"] = w.token
+	g.s.emit(kind, fields)
 }
 
 func groupMessageID(id string) bool {

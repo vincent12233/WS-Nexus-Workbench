@@ -17,6 +17,7 @@ def check(context, home, runtime):
         connection = page.locator("[data-screen=accounts] .device-row").filter(has_text="助理 A")
         expect(connection.locator(".sync-status")).to_have_text("已连接 · 等待消息")
         switch.select_option("chat")
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         column = page.locator(".live-column[data-role=assistant]")
         rows = column.locator(".live-row")
         expect(rows).to_have_count(1)

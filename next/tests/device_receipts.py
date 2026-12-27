@@ -302,6 +302,7 @@ def groups(call, runtime):
     def delivery():
         return call("assistant.room", **room)["messages"][0]["delivery"]
 
+    device.emit("archive-wait")
     ack(3, token=sent["token"])
     ack(3, jid=SECOND)
     ack(3, connectionId=str(uuid4()))

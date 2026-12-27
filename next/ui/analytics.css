@@ -77,3 +77,40 @@
 .reports .report-groups tfoot td:first-child {background:var(--rail);z-index:1}
 .report-groups .unassigned td:first-child {color:var(--alert)}
 .report-groups .unassigned td:first-child button {display:block}
+.report-pulse,.report-compare,.report-funnel {
+  background:var(--paper);border:1px solid var(--rule);border-radius:var(--radius-lg);color:var(--body);
+  font-size:13px;font-variant-numeric:tabular-nums;gap:10px 20px;padding:14px 16px;margin-bottom:14px
+}
+.report-pulse,.report-compare,.report-funnel>header {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.report-pulse>button,.report-pulse>div,.report-compare>button:not(.btn),.report-compare>div {text-align:left;padding:6px 10px;border-radius:9px}
+.report-pulse>button,.report-compare>button:not(.btn) {background:var(--rail);color:var(--body)}
+.report-pulse>button:hover,.report-compare>button:not(.btn):hover {background:var(--selected)}
+.report-pulse small,.report-compare small,.report-funnel small {display:block;color:var(--quiet);font-size:12px;line-height:1.65}
+.report-pulse strong,.report-compare strong,.report-funnel strong {color:var(--ink);font-weight:650}
+.report-pulse strong {font-size:20px}
+.report-pulse span {color:var(--accent);margin-left:8px}
+.report-pulse>svg {color:var(--accent);width:min(168px,100%);max-height:50px}
+.report-pulse button svg,.report-compare button svg {width:14px;height:14px;color:var(--accent);vertical-align:middle}
+.report-week .week-days button {color:inherit;padding:5px 9px;border-radius:7px;background:transparent}
+.report-week .week-days button:hover {background:color-mix(in srgb,currentColor 13%,transparent)}
+.report-funnel {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.report-funnel>header {gap:8px 14px}
+.report-funnel>header>div {flex:1 1 260px}
+.report-step {display:grid;grid-template-columns:114px minmax(0,1fr) 78px 66px;align-items:center;gap:12px;min-height:34px;text-align:right;background:transparent;color:var(--quiet);padding:4px 8px;border-radius:7px}
+.report-step:hover {background:var(--rail)}
+.report-step span:first-child {text-align:left;color:var(--ink)}
+.report-step i,.report-step b {display:block;height:16px;background:var(--rail);border-radius:5px}
+.report-step b {background:var(--accent);margin-inline:auto}
+.report-step:nth-of-type(2) b {background:color-mix(in srgb,var(--accent) 70%,var(--signal))}
+.report-step:nth-of-type(3) b {background:var(--signal)}
+.report-cohort .row {display:flex;justify-content:space-between;align-items:center;gap:10px;overflow-wrap:anywhere}
+@container (max-width:670px) {
+  .report-pulse,.report-compare {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:8px;padding:10px}
+  .report-pulse strong {font-size:16px}
+  .report-step {grid-template-columns:1fr auto auto;gap:4px 12px}
+  .report-step i {grid-column:1/-1;grid-row:2}
+}
+@media (forced-colors:active) {
+  .report-step b {forced-color-adjust:none;background:CanvasText}
+  .report-pulse>svg {color:CanvasText}
+}

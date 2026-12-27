@@ -156,14 +156,14 @@ public static partial class Assistant
                 r.account,CASE WHEN m.outgoing=0 THEN m.sender ELSE coalesce((
                     SELECT i.sender FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id
                     WHERE i.room=r.id AND i.outgoing=0
-                    ORDER BY i.stamp DESC,si.quiet IS {SeatOnline.Backfill},i.id DESC LIMIT 1),'') END,
+                    ORDER BY i.stamp DESC,coalesce(si.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 1),'') END,
                 {GroupPictures.SeatKey}
             FROM as_room r JOIN maintenance_account a ON r.account=a.code
             {SeatOnline.Join}
             LEFT JOIN as_room_message m ON m.id=(
                 SELECT i.id FROM as_room_message i LEFT JOIN seat_seen s ON s.message=i.id
                 WHERE i.room=r.id AND i.stamp=(SELECT max(stamp) FROM as_room_message WHERE room=r.id)
-                ORDER BY s.quiet IS {SeatOnline.Backfill},i.id DESC LIMIT 1
+                ORDER BY coalesce(s.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 1
             )
             LEFT JOIN seat_seen s ON s.message=m.id
             LEFT JOIN seat_delivery sent ON sent.message=m.id
@@ -280,16 +280,21 @@ public static partial class Assistant
             if(unreadOnly || args.Text("query")!="" || sql.Id(
                 "SELECT 1 FROM as_room_message WHERE room=$p0 AND id=$p1 AND id<=$p2",id,anchor,through)!=1)
                 throw new InvalidOperationException("找不到此会话的原消息，请重新查找。");
-            var newer=sql.Id("""
-                SELECT count(*) FROM as_room_message WHERE room=$p0 AND id<=$p1
-                AND (stamp,id)>(SELECT stamp,id FROM as_room_message WHERE id=$p2)
+            // Use the same tie-breaker for page membership, anchor offsets
+            // and presentation. Reading a recovered row cannot move it.
+            var newer=sql.Id($"""
+                SELECT count(*) FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id
+                WHERE m.room=$p0 AND m.id<=$p1
+                AND (m.stamp,coalesce(s.quiet,0)<{SeatOnline.Backfill},m.id)>(
+                    SELECT i.stamp,coalesce(si.quiet,0)<{SeatOnline.Backfill},i.id
+                    FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id WHERE i.id=$p2)
                 """,id,through,anchor);
             offset=(int)(newer/50)*50;
         }
         // Only a platform sender with a unique current phone owner can expose a CRM card.
         // Keep the original sender as the quote and delivery identity.
         string select=$"""
-            SELECT m.id,m.outgoing,m.sender,m.body,m.stamp,coalesce(s.quiet,0),
+            SELECT m.id,m.outgoing,m.sender,m.body,m.stamp,coalesce(s.quiet,0) NOT IN (0,3),
                    CASE WHEN s.external IS NOT NULL AND {SeatOnline.VisibleSender} THEN s.external END,s.ack,coalesce(d.phase,''),
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
@@ -301,13 +306,14 @@ public static partial class Assistant
               AND m.sender GLOB '+[1-9]*' AND c.phone=m.sender AND {EligiblePhone} AND {UniqueProfile}
             """;
         var messages=sql.Rows(select+(unreadOnly ? """
-            WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0)=0 ORDER BY m.id LIMIT 51
-            """ : """
+            WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
+            """ : $"""
             WHERE m.id IN (
-                SELECT id FROM as_room_message WHERE room=$p0 AND id<=$p1
-                AND ($p2='' OR instr(lower(body),lower($p2)) OR instr(lower(sender),lower($p2)))
-                ORDER BY stamp DESC,id DESC LIMIT 51 OFFSET $p3
-            ) ORDER BY m.stamp DESC,m.id DESC
+                SELECT i.id FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id
+                WHERE i.room=$p0 AND i.id<=$p1
+                AND ($p2='' OR instr(lower(i.body),lower($p2)) OR instr(lower(i.sender),lower($p2)))
+                ORDER BY i.stamp DESC,coalesce(si.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 51 OFFSET $p3
+            ) ORDER BY m.stamp DESC,coalesce(s.quiet,0)>={SeatOnline.Backfill},m.id DESC
             """),r=>new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),sender=r.GetString(2),text=r.GetString(3),time=r.GetString(4),
                 unread=!r.GetBoolean(1) && !r.GetBoolean(5) && r.GetInt64(0)>room.last,
                 delivery=r.GetBoolean(1)?RoomDelivery(r,6):"",filename=r.GetString(9),size=r.GetInt32(10),

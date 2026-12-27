@@ -32,6 +32,7 @@ def check(home, browser):
             page.locator("input[name=password]").fill(PASSWORD)
             page.get_by_role("button", name="解锁并进入", exact=True).click()
             page.locator("nav [data-page=chat]").click()
+            page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
             assistant = page.locator(".live-column[data-role=assistant]")
             support = page.locator(".live-column[data-role=support]")
             expect(support.locator(".live-row")).to_have_count(76, timeout=12000)

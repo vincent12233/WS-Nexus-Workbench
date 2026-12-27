@@ -16,7 +16,10 @@ function setup(groupChat=false){
         selected:(jid,token)=>state.live && token===state.token,
         emit:(event,row)=>state.packets.push({event,...row}),
         receiving:()=>true,includes:value=>value===phone,
-        allowed:async()=>state.allowed,archive:{permits:(_peer,_alias,at)=>state.allowed && (!at || at>state.cutoff)},
+        allowed:async()=>state.allowed,archive:{permits:(_peer,_alias,at)=>{
+            assert(!groupChat,'room receipts must not inspect the archive index');
+            return state.allowed && (!at || at>state.cutoff);
+        }},
         includeArchived:()=>state.archived});
     const key={fromMe:true,id:'a',remoteJid:groupChat?group:peer};
     state.change=(update,fields={})=>socket.ev.emit('messages.update',[{key:{...key,...fields},update}]);

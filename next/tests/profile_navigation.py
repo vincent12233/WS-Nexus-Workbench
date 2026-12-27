@@ -1,6 +1,7 @@
 """Customer and group profiles navigate the loaded page without touching checks."""
 from shutil import which
 from tempfile import TemporaryDirectory
+from datetime import date, timedelta
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -14,6 +15,10 @@ def check(home, context):
         call("groups.roster", groupId=group, batch="名册", rows=[
             dict(phone=f"+1202555012{i}", name="成员"+name) for i, name in enumerate("甲乙丙")
         ])
+        for person in call("customers.list")["rows"]:
+            for delta, title in [(-2,"核实资料"),(3,"准备回访")]:
+                call("business.task",customer=person["id"],title=title,owner="本机负责人",
+                     due=(date.today()+timedelta(days=delta)).isoformat())
     page, proc, errors = connect(context, home)
     page.set_default_timeout(12000)
 
@@ -52,11 +57,28 @@ def check(home, context):
         expect(empty).to_have_count(0)
         toggle.uncheck()
         expect(fields).to_have_count(before)
+        detail.get_by_role("button", name="查看待跟进任务").click()
+        follow = detail.get_by_role("region", name="客户跟进")
+        expect(follow.locator(".row")).to_have_count(2)
+        expect(follow.locator(".row").first).to_contain_text("核实资料")
+        expect(follow.locator(".row").first).to_contain_text("本机负责人")
+        follow_filters = follow.get_by_role("group", name="按跟进状态筛选")
+        follow_filters.get_by_role("button", name="已逾期").click()
+        expect(follow.locator(".row")).to_have_count(1)
+        expect(follow).not_to_contain_text("准备回访")
+        follow_filters.get_by_role("button", name="全部任务").click()
+        expect(follow.locator(".row")).to_have_count(2)
         page.keyboard.press("Escape")
         page.locator("nav [data-page=groups]").click()
         groups = page.locator(".grp:visible")
         rows = groups.locator(".grp-roster tbody tr")
         step(groups.locator(".grp-side"), rows, ".grp-member strong", "成员")
+        missing = groups.get_by_role("button", name="筛选头像待补充的成员")
+        missing.press("Enter")
+        expect(groups.get_by_label("资料状态")).to_have_value("photo")
+        expect(missing).to_have_attribute("aria-pressed","true")
+        missing.click()
+        expect(groups.get_by_label("资料状态")).to_have_value("")
         groups.get_by_label("角色筛选").select_option("member")
         groups.get_by_label("搜索成员姓名或号码").fill("成员乙")
         expect(rows).to_have_count(1)

@@ -51,6 +51,16 @@
 .crm-card progress::-webkit-progress-bar { background: var(--border) }
 .crm-card progress::-webkit-progress-value { background: var(--signal) }
 .crm-card .crm-brief span { margin-left: auto }
+.crm-brief .link { display:inline-flex; align-items:center; flex-wrap:wrap; gap:7px }
+.crm-card .crm-brief .crm-overdue { color:var(--alert); font-size:13px }
+.crm-follow [role=group] { display:flex; flex-wrap:wrap; gap:6px; padding-block:10px }
+.crm-follow [role=group] button { display:inline-flex; align-items:center; gap:7px; min-height:32px; padding-inline:10px; color:var(--body); border:1px solid var(--rule); font-size:13px }
+.crm-follow [role=group] button:hover { background:var(--hover) }
+.crm-follow [role=group] button[aria-pressed=true] { background:var(--selected); border-color:var(--accent); color:var(--accent) }
+.crm-follow .row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; text-align:left; padding-block:12px }
+.crm-follow .row strong,.crm-follow .row>span:first-child small { display:block; overflow-wrap:anywhere }
+.crm-follow .row>span:first-child small { margin-top:4px; color:var(--quiet) }
+.crm-follow .crm-when { flex-wrap:wrap; max-width:150px; justify-content:flex-end; font-size:13px }
 .crm-grid { display: grid; margin: 16px 0; grid-template-columns: repeat(auto-fit,minmax(148px,1fr)); gap: 14px 20px }
 .crm-grid dt { color: var(--quiet); font-size: 12px }
 .crm-grid dd { overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 4px }
@@ -67,6 +77,12 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-photo[data-scale] { grid-template: minmax(0,1fr) / minmax(0,1fr) }
 .crm-photo[data-scale=fit] img, .crm-photo[data-scale=double] img { width: 100%; height: 100%; object-fit: contain }
 .crm-photo[data-scale=double] img { width: 200%; height: 200% }
+.crm-photo-info, .crm-photo-device { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding-block:9px; color:var(--body); font-size:13px; font-variant-numeric:tabular-nums }
+.crm-photo-info strong { color:var(--accent) }
+.crm-photo-device { border-top:1px solid var(--rule) }
+.crm-photo-device small { font-size:12px; overflow-wrap:anywhere }
+.crm-photo-device select { max-width:100% }
+.crm-photo-device+.toolbar { margin-top:0 }
 .crm-portrait-button { border-radius: 50% }
 .crm-portrait-button[data-photo] { cursor: zoom-in }
 .crm-portrait-button[data-photo]:hover { box-shadow: 0 0 0 2px var(--accent) }

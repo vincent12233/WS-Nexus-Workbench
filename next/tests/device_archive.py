@@ -173,11 +173,13 @@ def opened_device(context, home, runtime, from_chat=False, existing_customer=Tru
             page.locator(".page-switch select").select_option("chat")
             page.locator(".live-focus").click()
             click("登录 WhatsApp 并同步私聊", page)
-            expect(dialog.get_by_label("接收范围")).to_have_value("all")
         else:
             click("更多模块", page)
             page.locator("[data-launch=accounts]").click()
             click("设备登录", account)
+        click("手动设置（可选）", dialog)
+        if from_chat:
+            expect(dialog.get_by_label("接收范围")).to_have_value("all")
         expect(dialog).to_contain_text("所选私聊统一接收")
         dialog.get_by_label("本人登录号码").fill(SELF)
         if media:

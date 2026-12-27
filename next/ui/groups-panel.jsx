@@ -20,12 +20,19 @@ export function groupTime(value,dateOnly=false) {
 export function mask(number) {
   return number.length<8?'••• '+number.slice(-2):number.replace(/^(\+?\d{2})(\d{1,2})\d+(\d{4})$/,'$1 $2•• •• $3')
 }
-export function GroupCoverage({group,t}) {
+export function GroupCoverage({group,t,profile,filter,disabled}) {
   const ring=(key,label,Icon)=>{
     const ratio=group.members?Math.round(group[key]*1000/group.members)/10:null
-    return <div title={group[key]+' / '+group.members}>
+    const value=key==='named'?'name':'photo'
+    const action=t(value==='name'?'筛选姓名待补充的成员':'筛选头像待补充的成员')
+    const content=<>
       <span class={'grp-ring '+key} style={{'--ratio':(ratio??0)+'%'}}><Icon/></span>
       <span>{t(label)}<b>{ratio==null?'—':<>{ratio}<em>%</em></>}</b></span>
+    </>
+    return <div title={group[key]+' / '+group.members}>
+      {filter?<button class="grp-coverage-filter" aria-pressed={profile===value} disabled={disabled}
+        aria-label={action} title={action+' · '+group[key]+' / '+group.members}
+        onClick={()=>filter({profile:profile===value?'':value})}>{content}</button>:content}
     </div>
   }
   return <div class="grp-facts">

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 func TestSealedGroupDelivery(t *testing.T) {
@@ -17,11 +19,11 @@ func TestSealedGroupDelivery(t *testing.T) {
 	if stale, err := prepareQueue(t.Context(), db.db); stale || err != nil {
 		t.Fatal(stale, err)
 	}
-	socket := func(id, token, scope string, ready bool) *groupHarness {
+	socket := func(id, token, scope string) *groupHarness {
 		h := groupTest(t, true)
 		h.s.queueDB = db.db
 		h.s.id = id
-		h.archiveReady = ready
+		h.event(&events.Archive{JID: groupJID(groupA), Action: &waSyncAction.ArchiveChatAction{Archived: new(true)}})
 		h.command(Object{"action": "watch-groups", "connectionId": id, "groups": []any{Object{"jid": groupA, "token": token, "queueId": scope}}})
 		return h
 	}
@@ -32,7 +34,7 @@ func TestSealedGroupDelivery(t *testing.T) {
 			t.Fatal(got, n, err)
 		}
 	}
-	a := socket("first", groupGrantA, groupGrantA, false)
+	a := socket("first", groupGrantA, groupGrantA)
 	for i := 0; i < 150; i++ {
 		event := groupSample(groupA)
 		event.Info.ID = fmt.Sprintf("msg-%d", i)
@@ -40,17 +42,18 @@ func TestSealedGroupDelivery(t *testing.T) {
 	}
 	a.event(groupSample(groupB))
 	count(150)
-	if len(a.out) != 1 || a.out[0]["state"] != "archive-wait" {
-		t.Fatal("early delivery")
+	if len(a.out) != 150 {
+		t.Fatal("stalled live delivery", len(a.out))
 	}
-	b := socket("next", groupGrantB, groupGrantA, true)
-	b.flush()
+	b := socket("next", groupGrantB, groupGrantA)
+	b.replay()
 	if len(b.out) != 150 {
 		t.Fatal(len(b.out))
 	}
 	var ids []any
 	for i, p := range b.out {
-		if p["id"] != fmt.Sprintf("msg-%d", i) || p["token"] != groupGrantB || p["jid"] != groupA || p["body"] != "合成文字" {
+		if p["id"] != fmt.Sprintf("msg-%d", i) || p["token"] != groupGrantB || p["jid"] != groupA || p["body"] != "合成文字" ||
+			a.out[i]["id"] != p["id"] || a.out[i]["token"] != groupGrantA || a.out[i]["receipt"] != p["receipt"] {
 			t.Fatal(i)
 		}
 		ids = append(ids, p["receipt"])
@@ -64,7 +67,7 @@ func TestSealedGroupDelivery(t *testing.T) {
 	count(150)
 	ack("next", ids[:149])
 	count(1)
-	c := socket("third", groupGrantA, groupGrantA, true)
+	c := socket("third", groupGrantA, groupGrantA)
 	if len(c.out) != 1 || c.out[0]["receipt"] != ids[149] {
 		t.Fatal("replayed committed row")
 	}
@@ -72,7 +75,7 @@ func TestSealedGroupDelivery(t *testing.T) {
 	count(0)
 	c.event(groupSample(groupA))
 	count(1)
-	d := socket("different-grant", groupGrantB, groupGrantB, true)
+	d := socket("different-grant", groupGrantB, groupGrantB)
 	count(0)
 	if len(d.out) != 0 {
 		t.Fatal("replayed to a different grant")
@@ -81,24 +84,30 @@ func TestSealedGroupDelivery(t *testing.T) {
 	count(1)
 	d.command(Object{"action": "watch-groups", "connectionId": "different-grant", "groups": []any{}})
 	count(0)
-	e := socket("last", groupGrantA, groupGrantA, false)
-	e.event(groupSample(groupA))
+	e := socket("last", groupGrantA, groupGrantA)
 	e.s.client = &whatsmeow.Client{} // Settings are temporarily unavailable.
-	e.archiveDone(groupArchive{true})
-	count(1)
-	if e.archiveReady || e.issued != 0 {
-		t.Fatal("mistook failed lookup for an archived message")
-	}
-	e.s.client = nil
-	e.out = nil
-	e.archive[groupA] = groupArchiveState{archived: true}
-	e.archiveDone(groupArchive{true})
-	count(0)
-	if len(e.out) != 1 || e.out[0]["state"] != "archive-ready" {
-		t.Fatal("archived row released")
-	}
-	e.archive[groupA] = groupArchiveState{}
 	e.event(groupSample(groupA))
+	count(1)
+	if len(e.out) != 1 || e.out[0]["state"] != "group-text" || e.issued == 0 {
+		t.Fatal("queued message waited for chat settings")
+	}
+	// On reconnect the old sealed row must arrive before live messages
+	// that were waiting for the first explicit selection.
+	f := groupTest(t, true)
+	f.s.queueDB = db.db
+	m := groupSample(groupA)
+	m.Info.ID = "new"
+	f.event(m)
+	f.event(groupSample(groupB))
+	count(1)
+	f.command(Object{"action": "watch-groups", "connectionId": "socket", "groups": []any{
+		Object{"jid": groupA, "token": groupGrantB, "queueId": groupGrantA},
+	}})
+	count(2)
+	if len(f.out) != 2 || f.out[0]["receipt"] != e.out[0]["receipt"] || f.out[1]["id"] != "new" ||
+		f.out[0]["token"] != groupGrantB || f.out[1]["token"] != groupGrantB {
+		t.Fatal("lost or reordered delivery during reconnect", f.out)
+	}
 	if stale, err := prepareQueue(t.Context(), db.db); !stale || err != nil {
 		t.Fatal(stale, err)
 	}

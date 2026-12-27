@@ -51,8 +51,8 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
     const manual=new Set();
     const owns=batch=>manual.has(batch.peerDataRequestSessionId);
     const granted=job=>active() && (groupChat?selected(job.jid,job.token):includes(job.phone));
-    const permitted=(job,key,at=job.anchor.at)=>granted(job) && (job.scope.archived?
-        includeArchived(job.phone,key):archive.permits(job.peer,key?.remoteJid??job.lid,at));
+    const permitted=(job,key,at=job.anchor.at)=>granted(job) && (groupChat || (job.scope.archived?
+        includeArchived(job.phone,key):archive.permits(job.peer,key?.remoteJid??job.lid,at)));
     function finish(job,result,texts=[]){
         if(job!==pending)return;
         clearTimeout(job.timer);
@@ -84,9 +84,8 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
         job.timer=setTimeout(()=>finish(job,'timeout'),45000);
         job.timer.unref();
         try{
-            const regular=await allowed(peer,null,anchor.at);
-            if(!regular){
-                if(groupChat || !includeArchived?.(phone))return finish(job,'unavailable');
+            if(!groupChat && !await allowed(peer,null,anchor.at)){
+                if(!includeArchived?.(phone))return finish(job,'unavailable');
                 scope.archived=true;
             }
             if(pending!==job || !permitted(job))return finish(job,'unavailable');
@@ -116,7 +115,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                     archive.link(peer,job.lid);
                 }
             }
-            if(pending!==job || !permitted(job) || !job.scope.archived && batch.chats?.some(c=>c.archived &&
+            if(pending!==job || !permitted(job) || !groupChat && !job.scope.archived && batch.chats?.some(c=>c.archived &&
                 (plain(c.id)===peer || plain(c.pnJid)===peer || job.lid && plain(c.id)===job.lid)))
                 return finish(job,'unavailable');
             const texts=[],items=[];

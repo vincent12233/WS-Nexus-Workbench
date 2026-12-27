@@ -36,6 +36,7 @@ def exercise(context, home, runtime):
         scope.get_by_role("button", name=name, exact=True).click()
 
     def login(number):
+        click("手动设置（可选）")
         dialog.get_by_label("本人登录号码").fill(number)
         if number == MOBILE:
             dialog.get_by_label("接收范围").select_option("single")

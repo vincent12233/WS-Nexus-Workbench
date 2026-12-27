@@ -703,8 +703,7 @@ public static class Customers
             if (a.TryGetProperty("photo",out _))
             {
                 var photo = a.Text("photo",3*1024*1024);
-                if (photo!="" && !new[]{"jpeg","png","webp","gif"}.Any(t=>photo.StartsWith("data:image/"+t+";base64,",StringComparison.Ordinal)))
-                    throw new ArgumentException("请选择 PNG、JPEG、GIF 或 WebP 头像。");
+                if (photo!="") PortraitImage.Pixels(photo,2*1024*1024);
                 sql.Exec("UPDATE crm_profile SET avatar_data=$p1 WHERE customer=$p0",id,photo);
                 History(id,"更换头像",photo==""?"已移除":"本机导入");
             }

@@ -112,14 +112,15 @@ def groups(call, runtime):
         read(device, "one", jid=SECOND, token=token)
         read(device, "one", jid=FIRST, token="stale")
         read(device, "one", jid=FIRST, token=token, outgoing=True)
-        read(device, "two", jid=FIRST, token=token)
-        read(device, "two", jid=FIRST, token=token)
+        device.emit("archive-wait")
+        read(device, "two", jid=FIRST, token=token, archived=True)
+        read(device, "two", jid=FIRST, token=token, archived=True)
         badge(call, role, 2)
         assert next(r for r in call("device.list")["rows"] if r["role"] == role)["readSynced"] == 1
         detail = call("assistant.room", **room)
         assert [m["text"] for m in detail["messages"] if m["unread"]] == ["one"], detail
         assert call("assistant.room", **second)["unread"] == 1
-        read(device, "early", jid=FIRST, token=token)
+        read(device, "early", jid=FIRST, token=token, archived=True)
         read(device, "one", jid=FIRST, token=token)
         badge(call, role, 1)
         push(FIRST, "early")

@@ -220,8 +220,10 @@ def run(page, temporary):
         # the filtered task list must restore the original assistant and chat.
         page.set_viewport_size({"width": 820, "height": 720})
         page.locator(".page-switch select").select_option("chat")
-        click("请选择会话", chat)
-        chat.locator(".person").filter(has_text=NAME).click()
+        conversation = chat.locator(".unified-list .live-row").filter(has_text=NAME)
+        expect(conversation).to_contain_text("助理 B")
+        expect(chat.locator(".messages:visible")).to_have_count(0)
+        conversation.click()
         click("客户资料", chat)
         click("跟进任务", chat)
         expect(task_rows).to_have_count(2)

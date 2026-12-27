@@ -3,7 +3,8 @@ import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
 import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw,X} from './icons.js'
 import {call,trial} from './api.js'
-import {groupRow,taskKey,reasonLabel} from './group-replies.mjs'
+import {groupRow,reasonLabel} from './group-replies.mjs'
+import {unifiedFeed,feedKey,rowKey} from './unified-feed.mjs'
 import {GroupPicture} from './group-picture.jsx'
 import {boxNames} from './data.js'
 import {receptionState,syncingHistory} from './reception-state.mjs'
@@ -45,19 +46,20 @@ function BoardSearch({value,change}){
   </div>
 }
 
-export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync,boardQuery,searchBoard}){
+export function InboxBar({overview,unified,filterRole,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync,boardQuery,searchBoard}){
   const total=Object.values(chatUnread).reduce((a,b)=>a+b,0)
   const warning=channels.some(([key])=>receptionState(connections,key).alert)
   return <>
     <header class="live-tools">
       <div class="live-mode">
+        <button aria-pressed={unified} class="unified-toggle" onClick={()=>toggle('unified')}>统一收件箱</button>
         <button aria-pressed={overview} onClick={()=>toggle(true)}><Columns/>四栏总览</button>
-        <button aria-pressed={!overview} class="live-focus" onClick={()=>toggle(false)}><Messages/>会话</button>
+        <button aria-pressed={!overview&&!unified} class="live-focus" onClick={()=>toggle(false)}><Messages/>会话</button>
       </div>
       <span class="live-total">未读 <b>{total}</b> 条</span>
       <WaitingTotal replies={replies} show={showWaiting}/>
       {overview&&<BoardSearch value={boardQuery} change={searchBoard}/>}
-      {!overview&&role==='third'&&<button class="link" onClick={switchThird}>{localThird?'在线私聊':'本机记录'}<ChevronRight/></button>}
+      {!overview&&!unified&&role==='third'&&<button class="link" onClick={switchThird}>{localThird?'在线私聊':'本机记录'}<ChevronRight/></button>}
       {connect&&<button class="link sync-launch" data-alert={warning} title="消息同步中心" aria-label="消息同步中心" onClick={openSync}><RotateCcw/><span>同步中心</span></button>}
       {connect&&<button class="link" title="关联设备" aria-label="关联设备" onClick={connect}><Radio/><span>关联设备</span></button>}
       {webSwitch}
@@ -72,7 +74,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
         const status=health.label||(devices.length?devices.length+' 个连接':'')
         const detail=health.description?' · '+health.description:''
         return <button key={key} data-role={key} data-issue={health.alert} aria-label={'切换到'+name} aria-description={(chatUnread[key]||0)+' 条未读'+(mentions?' · '+mentions+' 条 @我待回复':'')+detail}
-          title={name+detail+' · Alt + '+(i+1)} aria-pressed={!overview&&role===key} onClick={()=>{if(overview||role!==key)switchTo(key)}}>
+          title={name+detail+' · Alt + '+(i+1)} aria-pressed={unified?filterRole===key:!overview&&role===key} onClick={()=>{if(unified||overview||role!==key)switchTo(key)}}>
           <span class="live-icon"><Icon/></span><strong>{name}</strong><Count n={chatUnread[key]}/>
           {mentions>0&&<span class="live-mentions" title={mentions+' 条 @我待回复'}>@{mentions}</span>}
           {overview&&<span class="live-enter">{status||<kbd aria-hidden="true">Alt {i+1}</kbd>}<ChevronRight/></span>}
@@ -124,7 +126,6 @@ export function LiveBoard(props){
   </div>
 }
 
-const rowKey=row=>row.groupTask?taskKey(row):[row.account,row.local?'local':row.unlinked?'waiting':'thread',row.unlinked?row.phone:row.threadId||row.id].join('/')
 const defaults={account:'',query:'',unreadOnly:false,waitingOnly:false,taskFilter:'open',pages:[[0,0]]}
 
 // A background delivery often changes just one of hundreds of previews.
@@ -152,19 +153,19 @@ function firstVisible(rows,top){
 
 class Conversation extends Component {
   shouldComponentUpdate(next){
-    return next.c!==this.props.c||next.day!==this.props.day||next.account!==this.props.account
+    return next.c!==this.props.c||next.day!==this.props.day||next.account!==this.props.account||next.current!==this.props.current
   }
-  render({c,role,account,Preview,InboxTime,select}){
+  render({c,role,account,Preview,InboxTime,select,mixed,current}){
     const personal=role==='assistant'||role==='third',group=!personal,Icon=icons[role]
     const count=personal&&!c.local?c.unreadMessages||Number(!!c.unread):c.unread
     const title=c.title||c.name
-    return <button class="live-row" data-unread={count>0} data-key={rowKey(c)} onClick={()=>select.current(role,c,account)}>
+    return <button class="live-row" data-role={mixed?role:undefined} aria-current={current?'true':undefined} data-unread={count>0} data-key={mixed?feedKey(c):rowKey(c)} onClick={()=>select.current(role,c,account)}>
       {personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
         group?<GroupPicture group={c} className="live-group-art"/>:
         <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
       <span class="live-row-text">
         <span class="live-title">{c.pinned&&<Pin/>}<strong title={title}>{title}</strong>
-          <b title={labels[role]+' '+c.account}>{c.account}</b><InboxTime stamp={c.last}/></span>
+          <b title={labels[role]+' '+c.account}>{mixed?labels[role]+' ':''}{c.account}</b><InboxTime stamp={c.last}/></span>
         {c.groupTask&&<span class="live-task-info"><strong>{reasonLabel[c.reason]}</strong><span>{c.sender||'群成员'}</span>
           <span>{c.owner?'负责 · '+c.owner:'未认领'}</span></span>}
         <span class="live-meta">
@@ -182,6 +183,116 @@ class Conversation extends Component {
 export function intakeStamp(connections,role,account){
   return JSON.stringify((connections?.rows||[]).filter(r=>r.role===role&&(!account||r.account===account))
     .map(r=>[r.account,r.ticket,r.directoryCount,r.liveReceived,r.historyReceived,r.added]))
+}
+
+export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnread,accounts,thirdAccounts,connections,
+  loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory}){
+  const {role,account,query,filter,limit}=params
+  const [result,setResult]=useState(null)
+  const [options,setOptions]=useState([])
+  const select=useRef(),list=useRef(),refresh=useRef(),anchor=useRef()
+  const ready=result?.params===params
+  const visible=result&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
+  const waiting=filter==='waiting',unreadOnly=filter==='unread',pinnedOnly=filter==='pinned'
+  const scope=channels.map(([key])=>key).filter(key=>(!role||role===key)&&(!pinnedOnly||key==='assistant'||key==='third'))
+  const stamp=[revision,peerRevision,JSON.stringify(chatUnread),...scope.map(key=>intakeStamp(connections,key,account))].join('/')
+  select.current=ready?onSelect:()=>{}
+  useLayoutEffect(()=>{
+    let live=true,busy=false,again=false,timer
+    const term=/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim()
+    async function read(key,cursor){
+      const personal=key==='assistant'||key==='third'
+      const args={role:key,account,query:personal?term:query.trim()}
+      if(waiting&&personal)return loadWaiting(args,cursor[0])
+      if(personal)return loadPrivate({...args,recentFirst:true,includeLocal:key==='third'&&!pinnedOnly,unreadOnly,pinnedOnly,category:''},{},cursor)
+      if(waiting){
+        const data=await call('assistant.groupReplies',{...args,offset:cursor[0],filter:'open'})
+        return {...data,rows:data.rows.map(groupRow)}
+      }
+      const data=await call('assistant.rooms',{...args,allAccounts:!account,filter:unreadOnly?'unread':'',offset:cursor[0]})
+      return {...data,rows:data.rooms}
+    }
+    async function run(){
+      timer=undefined
+      if(!live)return
+      if(busy){again=true;return}
+      busy=true
+      do{
+        again=false
+        const data=await unifiedFeed(scope,read,limit,waiting,()=>live)
+        if(!live)return
+        const pane=list.current
+        if(pane?.scrollTop>5){
+          const top=pane.getBoundingClientRect().top
+          const row=firstVisible(pane.querySelectorAll('.live-row'),top)
+          if(row)anchor.current={key:row.dataset.key,offset:row.getBoundingClientRect().top-top,scroll:pane.scrollTop}
+        }
+        setOptions(old=>[...old.filter(a=>!scope.includes(a.role)||data.errors.some(e=>e.role===a.role)),...data.accounts])
+        setResult({...data,params})
+      }while(again)
+      busy=false
+    }
+    timer=setTimeout(run,query?160:0)
+    refresh.current=()=>{if(!timer)timer=setTimeout(run,50)}
+    const interval=waiting&&setInterval(()=>{if(!document.hidden)refresh.current()},60000)
+    return ()=>{live=false;clearTimeout(timer);clearInterval(interval)}
+  },[params])
+  useEffect(()=>refresh.current(),[stamp])
+  useLayoutEffect(()=>{
+    const pane=list.current,saved=anchor.current
+    anchor.current=null
+    if(!pane||!ready)return
+    if(saved&&pane.scrollTop===saved.scroll){
+      const index=result.rows.findIndex(row=>feedKey(row)===saved.key)
+      if(index>=0)pane.scrollTop+=pane.children[index].getBoundingClientRect().top-pane.getBoundingClientRect().top-saved.offset
+    }else if(!saved)pane.scrollTop=memory.current
+  },[result])
+  const {field,move}=useInboxKeys(ready,params,'.unified-list','.live-row')
+  const codes=new Map()
+  function add(key,code){if(code&&(!role||role===key))codes.set(key+'/'+code,[key,code])}
+  for(const a of accounts)if(a.name.startsWith('助理 '))add('assistant',a.name.slice(3))
+  for(const a of thirdAccounts||[])add('third',a.code)
+  for(const a of options)add(a.role,a.code)
+  for(const a of connections?.rows||[])if(boxNames[a.role])add(a.role,a.account)
+  if(role&&account)add(role,account)
+  const day=new Date().toDateString()
+  return <aside class="people unified-list" aria-label="统一收件箱" onKeyDown={e=>{
+    if(e.target.type==='search'&&!e.isComposing){
+      if(e.key==='Enter'){e.preventDefault();return}
+      if(e.key==='Escape'&&query){e.preventDefault();patch({query:''});return}
+    }
+    move(e)
+  }}>
+    <div class="unified-head">
+      <div class="find"><Search/><SearchInput {...field} class="chat-find" type="search" value={query} maxLength={120}
+        title="按 ↓ 聚焦结果，再按回车打开" placeholder="搜索姓名、号码或群名" aria-label="搜索全部会话" onInput={e=>patch({query:e.currentTarget.value})}/>
+        <button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>
+      </div>
+      <div class="unified-scope">
+        <select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
+          <option value="">全部来源</option>{channels.map(([key,name])=><option key={key} value={key}>{name}</option>)}
+        </select>
+        <select aria-label="收件箱账号" value={account?role+'/'+account:''} onChange={e=>{
+          const selected=codes.get(e.currentTarget.value)
+          patch({role:selected?.[0]||role,account:selected?.[1]||''})
+        }}>
+          <option value="">全部账号</option>{[...codes].map(([key,[kind,code]])=><option key={key} value={key}>{labels[kind]} {code}</option>)}
+        </select>
+      </div>
+      <div class="unified-tabs" role="group" aria-label="筛选会话">
+        {Object.entries({all:'全部',unread:'未读',waiting:'待回复',pinned:'置顶'}).map(([key,label])=>
+          <button key={key} aria-pressed={key===filter} title={key==='pinned'?'置顶私聊':label} onClick={()=>patch({filter:key})}>{label}</button>)}
+        {openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
+      </div>
+    </div>
+    {visible?.errors.map(e=><div class="unified-error" role="alert" key={e.role}>{labels[e.role]} · {e.error}
+      <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
+    <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
+      {visible?.rows.map(c=><Conversation key={feedKey(c)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
+      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':'暂无符合条件的会话'}</p>}
+      {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
+    </div>
+  </aside>
 }
 
 function ReceptionHint({role,account,connections}){

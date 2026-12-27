@@ -45,6 +45,56 @@
 .bz-messages label { display: flex; align-items: start; gap: 8px; margin-block: 10px; overflow-wrap: anywhere; cursor: pointer }
 .bz-messages label input { flex: none; margin-top: 5px }
 .bz-error,.bz-issues { color: var(--alert); overflow-wrap: anywhere }
+.bz-tools,.bz-switch,.bz-switch button,.bz-task-card header,.bz-task-meta,.bz-scenes section>header {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.bz-tools {margin:8px 0;gap:10px 16px}
+.bz-tools small {margin-left:auto}
+.bz-switch {padding:3px;gap:2px;background:var(--rail);border:1px solid var(--rule);border-radius:10px}
+.bz-switch button,.bz-chip {background:transparent;color:var(--quiet);padding:7px 11px;border-radius:7px;font-size:13px}
+.bz-switch button svg {width:16px;height:16px}
+.bz-switch button[aria-pressed=true] {background:var(--paper);color:var(--accent);box-shadow:0 1px 3px #152e3a16;font-weight:600}
+.bz-switch button:hover,.bz-chip {background:var(--selected);color:var(--accent)}
+.bz-chip {max-width:100%;overflow-wrap:anywhere}
+.bz .bz-ref {font-weight:650;font-variant-numeric:tabular-nums}
+.bz .module-table td {font-variant-numeric:tabular-nums;line-height:1.5}
+.bz .module-table tbody tr[aria-selected=true] td {background:var(--selected)}
+.bz-preview {display:grid;gap:14px;font-size:13px}
+.bz-preview h3 {font-size:14px;margin:2px 0 9px}
+.bz-preview dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;background:var(--rail);border-radius:10px;padding:14px;margin:0}
+.bz-preview dt {color:var(--quiet);font-size:12px}
+.bz-preview dd {margin:5px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:pre-wrap}
+.bz-scenes {min-height:0;overflow:auto;flex:1}
+.bz-scenes section>header {justify-content:space-between;font-size:14px;min-height:32px;margin-bottom:10px}
+.bz-task-board {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(245px,1fr);gap:12px;align-items:start}
+.bz-task-board section,.bz-calendar>section {min-width:0;padding:12px;border:1px solid var(--rule);border-radius:12px;background:var(--rail)}
+.bz-task-board [data-group="0"] {--lane:var(--alert)}
+.bz-task-board [data-group="1"] {--lane:var(--accent)}
+.bz-task-board [data-group="2"] {--lane:var(--signal)}
+.bz-task-board section>header {border-top:3px solid var(--lane,var(--quiet));padding-top:9px}
+.bz-task-board section>header span {font-variant-numeric:tabular-nums;color:var(--lane,var(--quiet));background:var(--paper);border-radius:8px;padding:3px 8px}
+.bz-task-card {display:grid;gap:9px;background:var(--paper);padding:12px;border-radius:10px;border:1px solid var(--rule);margin-top:8px;overflow-wrap:anywhere;font-size:13px}
+.bz-task-card header,.bz-task-meta {color:var(--quiet);font-size:12px}
+.bz-task-card header span:last-child,.bz-task-meta span {margin-left:auto}
+.bz-task-card[data-high=true] header>span:first-of-type {color:var(--alert);font-weight:600}
+.bz-task-card>strong {color:var(--ink);font-size:14px}
+.bz-task-card .row-actions {flex-wrap:wrap;margin-top:3px}
+.bz-calendar {display:grid;grid-template-columns:minmax(320px,1.35fr) minmax(280px,1fr);gap:14px;align-items:start}
+.bz-calendar>section:first-child {background:var(--paper);position:sticky;top:0}
+.bz-month {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;padding:10px 0 16px}
+.bz-month>span {color:var(--quiet);text-align:center;font-size:12px;margin-bottom:5px}
+.bz-month button {border-radius:9px;border:1px solid var(--rule);background:var(--rail);color:var(--ink);display:grid;gap:3px;justify-items:center;align-content:center;min-height:54px;position:relative;font-variant-numeric:tabular-nums;padding:4px}
+.bz-month button[data-today=true] {border-color:var(--accent);opacity:1}
+.bz-month button[aria-pressed=true],.bz-month button:not(:disabled):hover {background:var(--selected);box-shadow:inset 0 0 0 2px var(--accent)}
+.bz-month b {display:block;min-width:21px;color:var(--paper);background:var(--accent);padding:1px 4px;border-radius:6px;font-size:11px}
+.bz-month button[data-late=true] b {background:var(--alert)}
+.bz-calendar .bz-links {margin:4px 0 10px;justify-content:space-between}
+@container (max-width: 720px) {
+  .bz-calendar {grid-template-columns:minmax(0,1fr)}
+  .bz-calendar>section:first-child {position:static}
+  .bz-month {gap:3px}
+  .bz-month button {min-height:45px;font-size:12px;padding:3px}
+}
 @container (max-width: 880px) {
   .bz :is(th,td) { padding-inline: 7px }
   .bz-filter .find,.bz-filter .customer-picker { flex: 1 1 190px }

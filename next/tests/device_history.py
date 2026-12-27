@@ -326,17 +326,14 @@ def check_seats(call, runtime):
     invalid(call, "Info", separate, id=room["id"])
     pending, command = request(call, device, separate)
     assert command["anchor"]["author"] == "9988@lid"
+    # Archive notices cannot cancel a selected group's pending or next page.
     device.emit("archive-wait")
-    wait(lambda: call("device.poll", **vip), lambda row: row["archiveWaiting"])
-    device.emit("archive-ready")
-    wait(lambda: call("device.poll", **vip), lambda row: not row["archiveWaiting"])
-    invalid(call, "Poll", pending)
-    operation, command = request(call, device, separate)
-    device.reply(command, [dict(same_second, body="仅此账号", at=command["anchor"]["at"]-1)])
-    first = finish(call, operation, more=True)
+    device.reply(command, [dict(same_second, body="仅此账号", at=command["anchor"]["at"]-1)], archived=True)
+    first = finish(call, pending, more=True)
     assert first["added"] == 1 and first["nextAnchor"]
+    assert not call("device.poll", **vip)["archiveWaiting"]
     started = call("device.history", **separate, anchor=first["nextAnchor"], confirm=True)
-    command = device.request(2)
+    command = device.request(1)
     assert command["anchor"]["key"] == same_second["id"]
     device.reply(command, [dict(same_second, id="NEXT", body="同秒边界", at=command["anchor"]["at"])])
     second = finish(call, dict(separate, operation=started["operation"]), more=True)

@@ -1,0 +1,15 @@
+**
+!Directory.Build.props
+!Core/
+Core/*
+!Core/WebAdminProtocol.cs
+!WebAdmin/
+WebAdmin/*
+!WebAdmin/Nexus.WebAdmin.csproj
+!WebAdmin/Program.cs
+!WebAdmin/Store.cs
+!WebAdmin/wwwroot/
+!WebAdmin/wwwroot/index.html
+!WebAdmin/wwwroot/console.css
+!WebAdmin/wwwroot/console.js
+!WebAdmin/wwwroot/views.js

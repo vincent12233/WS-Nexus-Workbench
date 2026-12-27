@@ -190,6 +190,7 @@ def check_ui(context, home, runtime):
         click("更多模块", page)
         page.locator("[data-launch=accounts]").click()
         click("设备登录", page.locator("[data-screen=accounts]"))
+        click("手动设置（可选）", dialog)
         dialog.get_by_label("本人登录号码").fill(SELF)
         dialog.get_by_label("接收范围").select_option("all")
         dialog.get_by_label("我允许检查").check()

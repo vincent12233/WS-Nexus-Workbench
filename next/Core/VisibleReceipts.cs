@@ -63,10 +63,10 @@ internal sealed partial class DeviceImport
         internal Action? CaptureRoomRead(ModuleDb sql,JsonElement args)
         {
             int room=args.Int("id"),last=args.Int("last"),approval=args.Int("readApproval",-1);
-            if(!AutoRead || rooms==null || Native || direct!.ArchiveWaiting || approval!=ApprovalVersion ||
+            if(!AutoRead || rooms==null || Native || direct==null || approval!=ApprovalVersion ||
                 !rooms.Watching.TryGetValue(room,out var grant) || !Current(rooms,grant) ||
                 !args.TryGetProperty("readIds",out var selected) || selected.ValueKind!=JsonValueKind.Array ||
-                selected.GetArrayLength() is <1 or >50 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
+                selected.GetArrayLength() is <1 or >512 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
                     !e.TryGetInt64(out var n) || n<=0))return null;
             try {Validate(sql);}
             catch(InvalidOperationException){return null;}
@@ -75,7 +75,7 @@ internal sealed partial class DeviceImport
             var keys=sql.Rows("""
                 SELECT s.external FROM seat_seen s JOIN as_room_message m ON m.id=s.message AND m.room=s.room
                 JOIN as_room r ON r.id=m.room WHERE s.room=$p0 AND m.id>$p1 AND m.id>r.last_read
-                AND m.id<=$p2 AND m.outgoing=0 AND s.quiet=0 AND m.id IN (SELECT value FROM json_each($p3))
+                AND m.id<=$p2 AND m.outgoing=0 AND s.quiet IN (0,3) AND m.id IN (SELECT value FROM json_each($p3))
                 AND EXISTS(SELECT 1 FROM as_room_message WHERE room=$p0 AND id=$p2)
                 AND NOT EXISTS(SELECT 1 FROM crm_excluded e WHERE e.phone=m.sender OR '+'||e.phone=m.sender)
                 ORDER BY m.id
@@ -89,7 +89,7 @@ internal sealed partial class DeviceImport
         {
             if(!AutoRead || !ValidPhone(peer) || peer==phone || approval!=ApprovalVersion || direct!.ArchiveWaiting ||
                 !args.TryGetProperty("readIds",out var selected) || selected.ValueKind!=JsonValueKind.Array ||
-                selected.GetArrayLength() is <1 or >50 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
+                selected.GetArrayLength() is <1 or >512 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
                     !e.TryGetInt64(out long n) || n<=0) || !Allowed(sql,peer))return [];
             try {Validate(sql);}
             catch(InvalidOperationException){return [];} // Another window revoked the grant.
@@ -108,6 +108,7 @@ internal sealed partial class DeviceImport
                 AND p.id IN (SELECT value FROM json_each($p4))
                 AND p.id IN (SELECT id FROM as_pending INDEXED BY as_waiting
                     WHERE account=$p0 AND phone=$p1 AND message IS NULL ORDER BY stamp DESC,id DESC LIMIT 50)
+                ORDER BY p.stamp,p.id
                 """,ReadKey,Account,peer,readAfter,ids,args.GetProperty("visible").GetRawText()):
                 sql.Rows(select+$"""
 
@@ -115,6 +116,7 @@ internal sealed partial class DeviceImport
                 AND EXISTS(SELECT 1 FROM ws_message m JOIN ws_thread t ON t.id=m.thread
                     JOIN ws_customer c ON c.id=t.customer WHERE m.id=p.message AND m.outgoing=0 AND t.account=p.account
                     AND c.phone=p.phone AND t.id=$p4 AND t.customer=$p5 AND c.archived=0 AND {Workspace.AvailableEvidence})
+                ORDER BY p.stamp,p.id
                 """,ReadKey,Account,peer,readAfter,ids,args.Int("threadId"),args.Int("customerId"));
             return rows.OfType<string>().Where(key=>ExternalIds(sql,peer,DirectClient.Key(peer,false,key)).Count==1).ToArray();
 
@@ -146,12 +148,24 @@ internal sealed partial class DeviceImport
             {
                 try
                 {
-                    if(await client.ReportVisible(connection,approval,peer,keys,token,roomToken))
-                        Interlocked.Add(ref readSubmitted,keys.Length);
-                    else if(!token.IsCancellationRequested)
+                    // Capture before the same local read transaction clears unread IDs.
+                    // The phone accepts at most 50 keys per request. Never retry an
+                    // uncertain receipt or continue a batch under a new grant.
+                    int submitted=0;
+                    foreach(var part in keys.Chunk(50))
                     {
-                        Interlocked.Add(ref readUnconfirmed,keys.Length);
-                        readIssue=true;
+                        if(token.IsCancellationRequested)return;
+                        if(!await client.ReportVisible(connection,approval,peer,part,token,roomToken))
+                        {
+                            if(!token.IsCancellationRequested)
+                            {
+                                Interlocked.Add(ref readUnconfirmed,keys.Length-submitted);
+                                readIssue=true;
+                            }
+                            return;
+                        }
+                        submitted+=part.Length;
+                        Interlocked.Add(ref readSubmitted,part.Length);
                     }
                 }
                 finally {Interlocked.Add(ref readPending,-keys.Length);}

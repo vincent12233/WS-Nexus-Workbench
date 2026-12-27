@@ -16,7 +16,7 @@ from seat_online import wait
 SCRIPT = FAKE.replace("    if(assistant && ['send'", """
     if(assistant && q.action==='desktop-cancel-read')continue
     if(assistant && q.action==='desktop-read'){
-        if(['PAUSE','SLOW','BLOCK'].includes(q.originalId))continue
+        if(['PAUSE','SLOW','BLOCK','LONG-00'].includes(q.originalId))continue
         assert.equal(q.connectionId,connectionId)
         if(q.originalId==='UNCERTAIN'){
             emit('private-command-error',{id:q.id,dispatched:true})
@@ -188,9 +188,93 @@ def check(call, runtime, role, enable):
     call("device.stop", **scope, ticket=ticket)
 
 
+def long_read(call, runtime):
+    scope = dict(account="A", role="assistant")
+    bind(call, "A", "assistant")
+    call("assistant.authorize", **scope, archive=True)
+    group_customer(call, "当前客户", CONTACT)
+    group_customer(call, "另一客户", OTHER)
+    device = HistoryDevice(runtime).profile(SELF)
+    ticket = call("device.probe", **grant(call, "A"), role="assistant", scope="all", me=SELF, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", ticket=ticket, scope="all", role="assistant", background=True, confirm=True,
+         send=True, autoRead=True)
+    until(lambda: device.commands("sync-settings"))
+    device.emit("archive-ready")
+    info = lambda: call("device.list")["rows"][0]
+    row = wait(info, lambda d: not d["archiveWaiting"])
+    assert row["autoRead"]
+    commands = lambda: device.commands("desktop-read")
+    keys = [f"LONG-{i:02}" for i in range(78)]
+    stamp = int(time()) - 100
+    device.private("not shown", key="NOT-SHOWN", at=stamp-1)
+    for i, key in enumerate(keys):
+        device.private(key, key=key, at=stamp+i)
+    device.private("outgoing", key="OUT", outgoing=True)
+    device.private("another chat", key="FOREIGN", phone=OTHER)
+    badge(call, "assistant", 80)
+    contacts = call("workspace.snapshot", **scope)["contacts"]
+
+    def page(phone):
+        person = next(c for c in contacts if c["phone"] == phone)
+        thread = dict(scope, phone=phone, threadId=person["threadId"], customerId=person["id"])
+        current = call("workspace.thread", **thread)
+        proof = dict(thread, readTicket=ticket, readApproval=row["approval"],
+                     lastId=current["lastId"], latestInsert=current["latestInsert"])
+        return proof, {m["text"]: m["id"] for m in current["messages"]}
+
+    proof, ids = page(CONTACT)
+    other, foreign = page(OTHER)
+    # A single foreground read supplies 78 local IDs. Device batches must use
+    # chronological order, even when the caller supplies IDs in reverse order.
+    selected = dict(proof, readIds=[ids[k] for k in reversed(keys)])
+    call("workspace.read", **selected)
+    badge(call, "assistant", 1)
+    first = wait(commands, lambda rows: len(rows) == 1, timeout=6)[0]
+    assert [first["originalId"], *first["additionalIds"]] == keys[:50], first
+    call("workspace.read", **selected)
+    assert info()["readPending"] == 78 and len(commands()) == 1
+    device.emit("private-read", id=first["id"], phone=CONTACT, originalId=keys[0])
+    drained = wait(info, lambda d: d["readPending"] == 0, timeout=6)
+    first, second = commands()
+    assert [second["originalId"], *second["additionalIds"]] == keys[50:], second
+    assert first["id"] != second["id"] and first["connectionId"] == second["connectionId"]
+    assert all(c["phone"] == CONTACT and c["syncChat"] for c in [first, second])
+    assert drained["readSubmitted"] == 78 and not drained["readUnconfirmed"] and not drained["readIssue"]
+    call("workspace.read", **selected)
+    assert not info()["readPending"] and len(commands()) == 2
+
+    # A large list does not bypass the insert watermark, authorize a different
+    # thread, or turn repeated, previously read or outgoing IDs into receipts.
+    device.private("fresh", key="FRESH")
+    badge(call, "assistant", 2)
+    current, ids = page(CONTACT)
+    foreign_id = foreign["another chat"]
+    mixed = [ids["fresh"], foreign_id, ids["outgoing"], ids["not shown"]] * 128
+    assert call("workspace.read", **proof, readIds=mixed)["stale"]
+    badge(call, "assistant", 2)
+    call("workspace.read", **current, readIds=mixed)
+    badge(call, "assistant", 1)
+    last = wait(info, lambda d: d["readPending"] == 0 and d["readSubmitted"] == 79, timeout=6)
+    item = commands()[-1]
+    assert len(commands()) == 3 and item["phone"] == CONTACT
+    assert item["originalId"] == "FRESH" and not item["additionalIds"] and not last["readIssue"]
+
+    # Over the limit the entire remote receipt is rejected, including a real
+    # unread key at the start. A later replay cannot upgrade a local-only read.
+    call("workspace.read", **other, readIds=[foreign_id] * 513)
+    badge(call, "assistant", 0)
+    call("workspace.read", **other, readIds=[foreign_id])
+    assert info()["readSubmitted"] == 79 and not info()["readPending"]
+    assert len(commands()) == 3 and not device.commands("send")
+    call("device.stop", **scope, ticket=ticket)
+
+
 if __name__ == "__main__":
     with temporary_device(SCRIPT) as runtime:
         for role, enable in [("assistant", False), ("assistant", True), ("third", True)]:
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 check(call, runtime, role, enable)
-    print("PASS auto-read opt-in, exact visible inbound IDs, pending, duplicate, stale, reconnected and disabled")
+        with TemporaryDirectory() as home, workspace(home, create=True) as call:
+            long_read(call, runtime)
+    print("PASS auto-read opt-in, exact visible inbound IDs, pending, duplicate, stale, reconnected, disabled, 78-key batches and ID boundaries")

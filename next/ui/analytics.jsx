@@ -25,12 +25,120 @@ const first={tab:reports[0],dimension:'当前渠道',weeks:8}
 const groupReport='群组入金明细'
 const groupMetrics=['接粉','报名','回表','开户','入金']
 const moneyText=s=>s.replace(/\B(?=(\d{3})+\.)/g,',')
+const shiftDate=(value,count)=>new Date(Date.parse(value+'T00:00:00Z')+86400000*count).toISOString().slice(0,10)
+const delta=(current,previous)=>previous?
+  (current>previous?'+':'')+((current-previous)*100/previous).toFixed(1)+'%':current?'前期为 0':'持平'
+function today(){
+  const date=new Date()
+  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')
+}
+
+function ComparePeriod({q,data,dive}){
+  const [other,load]=useState()
+  const [busy,wait]=useState(false)
+  const [error,warn]=useState('')
+  const live=useRef(true)
+  useEffect(()=>()=>{live.current=false},[])
+  const length=Math.round((Date.parse(q.to)-Date.parse(q.from))/86400000)+1
+  const valid=q.from&&q.to&&length>0&&length<=3660&&q.from>'0011-01-01'
+  if(!valid)return null
+  const previous={...q,from:shiftDate(q.from,-length),to:shiftDate(q.from,-1),offset:0,scroll:0}
+  async function compare(){
+    wait(true);warn('')
+    try{
+      const result=await call('analytics.read',previous)
+      if(live.current)load(result.summary)
+    }catch(e){if(live.current)warn(e.message)}
+    finally{if(live.current)wait(false)}
+  }
+  const open=period=>dive({...period,detail:true,people:false,offset:0,scroll:0})
+  return <section class="report-compare" aria-label="相邻日期对比">
+    <div><strong>等长日期对比</strong><small>每期 {length} 天 · 相同筛选</small></div>
+    {!other?<button class="btn" disabled={busy} onClick={compare}>{busy?'统计中…':'对比上一时段'}</button>:<>
+      <button onClick={()=>open(previous)}><small>前期 · {previous.from} 至 {previous.to}</small>
+        <strong>{other.records} 条</strong> · {other.people} 人 <ArrowUpRight/></button>
+      <button onClick={()=>open(q)}><small>本期 · {q.from} 至 {q.to}</small>
+        <strong>{data.summary.records} 条</strong> · {data.summary.people} 人 <ArrowUpRight/></button>
+      <div><small>记录数变化</small><strong>{delta(data.summary.records,other.records)}</strong></div>
+    </>}
+    {error&&<small role="alert">{error}</small>}
+  </section>
+}
+
+// Per-stage aggregates are not a funnel. Only the intersection of customer
+// IDs within the same report filters may appear in a subsequent stage.
+function ConversionFunnel({q,metrics,go}){
+  const [steps,setSteps]=useState(null)
+  const [focus,select]=useState(null)
+  const [pending,wait]=useState(false)
+  const [error,warn]=useState('')
+  const active=useRef(true)
+  useEffect(()=>()=>{active.current=false},[])
+  const labels=['报名','有开户登记','有已核实入金']
+  const stages=['报名','开户','入金']
+  const tooMany=stages.some(k=>metrics[k]>300)
+  async function calculate(){
+    wait(true);warn('')
+    try{
+      const result=[]
+      for(const metric of stages){
+        const expected=metrics[metric]||0,seen=new Map()
+        for(let offset=0;offset<expected;offset+=60){
+          const page=await call('analytics.read',{...q,detail:true,people:true,metric,offset})
+          if(!active.current)return
+          if(page.total!==expected)throw Error('统计期间数据有变化，请刷新后重新计算。')
+          for(const [id,name] of page.rows)if(+id>0)seen.set(id,{id,name})
+        }
+        if(seen.size!==expected)throw Error('客户范围有变化，请刷新后重新计算。')
+        result.push(!result.length?[...seen.values()]:result.at(-1).filter(person=>seen.has(person.id)))
+      }
+      if(active.current)setSteps(result)
+    }catch(e){if(active.current)warn(e.message)}
+    finally{if(active.current)wait(false)}
+  }
+  return <section class="report-funnel">
+    <header><div><strong>客户转化漏斗</strong>
+      <small>以本期报名客户为起点，逐层取同一批客户。开户含办理中的登记，仅统计阶段覆盖，不推断先后顺序。</small></div>
+      {!steps&&<button class="btn" disabled={pending||tooMany||!metrics.报名} onClick={calculate}>
+        {pending?'正在核对…':'计算客户漏斗'}</button>}</header>
+    {tooMany?<small>单阶段最多核对 300 位客户，请缩小日期或筛选范围。</small>:!metrics.报名&&<small>当前范围暂无报名记录。</small>}
+    {error&&<small role="alert">{error}</small>}
+    {steps?.map((stage,i)=><button key={labels[i]} class="report-step" disabled={!stage.length} onClick={()=>select(i)}>
+      <span>{labels[i]}</span><i><b style={{width:100*stage.length/steps[0].length+'%'}}/></i>
+      <strong>{stage.length} 人</strong><span>{!i?'起点':steps[i-1].length?(100*stage.length/steps[i-1].length).toFixed(1)+'%':'—'}</span>
+    </button>)}
+    {steps&&<small>百分比以紧邻的上一层为基数。点选有记录的阶段查看客户。</small>}
+    {focus!==null&&<Modal title={labels[focus]+' · '+steps[focus].length+' 位客户'} close={()=>select(null)}>
+      <div class="report-cohort">{steps[focus].map(person=><button key={person.id} class="row" onClick={()=>{
+        select(null);go('customers',{customerId:+person.id})
+      }}><span>{person.name} · #{person.id}</span><ChevronRight/></button>)}</div>
+    </Modal>}
+  </section>
+}
+
 function Weekly({series,choose}) {
   const [hover,setHover]=useState(null)
   const high=Math.max(1,...series.map(r=>r.high))
   const selected=series[hover]||series.at(-1)
+  const previous=series[series.indexOf(selected)-1]
+  const prior=previous?.days.slice(0,selected.days.length).reduce((sum,n)=>sum+n,0)
+  const sum=series.reduce((s,w)=>s+w.total,0)
+  const top=Math.max(...series.map(w=>w.total),1)
   const pos=n=>(high-n)*100/high+'%'
-  return <section class="report-week">
+  return <><div class="report-pulse" aria-label="业务量对比">
+    <div><small>{series.length} 周累计</small><strong>{sum} 笔</strong></div>
+    <button onClick={()=>choose(selected)}><small>{selected.from} 至 {selected.to}</small><strong>{selected.total} 笔</strong> <ArrowUpRight/></button>
+    <button disabled={!previous} onClick={()=>choose({from:previous.from,to:shiftDate(previous.from,selected.days.length-1)})}>
+      <small>前一周同期 · {selected.days.length} 天</small><strong>{previous?prior+' 笔':'无前周'}</strong>
+      {previous&&<span>{delta(selected.total,prior)}</span>}</button>
+    <svg role="img" aria-label={'各周登记笔数 '+series.map(w=>w.total).join('、')} viewBox="0 0 168 48">
+      <polyline fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinejoin="round"
+        points={series.map((w,i)=>(6+i*156/(series.length-1))+','+(42-w.total/top*36)).join(' ')}/>
+      {series.map((w,i)=><circle key={w.from} cx={6+i*156/(series.length-1)} cy={42-w.total/top*36}
+        r={selected===w?4.2:2.7} fill="currentColor"><title>{w.from} · {w.total} 笔</title></circle>)}
+    </svg>
+  </div>
+  <section class="report-week">
     <header><h2><TrendUp/>每周业务量</h2><small>每日笔数 · 周一至周日</small></header>
     <div class="week-caption">
       <span>{selected.from} — {selected.to}</span>
@@ -39,13 +147,17 @@ function Weekly({series,choose}) {
     <div class="week-grid">
       {[0,.5,1].map(n=><div style={{top:pos(high*n)}}><small>{high*n}</small></div>)}
       {series.map((w,i)=><button key={w.from} data-down={w.close<w.open} aria-label={w.from+' 起 '+w.total+' 笔'}
-        onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onMouseLeave={()=>setHover(null)} onClick={()=>choose(w)}>
+        onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onClick={()=>choose(w)}>
         <i style={{top:pos(w.high),bottom:100*w.low/high+'%'}}/><b style={{top:pos(Math.max(w.open,w.close)),height:Math.abs(w.open-w.close)*100/high+'%'}}/>
         <small>{w.from.slice(5).replace('-','/')}</small>
       </button>)}
     </div>
-    <div class="week-days">{selected.days.map((n,i)=><span>周{'一二三四五六日'[i]}<strong>{n}</strong></span>)}</div>
-  </section>
+    <div class="week-days">{selected.days.map((n,i)=>{
+      const date=shiftDate(selected.from,i)
+      return <button key={i} title={date+' · 查看当日业务'} onClick={()=>choose({from:date,to:date})}>
+        周{'一二三四五六日'[i]}<strong>{n}</strong></button>
+    })}</div>
+  </section></>
 }
 
 function SeriesSummary({data,drill,title}) {
@@ -211,6 +323,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
         {!weekly&&tab!=='运营日报'&&<>
           <input aria-label="统计开始日期" type="date" value={q.from||''} onChange={e=>change({from:e.currentTarget.value})}/>
           <small>至</small><input aria-label="统计结束日期" type="date" value={q.to||''} onChange={e=>change({to:e.currentTarget.value})}/>
+          {[7,30].map(days=><button type="button" key={days} class="link" onClick={()=>change({from:shiftDate(today(),1-days),to:today()})}>近 {days} 日</button>)}
         </>}
         {tab==='运营日报'&&<label>逾期提醒阈值　<select value={q.threshold||1} onChange={e=>{const threshold=+e.currentTarget.value;configure({threshold});change({threshold})}}>
           {[1,2,3,5,7,14,30].map(n=><option value={n}>{n} 天</option>)}</select></label>}
@@ -226,7 +339,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
       </>}
       {identities&&<strong>待核对成员 · 共 {data?.total??'…'} 条</strong>}
       {detail&&q.groupTitle&&<span>{q.groupTitle}</span>}
-      {detail&&grouped&&(q.from||q.to)&&<small>{q.from||'最早'} 至 {q.to||'最新'}</small>}
+      {detail&&(q.from||q.to)&&<small>{q.from||'最早'} 至 {q.to||'最新'}</small>}
       {detail&&!identities&&<><strong>{row?[...new Set([row.label,row.metric,row.currency].filter(Boolean))].join(' · '):[q.metric||'全部记录',q.currency].filter(Boolean).join(' · ')}</strong>
         <button class="btn" onClick={()=>change({people:!people})}>{people?'查看逐笔明细':q.byGroup?'按群和客户去重':'按客户去重'}</button>
         {!!(row?.gid||q.groupId)&&!q.historic&&<button class="btn" onClick={()=>go('groups',{tab:'members',groupId:row?.gid||q.groupId})}>打开群名册</button>}
@@ -239,6 +352,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
     {error&&<p role="alert" class="attention">{error}</p>}
     {busy&&!pending?<Empty>正在统计…</Empty>:data?.series?<Weekly series={data.series}
       choose={w=>dive({...q,tab:'业务转化',from:w.from,to:w.to})}/>:data?.rows&&<>
+      {!detail&&!pending&&!grouped&&tab!=='运营日报'&&<ComparePeriod key={JSON.stringify([q,revision])} {...{q,data,dive}}/>}
       {!detail&&<section class="report-summary" inert={pending}>
         <div class="report-metrics">
           <button onClick={()=>drill(null,true)}><Users/><span>去重客户</span><strong>{data.summary.people}</strong></button>
@@ -258,6 +372,7 @@ export function Analytics({active,revision,go,target,options,configure,notify}) 
         {data.pendingCount!=null&&<button class="link" disabled={!data.pendingCount}
           onClick={()=>dive({...q,detail:true,identities:true,offset:0,scroll:0})}>待核对成员 <b>{data.pendingCount}</b> 条</button>}
       </div>}
+      {tab==='多维转化'&&!detail&&data.metrics&&<ConversionFunnel key={JSON.stringify([q,revision])} q={q} metrics={data.metrics} go={go}/>}
       {data.rows.length?matrix?<GroupTable {...{q,data,dive,show,go,scroll,pending}}/>:<div class={'module-table'+(grouped&&detail&&!identities?' report-order':'')} ref={scroll}>
         <table><thead><tr>{cols.map(({label,i})=><th class={figure(i)}>{label}</th>)}<th>操作</th></tr></thead>
         <tbody>{data.rows.map(r=><tr>{cols.map(({i})=><td class={figure(i)}>{cell(r,i)}</td>)}

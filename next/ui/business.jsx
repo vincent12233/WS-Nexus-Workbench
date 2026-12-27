@@ -11,6 +11,7 @@ import NewTask from '~icons/tabler/clipboard-plus'
 import TaskList from '~icons/tabler/clipboard-list'
 import Archive from '~icons/tabler/archive'
 import Ignore from '~icons/tabler/ban'
+import Columns from '~icons/tabler/layout-kanban'
 import { Page, Tabs, Pager, Empty, Status, CustomerPicker, Modal, exportCsv } from './modules.jsx'
 import './business.css'
 
@@ -655,7 +656,7 @@ function TaskPlan({item,submit,close,error,busy,warn,open}) {
 
 function Timeline({item,openChat,close}) {
   const {data,feedback}=useData('business.history',item.form)
-  return <Modal title={item.title} close={close}>
+  return <Modal side title={item.title} close={close}>
     <div class="bz-body">
       {feedback}{data?.proofs?.map(p=><p class="bz-hint" key={p.id}>{p.account} · {p.stamp} · {p.body}
         <button class="link" onClick={()=>{close();openChat(p.thread)}}>查看会话</button>
@@ -676,7 +677,7 @@ function Editor({item,close,submit,error,busy,openChat}) {
   const move=visit&&form.action==='回访改期'
   const caption=visit?(move?'登记回访并改期':'完成任务并登记回访'):title
   const button=visit?(move?'登记并改期':'完成任务'):item.button||'确认保存'
-  return <Modal title={caption} wide={mode==='save'} close={close}>
+  return <Modal title={caption} side={!item.confirm&&['task','visit','save','proof'].includes(mode)} wide={mode==='save'} close={close}>
     <form class="bz-body" onSubmit={e=>{
       e.preventDefault()
       submit(mode,move?{...form,next:'',nextDay:''}:form)
@@ -743,12 +744,120 @@ function Board({active,revision,go,task,move}) {
   </>
 }
 
+const taskViews=[['列表',TaskList],['看板',Columns],['日历',CalendarCheck]]
+const shortFilters={owner:'负责人',source:'来源',priority:'优先级',currency:'币种',direction:'方向'}
+function TaskCards({rows,person,taskControls,selectTask,selection}){
+  return rows.map(row=><article class="bz-task-card" key={row.id} data-high={row.priority==='高'}>
+    <header>
+      {row.status==='待跟进'&&<input type="checkbox" aria-label={'选择 #'+row.id} checked={selection.includes(row.id)} onChange={()=>selectTask(row.id)}/>}
+      <span>#{row.id} · {row.priority}优先级</span><Status value={row.status}/>
+    </header>
+    <strong>{row.title}</strong>
+    {person(row)}
+    <div class="bz-task-meta"><time class={row.status==='待跟进'&&row.due&&row.due<day()?'attention':''}>{row.due||'未安排日期'}</time>
+      <span>{row.owner||'未分配'}</span></div>
+    {(row.result||row.lastVisit)&&<small>{row.result||row.lastVisit}</small>}
+    {taskControls(row)}
+  </article>)
+}
+
+function TaskBoard(props){
+  const today=day()
+  const lanes=['已逾期','今天','接下来','未安排','已完成','已忽略'].map(title=>({title,rows:[]}))
+  for(const row of props.rows){
+    const index=row.status==='已完成'?4:row.status==='已忽略'?5:!row.due?3:row.due<today?0:row.due===today?1:2
+    lanes[index].rows.push(row)
+  }
+  const pending=lanes.slice(0,4).some(l=>l.rows.length)
+  return <div class="bz-task-board" aria-label="按跟进日期分组">
+    {lanes.map(({title,rows},index)=>((index<4&&pending)||rows.length>0)&&
+      <section key={title} data-group={index}>
+        <header><strong>{title}</strong><span>{rows.length}</span></header>
+        {rows.length?<TaskCards {...props} rows={rows}/>:<small>本页无此类任务</small>}
+      </section>)}
+  </div>
+}
+
+function TaskCalendar({from,to,change,...props}){
+  const today=day()
+  const [pick,select]=useState(null)
+  const dated=props.rows.filter(r=>r.due)
+  const pivot=from||dated[0]?.due||to||today
+  const [year,month]=pivot.split('-').map(Number)
+  const date=(offset,n)=>new Date(Date.UTC(year,month-1+offset,n))
+  const iso=d=>d.toISOString().slice(0,10)
+  const start=iso(date(0,1)),end=iso(date(1,0))
+  const shift=offset=>change({from:iso(date(offset,1)),to:iso(date(offset+1,0))})
+  const rowsByDate=new Map()
+  for(const row of props.rows){
+    const key=row.due||''
+    if(!rowsByDate.has(key))rowsByDate.set(key,[])
+    rowsByDate.get(key).push(row)
+  }
+  const active=pick!==null&&rowsByDate.has(pick)&&(!pick||pick>=start&&pick<=end)?pick:null
+  const agenda=active===null?dated.filter(r=>r.due>=start&&r.due<=end):rowsByDate.get(active)
+  const unplanned=rowsByDate.get('')||[]
+  const first=(date(0,1).getUTCDay()+6)%7
+  return <div class="bz-calendar">
+    <section>
+      <header><button type="button" class="btn" disabled={year===1&&month===1} onClick={()=>shift(-1)}>上月</button>
+        <strong>{year} 年 {month} 月</strong>
+        <button type="button" class="btn" disabled={year===9999&&month===12} onClick={()=>shift(1)}>下月</button></header>
+      <div class="bz-month">
+        {Array.from('一二三四五六日',s=><span key={s}>{s}</span>)}
+        {Array.from({length:date(1,0).getUTCDate()},(_,i)=>{
+          const key=iso(date(0,i+1)),items=rowsByDate.get(key)||[]
+          return <button key={key} style={i===0?{gridColumnStart:first+1}:undefined}
+            aria-label={key+' · '+items.length+' 项跟进'} aria-pressed={active===key} disabled={!items.length}
+            data-today={key===today} data-late={key<today&&items.some(r=>r.status==='待跟进')}
+            onClick={()=>select(active===key?null:key)}>
+            {i+1}{items.length>0&&<b>{items.length}</b>}
+          </button>
+        })}
+      </div>
+      <div class="bz-links">
+        <button type="button" class="link" onClick={()=>{select(null);change({from:today.slice(0,7)+'-01',to:iso(new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)))})}}>回到本月</button>
+        <button type="button" class="link" onClick={()=>select(null)}>整月日程</button>
+        {!!unplanned.length&&<button type="button" class="link" onClick={()=>select('')}>未安排 {unplanned.length}</button>}
+      </div>
+      <small>按计划日期排列。切换月份会更新起止日期，其余筛选保持不变。</small>
+    </section>
+    <section><header><strong>{active===null?'本月日程':active||'未安排日期'}</strong><span>本页 {agenda.length} 项</span></header>
+      <TaskCards {...props} rows={agenda}/>
+      {!agenda.length&&<Empty>本页此范围内暂无任务。</Empty>}
+    </section>
+  </div>
+}
+
+function LedgerPreview({row,close,history,go}){
+  const entry=expand(row)
+  const sections=[['业务信息',['reference','external','title','day','name','phone','owner','source']],
+    ['登记明细',['code','direction','quantity','unit','documents','missing','returned','related','openingReference',
+      'currency','amount','confirmed','voucher','reason','note']]]
+  return <Modal side title={row.kind+'原单 #'+row.id} close={close}>
+    <div class="bz-preview">
+      <div class="bz-links"><Status value={row.status}/>{!!row.removed&&<span>已移出</span>}</div>
+      {sections.map(([name,keys])=>{
+        const fields=keys.filter(key=>entry[key]!=null&&entry[key]!=='')
+        return !!fields.length&&<section key={name}><h3>{name}</h3><dl>{fields.map(key=><div key={key}>
+          <dt>{headers[key]}</dt><dd>{String(entry[key])}</dd>
+        </div>)}</dl></section>
+      })}
+      <div class="form-actions">
+        <button class="btn" onClick={()=>history(row)}>原单历程</button>
+        {!!row.customer&&<button class="btn primary" onClick={()=>{close();go('customers',{customerId:row.customer})}}>查看客户</button>}
+      </div>
+    </div>
+  </Modal>
+}
+
 function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat,startChat,returnToSource}) {
   const choices=work?workTabs:businessTabs
   const [tab,choose]=useState(choices[0])
   const [filters,filter]=useState({})
   const [offset,page]=useState(0)
   const [advanced,toggle]=useState(false)
+  const [view,setView]=useState('列表')
   const [selection,select]=useState([])
   const [editor,edit]=useState(null)
   const [busy,wait]=useState(false)
@@ -769,8 +878,10 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     args.status=periods.includes(tab)?'待跟进':tab
     if(periods.includes(tab))args.period=tab
   }
-  const scope=JSON.stringify([tab,args.customer,args.id,args.entry,args.batch,args.taskIds,revision,serial])
-  const {data,feedback,loading,offset:shown}=useData('business.'+action,{...args,offset},[revision,serial],active&&!board,scope)
+  const cards=tasks&&view!=='列表'
+  const limit=cards?200:50
+  const scope=JSON.stringify([tab,args.customer,args.id,args.entry,args.batch,args.taskIds,revision,serial,limit])
+  const {data,feedback,loading,offset:shown}=useData('business.'+action,{...args,offset,limit},[revision,serial],active&&!board,scope)
   const rows=data?.rows||[]
   const selected=rows.filter(row=>selection.includes(row.id))
   const eligible=rows.filter(row=>tasks?row.status==='待跟进':!!row.id)
@@ -780,6 +891,8 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
   }
   const switchTab=next=>change(filters.customer?{customer:filters.customer}:{},next)
   const patch=values=>change({...filters,...values})
+  const selectTask=id=>select(prev=>prev.includes(id)?prev.filter(key=>key!==id):[...prev,id])
+  const cardProps={rows,person,taskControls,selectTask,selection}
   const show=item=>{warn('');edit(item)}
   const dialog=(mode,title,form,extra={})=>show({mode,title,form,...extra})
   const close=()=>{if(!busy)show(null)}
@@ -801,6 +914,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
 
   useEffect(()=>{
     if(!target)return
+    setView('列表')
     let next=choices.includes(target.tab)||work&&target.tab==='全部任务'?target.tab:choices[0]
     const initial={}
     if(target.customerId)initial.customer=target.customerId
@@ -945,7 +1059,8 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     if(ledger) {
       const d=expand(row)
       return <>
-        <td class="bz-date">#{d.id}<small>{d.day}</small></td>
+        <td class="bz-date"><button type="button" class="link bz-ref" aria-label={'查看原单 #'+d.id+' 详情'}
+          onClick={()=>show({mode:'preview',row})}>#{d.id}</button><small>{d.day}</small></td>
         <td>{person(row)}</td>
         <td>{d.kind} · {d.title}<small>{d.code} {d.direction} {d.quantity}{d.unit} {d.documents} {d.returned}</small></td>
         <td><Status value={d.status}/></td>
@@ -1028,6 +1143,20 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
         {ledger&&(!args.kind||args.kind==='入金')&&input('currency','币种')}
         {ledger&&(!args.kind||args.kind==='跟票')&&<Choice label="全部方向" items={['买入','卖出']} value={filters.direction} onChange={direction=>patch({direction})}/>}
       </div>}
+      {(ledger||tasks)&&<div class="bz-tools">
+        {tasks&&<div role="group" aria-label="跟进任务视图" class="bz-switch">
+          {taskViews.map(([name,Icon])=><button type="button" key={name} aria-pressed={view===name}
+            onClick={()=>{if(view!==name){setView(name);select([]);page(0)}}}><Icon/>{name}</button>)}
+        </div>}
+        {ledger&&<div class="bz-links">
+          <button type="button" class="link" onClick={()=>patch({from:day(-6),to:day()})}>近 7 日</button>
+          <button type="button" class="link" onClick={()=>patch({from:day(-29),to:day()})}>近 30 日</button>
+          <button type="button" class="link" onClick={()=>patch({from:day().slice(0,7)+'-01',to:day()})}>本月至今</button>
+        </div>}
+        {Object.entries(shortFilters).map(([key,label])=>!!filters[key]&&<button type="button" key={key} class="bz-chip"
+          onClick={()=>patch({[key]:''})} aria-label={'清除'+label+'筛选'}>{label} · {filters[key]} ×</button>)}
+        {cards&&<small>按当前页分组 · 本页 {rows.length} 项</small>}
+      </div>}
       <div class="toolbar bz-summary" aria-busy={loading} inert={loading}>
         <strong>{data?.total??'…'} 条记录</strong>
         {tasks&&<button class="link" onClick={()=>go('automation',{tab:'batches'})}>接收批次</button>}
@@ -1050,8 +1179,12 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
         </button>}
       </div>
       {feedback}
-      {data&&!rows.length&&<Empty>没有匹配的{work?'跟进记录':'业务记录'}。请调整筛选范围或新增记录。</Empty>}
-      {!!rows.length&&<div class="module-table" aria-busy={loading} inert={loading}><table>
+      {data&&!rows.length&&!(tasks&&view==='日历')&&<Empty>没有匹配的{work?'跟进记录':'业务记录'}。请调整筛选范围或新增记录。</Empty>}
+      {cards&&data&&<div aria-busy={loading} inert={loading} class="bz-scenes">
+        {view==='看板'?<TaskBoard {...cardProps}/>:<TaskCalendar {...cardProps} from={args.from} to={args.to} change={patch}
+          key={JSON.stringify([tab,args,shown])}/>}
+      </div>}
+      {!cards&&!!rows.length&&<div class="module-table" aria-busy={loading} inert={loading}><table>
         <thead><tr>
           {selectable&&<th><input type="checkbox" aria-label="选择本页" disabled={!eligible.length} checked={all} onChange={()=>select(all?[]:eligible.map(r=>r.id))}/></th>}
           {headings.map(h=><th key={h}>{h}</th>)}
@@ -1065,9 +1198,10 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
           </tr>
         })}</tbody>
       </table></div>}
-      <Pager pending={loading} total={data?.total||0} offset={shown??offset} onChange={v=>{page(v);select([])}}/>
+      <Pager pending={loading} limit={limit} total={data?.total||0} offset={shown??offset} onChange={v=>{page(v);select([])}}/>
     </>}
-    {editor?.mode==='plan'?<TaskPlan item={editor} {...{submit,close,error,busy,warn}}
+    {editor?.mode==='preview'?<LedgerPreview row={editor.row} {...{close,history,go}}/>:
+      editor?.mode==='plan'?<TaskPlan item={editor} {...{submit,close,error,busy,warn}}
       open={taskIds=>{close();change({taskIds},'全部任务')}}/>:
       editor?.mode==='registration'?<Registration selection={editor.selection} {...{submit,close,error,busy,warn}}
       original={id=>{close();change({id},'报名')}}/>:

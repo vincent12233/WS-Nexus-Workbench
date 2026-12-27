@@ -87,6 +87,7 @@ def check(home, runtime, context):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         for role, img in (("support", BLUE), ("vip", PIXEL)):
             col = page.locator(".live-column[data-role=" + role + "]")
             expect(col.locator(".group-picture img")).to_have_attribute("src", img)

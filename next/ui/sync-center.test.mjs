@@ -39,3 +39,25 @@ test('reconnect and group selection block sending, while a submitted receipt is 
   assert.equal(find('T').alert,true)
   assert.match(find('T').receipts,/未确认 3/)
 })
+
+test('selected rooms remain available on an old archive wait, without broadening private or send permissions',()=>{
+  const find=(role,extra={})=>{
+    const account={role,account:'X',generation:1}
+    const device={...online,...account,archiveWaiting:true,canRetryArchive:true,catalogReady:true,watching:[7],...extra}
+    return state.syncAccounts([account],{rows:[device],errors:[]})[0]
+  }
+  for(const role of ['support','vip']){
+    assert.equal(find(role).status,'已连接')
+    assert.equal(find(role).canSend,true)
+    assert.equal(find(role).alert,false)
+    assert.equal(find(role,{send:false}).canSend,false)
+    assert.equal(find(role,{catalogReady:false}).status,'读取群目录')
+    assert.equal(find(role,{watching:[]}).status,'未选群')
+    for(const extra of [{phase:'reconnecting'},{catalogReady:false},{watching:[]}])
+      assert.equal(find(role,extra).canSend,false)
+  }
+  for(const role of ['assistant','third']){
+    assert.equal(find(role).status,'核对归档')
+    assert.equal(find(role).canSend,false)
+  }
+})

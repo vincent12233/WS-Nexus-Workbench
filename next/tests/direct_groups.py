@@ -289,23 +289,22 @@ def check_seats(call, runtime):
     until(lambda: not device.watch())
     assert watch(call, support, FIRST, room["id"]) == room
     until(lambda: device.watch().get(FIRST) not in (None, old))
+    # A legacy helper can send an archive wait and never send a ready event.
+    # The following messages establish that the reader has processed the wait.
+    approval = call("device.poll", **support)["approval"]
+    device.emit("archive-wait")
     device.incoming(FIRST, "停止前的令牌", token=old)
     device.emit("group-text", jid=SECOND, token=device.watch()[FIRST], body="未选的同名群", author="9988@lid",
                 id="OTHER", at=int(time()), outgoing=False)
     for _ in range(2):
-        device.incoming(FIRST, "群内来信", id="NOTICE")
+        device.incoming(FIRST, "群内来信", id="NOTICE", archived=True)
     device.incoming(FIRST, "匿名成员", author="9988@lid")
     received = wait(lambda: call("assistant.room", **room), lambda page: len(page["messages"]) >= 2)
     assert [(r["text"], r["sender"]) for r in received["messages"]] == [
         ("群内来信", "+12025550133"), ("匿名成员", "9988@lid")]
     call("assistant.room", **room, op="read", last=received["through"])
-    proof = review(call, draft(call, room, "暂缓提交"))
-    device.emit("archive-wait")
-    wait(lambda: call("device.poll", **support), lambda row: row["archiveWaiting"])
-    call("seat.prepare", **proof, expect_error="归档")
-    device.emit("archive-ready")
-    wait(lambda: call("device.poll", **support), lambda row: not row["archiveWaiting"])
-    call("seat.send", **proof, expect_error="授权")
+    status = call("device.poll", **support)
+    assert not status["archiveWaiting"] and status["approval"] == approval
     replies(call, device, room)
 
     original, anonymous = received["messages"]
@@ -333,18 +332,22 @@ def check_seats(call, runtime):
     assert current != previous
     until(lambda: device.commands("watch-groups")[-1]["connectionId"] == current and device.watch().get(FIRST))
     assert device.watch()[FIRST] != previous_token
+    device.emit("archive-wait")
     device.incoming(FIRST, "重连前的令牌", token=previous_token)
     device.incoming(FIRST, "旧连接延迟来信", connectionId=previous)
     device.incoming(FIRST, "重连后")
     state = wait(lambda: call("assistant.room", **room), lambda page: page["messages"][-1]["text"] == "重连后")
     assert len(state["messages"]) == 6, state
+    assert not call("device.poll", **support)["archiveWaiting"]
 
     other = Fixture(runtime)
     vip = open_seat(call, other, "V", "vip", VIP)
     second = watch(call, vip, FIRST)
+    other.emit("archive-wait")
     other.incoming(FIRST, "VIP 只读", id="NOTICE")
     received = wait(lambda: call("assistant.room", **second), lambda page: page["messages"])
     assert [m["text"] for m in received["messages"]] == ["VIP 只读"]
+    assert not call("device.poll", **vip)["archiveWaiting"]
     call("seat.prepare", **draft(call, second, "禁止发送"), expect_error="只允许接收")
     assert not other.commands("group-send")
     call("maintenance.account", operation="revoke", code="S", role="support", revision=1, confirm=True)
