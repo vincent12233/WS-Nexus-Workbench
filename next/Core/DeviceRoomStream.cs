@@ -14,21 +14,28 @@ internal sealed partial class DeviceImport
                 foreach(var grant in state.Watching.Values.ToArray())
                     state.Watching[grant.Id]=new(grant.Id,grant.Group,grant.Since,grant.Media){QueueId=grant.QueueId};
             state.Ready=false;
+            state.DiscoveryAt=state.NextDiscovery=0;
             state.Connection=state.Request=state.Approval="";
             state.ByGroup.Clear();
             state.Catalog.Clear();
         }
 
-        void RequestDeviceCatalog(RoomState state,string connection)
+        void RequestDeviceCatalog(RoomState state,string connection,bool background=false)
         {
             if(connection=="")return;
             if(connection!=state.Connection)ClearDeviceCatalog(state);
             state.Connection=connection;
             state.RetryAt=0;
+            state.DiscoveryAt=0;
             state.Request=Guid.NewGuid().ToString("N");
             state.Deadline=Environment.TickCount64+45_000;
-            state.Ready=false;
-            state.Approval="";
+            // The still-verified socket and existing grants can serve sends while
+            // an automatic refresh is in flight. Explicit refreshes fail closed.
+            if(!background || !allRooms || !state.Ready)
+            {
+                state.Ready=false;
+                state.Approval="";
+            }
             direct!.RefreshGroups(connection,state.Request);
         }
 
@@ -36,6 +43,8 @@ internal sealed partial class DeviceImport
         // groups keep arriving. Sending waits until a complete directory confirms them.
         static void RetryDeviceCatalog(RoomState state)
         {
+            state.Ready=false;
+            state.Approval="";
             state.Request="";
             state.RetryAt=Environment.TickCount64+state.RetrySeconds*1000;
             state.RetrySeconds=Math.Min(120,state.RetrySeconds*2);
@@ -49,7 +58,7 @@ internal sealed partial class DeviceImport
             foreach(var grant in state.Watching.Values)state.ByGroup.Add(grant.Group.group,grant);
             if(state.Connection=="" || state.Connection!=direct!.Connection)return;
             direct.WatchGroups(state.Connection,state.ByGroup.Select(p=>(p.Key,p.Value.Token)),sendFiles:sendFiles,
-                receiveFiles:jid=>state.ByGroup[jid].Media,queueId:jid=>state.ByGroup[jid].QueueId);
+                receiveFiles:jid=>state.ByGroup[jid].Media,queueId:jid=>state.ByGroup[jid].QueueId,allRooms:allRooms);
         }
 
         void PollDeviceRooms(SqliteConnection db,RoomState state)
@@ -60,9 +69,15 @@ internal sealed partial class DeviceImport
             var connection=device.Connection;
             if(connection!=state.Connection && !FinishRoomQueue(db,state))return;
             if(connection=="")return;
-            if(connection!=state.Connection || state.Ready && Environment.TickCount64>=state.RefreshAt ||
-                state.RetryAt!=0 && Environment.TickCount64>=state.RetryAt)
+            var now=Environment.TickCount64;
+            if(connection!=state.Connection || state.RetryAt!=0 && now>=state.RetryAt)
                 RequestDeviceCatalog(state,connection);
+            else if(state.Ready && state.Request=="" &&
+                (now>=state.RefreshAt || allRooms && state.DiscoveryAt!=0 && now>=state.DiscoveryAt))
+            {
+                state.NextDiscovery=now+5_000;
+                RequestDeviceCatalog(state,connection,background:true);
+            }
             if(state.Request!="" && device.Connection==connection && Environment.TickCount64>=state.Deadline)
                 RetryDeviceCatalog(state);
 
@@ -104,6 +119,27 @@ internal sealed partial class DeviceImport
             return true;
         }
 
+        // Only a complete catalog for this seat can add JIDs. Bind by remote id,
+        // never by title, and do not request members or create customer records.
+        bool IncludeJoinedRooms(SqliteConnection db,RoomState state,bool explicitGrant=false)
+        {
+            if(!allRooms)return false;
+            var watching=state.Watching.Values.Select(g=>g.Group.group).ToHashSet();
+            var additions=state.Catalog.Values.Where(g=>!watching.Contains(g.group)).ToArray();
+            if(!explicitGrant && additions.Length==0)return false;
+            using var tx=db.BeginTransaction();
+            var sql=new ModuleDb(db,tx);
+            using var commands=sql.ReuseCommands();
+            Validate(sql);
+            var grants=additions.Select(group=>new Subscription(SeatOnline.Bind(sql,state.Seat,group),
+                group,allRoomsSince,allRoomMedia)).ToArray();
+            if(explicitGrant)sql.Log("授权接收全部当前和新加入的群聊",Role+" · "+Account+
+                (allRoomMedia?" · 含接收附件":" · 新群仅文字")+(sendFiles?" · 可发送附件":""));
+            tx.Commit();
+            foreach(var grant in grants)state.Watching.Add(grant.Id,grant);
+            return grants.Length>0;
+        }
+
         void DrainRoomQueue(SqliteConnection db,RoomState state)
         {
             var device=direct!;
@@ -112,6 +148,14 @@ internal sealed partial class DeviceImport
             var batch=new List<(Subscription Grant,WahaClient.RoomMessage Message,bool Live)>();
             for(int i=0;i<Limit && device.TrySeatPacket(state.Connection,out var packet);i++)
             {
+                if(packet.Text("state")=="group-discovery")
+                {
+                    // A hint never grants access to a JID. Coalesce it with this
+                    // socket's pending refresh and retain the directory retry backoff.
+                    if(allRooms && state.Connection==device.Connection && state.DiscoveryAt==0)
+                        state.DiscoveryAt=Math.Max(state.NextDiscovery,Environment.TickCount64+200);
+                    continue;
+                }
                 if(packet.Text("state")=="directory")
                 {
                     if(state.Connection!=device.Connection || state.Request=="" || packet.Text("request")!=state.Request)continue;
@@ -122,8 +166,10 @@ internal sealed partial class DeviceImport
                     int previous=state.Watching.Count;
                     bool renamed=RefreshTitles(db,state);
                     AcceptCatalog(new ModuleDb(db),state);
+                    bool included=IncludeJoinedRooms(db,state);
                     if(renamed)state.CatalogNotice+="已按原群编号更新群名，请核对发件对象。";
-                    state.PlanChanged|=renamed || previous!=state.Watching.Count;
+                    state.PlanChanged|=renamed || included || previous!=state.Watching.Count;
+                    Committed|=included;
                     if(AutoResume && state.PlanChanged)
                     {
                         // The journal rechecks every room against the fresh selection.
@@ -159,6 +205,11 @@ internal sealed partial class DeviceImport
                 if(kind=="group-media-error"){device.NoteMediaIssue();continue;}
                 if(!DirectClient.OptionalFlag(packet,"notify",out var notify)){invalid++;continue;}
                 var row=DeviceRoomMessage(packet,grant.Group.group,file);
+                // Only a live notification from this watch may tolerate a clock offset.
+                // Append, history and restored legacy packets retain the original cutoff.
+                if(row is {FromMe:false} && notify && !Native &&
+                    packet.TryGetProperty("fresh",out var fresh) && fresh.ValueKind==JsonValueKind.True)
+                    row=row with {Fresh=true};
                 if(file)
                 {
                     // Authorize before downloading. Recheck membership and exclusions on arrival.

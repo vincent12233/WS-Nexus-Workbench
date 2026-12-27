@@ -58,6 +58,8 @@ internal sealed partial class DeviceImport
         public bool Background {get;private set;}
         public bool Direct=>direct!=null;
         public bool Native=>direct?.Engine==DirectClient.Native;
+        bool allRooms,allRoomMedia;
+        long allRoomsSince;
         public bool SuggestFill=>suggestFill;
         public bool FillWhenLinked {get;private set;}
         int wahaApproval;
@@ -73,7 +75,7 @@ internal sealed partial class DeviceImport
             ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             gap=GapStatus(),
             engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,
-            watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),groupGap=direct?.GroupGap??false,
+            allRooms,allRoomMedia,watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),groupGap=direct?.GroupGap??false,
             notice=direct?.GroupGap==true?"部分群消息未确认写入，请对照手机。"+rooms?.Notice:rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
@@ -241,6 +243,9 @@ internal sealed partial class DeviceImport
             }
             if(access.IsSeat && (args.Text("scope")!="rooms" || args.Text("peer")!="" ||
                 !args.Flag("background") || args.Int("interval")!=0))throw Changed();
+            allRooms=args.Flag("allRooms");
+            allRoomMedia=args.Flag("allRoomMedia");
+            if(allRooms && (!access.IsSeat || direct==null) || allRoomMedia && (!allRooms || Native))throw Changed();
             var scope=access.IsSeat?null:Scope(args,phone);
             bool existing=args.Text("scope")=="known";
             bool follow=args.Text("scope")=="customers";
@@ -270,6 +275,7 @@ internal sealed partial class DeviceImport
             portraits=args.Flag("portraits");
             if(portraits && (!background || !receiveMedia || access.IsSeat))throw Changed();
             startedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(allRooms)allRoomsSince=startedAt;
             using(var tx=db.BeginTransaction())
             {
                 var sql=new ModuleDb(db,tx);
@@ -304,7 +310,8 @@ internal sealed partial class DeviceImport
                     """,access.Account,access.Generation,phone,source,port,Now);
                 access=Read(sql,access.Account);
                 sql.Log(direct==null?"核对 WAHA 登录身份":"核对设备登录身份",
-                    (access.IsSeat?(Role=="vip"?"VIP ":"客服 ")+Account+" · 群目录及逐个授权的群聊":
+                    (access.IsSeat?(Role=="vip"?"VIP ":"客服 ")+Account+
+                        (allRooms?" · 全部当前和新加入的群聊"+(allRoomMedia?" · 含附件":" · 仅文字"):" · 群目录及逐个授权的群聊"):
                         (Role=="third"?"三方 ":"助理 ")+Account+(contact!=null?" · 指定一位联系人":followCustomers?" · 跟随客户中心":known!=null?" · 仅本机已有私聊":" · 全部可用私聊"))+
                     (background?" · 锁定后继续后台接收":interval==0?" · 单次":$" · 每 {minutes} 分钟")+
                     (includeArchived?" · 含已归档私聊":"")+(receiveMedia?" · 允许媒体":"")+(send?" · 允许逐条确认发送":"")+(autoRead?" · 前台自动回传可见来信已读":"")+
@@ -1051,11 +1058,18 @@ internal sealed partial class DeviceImport
                 !args.Flag("confirm") || args.Text("account",30)!=Account || args.Text("role",20)!=Role ||
                 args.Int("generation",-1)!=access.Generation || AutoRead || Sending!=null)throw Changed();
             CheckAccess(db);
-            new ModuleDb(db).Log("授权逐条发送与前台已读回传",Role+" · "+Account);
+            bool files=args.Flag("sendFiles");
+            if(files && (!allRooms || !allRoomMedia || rooms==null))throw Changed();
+            new ModuleDb(db).Log("授权逐条发送与前台已读回传",Role+" · "+Account+(files?" · 含群附件发送":""));
             if(cancelSend.IsCancellationRequested){cancelSend.Dispose();cancelSend=new();}
             send=true;
             readIssue=false;
             readConnection=direct.Connection;
+            if(files && !sendFiles)
+            {
+                sendFiles=true;
+                if(rooms!.Ready || rooms.ByGroup.Count>0)SetDeviceWatches(rooms);
+            }
         }
 
         public void EnableSend(SqliteConnection db,JsonElement args)

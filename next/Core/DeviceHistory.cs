@@ -244,9 +244,11 @@ internal sealed partial class DeviceImport
             // Bind continuation to the same connection and authorization as the committed page.
             // A new historyInfo between pages could silently accept a reconnected device.
             string nextAnchor="";
-            // A private burst can fill a page within one second. Its oldest key still advances.
+            // A burst can fill a whole page without advancing the second. Continue a
+            // full group page only if the oldest verified key changed. Short ties stop.
             if(inserted>0 && args.Flag("continueHistory") && Oldest(sql,target) is {} next &&
-                (next.at<page.Point.at || !group && next.at==page.Point.at && next.key!=page.Point.key) && LocalStamp(next.at)==from)
+                (next.at<page.Point.at || (!group || texts.GetArrayLength()==50) &&
+                    next.at==page.Point.at && next.key!=page.Point.key) && LocalStamp(next.at)==from)
                 nextAnchor=HistoryAnchor(target,next);
             // Complete the durable reminder in the same commit as the last page.
             // A crash before that commit leaves the original window actionable.

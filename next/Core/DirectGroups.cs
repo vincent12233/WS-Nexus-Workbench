@@ -6,7 +6,7 @@ internal sealed partial class DirectClient
 {
     // Each watch replaces the whole selection. The monitor requires a live
     // selection. Seat messages are also checked against their original grant at commit.
-    sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles,bool Profiles);
+    sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles,bool Profiles,bool AllRooms);
     volatile Selection? selection;
 
     // A disconnect can race a scheduled refresh. Each new connection
@@ -26,17 +26,18 @@ internal sealed partial class DirectClient
     }
 
     internal bool WatchGroups(string connectionId,IEnumerable<(string jid,string token)> groups,bool members=false,bool events=false,bool sendFiles=false,
-        Func<string,bool>? receiveFiles=null,bool profiles=false,Func<string,string>? queueId=null)
+        Func<string,bool>? receiveFiles=null,bool profiles=false,Func<string,string>? queueId=null,bool allRooms=false)
     {
         if(!GroupConnection(connectionId))return false;
         if(role!="monitor" && (members || events) || profiles && !(members || events))
             throw new InvalidOperationException("仅专用监控号可接收名册和成员变动。");
         if(role=="monitor" && sendFiles)throw new InvalidOperationException("专用监控号不允许发送附件。");
         var rows=groups.Select(x=>new {x.jid,x.token,media=receiveFiles?.Invoke(x.jid)==true}).ToArray();
-        selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles);
+        allRooms=allRooms && role is "support" or "vip" && Engine==Primary;
+        selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles,allRooms);
         object selectionRows=Engine==Native && queueId!=null
             ? rows.Select(x=>new {x.jid,x.token,x.media,queueId=queueId(x.jid)}).ToArray() : rows;
-        _=WriteGroups(new {action="watch-groups",connectionId,groups=selectionRows,members,events,sendFiles,profiles,pictures=rows.Length>0},connectionId);
+        _=WriteGroups(new {action="watch-groups",connectionId,groups=selectionRows,members,events,sendFiles,profiles,allRooms,pictures=rows.Length>0},connectionId);
         return true;
     }
 
@@ -136,6 +137,7 @@ internal sealed partial class DirectClient
     bool Accepts(string kind,JsonElement data)
     {
         if(kind=="directory")return true;
+        if(kind=="group-discovery")return selection is {AllRooms:true} grant && grant.Connection==Connection;
         if(!Selected(Connection,WireText(data,"jid"),WireText(data,"token")))return false;
         if(kind=="group-picture")return true;
         if(role!="monitor")return kind is "group-text" or "group-media-offer" or "group-media" or "group-media-error";

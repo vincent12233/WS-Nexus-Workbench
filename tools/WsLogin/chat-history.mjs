@@ -214,7 +214,7 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
         const rows=texts.filter((r,i)=>{
             if(accept && !accept(items[i]))return false;
             if(!(r.archived?archived(r.phone):permits(r.phone.slice(1)+'@s.whatsapp.net',null,r.at)))return false;
-            remember?.(r.phone,items[i].key,r.at);
+            remember?.(r.phone,items[i].key,r.at,true);
             if(onRead)accepted.push(items[i]);
             return true;
         });

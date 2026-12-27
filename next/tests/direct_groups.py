@@ -265,6 +265,127 @@ def check_media(call, runtime):
     assert [m["text"] for m in state["messages"]] == [photo["text"], "重新授权文字"]
 
 
+def group_fill_ui(context, home):
+    page, process, errors = desktop.connect(context, home)
+    page.set_default_timeout(30000)
+    try:
+        page.locator("input[name=password]").fill(PASSWORD)
+        page.get_by_role("button", name="解锁并进入", exact=True).click()
+        page.locator("nav [data-page=customers]").click()
+        page.locator(".crm-board-list .crm-name").filter(has_text="Tara").click()
+        card = page.locator(".crm-card")
+        investor = card.locator(".crm-grid > div").filter(has_text="是否股民").locator("dd")
+        expect(investor).to_have_text("—")
+        title = "从群聊补齐资料"
+        card.get_by_role("button", name=title, exact=True).click()
+        dialog = page.get_by_role("dialog", name=title, exact=True)
+        row = dialog.locator(".group-fill-row")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text("是否股民 · 否")
+        expect(row).to_contain_text("我不是投资者")
+        expect(row).to_contain_text("VIP 群")
+        checkbox = row.get_by_role("checkbox")
+        confirm = dialog.get_by_role("button", name="确认补齐", exact=True)
+        expect(checkbox).not_to_be_checked()
+        expect(confirm).to_be_disabled()
+        checkbox.check()
+        expect(confirm).to_be_enabled()
+        confirm.click()
+        expect(dialog).to_have_count(0)
+        expect(card).to_contain_text("已从群聊补齐 1 项资料")
+        expect(investor).to_have_text("否")
+        assert not errors, errors
+    finally:
+        page.close()
+        process.stdin.close()
+        process.wait(timeout=20)
+
+
+def check_group_fill(call, runtime, context, home):
+    # Only a verified platform sender can propose a change to an existing CRM profile.
+    customer = call("customers.save", name="Tara", phone="+12025550133", job="已有职业")["id"]
+    detail = lambda: call("customers.detail", id=customer)
+    proof = dict(customerId=customer, version=detail()["row"]["version"])
+    preview = lambda: call("assistant.groupFill", op="preview", **proof)
+    seats = []
+    for code, role, own in [("S", "support", SELF), ("V", "vip", VIP)]:
+        bind(call, code, role)
+        device = Fixture(runtime)
+        seat = open_seat(call, device, code, role, own)
+        room = watch(call, seat, FIRST)
+        seats.append((device, room))
+    first, second = seats[0][0], seats[1][0]
+    first.incoming(FIRST, "I live in Mumbai.")
+    first.incoming(FIRST, "我今年二十六岁")
+    first.incoming(FIRST, "我住在北京", author="551@lid")
+    first.incoming(FIRST, "我住在武汉", author="12025550134@s.whatsapp.net")
+    first.incoming(FIRST, "我住在上海", outgoing=True, author="我")
+    second.incoming(FIRST, "我的职业是医生")
+    second.incoming(FIRST, "我不是投资者")
+    second.incoming(FIRST, "My friend lives in Rome.")
+    second.incoming(FIRST, "38")
+    for d, r in seats:
+        wait(lambda: call("assistant.room", **r), lambda p: len(p["messages"]) >= (5 if d is first else 4))
+    # A locally typed sender must never be evidence, even if it looks like the exact number.
+    call("assistant.room", **seats[0][1], op="record", sender="+12025550133", text="我今年六十岁")
+    unread = call("chat.unread")
+    data = preview()
+    assert (data["messages"], data["groups"], data["conflicts"]) == (6, 2, 0), data
+    rows = {r["field"]: r for r in data["rows"]}
+    assert {k:(v["value"],v["role"]) for k,v in rows.items()} == {
+        "city": ("Mumbai", "support"), "age": ("26", "support"), "investor": ("否", "vip")}, rows
+    assert rows["city"]["body"] == "I live in Mumbai."
+    assert not detail()["row"]["city"]
+    assert call("customers.list")["total"] == 1
+    action = dict(proof, op="apply", rows=[rows["city"]])
+    call("assistant.groupFill", **action, expect_error="确认")
+    call("assistant.groupFill", **proof, op="apply", confirm=True,
+         rows=[dict(rows["city"], field="job")], expect_error="预览")
+    assert call("chat.unread") == unread
+    second.incoming(FIRST, "我住在杭州")
+    wait(lambda: call("assistant.room", **seats[1][1]), lambda p: len(p["messages"]) == 5)
+    call("assistant.groupFill", **action, confirm=True, expect_error="预览")
+    data = preview()
+    assert data["conflicts"] == 1
+    current = {r["field"]: r for r in data["rows"]}
+    assert set(current) == {"age", "investor"}
+    selected = [dict(field="age", token=current["age"]["token"])]
+    result = call("assistant.groupFill", **proof, op="apply", confirm=True, rows=selected)
+    assert result == dict(count=1, version=proof["version"]+1)
+    profile = detail()
+    assert profile["row"]["age"] == "26" and not profile["row"]["investor"] and profile["row"]["job"] == "已有职业"
+    assert any("age" in h["detail"] for h in profile["history"])
+    call("assistant.groupFill", **proof, op="apply", confirm=True, rows=selected, expect_error="预览")
+    proof["version"] = result["version"]
+    assert {r["field"] for r in preview()["rows"]} == {"investor"}
+    # A different name does not confer ownership of a duplicate bare number.
+    other = call("customers.save", name="Other", phone="12025550133")["id"]
+    call("assistant.groupFill", **proof, op="preview", expect_error="预览")
+    alias = call("customers.detail", id=other)["row"]
+    call("customers.save", id=other, version=alias["version"], phone="+12025550134", locked=True)
+    alias = call("customers.detail", id=other)["row"]
+    call("assistant.groupFill", customerId=other, version=alias["version"], op="preview", expect_error="预览")
+    call("customers.save", id=other, version=alias["version"], locked=False)
+    alias = call("customers.detail", id=other)["row"]
+    alt, = call("assistant.groupFill", customerId=other, version=alias["version"], op="preview")["rows"]
+    assert (alt["field"], alt["value"]) == ("city", "武汉")
+    call("customers.archive", id=other, version=alias["version"], reason="测试")
+    call("assistant.groupFill", customerId=other, version=alias["version"]+1, op="preview", expect_error="预览")
+    assert preview()["rows"]
+    unread = call("chat.unread")
+    group_fill_ui(context, home)
+    updated = detail()["row"]
+    assert updated["investor"] == "否" and updated["version"] == proof["version"] + 1
+    assert not updated["city"] and updated["age"] == "26" and updated["job"] == "已有职业"
+    assert call("chat.unread") == unread
+    proof["version"] = updated["version"]
+    assert not preview()["rows"]
+    call("maintenance.exclude", phone="12025550133", reason="群资料测试")
+    call("assistant.groupFill", **proof, op="preview", expect_error="预览")
+    for device, _ in seats:
+        assert not device.commands("group-read") and not device.commands("group-send")
+
+
 def check_seats(call, runtime):
     bind(call, "S", "support")
     bind(call, "V", "vip")
@@ -640,6 +761,8 @@ def ui(runtime):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         context = browser.new_context(offline=True, viewport={"width": 1440, "height": 900})
+        with TemporaryDirectory() as home, workspace(home, create=True) as call:
+            check_group_fill(call, runtime, context, home)
         for check in (monitor_ui, seat_ui):
             with TemporaryDirectory() as home:
                 check(context, home, Fixture(runtime))

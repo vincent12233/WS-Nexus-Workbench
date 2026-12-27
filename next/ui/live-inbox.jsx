@@ -194,7 +194,9 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   const ready=result?.params===params
   const visible=result&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
   const waiting=filter==='waiting',unreadOnly=filter==='unread',pinnedOnly=filter==='pinned'
-  const scope=channels.map(([key])=>key).filter(key=>(!role||role===key)&&(!pinnedOnly||key==='assistant'||key==='third'))
+  // All accounts within one channel. Never request a second private inbox.
+  const personalChannel=role==='assistant'||role==='third'
+  const scope=[role]
   const stamp=[revision,peerRevision,JSON.stringify(chatUnread),...scope.map(key=>intakeStamp(connections,key,account))].join('/')
   select.current=ready?onSelect:()=>{}
   useLayoutEffect(()=>{
@@ -249,7 +251,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   },[result])
   const {field,move}=useInboxKeys(ready,params,'.unified-list','.live-row')
   const codes=new Map()
-  function add(key,code){if(code&&(!role||role===key))codes.set(key+'/'+code,[key,code])}
+  function add(key,code){if(code&&role===key)codes.set(key+'/'+code,[key,code])}
   for(const a of accounts)if(a.name.startsWith('助理 '))add('assistant',a.name.slice(3))
   for(const a of thirdAccounts||[])add('third',a.code)
   for(const a of options)add(a.role,a.code)
@@ -266,21 +268,21 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     <div class="unified-head">
       <div class="find"><Search/><SearchInput {...field} class="chat-find" type="search" value={query} maxLength={120}
         title="按 ↓ 聚焦结果，再按回车打开" placeholder="搜索姓名、号码或群名" aria-label="搜索全部会话" onInput={e=>patch({query:e.currentTarget.value})}/>
-        <button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>
+        {role==='assistant'&&<button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>}
       </div>
       <div class="unified-scope">
         <select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
-          <option value="">全部来源</option>{channels.map(([key,name])=><option key={key} value={key}>{name}</option>)}
+          {channels.map(([key,name])=><option key={key} value={key}>{name}</option>)}
         </select>
         <select aria-label="收件箱账号" value={account?role+'/'+account:''} onChange={e=>{
           const selected=codes.get(e.currentTarget.value)
-          patch({role:selected?.[0]||role,account:selected?.[1]||''})
+          patch({account:selected?.[1]||''})
         }}>
           <option value="">全部账号</option>{[...codes].map(([key,[kind,code]])=><option key={key} value={key}>{labels[kind]} {code}</option>)}
         </select>
       </div>
       <div class="unified-tabs" role="group" aria-label="筛选会话">
-        {Object.entries({all:'全部',unread:'未读',waiting:'待回复',pinned:'置顶'}).map(([key,label])=>
+        {Object.entries({all:'全部',unread:'未读',waiting:'待回复',...(personalChannel?{pinned:'置顶'}:{})}).map(([key,label])=>
           <button key={key} aria-pressed={key===filter} title={key==='pinned'?'置顶私聊':label} onClick={()=>patch({filter:key})}>{label}</button>)}
         {openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
       </div>
@@ -289,7 +291,8 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
     <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
       {visible?.rows.map(c=><Conversation key={feedKey(c)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
-      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':'暂无符合条件的会话'}</p>}
+      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':'暂无符合条件的会话'}
+        {personalChannel&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
       {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
     </div>
   </aside>

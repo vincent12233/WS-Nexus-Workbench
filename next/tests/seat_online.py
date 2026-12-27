@@ -234,7 +234,8 @@ def submit(call, server, proof, phase, reply_to=None):
             server.release.set()
     assert result["phase"] == "sending"
     operation = result["operation"]
-    call("seat.poll", operation=operation, role="vip", account="V", expect_error="失效")
+    other = ("vip", "V") if proof["role"] == "support" else ("support", "S")
+    call("seat.poll", operation=operation, role=other[0], account=other[1], expect_error="失效")
     reply = wait(lambda: call("seat.poll", operation=operation, role=proof["role"], account=proof["account"]),
                  lambda row: row["phase"] != "sending")
     assert reply["phase"] == phase, reply
@@ -242,6 +243,67 @@ def submit(call, server, proof, phase, reply_to=None):
     if reply_to:
         expected["reply_to"] = reply_to
     assert server.posts[size:] == [expected]
+
+
+def reply_while_unread(home, server):
+    with workspace(home, create=True) as call:
+        for role, account in (("support", "S"), ("vip", "V")):
+            call("maintenance.account", operation="bind", code=account, role=role, binding="席位-"+account, scope="all")
+            seat = connect(call, server, role, account)
+            previous = settled(call, seat)["rounds"]
+            room = watch(call, seat, FIRST)
+            other = watch(call, seat, SECOND)
+            settled(call, seat, previous)
+
+            def sync():
+                previous = settled(call, seat)["rounds"]
+                call("device.now", **seat)
+                settled(call, seat, previous)
+
+            def unread():
+                page = call("assistant.room", **room, unreadOnly=True)
+                assert page["unread"] == len(page["messages"])
+                return [m["text"] for m in page["messages"]]
+
+            server.incoming(role, FIRST, "第一条未读")
+            sync()
+            assert unread() == ["第一条未读"]
+            old = draft(call, room, "保留未读回复")
+            call("seat.prepare", **old, expect_error="最新消息")
+            proof = dict(old, allowUnread=True)
+            first = proof["through"]
+            # Both the anchor and quote must belong to this exact room.
+            foreign = call("assistant.room", **other)["through"]
+            call("seat.prepare", **dict(proof, through=foreign), expect_error="核对")
+            approved = review(call, proof)
+            call("seat.send", **dict(approved, through=0), expect_error="核对")
+            call("seat.prepare", **proof, quoteId=foreign, expect_error="核对")
+            call("seat.prepare", **dict(proof, jid=SECOND), expect_error="授权")
+            call("seat.prepare", **dict(proof, expectedDraft="错误草稿"), expect_error="草稿")
+            approved = review(call, proof)
+            server.incoming(role, FIRST, "确认期间的新消息")
+            sync()
+            submit(call, server, approved, "sent")
+            call("seat.send", **approved, expect_error="授权")
+            assert unread() == ["第一条未读", "确认期间的新消息"]
+            sync()  # A platform read ACK for our reply must not read incoming messages.
+            page = call("assistant.room", **room)
+            assert not page["draft"] and [m["delivery"] for m in page["messages"] if m["outgoing"]] == ["已读"]
+            assert unread() == ["第一条未读", "确认期间的新消息"]
+            call("assistant.room", **room, op="read", last=first)
+            assert unread() == ["确认期间的新消息"]
+            server.mode = "unknown"
+            pending = dict(draft(call, room, "待核对"), allowUnread=True)
+            submit(call, server, review(call, pending), "unknown")
+            call("seat.send", **review(call, pending), expect_error="阻止重发")
+            call("seat.resolve", **review(call, pending), verified="sent")
+            assert unread() == ["确认期间的新消息"]
+            server.mode = "ok"
+            call("assistant.room", **room, op="read", last=page["through"])
+            strict = review(call, draft(call, room, "不可切换确认模式"))
+            call("seat.send", **strict, allowUnread=True, expect_error="核对")
+            assert not unread()
+        assert server.attempts == 4
 
 
 def quoted_reply(home, server):
@@ -568,6 +630,8 @@ def interrupted_post(home, server):
 
 
 if __name__ == "__main__":
+    with TemporaryDirectory() as home, Server() as server:
+        reply_while_unread(home, server)
     with TemporaryDirectory() as home, Server() as server:
         shifted_pages(home, server)
     with TemporaryDirectory() as home, Server() as server:

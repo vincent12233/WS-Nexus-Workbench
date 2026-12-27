@@ -573,7 +573,7 @@ function Retention(props) {
   </>
 }
 
-const quickRoles=[['assistant','普通助理','客户私聊'],['support','客服群聊','选群接收'],['vip','VIP 群聊','选群接收'],['third','三方','独立私聊']]
+const quickRoles=[['assistant','普通助理','客户私聊'],['support','客服群聊','自动接收全部群'],['vip','VIP 群聊','自动接收全部群'],['third','三方','独立私聊']]
 
 export function AddWhatsApp(props){
   const {close,go,refresh,notify,demo}=props

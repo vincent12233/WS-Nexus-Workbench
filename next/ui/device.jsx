@@ -5,6 +5,7 @@ import { call } from './api.js'
 import { Radio, History } from './icons.js'
 import { Modal } from './modules.jsx'
 import { Authorize } from './assistant.jsx'
+import { AllRoomAccess } from './seat-online.jsx'
 import { ConnectionPicker, PairOnProbe, backupDevice, consumePairing, deviceName, deviceEngine, pairingVisible, usePairOnProbe } from './connection-picker.jsx'
 import './device-sync.css'
 import './quick-login.css'
@@ -35,10 +36,10 @@ export function DeviceImport(props) {
 export function QuickSummary({role,bound=false}){
   return <div class="wa-grants">
     <strong>扫码后自动识别本人号码{bound?'，并核对原绑定':''}</strong>
-    <p>{seatRole(role)?'读取群目录，选群后才接收群聊文字，含已归档的群。':'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
+    <p>{seatRole(role)?'接收全部群聊的文字和附件，包含归档及新加入的群。可手动发送文字和附件。':'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
       后台接收，下次解锁自动恢复接收。</p>
     <p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>
-    <small>不开启附件、AI、自动回复或群管理。</small>
+    <small>{seatRole(role)?'不拉取成员名册，不自动建档。':'不开启附件。'}不开启 AI、自动回复或群管理。</small>
   </div>
 }
 
@@ -72,6 +73,7 @@ function PrivateDevice(props) {
 function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant,webLogin,switched,stayOnBoard}) {
   const account=row.code
   const seat=seatRole(row.role)
+  const [allRooms,watchAll]=useState(true)
   const label=roleName(row.role)
   const [method,setMethod]=useState(seat?{transport:row.transport||'device'}:row.loginEngine?{engine:row.loginEngine}:{})
   const [requestedEngine,requestEngine]=useState('baileys')
@@ -216,9 +218,10 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
       if(action==='start'&&data.background){
         op.current=null
         changed()
-        const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':data.send?'同步期间可直接回复。':'可在会话中授权回复。'
-        notify(seat?'正在读取群目录，请选择要接收的群聊':label+' '+account+' 已开启后台接收。'+hint,true)
-        if(seat||fromChat&&!stayOnBoard)leave('chat',{role:row.role,synced:fromChat})
+        const channelInbox=!!(data.allRooms||row.role==='third'&&job.scanLogin)
+        const hint=simple||channelInbox?'':!fromChat?'点击「查看会话」进入消息工作台。':data.send?'同步期间可直接回复。':'可在会话中授权回复。'
+        notify(seat?(data.allRooms?'正在同步全部群聊，新加入的群也会自动接收':'正在读取群目录，请选择要接收的群聊'):label+' '+account+' 已开启后台接收。'+hint,true)
+        if(seat||channelInbox||fromChat&&!stayOnBoard)leave('chat',{role:row.role,synced:channelInbox||fromChat,channelInbox})
         else leave()
         return
       }
@@ -241,7 +244,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     if(!quickAvailable||blocked||op.current||!pairingVisible())return
     const defaults=seat?{role:row.role,scope:'rooms'}:
       {role:row.role,scope:'all',includeArchived:true,requestHistory:true}
-    const job=op.current={showPairing:true,quick:defaults}
+    const job=op.current={showPairing:true,quick:defaults,scanLogin:true}
     warn('');show({phase:'checking'})
     step(job,'probe',{...connection,...defaults,manage:true,consent:true,me:config.phone||'',identifyOwner:!config.phone})
   }
@@ -252,7 +255,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     const grants=job.quick
     job.quick=null
     show({...data,phase:'syncing'})
-    return step(job,'start',{...grants,ticket:job.ticket,confirm:true,interval:0,background:true,resume:true,send:true,autoRead:true})
+    return step(job,'start',{...grants,ticket:job.ticket,confirm:true,interval:0,background:true,resume:true,send:true,autoRead:true,
+      ...(seat?{allRooms:true,allRoomMedia:true,sendFiles:true}:{})})
   }
   function probe(event){
     event.preventDefault()
@@ -311,6 +315,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     if(webLogin&&(!webLogin.current(me)||me!==progress.phone))return fail(new Error('网页登录已变化，请重新核对本人号码。'))
     show({...progress,phase:'syncing'})
     step(job,'start',{ticket:job.ticket,confirm,...(webLogin?{webPhone:me}:{}),...scope,interval,background,profileNames:names,resume:canResume&&resume,...(canCollect?{portraits}:{}),
+      ...(seat&&direct&&allRooms?{allRooms:true,allRoomMedia:!backup}:{}),
       liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,...(autoRead&&send&&direct&&!simple&&(!seat||!backup)&&background?{autoRead:true}:{}),sendFiles:!backup&&seat&&send&&sendFiles})
   }
   function chooseConnection(choice){
@@ -409,7 +414,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         {quickAvailable&&<button type="button" class="link" aria-expanded={manual}
           onClick={()=>{setManual(!manual);allow(false);approve(false)}}>{manual?'返回快捷扫码':'手动设置（可选）'}</button>}
         {(!quickAvailable||manual)&&<>
-        {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>通过电脑网络连接 WhatsApp。请用手机的“已关联设备”扫码。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
+        {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>通过电脑网络连接 WhatsApp。请用手机的“已关联设备”扫码。{seat?'核对本人号码后，可接收全部群聊或手动选群。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'设备直连暂不可用。请安装含设备组件的完整程序，或选择内置备用。'}</p>:<>
             <small class="mt-hint">{backup?'内置备用仅收发文字。':''}{config.remembered?config.phone?'本机已保存此方式的配对。核对身份后即可尝试恢复。':'上次扫码后未完成确认。请填写原号码并核对本机配对，确认接收范围后再同步。':'两种接入方式分别配对，首次使用此方式需单独扫码。'}</small>
             {webInput}
@@ -447,7 +452,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         {progress.storeDisabled&&<p role="alert" class="mt-error">此会话关闭了 NOWEB 消息存储。请先在本机 WAHA 开启 store，或改用 GOWS。</p>}
         {progress.engine==='NOWEB'&&!progress.storeDisabled&&<small class="mt-hint">请确认 WAHA 的 NOWEB 存储已开启，否则可能没有聊天记录。</small>}
         {webLogin&&<p class={webConflict?'mt-error':'mt-hint'} role="status">{webConflict?'网页版与采集号码不一致，已阻止接收。':webLogin.phone?'与网页版本人资料号码一致。':'与手动填写的网页版号码一致，请确认这是当前登录账号。'}</p>}
-        {seat?<p class="mt-hint">{backup?'仅接收所选群的新文字消息，断线期间可能漏收。':<>连接后可逐群选择是否接收附件。{direct?'仅接收所选群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}</>}群成员不会自动加入客户主档。</p>:
+        {seat&&direct&&<label><input type="checkbox" checked={allRooms} onChange={e=>{watchAll(e.currentTarget.checked);approve(false)}}/> 自动接收全部群聊（含新加入的群）</label>}
+        {seat?<p class="mt-hint">{direct&&allRooms?(backup?'自动接收群文字消息。':'自动接收群文字和附件。') : backup?'仅接收所选群的新文字消息，断线期间可能漏收。':<>连接后可逐群选择是否接收附件。{direct?'仅接收所选群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}</>}不拉取成员名册，不自动建档。</p>:
           direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时'+label+' '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含授权范围内的实时附件和设备回传的历史附件')}。</p>:<>
           {picker}
           <label><input type="checkbox" checked={background} onChange={e=>{keep(e.currentTarget.checked);setLiveEvents(false);setSend(false);setAutoRead(false);approve(false)}}/> 保持在线连接 · 切换页面或锁定后继续接收</label>
@@ -470,8 +476,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <input type="checkbox" checked={autoRead} onChange={e=>{setAutoRead(e.currentTarget.checked);approve(false)}}/> 本次连接自动回传{seat?'群聊':'私聊'}已读
           <br/><span class="mt-hint">仅回传本次连接收到、前台读到底时可见的新来信。对方可能看到蓝钩。锁定、断线或停止后关闭。</span>
         </label>}
-        {!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
-        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）{seat?'，只恢复已授权且群编号核对一致的群':range==='known'?'，不增加新会话':''}</label>}
+        {!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向{direct&&allRooms?'全部群':'已选群'}逐件发送附件，接收范围单独设置</label>}
+        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）{seat?(allRooms?'，含新加入的群':'，只恢复已授权且群编号核对一致的群'):range==='known'?'，不增加新会话':''}</label>}
         {row.role==='assistant'&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
           <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
         </label>}
@@ -480,7 +486,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
         {simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
-        <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{names?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
+        <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?(direct&&allRooms?'群目录以及全部现有和新加入群聊的消息':'群目录'):follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{names?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
           <button class="btn primary" disabled={!confirm||progress.storeDisabled||!!webConflict||invalidPeer(progress.phone)} onClick={start}>{seat?'读取群目录':'开始接收'}</button>
@@ -613,7 +619,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
       const group=item.account===''
       await call((group?'groupSync.':'device.')+action,{account:item.account,ticket:item.ticket,
         ...(action==='autoResume'?{role:item.role,generation:item.generation,enabled:!item.autoResume,confirm:true}:{}),
-        ...(action==='enableMessaging'?{role:item.role,generation:item.generation,approval:item.approval,confirm:true}:{}),
+        ...(action==='enableMessaging'?{sendFiles:!!(item.allRooms&&item.allRoomMedia),role:item.role,generation:item.generation,approval:item.approval,confirm:true}:{}),
         ...(action==='retryArchive'?{role:item.role,approval:item.approval,confirm:true}:{})})
       review(null)
       if(expand)expandScope({account:item.account,role:item.role,generation:item.generation,stoppedTicket:item.ticket})
@@ -627,7 +633,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
     {rows.map(r=>{
       const direct=r.transport==='device'
       const seat=seatRole(r.role)
-      const scope=seat?(r.catalogReady?'已选 '+r.watching.length+' / '+r.discovered+' 个群':'读取群目录中'):
+      const scope=seat?(r.catalogReady?(r.allRooms?'全部群聊 ':'已选 ')+r.watching.length+' / '+r.discovered+' 个群':'读取群目录中'):
         (r.followCustomers?'跟随客户中心 · '+r.customerCount+' 位':r.knownOnly?'仅本机已有私聊':r.peer||(direct&&!r.includeArchived?'仅未归档私聊':'全部可用私聊'))+
         (r.includeArchived?'':direct&&(r.peer||r.knownOnly)?' · 仅未归档':'')+(r.media?' · 含附件':'')
       const personal=['assistant','third'].includes(r.role)&&direct
@@ -657,8 +663,9 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
             {r.readSubmitted>0&&<span title="设备已提交，手机显示以实际为准"> · 已自动回传 {r.readSubmitted} 条</span>}</small>}
           {r.unresolvedLids>0&&<small role="status" class="sync-issue">本轮有 {r.unresolvedLids} 个会话未核实号码，下一轮将重新检查。</small>}
           {direct&&r.account&&r.phase==='online'&&!r.autoRead&&!backupDevice(r)&&<button class="link" type="button"
-            disabled={busy||verifying} onClick={()=>run(r,'enableMessaging')}>启用手动发送和手机已读同步（对方可能看到蓝勾）</button>}
+            disabled={busy||verifying} onClick={()=>run(r,'enableMessaging')}>启用手动发送{r.allRoomMedia?'（含附件）':''}和手机已读同步（对方可能看到蓝勾）</button>}
           {r.autoRead&&<small>已开启{seat?'群聊':'私聊'}已读回传。停止连接可关闭。</small>}
+          {seat&&!compact&&<AllRoomAccess row={r} compact/>}
           {r.readIssue&&<small role="status" class="sync-issue">部分已读回传未确认，请核对手机。</small>}
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}

@@ -104,25 +104,35 @@ internal sealed partial class DeviceImport
             if(current==gapConnection)return;
             if(gapConnection!="")
             {
-                if(history?.Recovery!=null)CancelHistory();
-                gapStart=Now;
-                gapReviewed=false;
-                gapMarker=gapEnabled ? sql.Id("""
-                    INSERT INTO ws_activity(stamp,verb,detail,category)
-                    VALUES($p0,'断线文字待核对',$p1,'sync-gap') RETURNING id
-                    """,gapStart,GapOwner(access)) : 0;
+                // A brief reconnection with no new text has not supplied a
+                // replacement boundary. Keep waiting on the original window,
+                // without extending its deadline or reusing a page request.
+                bool stillWaiting=gapEnabled && gapMarker!=0 && !gapReviewed && gapEdges.Count==0 &&
+                    gapChecks.Count>0 && gapChecks.Values.All(c=>c.State=="waiting") &&
+                    Environment.TickCount64<gapDeadline;
+                if(!stillWaiting)
+                {
+                    if(history?.Recovery!=null)CancelHistory();
+                    gapStart=Now;
+                    gapReviewed=false;
+                    gapMarker=gapEnabled ? sql.Id("""
+                        INSERT INTO ws_activity(stamp,verb,detail,category)
+                        VALUES($p0,'断线文字待核对',$p1,'sync-gap') RETURNING id
+                        """,gapStart,GapOwner(access)) : 0;
+                    gapDeadline=0;
+                    gapLimited=gapOverflow;
+                    gapChecks.Clear();
+                    foreach(var (peer,edge) in gapEdges)gapChecks[peer]=new(edge);
+                    gapEdges.Clear();
+                    gapOverflow=false;
+                }
                 gapEnd="";
-                gapLimited=gapOverflow;
-                gapChecks.Clear();
-                foreach(var (peer,edge) in gapEdges)gapChecks[peer]=new(edge);
-                gapEdges.Clear();
-                gapOverflow=false;
             }
             gapConnection=current;
             if(current!="" && gapStart!="")
             {
                 gapEnd=Now;
-                gapDeadline=Environment.TickCount64+30*60_000;
+                if(gapDeadline==0)gapDeadline=Environment.TickCount64+30*60_000;
             }
         }
 
@@ -133,7 +143,9 @@ internal sealed partial class DeviceImport
             if(key==null || direct.AmbiguousRead(peer,key))return;
             if(sender.StartsWith('+'))sender=sender[1..]+"@s.whatsapp.net";
             var edge=new GapEdge(peer,external,new(key,at,false,sender),room?.Id??0,room?.QueueId??"");
-            if(gapChecks.TryGetValue(peer,out var check) &&
+            var check=gapChecks.GetValueOrDefault(peer);
+            if(check?.State=="waiting" && check.Start==edge)return; // Replayed boundary, not a new live edge.
+            if(check!=null &&
                 (check.State=="waiting" || check.State=="queued" && check.Visited.Count==0 && at>=check.End!.Point.at) &&
                 check.Start.Queue==edge.Queue && check.Start.External!=external && at>=check.Start.Point.at)
             {

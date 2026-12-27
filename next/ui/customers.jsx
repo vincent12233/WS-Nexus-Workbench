@@ -37,7 +37,7 @@ const receiptState=r=>({read:'已读',delivered:'已送达',unread:'未读'})[r.
 const dictionaryKeys=['channel','fan_type','page','assistant','owner','group_code','group_status','phase','rating']
 const Options=createContext({})
 const choices={investor:['是','否','不确定'],color:['靛蓝','珊瑚','紫色']}
-const rpc=(action,args={})=>call(action.startsWith('mixed.')?action:'customers.'+action,args)
+const rpc=(action,args={})=>call(action.startsWith('mixed.')||action==='assistant.groupFill'?action:'customers.'+action,args)
 const identity=c=>({id:c.id,version:c.version})
 async function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text)
@@ -491,6 +491,42 @@ function CustomerFollowUp({tasks,active,show,pendingOnly}){
   </section>
 }
 
+function GroupFill({customer,close,done}) {
+  const target={customerId:customer.id,version:customer.version}
+  const result=useData('assistant.groupFill',{...target,op:'preview'},true)
+  const [checked,setChecked]=useState({})
+  const {busy,run,error,clearError}=useAction()
+  const data=!result.loading&&result.data
+  const rows=(data?.rows||[]).filter(row=>checked[row.token]).map(({field,token})=>({field,token}))
+  const retry=()=>{setChecked({});clearError();result.retry()}
+  const apply=()=>run(async()=>{
+    const saved=await call('assistant.groupFill',{...target,op:'apply',confirm:true,rows})
+    await done(saved.count)
+  })
+  return <Modal title="从群聊补齐资料" close={()=>{if(!busy)close()}}>
+    <p>仅在本机分析客服群和 VIP 群中与 {customer.name} 号码唯一匹配的本人发言。请核对原话，只勾选要补齐的空白项。</p>
+    {result.loading&&<p role="status">正在核对本机消息…</p>}
+    <ErrorMessage error={result.error||error} retry={retry}/>
+    {data&&<>
+      <p class="muted">已核对 {data.groups} 个群的 {data.messages} 条消息</p>
+      {data.conflicts>0&&<p class="attention">有 {data.conflicts} 项说法不一致，已跳过。</p>}
+      {!data.rows.length&&<p role="status">暂无可补齐的资料。</p>}
+      {data.rows.map(row=><label key={row.token} class="group-fill-row">
+        <input type="checkbox" checked={!!checked[row.token]} disabled={busy}
+          onChange={e=>setChecked({...checked,[row.token]:e.currentTarget.checked})}/>
+        <span><strong>{fields[row.field]} · {row.value}</strong>
+          <span>“{row.body}”</span>
+          <small>{row.role==='vip'?'VIP 群':'客服群'} · {row.account} · {row.room} · {row.stamp}</small>
+        </span>
+      </label>)}
+    </>}
+    <div class="form-actions">
+      <button class="btn" disabled={busy} onClick={close}>取消</button>
+      <button class="btn primary" disabled={busy||!!error||!rows.length} onClick={apply}>确认补齐</button>
+    </div>
+  </Modal>
+}
+
 function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,quality,initialTab,initialModal,resume,returnToSource,fromLink}) {
   const [tab,setTab]=useState(initialTab)
   const [pendingOnly,setPendingOnly]=useState(false)
@@ -498,6 +534,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
   const [offset,setOffset]=useState(0)
   const [source,setSource]=useState('')
   const [modal,setModal]=useState(initialModal||'')
+  const [filled,setFilled]=useState(0)
   const [copied,setCopied]=useState(false)
   const [manual,setManual]=useState('')
   useEffect(()=>{setCopied(false)},[revision])
@@ -534,8 +571,10 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
           })}>{c.raw_phone||'未登记号码'} {!!c.phone&&<Copy/>}{copied?'已复制':''}</button></div>
         <div class="crm-spacer"/>
         {active && <><button class="btn" onClick={()=>setModal('edit')}>编辑资料</button>
+          {!trial&&!!c.phone&&!c.locked&&completeness<6&&<button class="btn" onClick={()=>{setFilled(0);setModal('group-fill')}}>从群聊补齐资料</button>}
           <button class="btn primary" onClick={()=>jump('tasks')}><Calendar/>安排跟进</button></>}
       </div>
+      {filled>0&&<p role="status">已从群聊补齐 {filled} 项资料。</p>}
       <ErrorMessage error={error}/>
       {!active && <p class="attention">已封存 · {c.archive_reason}</p>}
       {d.request && <p>永久删除申请{d.request.status} · 执行冻结 · {d.request.reason}</p>}
@@ -643,6 +682,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
       </>}
       {manual&&<ManualCopy text={manual} summary=" 1 个号码" close={()=>setManual('')}/>}
       {modal==='edit' && <Edit data={d} close={back} done={async next=>{await refresh();back();if(next!==id)select(next)}}/>}
+      {modal==='group-fill' && <GroupFill key={c.id+'/'+c.version} customer={c} close={back} done={async count=>{setFilled(count);back();await refresh()}}/>}
       {modal==='archive' && <Archive c={c} close={back} done={leave}/>}
       {modal==='merge' && <Merge c={c} close={back} done={leave}/>}
       {modal==='vip' && <VipConflict c={c} close={back} refresh={refresh}/>}

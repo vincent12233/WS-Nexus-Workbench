@@ -75,6 +75,7 @@ public static partial class Assistant
             "assistant.seatHistory" => SeatHistory.Run(sql,args),
             "assistant.room" => Room(sql,args),
             "assistant.groupReplies" => GroupReplies(sql,args),
+            "assistant.groupFill" => GroupFill(db,tx,sql,args),
             "assistant.groupPicture" => GroupPictures.Read(sql,args),
             "assistant.settings" => Settings(sql,PrivateInboxRole(args)),
             "assistant.defaults" => Defaults(sql,args),

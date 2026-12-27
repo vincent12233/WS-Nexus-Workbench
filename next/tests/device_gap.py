@@ -63,7 +63,19 @@ def check(call, runtime, role):
     until(lambda: "A" in rows())
     rotate()
     assert not device.commands("desktop-history")
-    assert info()["gap"]["started"]
+    gap = info()["gap"]
+    assert gap["started"] and gap["waiting"] == 1
+    # A link that drops again before its first live arrival has no newer
+    # anchor. The original authorized window must remain recoverable.
+    if role == "support":
+        # A replay of the boundary itself is not a new arrival either.
+        receive("A", at)
+        wait(info, lambda row: row["duplicate"] == 1)
+    rotate()
+    resumed = info()["gap"]
+    assert resumed["waiting"] == 1 and resumed["marker"] == gap["marker"], resumed
+    assert call("device.syncOverview")["rows"][0]["gapCount"] == 1
+    assert not device.commands("desktop-history")
     receive("C", at + 2)
     command = device.request()
     assert command["anchor"]["key"] == "C"

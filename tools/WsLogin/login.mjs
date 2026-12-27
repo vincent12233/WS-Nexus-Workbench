@@ -11,7 +11,7 @@ import {findTargetGroup,joinedDirectory} from './directory.mjs';
 
 import {randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
-import {desktopHistory,groupSignals,groupText} from './desktop-history.mjs';
+import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
 import {privateChannel,privateText,privateReaction} from './private-chat.mjs';
@@ -294,27 +294,43 @@ function connect(restore){
     const includeArchived=(phone,key)=>archiveGrant?.(phone,key);
     // Keep only recent inbound keys on this socket. Never infer a read destination from a command.
     const inbound=new Map();
-    const remember=desktopPrivate?(phone,key,at)=>{
+    let inboundCount=0;
+    const forgetInbound=phone=>{
+        inboundCount-=inbound.get(phone).size;
+        inbound.delete(phone);
+    };
+    const remember=desktopPrivate?(phone,key,at,history=false)=>{
         if(key.fromMe!==false || !Object.hasOwn(key,'fromMe') || !readableId(key.id) ||
             key.participant && privateNumber(key.participant)!==phone.slice(1))return;
         const remoteJid=key.remoteJid.replace(/:\d+(?=@)/,'');
         const alias=[remoteJid,key.remoteJidAlt].find(isLid);
         if(!isLid(remoteJid) && privateNumber(remoteJid)!==phone.slice(1) ||
             alias && (selfAddress(alias) || disputed.has(aliasId(alias))))return;
-        let keys=inbound.get(phone);
-        if(!keys){
-            if(inbound.size>=256)inbound.delete(inbound.keys().next().value);
-            inbound.set(phone,keys=new Map());
+        const keys=inbound.get(phone)??new Map();
+        const prior=keys.get(key.id);
+        if(prior){
+            if(!history && prior.at===at && prior.remoteJid===remoteJid)prior.history=false;
+            return;
         }
-        if(keys.has(key.id))return;
-        // History is newest first. An old page must not evict a just-received message.
-        if(keys.size>=50){
+        if(history && (inboundCount>=16384 || !keys.size && inbound.size>=256))return;
+        // VisibleReceipts can capture 512 keys before splitting into requests
+        // of 50. Dropping the first request would also abort every later one.
+        // Keep the previous 50-key limit for backfills. Even a same-second
+        // historical delivery may never evict a live key.
+        if(keys.size>=(history?50:512)){
             let oldest;
-            for(const entry of keys)if(!oldest || entry[1].at<oldest[1].at)oldest=entry;
-            if(at<oldest[1].at)return;
+            for(const entry of keys){
+                if(history && !entry[1].history)continue;
+                if(!oldest || entry[1].at<oldest[1].at)oldest=entry;
+            }
+            if(!oldest || at<oldest[1].at)return;
             keys.delete(oldest[0]);
-        }
-        keys.set(key.id,{remoteJid,alias:alias && aliasId(alias),at});
+        }else inboundCount++;
+        keys.set(key.id,{remoteJid,alias:alias && aliasId(alias),at,history});
+        // Bound memory across conversations, evicting the least recently active.
+        if(!history)inbound.delete(phone);
+        inbound.set(phone,keys);
+        if(inbound.size>256 || inboundCount>16384)forgetInbound(inbound.keys().next().value);
     }:undefined;
     let pendingRead,privacyQuery;
     // Only the privacy lookup is safe to retry. Do not let a canceled SDK query
@@ -502,6 +518,54 @@ function connect(restore){
     // opted-in registration can also receive encrypted self-sync envelopes
     // directly, before this preview. Never decrypt those before start.
     const pending=[],heldPhone=[];
+    // Only an explicit all-room watch can ask for discovery. Keep the first
+    // encrypted frames outside the SDK (no decode/ack) until both a newer
+    // directory and a watch for this same socket prove group membership.
+    let discoverRooms=false,catalogEpoch=0,discoveryTimer,joinBytes=0;
+    const joining=[];
+    const unseenGroup=jid=>discoverRooms && typeof jid==='string' &&
+        /^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/.test(jid) && !watchSelection.has(jid) && active();
+    function clearDiscovery(){
+        clearTimeout(discoveryTimer);
+        discoveryTimer=undefined;
+        joining.length=joinBytes=0;
+    }
+    function discoverGroup(){
+        if(discoveryTimer)return;
+        discoveryTimer=setTimeout(clearDiscovery,45000).unref();
+        emit('group-discovery');
+    }
+    function awaitGroup(jid,node,deliver){
+        if(!unseenGroup(jid) || node.attrs.recipient || node.attrs.category==='peer' ||
+            !Array.isArray(node.content) || !node.content.some(p=>p?.tag==='enc' &&
+                ArrayBuffer.isView(p.content) && p.content.byteLength))return false;
+        discoverGroup();
+        const size=node.content.reduce((n,p)=>n+(ArrayBuffer.isView(p?.content)?p.content.byteLength:0),0);
+        // Never feed an overflow or an expired, unconfirmed frame to the SDK.
+        if(joining.length<128 && joinBytes+size<=8*1024*1024){
+            joining.push({jid,deliver,epoch:catalogEpoch,size});
+            joinBytes+=size;
+        }
+        return true;
+    }
+    function confirmDiscovery(enabled){
+        discoverRooms=enabled;
+        if(!enabled){clearDiscovery();return;}
+        for(const frame of joining.splice(0)){
+            if(frame.epoch===catalogEpoch){joining.push(frame);continue;}
+            joinBytes-=frame.size;
+            if(selected(frame.jid,watchSelection.get(frame.jid)))frame.deliver();
+        }
+        if(!joining.length)clearDiscovery();
+    }
+    if(roomInbox){
+        current.ev.on('groups.upsert',groups=>{
+            if(Array.isArray(groups) && groups.some(g=>unseenGroup(g?.id)))discoverGroup();
+        });
+        current.ws.on('CB:notification,type:w:gp2',node=>{
+            if(unseenGroup(node?.attrs?.from))discoverGroup();
+        });
+    }
     let offlineTimer,awaitingGrant=desktopPrivate && !restore,overflow=false;
     // The directory has no watches yet, including during room renewal.
     // Keep preview handling separate from message and receipt admission.
@@ -578,6 +642,7 @@ function connect(restore){
                     Array.isArray(node.content) && node.content.some(part=>part?.tag==='enc' &&
                         ArrayBuffer.isView(part.content) && part.content.byteLength>0);
                 if(control && active() && watchSelection.size)return passRoomControl(listener,node);
+                if(roomInbox && event==='CB:message' && awaitGroup(room,node,deliver))return;
                 if(!control && !awaitingGrant && !restore)return deliver();
                 const registration=awaitingGrant && event==='CB:message';
                 if(event===preview){
@@ -1229,7 +1294,7 @@ function connect(restore){
                     if(updating){
                         // A roster refresh can narrow the grant but cannot add archive consent.
                         if(cmd.includeArchived===false)grantArchived(cmd);
-                        for(const phone of inbound.keys())if(!known.has(phone))inbound.delete(phone);
+                        for(const phone of inbound.keys())if(!known.has(phone))forgetInbound(phone);
                         if(checking && cmd.request===checking.request)checking.resolve(true);
                         return;
                     }
@@ -1239,7 +1304,7 @@ function connect(restore){
                 // and regrant. Never revive the earlier in-flight messages.
                 if(discover!==(cmd.discover===true) || accountHistory!==(cmd.directory===true))scopeVersion++;
                 grantArchived(cmd);
-                inbound.clear();
+                inbound.clear();inboundCount=0;
                 discover=cmd.discover===true;
                 accountHistory=cmd.directory===true;
                 clearPrivate(true);
@@ -1359,6 +1424,7 @@ function connect(restore){
             emit('directory',{...outcome,request});
             if(outcome.result==='catalog' || outcome.result==='match' || outcome.result==='missing'){
                 haveDirectory=true;
+                catalogEpoch++;
                 joined=new Set(outcome.result==='catalog'?outcome.groups.map(g=>g.id):outcome.result==='match'?[outcome.jid]:[]);
                 // The desktop host checks titles and grants before issuing a fresh watch list.
                 if(desktopGroups){
@@ -1438,10 +1504,10 @@ function connect(restore){
     const files=desktopGroups && groupChat?mediaInbox(emit,downloadContentFromMessage,active,
         row=>mediaRooms.has(row.jid) && selected(row.jid,row.token),undefined,onRead,
         (item,context)=>groupSignals(item,context,ownMember)):null;
-    async function groupFile(item,jid,token){
-        const {participant,participantAlt:alt,id,fromMe}=item.key;
-        const sender=participant || item.participant;
-        if(fromMe!==false || typeof id!=='string' || /[\s@\p{Cc}]/u.test(id))return;
+    async function groupFile(item,jid,token,fresh){
+        const {participantAlt:alt,id,fromMe}=item.key;
+        const sender=groupSender(item);
+        if(!sender || fromMe!==false || typeof id!=='string' || /[\s@\p{Cc}]/u.test(id))return;
         let number=privateNumber(sender);
         if(isLid(sender)){
             const lid=sender.replace(/:\d+(?=@)/,'');
@@ -1451,7 +1517,7 @@ function connect(restore){
         }
         if(!number || alt && !isLid(alt) && privateNumber(alt)!==number || ownMember({identity:sender,phone:'+'+number}))return;
         rememberRoom(jid,token,id,sender.replace(/:\d+(?=@)/,''),Number(item.messageTimestamp));
-        files.group(item,{jid,token,author:number+'@s.whatsapp.net'});
+        files.group(item,{jid,token,author:number+'@s.whatsapp.net',fresh:fresh||undefined});
     }
     const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
@@ -1468,10 +1534,12 @@ function connect(restore){
             const row=groupText(item,desktopGroups,ownMember);
             if(row){
                 if(desktopGroups && !fromMe)rememberRoom(jid,token,id,row.author,row.at);
-                emit('group-text',{jid,token,...row,notify:received});
+                // Offline appends can be unread too, but only a live delivery can
+                // establish arrival after the grant despite a skewed sender clock.
+                emit('group-text',{jid,token,...row,notify:received,fresh:desktopGroups && type==='notify' || undefined});
                 onRead?.(item,{jid,token,at:row.at});
             }
-            else if(files && mediaRooms.has(jid))void groupFile(item,jid,token);
+            else if(files && mediaRooms.has(jid))void groupFile(item,jid,token,type==='notify');
         }
     });
     if(!privateMode)control=async cmd=>{
@@ -1570,6 +1638,7 @@ function connect(restore){
                 if(files)mediaRooms=new Set(cmd.groups.filter(row=>row.media===true).map(row=>row.jid));
             }
             watchSelection=next;
+            if(roomInbox)confirmDiscovery(cmd.allRooms===true && haveDirectory);
             if(restore?.rooms && !renewedRooms)renewedRooms=new Map(next);
             pruneNotices();
             profiles?.prune(next,cmd.profiles===true && (readMembers || watchEvents));
@@ -1652,12 +1721,10 @@ function connect(restore){
             if(desktopConnection){
                 identity=inboxIdentity(auth.state.creds.me,current.user);
                 if(!identity || restore && restore.identity!==identity){fail('session-error');return;}
-                // Directory-only sessions may never grant a watch. Let the
-                // SDK finish bootstrap with the ordinary empty-scope filter.
-                if(finishMonitorPreview && !restore)offlineTimer=setTimeout(()=>{
-                    if(groupChat && live() && !watchSelection.size)emit('group-gap');
-                    finishMonitorPreview?.(true);
-                },45000).unref();
+                // No room is in scope before the first selection. Expiring
+                // the directory preview is not evidence of a lost delivery.
+                if(finishMonitorPreview && !restore)
+                    offlineTimer=setTimeout(()=>finishMonitorPreview?.(true),45000).unref();
                 if(restore)offlineTimer=setTimeout(()=>{
                     if(!restore || !transportLive())return;
                     // A busy desktop can be late in renewing the private scope. The held
@@ -1682,6 +1749,7 @@ function connect(restore){
             if(!privateMode && (targetTitle || allGroups)){void syncGroups();directoryTimer=setInterval(()=>void syncGroups(true),300000);directoryTimer.unref();}
         }
         if(update.connection==='close'){
+            clearDiscovery();
             pictures?.close();
             finishMonitorPreview?.(false);
             pendingRead?.cancel();

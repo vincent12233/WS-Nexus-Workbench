@@ -746,16 +746,27 @@ test('a missing phone key does not block group sends or revive a canceled watch'
     assert.equal(calls.filter(x=>x==='send').length,1);
 });
 
-test('a late first selection takes effect immediately and does not trip an archive deadline',{timeout:10000},async t=>{
+for(const delay of [44000,45000,120000])test('directory preview without a grant does not report a gap before selection at '+delay+'ms',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
     const advance=async ms=>{simulate({advance:ms});await until('advanced');};
-    await advance(44000);
+    simulate('initial-preview');await until('preview-end');
+    await advance(delay);
+    assert(!packets.some(p=>p.state==='group-gap'));
+    assert.equal(calls.includes('offline-request'),delay>=45000);
     watch([{jid,token}]);await directory();
     simulate({roomBurst:2});await until('burst-end');await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['in-0','in-1']);
     await advance(90000);await directory();
     assert(!calls.includes('retry-unacked'));
     assert(!packets.some(p=>p.state==='group-gap'));
+});
+
+test('only new room notifications carry a live arrival marker, not offline appends',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,packets}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    simulate('backlog');await until('desktop-ack');await directory();
+    const texts=packets.filter(p=>p.state==='group-text');
+    assert.deepEqual(texts.map(p=>[p.id,p.notify,p.fresh===true]),[['early',true,false],['live',true,true]]);
 });
 
 test('room recovery never acknowledges an unrenewed backlog and requires a fresh grant after 45s',{timeout:10000},async t=>{
@@ -868,6 +879,7 @@ test('group media requires a current watch, mapped sender and per-file approval'
     const initial=await files();
     assert.equal(initial.length,1);
     assert.equal(initial[0].author,'12025550101@s.whatsapp.net');
+    assert.equal(initial[0].fresh,true);
     const approve=offer=>write({action:'group-media-fetch',allow:true,request:offer.request});
     watch([{jid,token:'b'.repeat(32),media:true}]);
     approve(initial[0]);await directory();
@@ -878,6 +890,7 @@ test('group media requires a current watch, mapped sender and per-file approval'
     const result=await until('group-media');
     assert.equal(result.token,'b'.repeat(32));
     assert.equal(result.caption,'图片说明');
+    assert.equal(result.fresh,true);
     assert.equal(result.mentionsMe,true);
     assert.equal(result.quotedOwnId,'my-file');
     assert(!JSON.stringify(result).includes('do not export this quote'));
@@ -2397,6 +2410,50 @@ test('desktop read requires one incoming key from this socket and the current cu
     assert.deepEqual(packets.filter(p=>p.state==='private-read').map(p=>p.originalId),['pn','lid']);
 });
 
+test('a private read spanning multiple requests retains the entire visible burst and rejects older keys',{timeout:10000},async t=>{
+    const {until,write,simulate,calls}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const ids=Array.from({length:512},(_,i)=>'visible-'+i);
+    const upsert=async rows=>{simulate({upsert:rows});await until('flushed');};
+    await upsert([privateRow('before')]);
+    for(let i=0;i<ids.length;i+=50)
+        await upsert(ids.slice(i,i+50).map(id=>({...privateRow(id),messageTimestamp:1730000001})));
+    // A late, older item cannot displace the beginning of the visible burst.
+    await upsert([privateRow('older')]);
+    // Even a history item in the same second must not replace a live key.
+    simulate({syncType:3,messages:[{...privateRow('history'),messageTimestamp:1730000001}]});
+    await until('flushed');
+    let seq=0;
+    async function read([originalId,...additionalIds]){
+        const id=(++seq).toString(16).toUpperCase().padStart(32,'0');
+        write({action:'desktop-read',phone:'+12025550101',id,originalId,additionalIds,syncChat:true});
+        const result=await until('private-read','private-command-error');
+        assert.equal(result.id,id);
+        return result.state;
+    }
+    for(let i=0;i<ids.length;i+=50)assert.equal(await read(ids.slice(i,i+50)),'private-read');
+    assert.equal(await read(['before']),'private-command-error');
+    assert.equal(await read(['older']),'private-command-error');
+    const sent=calls.filter(s=>s.startsWith('read ')).flatMap(s=>JSON.parse(s.slice(5)).map(k=>k.id));
+    assert.deepEqual(sent,ids);
+    assert.equal(calls.filter(s=>s.startsWith('sync-chat ')).at(-1),'sync-chat '+directPeer+' visible-511');
+});
+
+test('new conversations evict idle private read keys before a recently active chat',{timeout:10000},async t=>{
+    const {until,write,simulate,calls}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const upsert=async rows=>{simulate({upsert:rows});await until('flushed');};
+    await upsert([privateRow('first')]);
+    const peers=Array.from({length:255},(_,i)=>privateRow('other-'+i,(12025551000+i)+'@s.whatsapp.net'));
+    for(let i=0;i<peers.length;i+=50)await upsert(peers.slice(i,i+50));
+    await upsert([privateRow('latest'),privateRow('new','12025552000@s.whatsapp.net')]);
+    write({action:'desktop-read',phone:'+12025550101',id:'A'.repeat(32),originalId:'first',additionalIds:['latest']});
+    assert.equal((await until('private-read','private-command-error')).state,'private-read');
+    write({action:'desktop-read',phone:'+12025551000',id:'B'.repeat(32),originalId:'other-0'});
+    assert.equal((await until('private-read','private-command-error')).state,'private-command-error');
+    assert.equal(calls.filter(s=>s.startsWith('read ')).length,1);
+});
+
 test('desktop read batches require one exact conversation and a fresh privacy decision before dispatch',{timeout:10000},async t=>{
     const {until,write,simulate,calls}=await run(t,'private');
     write(allPrivate);write(readBook);await until('desktop-book');
@@ -3253,4 +3310,51 @@ test('private and group sockets follow the configured HTTPS proxy without exposi
         const {calls}=await run(t,mode,false,{proxy});
         assert(calls.includes('proxy-ok'));
     }
+});
+
+test('all-room discovery holds the first frame until a fresh catalog and watch confirm it',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets,calls}=await run(t,true);
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    for(const id of ['first','second']){
+        simulate({frameMiB:1,id});await until('frame-end');
+    }
+    const hints=packets.filter(p=>p.state==='group-discovery');
+    assert.equal(hints.length,1);
+    assert(!hints[0].jid && !hints[0].body && !calls.includes('ignored-first'));
+    assert(!packets.some(p=>p.state==='group-text'));
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]),[['first',token],['second',token]]);
+    assert(!calls.includes('member-query') && !calls.includes('archive-query'));
+});
+
+test('all-room discovery cannot replay after revocation, expiry or under a manual watch',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets,watch}=await run(t,true,false,{clock:true});
+    const frame=async id=>{simulate({frameMiB:1,id});await until('frame-end');};
+    await frame('manual');
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    await frame('before-revoke');
+    watch([]);await directory();
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    await frame('expired');simulate({advance:61000});await until('advanced');
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    await frame('authorized');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['authorized']);
+});
+
+test('all-room discovery coalesces join notices and cannot carry pending frames across sockets',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets,calls}=await run(t,true);
+    const notice=async id=>{simulate({notice:{id,people:[]}});await until('notice-end');};
+    await notice('manual');
+    assert(!packets.some(p=>p.state==='group-discovery'));
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    await notice('one');await notice('two');
+    assert.equal(packets.filter(p=>p.state==='group-discovery').length,1);
+    simulate({frameMiB:1,id:'old-socket'});await until('frame-end');
+    simulate('reconnect');await until('online');await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    simulate({frameMiB:1,id:'new-socket'});await until('frame-end');await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['new-socket']);
+    assert(!calls.includes('member-query'));
 });

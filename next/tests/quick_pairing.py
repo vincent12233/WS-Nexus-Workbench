@@ -1,6 +1,7 @@
 """Offline checks for first-device identity and phone read synchronization."""
 from tempfile import TemporaryDirectory
 from shutil import which
+from time import time
 from playwright.sync_api import sync_playwright, expect
 
 from capture import PASSWORD, group_customer, workspace
@@ -11,7 +12,7 @@ from direct_groups import Fixture, bind
 from device import CONTACT
 from device_history import HistoryDevice
 from visible_receipts import SCRIPT as FAKE
-from seat_online import SELF, VIP, FIRST, directory, watch, wait
+from seat_online import SELF, VIP, FIRST, SECOND, directory, watch, wait
 
 
 SCRIPT = FAKE.replace(
@@ -45,9 +46,13 @@ def room_read(call, runtime, account, role, number):
     room = watch(call, seat, FIRST)
     # A stale archive notification cannot revoke the current group's read grant.
     device.emit("archive-wait")
-    device.incoming(FIRST, "one", id="FIRST")
-    device.incoming(FIRST, "two", id="SECOND")
+    # The desktop clock can lead the timestamp of a live WhatsApp notification.
+    # Neither the unread badge nor the visible read receipt may be lost.
+    stamp = int(time()) - 48
+    device.incoming(FIRST, "one", id="FIRST", at=stamp-1, fresh=True)
+    device.incoming(FIRST, "two", id="SECOND", at=stamp, fresh=True)
     page = wait(lambda: call("assistant.room", **room), lambda r: len(r["messages"]) == 2)
+    assert page["unread"] == 2 and call("chat.unread")[role] == 2, page
     _, b = [m["id"] for m in page["messages"]]
     options = dict(room, op="read", readTicket=t, readApproval=result["approval"], last=b, readIds=[b])
     call("assistant.room", **options)
@@ -75,6 +80,15 @@ def room_read(call, runtime, account, role, number):
     first, failed = device.commands("group-read")
     assert failed["originalId"] == "THIRD" and failed["additionalIds"] == ["FOURTH"]
     assert failed["token"] == first["token"] and failed["jid"] == FIRST
+    # Appended history, very old packets and a duplicate of a read message stay quiet.
+    device.incoming(FIRST, "append", id="APPEND", at=stamp)
+    device.incoming(FIRST, "legacy", id="LEGACY", at=stamp, fresh="yes")
+    device.incoming(FIRST, "old", id="OLD", at=stamp-3600, fresh=True)
+    device.incoming(FIRST, "two", id="SECOND", at=stamp, fresh=True)
+    wait(lambda: call("device.poll", **seat), lambda row: row["duplicate"] == 1)
+    page = call("assistant.room", **room)
+    assert len(page["messages"]) == 8 and page["unread"] == 0, page
+    assert len(device.commands("group-read")) == 2
     call("device.stop", **seat)
 
 
@@ -198,7 +212,9 @@ def admin_ui(browser, home, runtime):
         accounts.get_by_role("button", name="添加 WhatsApp").click()
         wizard = page.get_by_role("dialog", name="添加 WhatsApp")
         wizard.get_by_role("button", name="客服群聊", exact=True).click()
-        expect(wizard).to_contain_text("选群后才接收")
+        expect(wizard).to_contain_text("全部群聊")
+        expect(wizard).to_contain_text("新加入")
+        expect(wizard).to_contain_text("不自动建档")
         wizard.get_by_role("button", name="普通助理", exact=True).click()
         expect(wizard.get_by_role("textbox")).to_have_count(0)
         expect(wizard).to_contain_text("手动发送")
@@ -226,6 +242,70 @@ def admin_ui(browser, home, runtime):
         assert not call("device.list")["rows"]
 
 
+def quick_channels(browser, home, runtime, role, label):
+    with workspace(home, create=True):
+        pass
+    fixture = Fixture(runtime).profile(SELF, qr=True, desktop=role=="third")
+    context = browser.new_context(offline=True, viewport=dict(width=1360, height=880))
+    page, process, errors = connect(context, home)
+    page.set_default_timeout(20000)
+    try:
+        page.locator("input[name=password]").fill(PASSWORD)
+        page.get_by_role("button", name="解锁并进入").click()
+        page.locator("nav [data-page=chat]").click()
+        before = page.locator(".unified-list")
+        before.get_by_label("会话来源").select_option(role)
+        before.get_by_role("searchbox").fill("上次搜索")
+        page.locator("nav [data-page=accounts]").click()
+        page.locator("[data-screen=accounts]").get_by_role("button",name="添加 WhatsApp").click()
+        wizard = page.get_by_role("dialog", name="添加 WhatsApp")
+        wizard.get_by_role("button", name=label, exact=True).click()
+        wizard.get_by_role("button",name="扫码登录 WhatsApp").click()
+        expect(page.get_by_alt_text("本机会话配对码")).to_be_visible(timeout=15000)
+        fixture.emit("online")
+        feed = page.locator(".unified-list")
+        expect(feed.get_by_label("会话来源")).to_have_value(role,timeout=15000)
+        expect(feed.get_by_role("searchbox")).to_have_value("")
+        expect(feed.get_by_label("收件箱账号")).to_have_value("")
+        if role == "third":
+            until(lambda: fixture.commands("sync-settings"))
+            fixture.emit("archive-ready")
+            fixture.emit("private-text",phone=CONTACT,key="TNEW",body="三方新来信",at=int(time()),outgoing=False,notify=True)
+            expect(feed).to_contain_text("三方新来信",timeout=12000)
+        else:
+            until(lambda: set(fixture.watch())=={FIRST,SECOND})
+            active = fixture.commands("watch-groups")[-1]
+            assert not active["members"] and not active["events"] and not active["profiles"]
+            assert active["sendFiles"] and all(g["media"] for g in active["groups"])
+            fixture.incoming(SECOND,"新群消息",author="9988@lid")
+            fixture.incoming(FIRST,"另一群消息")
+            expect(feed).to_contain_text("新群消息",timeout=12000)
+            expect(feed).to_contain_text("另一群消息")
+        expect(page.locator(".chat-center .messages")).to_have_count(0)
+        assert not fixture.commands("group-read") and not fixture.commands("desktop-read") and not errors
+        if role in ("support","vip"):
+            # More unread than fit on the latest page must not prevent replies.
+            for i in range(51):
+                fixture.incoming(FIRST, f"批量来信 {i}")
+            feed.locator(".live-row").filter(has_text="批量来信 50").click()
+            chat = page.locator(".chat-seats")
+            unread = chat.locator(".seat-unread")
+            expect(unread).to_contain_text("52 条未读")
+            draft = chat.locator("textarea[data-chat-draft]")
+            draft.fill("未读不阻塞群回复")
+            send = chat.get_by_role("button", name="在线发送")
+            expect(send).to_be_enabled()
+            send.click()
+            expect(chat.locator(".message.outgoing")).to_contain_text("未读不阻塞群回复")
+            expect(unread).to_contain_text("52 条未读")
+            sent, = fixture.commands("group-send")
+            assert sent["jid"] == FIRST and not fixture.commands("group-read") and not errors
+    finally:
+        context.close()
+        process.stdin.close()
+        process.wait(timeout=20)
+
+
 if __name__ == "__main__":
     with temporary_device(SCRIPT) as runtime:
         for code, role, number in [("S", "support", SELF), ("V", "vip", VIP)]:
@@ -236,5 +316,8 @@ if __name__ == "__main__":
             private_ui(browser, home, runtime)
             with TemporaryDirectory() as admin_home:
                 admin_ui(browser, admin_home, runtime)
+            for role,label in [("third","三方"),("support","客服群聊"),("vip","VIP 群聊")]:
+                with TemporaryDirectory() as channel_home:
+                    quick_channels(browser, channel_home, runtime, role, label)
             browser.close()
     print("PASS quick assistant QR and authorized support/VIP read receipts")

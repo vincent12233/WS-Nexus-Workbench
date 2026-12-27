@@ -28,6 +28,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
             for(const {row:prior} of pending.values()){
                 if(room){
                     if(prior.jid===room.jid && prior.token===room.token && prior.id===k.id){
+                        if(prior.author===row.author && prior.at===row.at && row.fresh)prior.fresh=true;
                         onRead?.(item,row);
                         return;
                     }
@@ -81,7 +82,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
                 const bytes=Buffer.concat(parts);
                 if(total!==size || !createHash('sha256').update(bytes).digest().equals(Buffer.from(msg.fileSha256??[])))throw Error('integrity');
                 pending.delete(token); // Once serialized, a later echo needs its own receipt check.
-                remember?.(row.phone,key,row.at);
+                remember?.(row.phone,key,row.at,!!row.history);
                 await emit(row.jid?'group-media':'private-media',{...row,data:bytes.toString('base64')});
             }catch{if(allowed())issue('download');}
             finally{pending.delete(token);}

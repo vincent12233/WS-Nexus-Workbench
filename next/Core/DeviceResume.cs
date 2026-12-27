@@ -12,11 +12,15 @@ internal sealed partial class DeviceImport
     sealed record SavedThread(string Phone,int Thread,int Customer);
     sealed record SavedRoom(int Id,string Jid,string Title,bool Media,long Since);
     sealed record ReceivePlan(string Scope,string Peer,bool Media,bool Portraits,bool IncludeArchived,
-        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary,SavedRoom[]? Rooms=null,SavedThread[]? Threads=null,Guid Epoch=default)
+        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false,string Engine=DirectClient.Primary,SavedRoom[]? Rooms=null,SavedThread[]? Threads=null,
+        Guid Epoch=default,bool AllRooms=false,bool AllRoomMedia=false,long AllRoomsSince=0)
     {
         internal JsonElement Args(string phone,string role)=>JsonSerializer.SerializeToElement(new {
             role,engine=Engine,scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
-            suggestFill=SuggestFill,fillWhenLinked=FillWhenLinked,me=phone,confirm=true,background=true
+            suggestFill=SuggestFill,fillWhenLinked=FillWhenLinked,me=phone,confirm=true,background=true,
+            // Legacy plans authorize only their saved rooms. Never infer
+            // permission for future groups from the size of that list.
+            allRooms=AllRooms,allRoomMedia=AllRoomMedia
         });
     }
 
@@ -95,8 +99,8 @@ internal sealed partial class DeviceImport
         if(plan==null)return new {started=false};
         if(plan.Engine!=DirectClient.Preferred(db,code,a.Generation) || args.Text("engine",24,plan.Engine)!=plan.Engine ||
            !DirectClient.HasSession(db,code,a.Generation,plan.Engine))return new {started=false};
-        if(a.IsSeat ? plan.Scope!="rooms" || plan.Rooms==null :
-           plan.Scope is not ("all" or "customers" or "single" or "known") ||
+        if(a.IsSeat ? plan.Scope!="rooms" || plan.Rooms==null || plan.AllRoomMedia && !plan.AllRooms :
+           plan.AllRooms || plan.AllRoomMedia || plan.Scope is not ("all" or "customers" or "single" or "known") ||
            plan.Scope=="known" && plan.Threads is not {Length:>0})throw Changed();
         var job=new Job(db,a,plan.Args(a.Phone,a.Role),true);
         job.BeginResume(plan);
@@ -141,6 +145,9 @@ internal sealed partial class DeviceImport
                 }
             }
             Start(db,plan!.Args(access.Phone,Role));
+            // A newly discovered group can have unread messages from the
+            // offline interval. Trust only the original sealed grant time.
+            if(allRooms && plan.AllRoomsSince>0)allRoomsSince=plan.AllRoomsSince;
             foreach(var grant in selected)rooms!.Watching.Add(grant.Id,grant);
             plan=null;
             if(receiveEpoch==Guid.Empty)
@@ -165,7 +172,8 @@ internal sealed partial class DeviceImport
             {
                 var selected=rooms.Watching.Values.Select(r=>new SavedRoom(r.Id,r.Group.group,r.Group.title,r.Media,r.Since)).ToArray();
                 SavePlan(db,access,PlanFile(db,access),new ReceivePlan("rooms","",false,false,false,false,false,
-                    Engine:direct!.Engine,Rooms:selected,Epoch:receiveEpoch));
+                    Engine:direct!.Engine,Rooms:selected,Epoch:receiveEpoch,AllRooms:allRooms,
+                    AllRoomMedia:allRooms && allRoomMedia,AllRoomsSince:allRooms?allRoomsSince:0));
                 AutoResume=true;
                 return;
             }

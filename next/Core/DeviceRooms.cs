@@ -31,6 +31,10 @@ internal sealed partial class DeviceImport
         {
             case "seat.directory": return job.Directory(new ModuleDb(db),args);
             case "seat.refresh": return job.RefreshRooms();
+            case "seat.watchAll":
+                job.WatchAll(db,args);
+                revision++;
+                return job.Progress();
             case "seat.watch":
             case "seat.unwatch":
                 var result=job.Subscribe(db,args,action=="seat.watch",serial);
@@ -57,6 +61,7 @@ internal sealed partial class DeviceImport
         sealed record Subscription(int Id,WahaClient.GroupHeader Group,long Since,bool Media)
         {
             public WahaClient.GroupHeader Group {get;set;}=Group;
+            public bool Media {get;set;}=Media;
             public Func<WahaClient.RoomMessage,bool>? AllowMedia;
             // Stable across socket rotation only. A new authorization gets a new queue.
             public string QueueId {get;init;}=Guid.NewGuid().ToString("N");
@@ -85,7 +90,7 @@ internal sealed partial class DeviceImport
             public Dictionary<string,Subscription> PictureGrants=new();
             public string Connection="",Request="";
             public long Deadline;
-            public long RefreshAt;
+            public long RefreshAt,DiscoveryAt,NextDiscovery;
             public long RetryAt;
             public int RetrySeconds=10;
             public bool Ready,PlanChanged;
@@ -104,7 +109,8 @@ internal sealed partial class DeviceImport
             Committed=true;
         }
 
-        bool Ready(RoomState state)=>state.Ready && (direct==null || state.Connection!="" && state.Connection==direct.Connection);
+        bool Ready(RoomState state)=>state.Ready && (direct==null || state.Connection!="" && state.Connection==direct.Connection &&
+            (state.Request=="" || Environment.TickCount64<state.Deadline));
 
         public object Directory(ModuleDb sql,JsonElement args)
         {
@@ -142,6 +148,39 @@ internal sealed partial class DeviceImport
             return new {ready=false};
         }
 
+        // An existing receiver needs a new, explicit grant to cover future joins.
+        // Do not replace live tokens when expanding the scope or enabling attachments.
+        public void WatchAll(SqliteConnection db,JsonElement args)
+        {
+            var state=rooms??throw Changed();
+            bool media=args.Flag("allRoomMedia"),files=args.Flag("sendFiles");
+            if(direct==null || phase!="online" || !Ready(state) || direct.Status!="WORKING" || direct.Me!=phone ||
+                !args.Flag("confirm") || !args.Flag("allRooms") || args.Int("generation",-1)!=access.Generation ||
+                args.Int("approval",-1)!=ApprovalVersion || media && Native || files && (!send || !media))throw Changed();
+            var previous=(allRooms,allRoomMedia,allRoomsSince,sendFiles);
+            var existing=state.Watching.Keys.ToHashSet();
+            var upgrades=media?state.Watching.Values.Where(g=>!g.Media).ToArray():[];
+            if(!allRooms)allRoomsSince=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            allRooms=true;
+            allRoomMedia=media;
+            sendFiles|=files;
+            try
+            {
+                foreach(var grant in upgrades)grant.Media=true;
+                IncludeJoinedRooms(db,state,true);
+                if(AutoResume)Remember(db,true);
+            }
+            catch
+            {
+                (allRooms,allRoomMedia,allRoomsSince,sendFiles)=previous;
+                foreach(var grant in upgrades)grant.Media=false;
+                foreach(var id in state.Watching.Keys.Where(k=>!existing.Contains(k)).ToArray())state.Watching.Remove(id);
+                throw;
+            }
+            state.RefreshAt=Math.Min(state.RefreshAt,Environment.TickCount64+60_000);
+            SetDeviceWatches(state);
+        }
+
         public object Subscribe(SqliteConnection db,JsonElement args,bool watch,object serial)
         {
             var state=rooms??throw Changed();
@@ -154,10 +193,13 @@ internal sealed partial class DeviceImport
                 if(AutoResume)ClearPlan(db);
                 GroupPictures.Save(new ModuleDb(db),Account,access.Generation,state.Watching[id].Group.group,"");
                 state.Watching.Remove(id);
-                if(AutoResume)Remember(db,true);
+                // A stop is durable. A later refresh or restart must not silently re-add it.
+                allRooms=allRoomMedia=false;
+                state.DiscoveryAt=0;
                 if(history?.Scope.Id==id)CancelHistory();
                 state.Approval="";
                 if(direct!=null)SetDeviceWatches(state);
+                if(AutoResume)Remember(db,true);
                 return new {id};
             }
             string jid=args.Text("jid",64);
@@ -294,7 +336,7 @@ internal sealed partial class DeviceImport
             state.Ready=true;
             state.RetryAt=0;
             state.RetrySeconds=10;
-            state.RefreshAt=Environment.TickCount64+300_000;
+            state.RefreshAt=Environment.TickCount64+(allRooms?60_000:300_000);
             state.CatalogNotice="";
             foreach(var grant in state.Watching.Values.ToArray())
             {

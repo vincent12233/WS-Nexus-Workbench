@@ -339,6 +339,20 @@ def check_seats(call, runtime):
     second = finish(call, dict(separate, operation=started["operation"]), more=True)
     assert second["added"] == 1 and not second["nextAnchor"]
     assert call("automation.batches", account="V", channel="vip")["total"] == 2
+    # A busy group can fill an entire page without the second changing.
+    # Continue once with the new participant key, then stop on a replay.
+    pending, command = request(call, device, separate)
+    tied = [dict(id=f"H{i}", at=command["anchor"]["at"], body=f"同秒群聊 {i}",
+                 author="9988@lid", outgoing=False) for i in range(50)]
+    device.reply(command, tied)
+    page = finish(call, pending, more=True)
+    assert page["added"] == 50 and page["nextAnchor"] == call("device.historyInfo", **separate)["anchor"] != ""
+    pending, command = request(call, device, separate)
+    assert command["anchor"]["key"] == "H49" and command["anchor"]["author"] == "9988@lid"
+    device.reply(command, tied)
+    replay = finish(call, pending, more=True)
+    assert replay["duplicate"] == 50 and not replay["nextAnchor"]
+    assert call("assistant.room", **separate)["unread"] == 1
     assert call("assistant.seatHistory", **room, op="batches")["rows"] == [batch]
     call("device.stop", **vip)
 
