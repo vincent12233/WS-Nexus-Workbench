@@ -1,0 +1,53 @@
+/* The shell stays the same width when the active tool or the colour scheme changes. */
+.sidebar {
+  background: radial-gradient(ellipse 180% 38% at 20% 0%, color-mix(in srgb,var(--graph) 74%,transparent), transparent), var(--nav);
+  --rule: #ffffff20;
+}
+.sidebar .brand { font-weight: 680; letter-spacing: -.045em; gap: 11px }
+.sidebar .brand svg { width: 34px; height: 34px; padding: 4px; border-radius: 10px; background: #ffffff0c; box-shadow: inset 0 0 0 1px #ffffff1f }
+.sidebar .brand span { color: white }
+.nav-toggle .sidebar nav h4 {
+  color: var(--quiet); display: flex; align-items: center; gap: 10px;
+  font-size: 11px; font-weight: 550; letter-spacing: .12em;
+}
+.nav-toggle .sidebar nav h4::after { content: ""; height: 1px; background: var(--rule); flex: 1 }
+.sidebar .nav-item { --icon: var(--quiet); border-radius: 9px }
+.sidebar .nav-item[aria-current] {
+  color: white;
+  background: linear-gradient(100deg,color-mix(in srgb,var(--lilac) 21%,transparent),color-mix(in srgb,var(--lilac) 10%,transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--lilac) 16%,transparent);
+}
+.sidebar .nav-item[aria-current]:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--lilac) 24%,transparent) }
+.sidebar .nav-item[aria-current]::before {
+  content:""; position: absolute; width: 3px; height: 50%; left: 0;
+  background: var(--lilac); border-radius: 3px; top: 25%;
+}
+.sidebar .nav-item[aria-current] svg { color: var(--lilac) }
+.sidebar .nav-item [data-slot] { min-width: 18px; line-height: 18px; background: #ffba8f; color: #47240e; font-weight: 700 }
+.nav-toggle .nav-bottom { padding-block: 9px }
+.nav-toggle .profile { background: #ffffff09; border: 1px solid #ffffff0e }
+.nav-toggle .profile small { color: var(--quiet); margin-top: 2px }
+.bar { background: var(--paper) }
+.bar .current-page { color: var(--ink); background: var(--rail) }
+.bar .page-switch { font-weight: 600 }
+.bar .page-switch svg:first-child { color: var(--accent) }
+.bar .page-switch:hover { background: var(--hover) }
+.bar .demo-label { gap: 6px; border-radius: 20px; margin-right: 4px; padding: 5px 9px }
+.bar .demo-label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--signal) }
+@media(min-width:1041px) {
+  .bar .quick { width: clamp(198px,17vw,278px); flex-shrink: 1; min-width: 112px; background: var(--rail); border-color: var(--rule) }
+  .bar .quick span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .bar .quick svg, .bar .quick kbd { flex: none }
+  .bar .quick:hover { border-color: var(--border); color: var(--ink) }
+  .bar .quick:focus-visible { background: var(--paper); border-color: var(--signal) }
+}
+@media(max-width:760px) { .bar .quick-lock { display:none } }
+@media(max-height:800px) {
+  .nav-toggle .sidebar nav h4 { margin-block: 11px 5px }
+  .nav-toggle .nav-bottom { padding-block: 4px }
+}
+@media(forced-colors:active) {
+  .sidebar .nav-item[aria-current] { outline: 1px solid Highlight; outline-offset: -1px }
+  .sidebar .nav-item[aria-current]::before { background: Highlight }
+  .sidebar .nav-item[aria-current] svg { color: ButtonText }
+}

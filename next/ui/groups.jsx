@@ -1,12 +1,12 @@
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
-import { User, Search, Settings, FileUp, PanelLeft, RotateCcw, Bell, Review, Plus, Sliders, Ellipsis, Radio, ChevronRight } from './icons.js'
+import { User, Search, Settings, FileUp, PanelLeft, RotateCcw, Bell, Review, Plus, Sliders, Ellipsis, Radio, ChevronRight, X } from './icons.js'
 import { Tabs, Modal, Pager, Empty, collectPages, exportCsv, exportWorkbook } from './modules.jsx'
 import { Avatar } from './overview.jsx'
 import { avatarUrl } from './data.js'
 import { portraitThumbnail } from './device-portraits.jsx'
-import { fileData, parseText } from './customers.jsx'
+import { fileData, parseText, RecordSteps } from './customers.jsx'
 import { LegacyRosters } from './legacy-rosters.jsx'
 import { CatalogBridge } from './catalog-bridge.jsx'
 import { GroupSync, RosterCheck } from './group-sync.jsx'
@@ -19,6 +19,8 @@ import './groups.css'
 const api=(action,args)=>call('groups.'+action,args)
 const feedIssue=m=>m?.stale?'接收范围待重新授权':m?.paused?'文件接收暂停':''
 const roles={member:'成员',admin:'管理员',owner:'群主'}
+const profileStates={complete:'已补齐',name:'姓名待补充',photo:'头像待补充',review:'待核实'}
+const membershipStates={active:'在群',earlier:'在群记录较早',left:'已退群'}
 const policies={unknown:'发言权限未知',all:'全员可发言',admins:'仅管理员可发言'}
 const kinds={baseline:'名册观察',join:'进群',rejoin:'再次进群',leave:'退群',remove:'被移除'}
 const statuses={applied:'已写入',pending:'待核对',ignored:'已忽略',stale:'重复或过期',excluded:'已排除'}
@@ -26,6 +28,7 @@ const states={unknown:'未知',delivered:'已送达',unread:'明确未读',read:
 const labels={members:'成员名册',events:'进退动态',identity:'身份核对',tracks:'指定阅读',targets:'回执明细',speech:'群发言',syncLog:'同步记录',exclusions:'排除号码',log:'排除记录'}
 const titles={save:'群组设置',roster:'录入名册',event:'人工登记',resolve:'核实成员身份',track:'指定消息',speech:'登记发言',receipt:'登记回执',exclude:'批量排除',detail:'事件详情'}
 const en={
+  上一位成员:'Previous member',下一位成员:'Next member',清除成员筛选:'Clear member filters',移除筛选:'Remove filter',成员筛选条件:'Member filters',
   范围:'Scope',全局:'Global',当前监控号:'Current monitor',管理全局排除:'Manage global exclusion',全局排除设置:'Global exclusions',
   同步记录:'Sync log',已启用:'Enabled',监控中:'Monitored',本轮未发现:'Missing from latest directory',异常:'Issues',全部:'All',成员详情:'Member details',成员角色:'Role',成员操作:'Member actions',
   关闭成员详情:'Close member details',在群成员:'Current members','今日进群 / 退群':'Joined / left today',姓名覆盖率:'Name coverage',头像覆盖率:'Photo coverage',
@@ -828,21 +831,38 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   },[data,selection])
   const actionable=(fn)=>data.rows.filter(r=>(!checked.length||checked.includes(r.id))&&fn(r)).map(r=>r.id)
   const alerts=actionable(r=>r.notice===1),pending=actionable(r=>r.status==='pending')
+  const memberFilters=tab==='members'&&[
+    [view.query,{query:''},true],
+    [roles[view.role],{role:''}],
+    [profileStates[view.profile],{profile:''}],
+    [membershipStates[view.status],{status:''}],
+    [view.vip?'仅VIP':view.nonVip?'非VIP':'',{vip:false,nonVip:false}],
+    [view.sort==='name'?'按姓名排序':'',{sort:''}]
+  ].filter(([label])=>label)
   const controls=tab==='members'?<>
     <div class="grp-filters">
       <label class="find"><Search/><SearchInput aria-label={t('搜索成员姓名或号码')} type="search" placeholder={t('搜索成员姓名或号码')} value={view.query||''} onInput={e=>filter({query:e.currentTarget.value})}/></label>
       <select aria-label={t('角色筛选')} value={view.role||''} onChange={e=>filter({role:e.currentTarget.value})}>{choices({'':'全部角色',...roles})}</select>
       <select aria-label={t('资料状态')} value={view.profile||''} onChange={e=>filter({profile:e.currentTarget.value})}>
-        {choices({'':'资料状态',complete:'已补齐',name:'姓名待补充',photo:'头像待补充',review:'待核实'})}</select>
+        {choices({'':'资料状态',...profileStates})}</select>
       <button class="btn" aria-expanded={moreFilters} onClick={()=>expand(!moreFilters)}><Sliders/>{t('筛选')}{!!(view.status||view.vip||view.nonVip||view.sort)&&' •'}</button>
       <button class="btn" aria-label={t('导出筛选结果')} disabled={!data.total||busy} onClick={()=>run('export')}><Download/>{t('导出')}</button>
     </div>
     {moreFilters&&<div class="grp-line">
       <select aria-label={t('在群状态')} value={view.status||''} onChange={e=>filter({status:e.currentTarget.value})}>
-        {choices({'':'全部状态',active:'在群',earlier:'在群记录较早',left:'已退群'})}</select>
+        {choices({'':'全部状态',...membershipStates})}</select>
       <select aria-label="VIP" value={view.vip?'vip':view.nonVip?'normal':''} onChange={e=>filter({vip:e.currentTarget.value==='vip',nonVip:e.currentTarget.value==='normal'})}>
         {choices({'':'全部客户',vip:'仅VIP',normal:'非VIP'})}</select>
       {button(view.sort==='name'?'按时间排序':'按姓名排序',()=>filter({sort:view.sort==='name'?'':'name'}))}
+    </div>}
+    {memberFilters.length>0&&<div class="grp-applied" role="group" aria-label={t('成员筛选条件')}>
+      <button class="link" onClick={()=>filter(Object.assign({},...memberFilters.map(([,clear])=>clear)))}>{t('清除成员筛选')}</button>
+      {memberFilters.map(([label,clear,query])=>{
+        const value=query?t('搜索')+' · '+label:t(label)
+        return <button key={Object.keys(clear)[0]} title={value} aria-label={t('移除筛选')+' '+value} onClick={()=>filter(clear)}>
+          <span>{value}</span><X/>
+        </button>
+      })}
     </div>}
   </>:<div class="toolbar">
     <label class="find"><Search/><SearchInput type="search" placeholder={t('查找当前列表')} value={view.query||''} onInput={e=>filter({query:e.currentTarget.value})}/></label>
@@ -1018,6 +1038,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       </aside>}
       {selected&&<div class="grp-frame" inert={!!retaining}><MemberPanel key={[generation,groupId,selected.id,selected.customer,selected.version,selected.stamp,selected.linked].join('/')}
         row={selected} revision={loaded.revision} {...{groupId,generation,portrait,roles,t,go,notify,select,startChat,openChat,busy}}
+        steps={<RecordSteps rows={display.rows} current={selected} open={setFocus} previous={t('上一位成员')} next={t('下一位成员')}/>}
         close={()=>setFocus(false)} retry={()=>retry(selected)} actions={()=>setAction(selected.id)}/></div>}
       {actionRow&&<Modal title={t('成员操作')} close={()=>setAction(null)}>
         <div class="grp-form" onClick={e=>{if(e.target.closest('button'))setAction(null)}}>

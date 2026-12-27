@@ -4,7 +4,8 @@ import {boxNames} from './data.js'
 import {ActiveConnections} from './device.jsx'
 import {Modal} from './modules.jsx'
 import {syncAccounts} from './reception-state.mjs'
-import {CircleAlert,RotateCcw} from './icons.js'
+import {CircleAlert,RotateCcw,Radio,Send,Search,X} from './icons.js'
+import {SearchInput} from './search-input.jsx'
 import './sync-center.css'
 
 function SyncRow({item,go,notify,inspect}){
@@ -19,7 +20,7 @@ function SyncRow({item,go,notify,inspect}){
     r.groupGap||r.historyGap||r.historyMissingNumbers||r.historyNumberConflict?'存在缺口':
     r.canRetryArchive||r.notice?'请核对记录':r.archiveWaiting?'等待归档核对':'未报告缺口'
   const actions=r||item.stopped
-  return <article data-sync-account={account} class="sync-account" data-alert={item.alert}>
+  return <article data-sync-account={account} data-role={role} class="sync-account" data-alert={item.alert}>
     <div class="sync-title">
       <strong>{boxNames[role]} · {account}</strong>
       <span data-connected={item.connected}>{item.status}</span>
@@ -48,6 +49,7 @@ function SyncRow({item,go,notify,inspect}){
 export function SyncCenter({connections,close,go,notify,inspect,connect}){
   const [accounts,update]=useState(null)
   const [filter,choose]=useState('all')
+  const [query,search]=useState('')
   const [error,warn]=useState('')
   const [refresh,reload]=useState(0)
   useEffect(()=>{
@@ -66,20 +68,28 @@ export function SyncCenter({connections,close,go,notify,inspect,connect}){
   },[refresh])
   const all=syncAccounts(accounts||[],connections)
   const attention=all.filter(a=>a.alert).length
-  const rows=all.filter(a=>filter==='all'||(filter==='alert'?a.alert:a.role===filter))
+  const term=query.trim().toLowerCase()
+  const rows=all.filter(a=>(filter==='all'||(filter==='alert'?a.alert:a.role===filter))&&
+    (!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term)))
   return <Modal title="消息同步中心" wide close={close}>
     <section class="sync-hub">
       <div class="sync-head">
-        {accounts&&<><strong>{all.filter(a=>a.connected).length} / {all.length} 已连接</strong>
+        {accounts&&<><strong><Radio/>{all.filter(a=>a.connected).length} / {all.length} 已连接</strong>
+          <span><Send/>{all.filter(a=>a.canSend).length} 个可发送</span>
           <span class={attention?'sync-warn':''}><CircleAlert/>{attention} 个需留意</span></>}
         <button class="link" onClick={()=>reload(n=>n+1)}><RotateCcw/>刷新状态</button>
       </div>
       <div class="sync-tabs" role="group" aria-label="筛选同步状态">
         {Object.entries({all:'全部',alert:'需留意',...boxNames}).map(([key,title])=>
           <button type="button" key={key} aria-pressed={filter===key} onClick={()=>choose(key)}>{title}</button>)}
+        <div class="sync-find">
+          <Search/><SearchInput type="search" aria-label="搜索同步账号" value={query} maxLength={120} placeholder="搜索账号或渠道"
+            onInput={e=>search(e.currentTarget.value)}/>
+          {query&&<button type="button" aria-label="清空账号搜索" onClick={()=>search('')}><X/></button>}
+        </div>
       </div>
       {error?<p class="sync-warn" role="alert">{error}</p>:!accounts?<p role="status">正在读取同步状态…</p>:
-        !rows.length?<p>{!all.length?'暂无已启用接收的账号。':filter==='alert'?'暂无需要核对的异常。':'该渠道暂无已启用接收的账号。'}</p>:
+        !rows.length?<p role="status">{!all.length?'暂无已启用接收的账号。':term?'当前筛选下没有匹配的账号。':filter==='alert'?'暂无需要核对的异常。':'该渠道暂无已启用接收的账号。'}</p>:
         rows.map(item=><SyncRow key={JSON.stringify([item.role,item.account,item.generation,item.device?.ticket])}
           {...{item,go,notify,inspect}}/>)}
       <p class="sync-help">接收和已读统计仅限本次连接。已提交表示设备已发出同步请求，手机上的未读数请以手机为准。待核对的发送记录在断线后保留。</p>

@@ -1,7 +1,7 @@
 import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
-import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
-import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw} from './icons.js'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
+import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw,X} from './icons.js'
 import {call,trial} from './api.js'
 import {groupRow,taskKey,reasonLabel} from './group-replies.mjs'
 import {GroupPicture} from './group-picture.jsx'
@@ -19,7 +19,33 @@ function Count({n}){
   return n>0?<span class="live-count" title={n+' 条未读'} aria-label={'未读 '+n}>{n}</span>:null
 }
 
-export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync}){
+function BoardSearch({value,change}){
+  const input=useRef()
+  function clear(){
+    change('')
+    input.current.focus()
+  }
+  function keys(e){
+    if(e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return
+    if(e.key==='Escape'&&value){e.preventDefault();clear()}
+    if(e.key==='ArrowDown'){
+      e.preventDefault()
+      input.current.closest('.live-overview').querySelector('.live-rows[aria-busy=false] .live-row')?.focus()
+    }
+    // A broad search never implicitly opens the first conversation.
+    if(e.key==='Enter')e.preventDefault()
+  }
+  return <div class="live-find" role="search" data-active={!!value}>
+    <Search/><SearchInput type="search" inputRef={input} value={value} maxLength={120} onKeyDown={keys}
+      aria-label="搜索四栏会话" placeholder="搜索四栏会话" aria-keyshortcuts="Control+F Meta+F"
+      title="跨四栏搜索姓名、号码、群名或群编号。按 ↓ 聚焦结果，Esc 恢复各栏筛选。"
+      onInput={e=>change(e.currentTarget.value)}/>
+    {value?<button type="button" title="清空搜索并恢复各栏筛选" aria-label="清空搜索并恢复各栏筛选" onClick={clear}><X/></button>:
+      <kbd aria-hidden="true">Ctrl F</kbd>}
+  </div>
+}
+
+export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync,boardQuery,searchBoard}){
   const total=Object.values(chatUnread).reduce((a,b)=>a+b,0)
   const warning=channels.some(([key])=>receptionState(connections,key).alert)
   return <>
@@ -30,6 +56,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
       </div>
       <span class="live-total">未读 <b>{total}</b> 条</span>
       <WaitingTotal replies={replies} show={showWaiting}/>
+      {overview&&<BoardSearch value={boardQuery} change={searchBoard}/>}
       {!overview&&role==='third'&&<button class="link" onClick={switchThird}>{localThird?'在线私聊':'本机记录'}<ChevronRight/></button>}
       {connect&&<button class="link sync-launch" data-alert={warning} title="消息同步中心" aria-label="消息同步中心" onClick={openSync}><RotateCcw/><span>同步中心</span></button>}
       {connect&&<button class="link" title="关联设备" aria-label="关联设备" onClick={connect}><Radio/><span>关联设备</span></button>}
@@ -48,7 +75,7 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
           title={name+detail+' · Alt + '+(i+1)} aria-pressed={!overview&&role===key} onClick={()=>{if(overview||role!==key)switchTo(key)}}>
           <span class="live-icon"><Icon/></span><strong>{name}</strong><Count n={chatUnread[key]}/>
           {mentions>0&&<span class="live-mentions" title={mentions+' 条 @我待回复'}>@{mentions}</span>}
-          {overview&&<span class="live-enter">{status}<ChevronRight/></span>}
+          {overview&&<span class="live-enter">{status||<kbd aria-hidden="true">Alt {i+1}</kbd>}<ChevronRight/></span>}
         </button>
       })}
     </div>
@@ -59,11 +86,11 @@ export function InboxBar({overview,toggle,role,switchTo,localThird,switchThird,c
 export function useInboxKeys(ready,scope,container='.people',item='.person'){
   const input=useRef(),pending=useRef()
   function navigate(key,from){
-    const rows=[...input.current.closest(container).querySelectorAll(item)]
+    const rows=[...(input.current||from).closest(container).querySelectorAll(item)]
     if(!rows.length)return
     const index=rows.indexOf(from)
     if(key==='Enter'){rows[0].focus();rows[0].click();return}
-    if(key==='ArrowUp'&&index===0)return input.current.focus()
+    if(key==='ArrowUp'&&index===0)return (input.current||from.closest('.live-overview')?.querySelector('.live-find input'))?.focus()
     const next=key==='Home'?0:key==='End'?-1:key==='ArrowDown'?index+1:index<0?-1:index-1
     rows.at(next)?.focus()
   }
@@ -86,8 +113,14 @@ export function useInboxKeys(ready,scope,container='.people',item='.person'){
 }
 
 export function LiveBoard(props){
+  // A cross-channel lookup is temporary. Its filters and scroll positions
+  // must never overwrite the independent queues, including waiting tasks.
+  const temporary=useRef({})
+  const finding=!!props.lookup
+  useLayoutEffect(()=>{if(!finding)temporary.current={}},[finding])
   return <div class="live-board">
-    {channels.map(([role,name])=><Column key={role} {...props} role={role} name={name}/>)}
+    {channels.map(([role,name])=><Column key={role+finding} {...props} role={role} name={name}
+      memory={finding?temporary:props.memory}/>)}
   </div>
 }
 
@@ -166,14 +199,15 @@ function ReceptionHint({role,account,connections}){
     empty?'手机未返回可用私聊消息。':'尚未收到可展示的私聊消息。'}</small>
 }
 
-function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory,waitingFirst}){
+function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory,waitingFirst,lookup}){
   const personal=role==='assistant'||role==='third',group=role==='vip'||role==='support'
   // The toolbar total opens these columns once on their waiting list.
-  const [params,setParams]=useState(()=>{
+  const [local,setParams]=useState(()=>{
     if(!waitingFirst.current.delete(role))return memory.current[role]?.params||defaults
     delete memory.current[role]
     return {...defaults,waitingOnly:true}
   })
+  const params=useMemo(()=>lookup&&lookup!==local.query?{...local,query:lookup,pages:defaults.pages}:local,[lookup,local])
   const {query,account,unreadOnly,waitingOnly,taskFilter,pages}=params
   const tasks=group&&waitingOnly
   const cursor=pages.at(-1)
@@ -188,7 +222,7 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
   const refresh=useRef()
   const snapshot=useRef()
   const ready=result?.params===params
-  const visible=result&&result.params.account===account&&result.params.unreadOnly===unreadOnly&&result.params.waitingOnly===waitingOnly&&result.params.taskFilter===taskFilter?result:null
+  const visible=result&&(!lookup||ready)&&result.params.account===account&&result.params.unreadOnly===unreadOnly&&result.params.waitingOnly===waitingOnly&&result.params.taskFilter===taskFilter?result:null
   const select=useRef()
   select.current=ready?onSelect:()=>{}
   const day=new Date().toDateString()
@@ -197,7 +231,9 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
     setFresh(false)
     anchor.current=head.current=null
     restore.current=0
-    setParams({...params,pages:defaults.pages,...change})
+    const next={...params,pages:defaults.pages,...change}
+    memory.current[role]={params:next,scroll:0}
+    setParams(next)
   }
   // Serialize revisions for this exact filter. A slow page may finish, but an
   // obsolete search/account can never replace the current account's rows.
@@ -278,22 +314,25 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
   useLayoutEffect(()=>{
     if(ready&&list.current){
       list.current.scrollTop=restore.current
-      return ()=>{if(list.current)memory.current[role]={params,scroll:list.current.scrollTop}}
+      return ()=>{if(list.current&&(!memory.current[role]||memory.current[role].params===params))memory.current[role]={params,scroll:list.current.scrollTop}}
     }
   },[ready])
   const options=role==='assistant'?accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>({code:a.name.slice(3)})):result?.accounts||(waitingOnly&&role==='third'&&thirdAccounts)||[]
   const behind=personal&&waitingOnly&&visible?.counts?disconnected(visible.counts,connections,role,account):[]
   const Icon=icons[role]
   return <section class="live-column" onKeyDown={move} data-role={role} aria-label={name}>
-    <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
-      placeholder={tasks?'搜索群名、发言人或负责人':group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>
-    <div class="live-filter">
-      {['全部','未读',...(personal||!demo&&!trial?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
-        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
+    <div class="live-column-search">
+      {lookup?<div class="live-match" role="status"><Search/><b>四栏搜索</b><span>{error?'加载失败':ready?'本页 '+result.rows.length+' 项':'搜索中…'}</span></div>:
+        <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
+          placeholder={tasks?'搜索群名、发言人或负责人':group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>}
       {ready&&(fresh||pages.length>1)&&<button class="live-new" onClick={()=>{
         if(pages.length>1)patch({})
         else {list.current.scrollTop=0;setFresh(false)}
       }}>{pages.length>1?'↑ 返回最新':'↑ 有新消息'}</button>}
+    </div>
+    <div class="live-filter">
+      {['全部','未读',...(personal||!demo&&!trial?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
+        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
       <select value={account} aria-label={name+'账号'} onChange={e=>patch({account:e.currentTarget.value})}>
         <option value="">全部账号</option>
         {account&&!options.some(a=>a.code===account)&&<option value={account}>{account}（不可用）</option>}
@@ -321,7 +360,8 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
         <span class="live-icon"><Icon/></span>
         {visible.params.query?'没有匹配的会话':tasks?taskFilter==='open'?'暂无群聊待回复':'暂无符合条件的群消息':waitingOnly?'近 24 小时暂无待回复':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
         {personal&&!visible.params.query&&!unreadOnly&&!waitingOnly&&<ReceptionHint {...{role,account,connections}}/>}
-        {account||visible.params.query||unreadOnly||waitingOnly?<button class="link" onClick={()=>patch(defaults)}>清除筛选并显示全部</button>:
+        {lookup&&!account&&!unreadOnly&&!waitingOnly?null:
+          account||visible.params.query||unreadOnly||waitingOnly?<button class="link" onClick={()=>patch(defaults)}>{lookup?'清除此栏筛选':'清除筛选并显示全部'}</button>:
           <button class="link" onClick={()=>patch({})}>刷新会话</button>}
         <button class="link" onClick={()=>onSelect(role,null,account)}>打开{name}<ChevronRight/></button>
       </div>}

@@ -2326,6 +2326,7 @@ function ChatInbox(props) {
   const [syncOpen,setSyncOpen]=useState(false)
   useEffect(()=>{if(!active)setSyncOpen(false)},[active])
   const [overview,setOverview]=useState(()=>!Object.keys(target||{}).length)
+  const [boardQuery,searchBoard]=useState('')
   const [board,redraw]=useState(0)
   const waitingFirst=useRef(new Set())
   const replies=useWaitingReplies(active&&!props.demo&&!trial,[props.revision,props.peerRevision,JSON.stringify(props.chatUnread),...Object.keys(boxNames).map(k=>intakeStamp(props.connections,k))].join('/'))
@@ -2432,10 +2433,11 @@ function ChatInbox(props) {
     function switchBox(e) {
       if(e.isComposing||e.keyCode===229||e.defaultPrevented)return
       if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='f'){
-        const column=document.activeElement?.closest('.live-column')||document.querySelector('.live-column')
-        if(column&&!document.querySelector('dialog[open]')){
+        const input=document.activeElement?.closest('.live-column')?.querySelector('input')||
+          document.querySelector('.live-overview .live-find input')
+        if(input&&!document.querySelector('dialog[open]')){
           e.preventDefault()
-          const input=column.querySelector('input');input.focus();input.select()
+          input.focus();input.select()
           return
         }
         const find=panels.current?.querySelector('.chat-find:enabled')||document.querySelector('.chat-seats .room-find:enabled')
@@ -2505,11 +2507,12 @@ function ChatInbox(props) {
   </Modal>
   const privateAccounts=role==='third'?(props.thirdAccounts||[]).map(a=>({name:'三方 '+a.code})):props.accounts
   function showWaiting(){
+    searchBoard('')
     waitingFirst.current=new Set(replies.roles)
     clearSelection()
     setOverview(true);redraw(n=>n+1)
   }
-  const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,switchTo}} connections={props.connections} toggle={value=>{if(value!==overview){clearSelection();setOverview(value)}}} localThird={localThird}
+  const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,switchTo,boardQuery,searchBoard}} connections={props.connections} toggle={value=>{if(value!==overview){clearSelection();setOverview(value)}}} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
     chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>
     {syncOpen&&active&&<SyncCenter connections={props.connections} notify={props.notify} close={()=>setSyncOpen(false)}
@@ -2517,7 +2520,7 @@ function ChatInbox(props) {
       inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
     {connecting&&active&&<ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>}</>
   if(overview)return <div class="chat-workspace live-overview">{inboxBar}
-    <LiveBoard key={board} {...props} {...{Preview,InboxTime,memory,waitingFirst}} loadPrivate={inbox} onSelect={(key,row,account)=>{
+    <LiveBoard key={board} {...props} {...{Preview,InboxTime,memory,waitingFirst}} lookup={boardQuery.trim()} loadPrivate={inbox} onSelect={(key,row,account)=>{
       setDrawer('');setJump(null)
       if(key==='assistant'||key==='third'&&!row?.local){
         if(key==='third'){setLocalThird(false);thirdLink.current=null}
@@ -3236,7 +3239,7 @@ function RoomDesk({thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,r
     {catalog&&active&&seat?.enabled&&row?.ticket===catalog.ticket&&<SeatDirectory row={row} initial={catalog.initial} open={open} close={()=>setCatalog(null)}/>}
     {id&&seat?<RoomThread go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id+'-'+roomAnchor} {...{role,account,id,roomAnchor,notify,refresh,reload,setDrawer,row,directory,manage,revision}}
       liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled} deleted={seat.deleted}/>:
-      <div class="empty-chat"><h2>{boxNames[role]}</h2>
+      <div class="empty-chat"><MessageIcon/><h2>{boxNames[role]}</h2>
         <p>{row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
         <button class="btn" onClick={()=>go('accounts',{role,tab:'accounts'})}>管理{boxNames[role]}账号</button>
       </div>}
@@ -3249,7 +3252,7 @@ function RoomDesk({thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,r
         <dt>发送权限</dt><dd>{seat.enabled&&row?.watching.includes(id)&&row.send&&!pending?'已授权':'仅本地记录'}</dd>
       </dl>
       <header>各渠道未读</header>
-      {Object.entries(boxNames).map(([key,label])=><button key={key} onClick={()=>switchTo(key)}>{label}<b>{chatUnread?.[key]||0}</b></button>)}
+      {Object.entries(boxNames).map(([key,label])=><button key={key} data-role={key} onClick={()=>switchTo(key)}>{label}<b>{chatUnread?.[key]||0}</b></button>)}
     </aside>}
   </div>
 }

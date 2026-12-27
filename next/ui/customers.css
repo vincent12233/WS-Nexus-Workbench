@@ -38,7 +38,12 @@
 .crm-inline, .crm-person, .crm-col, .crm-view, .crm-brief { display: flex; align-items: center; gap: 12px }
 .crm-person { flex-wrap: wrap; margin-block: 8px 12px; overflow-wrap: anywhere }
 .crm-person .icon, .crm-spacer { margin-left: auto }
-.crm-card .crm-person .avatar { width: 52px; height: 52px }
+.crm-card .crm-person { padding:16px; background:linear-gradient(109deg,var(--selected),var(--paper)); border:1px solid var(--rule); border-radius:12px }
+.crm-card .crm-person .avatar { width: 60px; height: 60px }
+.crm-field-mode { display:flex; gap:7px; align-items:center; margin-top:16px; color:var(--body); font-size:13px; cursor:pointer; width:fit-content }
+.crm-card .crm-grid { border:1px solid var(--rule); border-radius:10px; overflow:hidden; gap:0; background:var(--paper) }
+.crm-card .crm-grid > div { box-shadow:1px 1px 0 var(--rule); padding:11px 14px }
+.crm-card .crm-grid dd { font-weight:530; font-size:14px }
 .crm-card .module-tabs { overflow-x: auto; margin: 10px 0 18px; gap: 22px; max-width: 100%; scrollbar-width: thin }
 .crm-card .module-tabs button { white-space: nowrap; height: 40px }
 .crm-card .crm-brief { background: var(--rail); color: var(--body); padding: 12px 16px; border-radius: var(--radius); font-size: 13px; flex-wrap: wrap }
@@ -168,7 +173,9 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-board { flex: 1; min-width: 0; container: crm-board / inline-size }
 .crm-board > :not(.crm-scroll),.crm-side > * { flex-shrink: 0 }
 .crm-board > .module-tabs { margin: 0; height: 59px; padding: 0 23px; gap: 30px; overflow-x: auto; white-space: nowrap }
-.crm-board > .module-tabs button { gap: 6px }
+.crm-board > .module-tabs button { gap: 6px; font-weight:540 }
+.crm-board > .module-tabs button[aria-pressed=true] span { background:var(--selected); color:var(--accent) }
+.crm-board > .module-tabs button span { background:var(--rail); padding:2px 7px; border-radius:6px; font-variant-numeric:tabular-nums }
 .crm-board > .module-tabs button[aria-pressed=true] { background: transparent; box-shadow: none }
 .crm-board > .module-tabs button[aria-pressed=true]::after { content: ''; height: 3px }
 .crm-board > .module-tabs button:last-child:not([aria-pressed=true]) span:not(:empty) { color: var(--alert) }
@@ -198,7 +205,11 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-board-list table { table-layout: fixed; min-width: 804px; color: var(--body); font-size: 13.5px }
 .crm-board-list :is(th,td) { padding: 0 7px 0 0; overflow: hidden; text-overflow: ellipsis }
 .crm-board-list :is(th,td):first-child { padding-left: 22px }
-.crm-board-list th { height: 42px; background: var(--crm-heading); color: var(--quiet); z-index: 1; border-top: 1px solid var(--crm-line); font-size: 12.5px; font-weight: 500 }
+.crm-board-list th { height: 42px; background: var(--crm-heading); color: var(--body); z-index: 1; border-top: 1px solid var(--crm-line); font-size: 13px; font-weight: 600 }
+.crm-board-list td { font-variant-numeric:tabular-nums }
+.crm-board-list td[data-field=contacted] { color:var(--quiet); font-size:13px }
+.crm-board-list td[data-field=phase] .crm-chip { border-radius:7px; padding:4px 7px }
+.crm-board-list td[data-field=phase] .crm-chip::before { content:""; display:inline-block; vertical-align:middle; width:6px; height:6px; border-radius:50%; margin-right:5px; background:currentColor }
 .crm-board-list th button { min-height: 32px; gap: 5px }
 .crm-board-list th button:hover,.crm-board-list th[aria-sort] .glyph { color: var(--accent) }
 .crm-board-list th .glyph { width: 15px; height: 15px }
@@ -232,11 +243,11 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-face img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit }
 .crm-dot { position: absolute; bottom: -1px; right: 0; border-radius: 50%; width: 13px; height: 13px; background: #16bd82; border: 2px solid var(--paper) }
 .crm-chip { display: inline-block; max-width: 100%; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 1.25; padding: 4px 8px; font-weight: 540; border-radius: 6px }
-.crm-directory [data-tint=green] { color: #04775e; background: #e2f7ef }
-.crm-directory [data-tint=gray] { color: #566b77; background: #f0f3f6 }
-.crm-directory [data-tint=blue] { color: #356cbd; background: #e9f1ff }
-.crm-directory [data-tint=purple] { color: #7050b9; background: #f0eaff }
-.crm-directory [data-tint=amber] { color: #a76214; background: #fff3e3 }
+.crm-directory [data-tint=green] { color:var(--accent); background:var(--selected) }
+.crm-directory [data-tint=gray] { color:var(--body); background:var(--rail) }
+.crm-directory [data-tint=purple] { color:var(--plum); background:var(--blush) }
+.crm-directory [data-tint=blue] { color:color-mix(in srgb,#467de3 65%,var(--ink)); background:color-mix(in srgb,#467de3 10%,var(--paper)) }
+.crm-directory [data-tint=amber] { color:color-mix(in srgb,#da8b22 60%,var(--ink)); background:color-mix(in srgb,#da8b22 10%,var(--paper)) }
 .crm-gold { display: inline-flex; gap: 4px; align-items: center; flex: none; font-size: 11.5px; color: #956010; background: #fff1d1; font-weight: 680 }
 .crm-gold .glyph { width: 14px; height: 14px }
 .crm-id-line .crm-gold { padding: 3px 6px; font-size: 10.5px }
@@ -259,17 +270,24 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 
 .crm-side { position: relative; width: 360px; flex: none; padding: 0 22px 18px; overflow-y: auto }
 .crm-side-empty .crm-side-head { color: var(--ink) }
-.crm-cover { position: absolute; inset: 0 0 auto; width: 100%; height: 102px; background: linear-gradient(115deg,#cbf0e8,#e5f7f2); pointer-events: none }
+.record-steps { display:flex; align-items:center; gap:4px; margin-left:auto; color:var(--quiet); font-variant-numeric:tabular-nums }
+.record-steps button { width:27px; height:28px; justify-content:center; border-radius:6px; color:var(--body) }
+.record-steps button:disabled { opacity:.32 }
+.record-steps button:enabled:hover { background:var(--selected); color:var(--accent) }
+.record-steps button svg { width:16px; height:16px }
+.crm-summary-head { display:flex; align-items:center; gap:13px; padding-top:18px }
+.crm-summary-head>div { min-width:0 }
 .crm-side-head,.crm-section-head,.crm-basic dl>div,.crm-next>span { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .crm-side-head,.crm-section-head { font-size: 15px; font-weight: 660 }
-.crm-side-head { position: relative; height: 53px; margin-bottom: 0; color: #24474b }
+.crm-side-head { height: 53px; color:var(--ink); border-bottom:1px solid var(--rule) }
 .crm-side-head .icon { color: inherit; margin-right: -8px }
 .crm-big-face { align-self: center; position: relative; padding: 4px; background: var(--paper); border-radius: 50%; box-shadow: 0 3px 10px #12372e12 }
-.crm-big-face .crm-face { font-size: 27px; width: 80px; height: 80px }
+.crm-big-face .crm-face { font-size: 25px; width: 64px; height: 64px }
 .crm-big-face .glyph { width: 42px; height: 42px }
 .crm-big-face .crm-dot { right: -2px; bottom: -2px; width: 19px; height: 19px; border-width: 3px }
-.crm-side-name,.crm-phone { display: flex; align-items: center; justify-content: center; gap: 6px }
-.crm-side-name { font-size: 20px; margin-top: 14px; line-height: 1.4 }
+.crm-side-name,.crm-phone { display: flex; align-items: center; gap: 6px }
+.crm-side-name { font-size: 18px; line-height: 1.4 }
+.crm-side-name .glyph { flex:none }
 .crm-side-name strong { font-weight: 665; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .crm-side-name > .glyph { color: var(--signal); width: 19px; height: 19px }
 .crm-phone { font-size: 13.5px; color: var(--quiet); margin-top: 3px; font-weight: 460; letter-spacing: .1px; align-self: center }
@@ -281,6 +299,11 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-next > span:first-child { color: var(--accent); font-size: 13px; font-weight: 630; justify-content: start }
 .crm-next .glyph { width: 17px; height: 17px }
 .crm-next .crm-when { margin-left: auto; font-weight: 620 }
+.crm-next[data-late] { border-color:color-mix(in srgb,var(--alert) 18%,var(--paper)); background:color-mix(in srgb,var(--alert) 5%,var(--paper)) }
+.crm-next[data-late]>span:first-child { color:var(--alert) }
+.crm-next:enabled:hover { border-color:var(--accent) }
+.crm-summary-head .crm-phone { letter-spacing:0; font-variant-numeric:tabular-nums }
+.crm-summary-head .crm-phone:hover { color:var(--accent) }
 .crm-next :is(.crm-when .glyph,.crm-when small) { display: none }
 .crm-next > span:last-child > span,.crm-basic dd,.crm-basic dd button,.crm-tick > span:last-child {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

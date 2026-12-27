@@ -1,4 +1,5 @@
 import { ConnectionPicker } from './connection-picker.jsx'
+import { accountHealth, accountStatus } from './account-health.mjs'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
 import { Page, Tabs, Modal, Empty, Pager, Status, exportCsv, csvText, downloadFile } from './modules.jsx'
@@ -28,7 +29,6 @@ const size = bytes=>bytes>1048576 ? (bytes/1048576).toFixed(2)+' MB' : Math.ceil
 const who = code=>code==null ? '工作区' : code || '监控号'
 const error = text=><p role="alert" class="mt-error">{text}</p>
 const accountName = row=>[row.nickname,row.binding!==row.code && row.binding,who(row.code)].filter(Boolean).join(' · ')
-const status = row=>row.revision && !row.binding?'已撤权':!row.enabled?'已停用':row.scope==='none'?'暂停接收':'已启用'
 function download(data,name) {
   const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
   const a=document.createElement('a')
@@ -616,9 +616,15 @@ function AccountRows(props) {
   const {run,busy,problem}=useTask()
   if (!accounts || accounts.error) return <Loading data={accounts}/>
   const change=delta=>filter({...filters,...delta})
-  const filtered=accounts.rows.filter(row=>
-    (!filters.role || row.role===filters.role) && (!filters.state || status(row)===filters.state)
+  const local=props.demo||trial
+  const matches=accounts.rows.filter(row=>
+    (!filters.role || row.role===filters.role) && (!filters.state || accountStatus(row)===filters.state)
     && (accountName(row)+' '+(row.phoneTail||'')).toLowerCase().includes(filters.search.trim().toLowerCase()))
+  const snapshot=accountHealth(matches,props.connections,local)
+  const scopes=[['','全部账号',Monitor],['enabled','已启用',Shield],
+    ...(local?[['hasThreads','有会话',Messages]]:[['connected','已连接',Radio],['attention','需关注',Review]])]
+  const filtered=filters.health?snapshot.filter(item=>item[filters.health]):snapshot
+  const narrowed=filters.role||filters.search||filters.state||filters.health
   const monitor=props.connections.rows.find(r=>r.account==='')
   const canConnect=row=>!props.demo&&!trial&&!!row.binding&&row.enabled&&row.scope==='all'
   const connectionLabel=row=>row.role==='monitor'?'同步群组':seatRole(row.role)?'连接群聊':
@@ -632,6 +638,16 @@ function AccountRows(props) {
     await refresh()
   })
   return <>
+    <div class="account-scopes" role="group" aria-label="账号概况">
+      {scopes.map(([key,label,Icon])=>{
+        const count=key?snapshot.filter(item=>item[key]).length:snapshot.length
+        const active=(filters.health||'')===key
+        return <button key={key} data-scope={key} aria-pressed={active} aria-label={'筛选'+label}
+          aria-description={count+' 个账号'} onClick={()=>change({health:active?'':key})}>
+          <Icon/><span>{label}</span><strong>{count}</strong>
+        </button>
+      })}
+    </div>
     <div class="toolbar">
       <Find args={filters} apply={change} placeholder="编号、名称或号码尾数"/>
       <select aria-label="账号类别" value={filters.role} onChange={e=>change({role:e.target.value})}>
@@ -642,6 +658,7 @@ function AccountRows(props) {
         <option value="">全部状态</option>
         {['已启用','暂停接收','已停用','已撤权'].map(state=><option key={state}>{state}</option>)}
       </select>
+      {narrowed&&<button class="link" onClick={()=>filter({role:'',state:'',search:''})}>清除账号筛选</button>}
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
       <button class="btn primary" disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
     </div>
@@ -657,13 +674,10 @@ function AccountRows(props) {
       <button class="link" onClick={()=>setPendingPairings([])}>知道了</button>
     </div>}
     {problem}
-    {filtered.length?<div class="account-cards" role="list" aria-label="本机账号" inert={!!accounts.pending} aria-busy={!!accounts.pending}>{filtered.map(row=>{
-      const live=props.connections.rows.find(r=>r.account===row.code&&(row.role!=='monitor'||r.generation===row.generation))
-      const failed=(props.connections.errors||[]).some(r=>r.account===row.code)
+    {filtered.length?<div class="account-cards" role="list" aria-label="本机账号" inert={!!accounts.pending} aria-busy={!!accounts.pending}>{filtered.map(({row,status,live,failed,connected,issue,idle})=>{
       const Icon=roleIcons[row.role]
       const named=!row.revision||!!row.binding
       const canBind=!row.revision||(row.role==='monitor'&&!row.binding)
-      const idle=!!row.binding&&row.enabled&&row.scope==='all'&&!props.connections.rows.some(r=>r.account===row.code)
       // Connection steps stay on the card. Occasional changes are in the menu.
       const more=[
         named&&['rename','改名',Pencil,()=>show({row,operation:'rename'})],
@@ -680,11 +694,13 @@ function AccountRows(props) {
         <header><span class="account-tile"><Icon/></span>
           <span><h3>{row.nickname||roles[row.role]+(row.role==='monitor'?'':' '+who(row.code))}</h3>
             <small>{row.nickname?roles[row.role]+' '+(row.role==='monitor'?'':who(row.code))+' · ':''}{row.binding||(row.revision?'历史记录':'本机记录')}</small></span>
-          {status(row)!=='已启用'?<Tag color="error">{status(row)}</Tag>:
-            props.demo||trial?<Tag color="success">已启用</Tag>:
+          {status!=='已启用'?<Tag color="error">{status}</Tag>:
+            local?<Tag color="success">已启用</Tag>:
             failed&&!live?<Tag color="error">连接已停止</Tag>:!live?<Tag>{row.role==='monitor'?'未启动后台同步':'未连接'}</Tag>:
-            live.phase==='reconnecting'?<Tag color="warning">正在重连</Tag>:<Tag color="success">{row.role==='monitor'?'后台同步中':'已连接'}</Tag>}
+            live.phase==='reconnecting'?<Tag color="warning">正在重连</Tag>:!connected?<Tag>正在连接</Tag>:
+              <Tag color="success">{row.role==='monitor'?'后台同步中':'已连接'}</Tag>}
         </header>
+        {issue&&<div class="account-issue"><Review/>{issue}</div>}
         <dl>
           <div><dt>接收范围</dt><dd>{row.scope==='none'?'不接收':ranges[row.role]}{!row.enabled&&'（当前已停止）'}</dd></div>
           <div><dt>连接方式</dt><dd>{row.transport==='device'?'内置扫码':'本机 WAHA'}{row.phoneTail&&<span title={'上次核对 · '+row.identifiedAt}> · 尾号 {row.phoneTail}</span>}</dd></div>

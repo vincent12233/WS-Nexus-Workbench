@@ -23,7 +23,7 @@ internal sealed partial class DesktopApp
             MessageBox(0, $"无法创建桌面窗口。请检查 Windows 版本和安装包完整性。\n{launchError}", "WS Nexus", 0x10);
     }
 
-    // Run only on explicit --check-startup. The first button depends on a session.status
+    // Run only on explicit --check-startup. The demo action depends on a session.status
     // reply. The workbench then requires the in-memory demo and a second round trip.
     private bool checkMounted;
     private Task checkStorage = Task.CompletedTask;
@@ -33,7 +33,7 @@ internal sealed partial class DesktopApp
     {
         const string openDemo = """
             (() => {
-                const button = document.querySelector('.entry form button[type=button]');
+                const button = document.querySelector('.entry form button[data-entry=demo]');
                 if (!button || button.disabled || !button.textContent.includes('打开示例工作区')) return false;
                 button.click();
                 return true;
