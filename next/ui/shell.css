@@ -58,10 +58,8 @@
 .entry .entry-secret+.entry-secret { margin-top:16px }
 .entry-secret>div { position:relative }
 .entry-secret input[name] { height:42px; padding-right:44px }
-.entry-secret .entry-visibility { position:absolute; inset:2px 2px 2px auto; width:38px; place-items:center; color:var(--quiet); border-radius:7px }
-.entry-secret .entry-visibility input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
-.entry-secret .entry-visibility:is(:hover,:focus-within) { color:var(--accent); background:var(--selected) }
-.entry-secret .entry-visibility:has(:focus-visible) { outline:2px solid var(--focus) }
+.entry-secret .entry-visibility { position:absolute; inset:2px 2px 2px auto; width:38px; justify-content:center; color:var(--quiet); border-radius:7px }
+.entry-secret .entry-visibility:is(:hover,:focus-visible,[aria-pressed=true]) { color:var(--accent); background:var(--selected) }
 .entry-secret .entry-visibility svg { width:19px; height:19px; pointer-events:none }
 .entry header>span { color: #fff }
 .entry header>span svg { color: var(--lilac) }

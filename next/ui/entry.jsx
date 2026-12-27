@@ -62,10 +62,11 @@ function PasswordField({confirm,exists,busy}) {
     <div>
       <input ref={input} id={'entry-'+field} name={field} type={visible?'text':'password'} autoComplete="off" spellCheck={false}
         placeholder={confirm?'再输入一次':exists?'请输入密码':'至少 8 个字符'} required minLength={8} maxLength={256}/>
-      <label class="entry-visibility" title={(visible?'隐藏':'显示')+name}>
-        <input type="checkbox" aria-label={'显示'+name} disabled={busy} checked={visible} onChange={e=>reveal(e.currentTarget.checked)}/>
+      <button type="button" class="entry-visibility" title={(visible?'隐藏':'显示')+name}
+        aria-label={'显示'+name} aria-pressed={visible} aria-controls={'entry-'+field} disabled={busy}
+        onMouseDown={e=>{if(e.button===0)e.preventDefault()}} onClick={()=>reveal(value=>!value)}>
         {visible?<EyeSlash/>:<Eye/>}
-      </label>
+      </button>
     </div>
   </div>
 }
@@ -141,7 +142,7 @@ export function Entry({initial,open, dark,toggle}) {
           <p>用示例客户体验跟进和业务登记，或从空白工作区开始，试试独立手机号登记。</p>
           <div class="trial-notice"><strong>仅使用虚构资料</strong><br/>操作和文件在云端临时处理。刷新、退出或闲置 30 分钟后清空。不会连接真实账号。</div>
           {error&&<p role="alert" class="attention">{error}</p>}
-          <button type="button" class="btn primary" onClick={enter} disabled={busy}><Monitor/>{busy?'正在打开…':'打开示例工作区'}</button>
+          <button type="button" data-entry="demo" class="btn primary" onClick={enter} disabled={busy}><Monitor/>{busy?'正在打开…':'打开示例工作区'}</button>
           <button type="button" class="btn" value="empty" onClick={enter} disabled={busy}>从空白工作区开始<ArrowRight/></button>
           {!busy&&<a class="btn" style="text-decoration:none" href="/phone"><Phone/>用手机离线整理</a>}
           <p class="footnote">手机页可在本机加密保存号码清单和私聊。<br/>完整资料库请使用桌面版。</p>
@@ -158,7 +159,7 @@ export function Entry({initial,open, dark,toggle}) {
         {status && <>
           <button class="btn primary" disabled={busy}>{busy?'正在打开…':exists?'解锁并进入':'创建并进入'}<ArrowRight/></button>
           {background?<p class="footnote">完全退出应用后，后台接收停止。</p>:<>
-            <button class="btn" type="button" onClick={enter} disabled={busy}><Monitor/>打开示例工作区</button>
+            <button class="btn" data-entry="demo" type="button" onClick={enter} disabled={busy}><Monitor/>打开示例工作区</button>
             {!exists && <button class="btn" type="button" disabled={busy} onClick={()=>recover(true)}>从备份创建<ArrowRight/></button>}
             <p class="footnote">本机应用数据目录 · WSNexus-Next<br/>示例独立运行，退出后清空。</p>
           </>}

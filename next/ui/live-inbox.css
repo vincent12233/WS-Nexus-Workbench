@@ -91,9 +91,11 @@
 .live-row[data-unread=true] .live-meta small { color:var(--ink) }
 .live-row[data-unread=true] .live-title strong { font-weight:700 }
 .live-row .live-title time { color:var(--quiet) }
-.live-filter .live-new { font-size:12px; color:var(--accent); background:var(--selected); font-weight:600; white-space:nowrap }
-.live-filter .live-new:hover { box-shadow:inset 0 0 0 1px var(--accent) }
-.live-filter:has(.live-new) button { white-space:nowrap; padding-inline:5px }
+.live-column-search { margin:0 5%; display:flex; flex:none; align-items:stretch; gap:5px }
+.live-column-search :is(.live-search,.live-match) { margin:0; flex:1; min-width:0; white-space:nowrap }
+.live-column-search:has(.live-new) .live-match b { display:none }
+.live-column-search .live-new { flex:none; padding-inline:8px; font-size:12px; color:var(--tone); background:var(--wash); font-weight:600; white-space:nowrap }
+.live-column-search .live-new:hover { box-shadow:inset 0 0 0 1px var(--tone) }
 .live-filter select { min-width:0 }
 .shell[data-reception]:not(.dark,.berry) .chat-workspace .messages { background-color:#edf5f2 }
 .live-empty { display:flex; flex-direction:column; align-items:center; padding:44px 16px 12px; gap:12px; font-size:13px; color:var(--quiet) }
@@ -130,8 +132,6 @@
   .live-title b { background:var(--paper); border:1px solid var(--rule); color:var(--body); font-size:11px; padding:0 5px }
   .inbox-bar.live-channels .live-count { color:var(--tone); background:var(--wash) }
   .live-icon { width:32px; height:32px; border-radius:9px }
-  .chat-workspace .live-filter:has(.live-new) button { padding-inline:7px }
-  .live-filter:has(.live-new) select { min-width:24px; flex:1; text-align:right }
   .live-overview .live-channels button { padding-inline:20px }
 
   .live-overview .inbox-bar.live-channels button { height:60px; font-size:16px }
@@ -231,7 +231,6 @@
 .live-column .live-filter button:hover { background:var(--hover) }
 .live-column .live-filter button[aria-pressed=true] { background:var(--wash); color:var(--tone) }
 .live-column .live-filter select { flex:1 1 40px; text-align:right; font-size:12px; height:28px; text-overflow:ellipsis }
-.live-column .live-filter .live-new { order:2; margin:4px 0 0; width:100%; text-align:center; font-size:12px }
 .live-column .live-task-filter { margin:7px 4% 0 }
 .live-column .live-rows { padding-block:5px }
 .live-rows .live-row { position:relative; width:calc(100% - 12px); margin:1px 6px; padding:0 9px; gap:10px; border-radius:9px }

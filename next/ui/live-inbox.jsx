@@ -321,16 +321,18 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
   const behind=personal&&waitingOnly&&visible?.counts?disconnected(visible.counts,connections,role,account):[]
   const Icon=icons[role]
   return <section class="live-column" onKeyDown={move} data-role={role} aria-label={name}>
-    {lookup?<div class="live-match" role="status"><Search/>四栏搜索<span>{error?'加载失败':ready?'本页 '+result.rows.length+' 项':'搜索中…'}</span></div>:
-      <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
-        placeholder={tasks?'搜索群名、发言人或负责人':group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>}
-    <div class="live-filter">
-      {['全部','未读',...(personal||!demo&&!trial?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
-        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
+    <div class="live-column-search">
+      {lookup?<div class="live-match" role="status"><Search/><b>四栏搜索</b><span>{error?'加载失败':ready?'本页 '+result.rows.length+' 项':'搜索中…'}</span></div>:
+        <label class="live-search"><Search/><SearchInput {...field} type="search" maxLength={120} value={query} aria-label={'搜索'+name}
+          placeholder={tasks?'搜索群名、发言人或负责人':group?'搜索群名或 #编号':'搜索姓名或号码'} onInput={e=>patch({query:e.currentTarget.value})}/></label>}
       {ready&&(fresh||pages.length>1)&&<button class="live-new" onClick={()=>{
         if(pages.length>1)patch({})
         else {list.current.scrollTop=0;setFresh(false)}
       }}>{pages.length>1?'↑ 返回最新':'↑ 有新消息'}</button>}
+    </div>
+    <div class="live-filter">
+      {['全部','未读',...(personal||!demo&&!trial?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
+        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
       <select value={account} aria-label={name+'账号'} onChange={e=>patch({account:e.currentTarget.value})}>
         <option value="">全部账号</option>
         {account&&!options.some(a=>a.code===account)&&<option value={account}>{account}（不可用）</option>}
