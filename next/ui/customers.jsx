@@ -342,6 +342,7 @@ async function checkedThread(customer,selected){
 
 function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,quality,initialTab,initialModal,resume,returnToSource,fromLink}) {
   const [tab,setTab]=useState(initialTab)
+  const [filledOnly,setFilledOnly]=useState(false)
   const [offset,setOffset]=useState(0)
   const [source,setSource]=useState('')
   const [modal,setModal]=useState(initialModal||'')
@@ -402,10 +403,11 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
           <small>话题建议　{pending?'确认下次联系时间和待办进展':d.entries.length?'了解上次业务办理体验':'了解最近关注的问题和偏好的联系方式'}</small>
           <button class="link" onClick={()=>{setSource('对话证据');change('时间线')}}>查看对话证据</button>
         </div>}
+        <label class="crm-field-mode"><input type="checkbox" checked={filledOnly} onChange={e=>setFilledOnly(e.currentTarget.checked)}/>仅显示已填写的资料</label>
         <dl class="crm-grid">
-          {keys.filter(k=>!['name','phone','hot','vip'].includes(k)).map(k=>
+          {keys.filter(k=>!['name','phone','hot','vip'].includes(k)&&(!filledOnly||display(c,k))).map(k=>
             <div key={k}><dt>{title(k)}</dt><dd>{display(c,k)||'—'}</dd></div>)}
-          <div><dt>自定义名单</dt><dd>{d.lists.map(l=>l.name).join('、')||'—'}</dd></div>
+          {(!filledOnly||d.lists.length>0)&&<div><dt>自定义名单</dt><dd>{d.lists.map(l=>l.name).join('、')||'—'}</dd></div>}
         </dl>
         <div class="toolbar">
           {active && <>{['hot','vip'].map(k=>
@@ -1216,7 +1218,7 @@ function stage(row){
 }
 function Stage({row}){
   const value=stage(row)
-  const tint=value.includes('开户')?'purple':value.includes('报名')?'blue':/热聊|已入金/.test(value)?'green':/待核|异常/.test(value)?'amber':'gray'
+  const tint=value.includes('开户')?'purple':/报名|初次接触/.test(value)?'blue':/热聊|已入金|持续跟进/.test(value)?'green':/待核|异常/.test(value)?'amber':'gray'
   const label=(row.phase?'运营阶段':row.milestone?'已确认业务':'客户状态')+' · '+value
   return <span class="crm-chip" data-tint={tint}
     title={row.milestone&&row.milestone!==value?label+'，已确认业务 · '+row.milestone:label}>{value}</span>
@@ -1275,14 +1277,27 @@ function DirectoryPortrait({row,close,refresh}){
     update={notice?null:update} onReload={result.retry}/>
 }
 
-function ProfileCover(){
-  return <svg class="crm-cover" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 360 102">
-    <path d="M-5 76Q80 -10 176 45T365 15V102H-5Z" fill="#9adbcf" opacity=".32"/>
-    <path d="M-5 35Q60 84 173 66T371 21V102H-5Z" fill="#cdecdf" opacity=".55"/>
-    <g fill="none" stroke="white" opacity=".65" stroke-width=".7">
-      {Array.from({length:22},(_,i)=><path key={i} d={'M-6 '+(6+3.6*i)+'C74 '+(105+1.9*i)+' 110 '+(49-2.4*i)+' 188 '+(63-1.65*i)+'S291 '+(139-3*i)+' 367 '+(92-6*i)}/>)}
-    </g>
-  </svg>
+// Move only within the loaded page. The parent remounts the panel for each
+// identity, so put keyboard focus back on its corresponding navigation button.
+export function RecordSteps({rows,current,open,previous,next}){
+  const index=rows.findIndex(row=>row.id===current.id)
+  if(index<0||rows.length<2)return null
+  function move(event,step){
+    const host=event.currentTarget.closest('.crm-directory,.grp-columns')
+    open(rows[index+step].id)
+    if(!event.detail)requestAnimationFrame(()=>{
+      if(document.activeElement!==document.body)return
+      const nav=host?.querySelector('.record-steps')
+      const button=nav?.querySelector('[data-step="'+step+'"]')
+      const destination=button?.disabled?nav.querySelector('button:enabled'):button
+      destination?.focus({preventScroll:true})
+    })
+  }
+  return <div class="record-steps">
+    <button type="button" aria-label={previous} title={previous} disabled={!index} data-step="-1" onClick={e=>move(e,-1)}><ChevronLeft/></button>
+    <small>{index+1} / {rows.length}</small>
+    <button type="button" aria-label={next} title={next} disabled={index===rows.length-1} data-step="1" onClick={e=>move(e,1)}><ChevronRight/></button>
+  </div>
 }
 
 function ActivityItem({item,open}){
@@ -1302,28 +1317,31 @@ function NextDate({row}){
     {late&&<ClockAlert/>}{row.nextDue?when(row.nextDue):'未定日期'}{late&&<small>已逾期</small>}
   </span>
 }
-function ClientPanel({row,active,revision,select,portrait,copy,blocked,close,chat,follow,more}){
+function ClientPanel({row,active,revision,select,portrait,copy,blocked,close,chat,follow,more,steps}){
   const {data,error,loading,retry}=useData('detail',{id:row.id,summary:true},active,revision)
   const show=tab=>select(row.id,tab)
   const history=()=>show('时间线')
   return <aside class="crm-side" aria-label="客户档案预览" inert={blocked}>
-    <ProfileCover/>
-    <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={close}><X/></button></div>
-    <PortraitButton row={row} open={portrait} large/>
-    <div class="crm-side-name">
-      <strong>{personName(row)}</strong>
-      {row.checked_phone==='已核实'&&<Verified aria-label="号码已复核"/>}
-      {!!row.vip&&vipBadge}
+    <div class="crm-side-head">客户档案{steps}<button class="icon" aria-label="关闭客户预览" onClick={close}><X/></button></div>
+    <div class="crm-summary-head">
+      <PortraitButton row={row} open={portrait} large/>
+      <div>
+        <div class="crm-side-name">
+          <strong title={personName(row)}>{personName(row)}</strong>
+          {row.checked_phone==='已核实'&&<Verified aria-label="号码已复核"/>}
+          {!!row.vip&&vipBadge}
+        </div>
+        <button class="crm-phone" title={row.raw_phone?'复制原始号码':'未登记号码'} aria-label="复制原始号码" disabled={!row.raw_phone||blocked} onClick={()=>copy(true,row)}>
+          {numberOnly(row)?'姓名待补充':maskedPhone(row.raw_phone)||'未登记号码'}{!!row.raw_phone&&<Copy/>}
+        </button>
+      </div>
     </div>
-    <button class="crm-phone" title={row.raw_phone?'复制原始号码':'未登记号码'} aria-label="复制原始号码" disabled={!row.raw_phone||blocked} onClick={()=>copy(true,row)}>
-      {numberOnly(row)?'姓名待补充':maskedPhone(row.raw_phone)||'未登记号码'}{!!row.raw_phone&&<Copy/>}
-    </button>
     <div class="crm-side-acts">
       <button class="btn primary" onClick={()=>chat(row)} disabled={blocked}><Bubble/>发消息</button>
       <button class="btn" onClick={()=>follow(row)} disabled={blocked}><CalendarPlus/>跟进</button>
       <button class="btn" aria-label="更多客户操作" onClick={()=>more(row)}><Ellipsis/></button>
     </div>
-    <button class="crm-next" onClick={()=>follow(row,true)} disabled={blocked}>
+    <button class="crm-next" data-late={row.nextDue&&row.nextDue.slice(0,10)<dayKey()||undefined} onClick={()=>follow(row,true)} disabled={blocked}>
       <span><CalendarClock/>下次跟进{row.nextTask&&<NextDate row={row}/>}</span>
       <span><span title={row.nextTitle}>{row.nextTask?row.nextTitle:'安排跟进'}</span><ChevronRight/></span>
     </button>
@@ -1818,7 +1836,8 @@ function Directory({quality=false,...props}) {
         </aside>}
       </div>}
       </div>
-      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,portrait,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}/>}
+      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,portrait,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}
+        steps={<RecordSteps rows={rows} current={current} open={setPeek} previous="上一位客户" next="下一位客户"/>}/>}
       {!quality&&!result.error&&!current&&peek!==0&&data?.total===0&&!!counts.主档&&(filters.q||result.loading)&&
         <aside class="crm-side crm-side-empty" aria-label="客户档案预览">
           <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={()=>setPeek(0)}><X/></button></div>

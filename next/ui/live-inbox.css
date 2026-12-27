@@ -192,3 +192,98 @@
   .chat-private .chat-categories button { min-height:26px }
   .chat-private .people .chat-filter { gap:5px; padding:3px 4px 8px }
 }
+
+/* The channel buttons and their queues share a track, including when
+   narrow windows scroll the four columns horizontally. */
+.chat-workspace .live-tools { gap:12px; padding:9px 14px; flex:none }
+.live-tools>.link { min-height:32px; padding:5px 6px; border-radius:8px; white-space:nowrap }
+.live-tools>.link:hover { background:var(--hover) }
+.live-tools .live-mode { border-radius:10px; border:1px solid var(--rule) }
+.live-tools .live-mode button { border-radius:7px }
+.live-tools .live-total { padding-left:12px; font-variant-numeric:tabular-nums }
+.live-tools .live-total b { font-size:17px; font-weight:650 }
+.live-tools .live-waiting { border-radius:8px; min-height:30px; align-items:center }
+.live-find,.live-match { display:flex; align-items:center; color:var(--quiet); font-size:13px; gap:8px; border-radius:9px; height:36px }
+.live-find { flex:0 1 300px; min-width:130px; border:1px solid var(--border); background:var(--paper); padding:0 9px 0 11px }
+.live-find input { min-width:0; width:100%; padding:0; background:none; color:var(--ink); border:0; outline:none; font-size:13px }
+.live-find input::-webkit-search-cancel-button { display:none }
+.live-find[data-active=true],.live-find:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent) }
+.live-find button { display:grid; place-items:center; color:var(--accent); width:25px; height:25px; border-radius:6px; background:var(--selected) }
+.live-find svg,.live-search svg,.live-match svg { width:16px; height:16px; flex:none }
+.live-overview kbd { font:500 11px/1.4 Geist,sans-serif; color:var(--quiet); white-space:nowrap; letter-spacing:.02em }
+.live-find kbd { padding:2px 5px; background:var(--rail); border:1px solid var(--rule); border-radius:5px }
+.live-match { margin:0 5%; color:var(--tone); background:var(--wash); padding:0 10px; font-weight:600; flex:none }
+.live-match span { margin-left:auto; font-size:12px; font-weight:500 }
+.live-overview .live-channels,.live-overview .live-board { gap:10px; background:transparent }
+.live-overview .live-channels { border-bottom:none }
+.live-overview .inbox-bar.live-channels button,.live-overview .live-column { background:var(--paper); border:1px solid var(--rule); min-width:0 }
+.live-overview .inbox-bar.live-channels button { position:relative; height:60px; border-radius:13px 13px 0 0; border-bottom:none; padding:0 5%; gap:8px; font-size:15px }
+.live-overview .inbox-bar.live-channels button:hover { background:color-mix(in srgb,var(--wash) 48%,var(--paper)) }
+.live-overview .live-channels button strong { white-space:nowrap; flex-shrink:0 }
+.live-overview .live-channels .live-icon { width:34px; height:34px; border-radius:10px }
+.live-overview .live-channels .live-count { background:var(--wash); color:var(--tone); font-variant-numeric:tabular-nums }
+.live-overview .live-enter { white-space:nowrap; overflow:hidden; flex-shrink:1; min-width:0; font-weight:500 }
+.live-overview .live-column { padding-top:0; border-top:none; border-radius:0 0 13px 13px }
+.live-column .live-search { border:1px solid var(--rule); background:var(--rail); border-radius:9px; height:35px }
+.live-column .live-search:focus-within { outline:none; border-color:var(--tone); background:var(--paper); box-shadow:0 0 0 3px var(--wash) }
+.live-column .live-filter { margin:7px 0 0; padding:0 4% 8px; border-bottom:1px solid var(--rule); gap:1px; flex-wrap:wrap }
+.live-column .live-filter button { padding:5px 8px; font-size:13px; line-height:18px; border-radius:7px; white-space:nowrap }
+.live-column .live-filter button:hover { background:var(--hover) }
+.live-column .live-filter button[aria-pressed=true] { background:var(--wash); color:var(--tone) }
+.live-column .live-filter select { flex:1 1 40px; text-align:right; font-size:12px; height:28px; text-overflow:ellipsis }
+.live-column .live-filter .live-new { order:2; margin:4px 0 0; width:100%; text-align:center; font-size:12px }
+.live-column .live-task-filter { margin:7px 4% 0 }
+.live-column .live-rows { padding-block:5px }
+.live-rows .live-row { position:relative; width:calc(100% - 12px); margin:1px 6px; padding:0 9px; gap:10px; border-radius:9px }
+.live-row .live-row-text { padding:11px 0; gap:4px; border-color:transparent }
+.live-row .live-title strong { font-size:14px; font-weight:550; line-height:20px }
+.live-row .live-title b { padding:1px 5px; border:none; background:var(--wash); color:var(--tone); border-radius:5px; font-weight:600 }
+.live-row .live-title time { font-variant-numeric:tabular-nums; font-size:11px }
+.live-row .live-meta small { color:var(--quiet); line-height:19px }
+.live-rows .live-row[data-unread=true] { background:color-mix(in srgb,var(--wash) 32%,var(--paper)) }
+.live-rows .live-row[data-unread=true] .live-title time { color:var(--tone) }
+.live-rows .live-row[data-unread=true] .live-meta small { color:var(--body) }
+.live-row .live-count { min-width:18px; height:18px; border-radius:9px; font-size:11px; font-variant-numeric:tabular-nums }
+.live-rows .live-row:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--wash) 80%,var(--paper)) }
+.live-rows .live-row:focus-visible { outline:2px solid var(--tone); outline-offset:-2px }
+.live-overview .live-empty { text-align:center; gap:8px; padding:clamp(26px,6vh,72px) 14px 12px; font-size:14px; font-weight:550; color:var(--body) }
+.live-empty .live-icon { width:48px; height:48px; border-radius:16px; margin-bottom:8px; background:var(--wash) }
+.live-empty .live-icon svg { width:25px; height:25px }
+.live-empty .link { color:var(--quiet); font-weight:500; padding:5px 8px; border-radius:7px }
+.live-empty .link:last-child { color:var(--tone); background:var(--wash); gap:4px; padding:7px 11px }
+.live-empty .link:hover { text-decoration:underline; text-underline-offset:3px }
+.live-empty small { color:var(--quiet); font-weight:400; font-size:12px; line-height:1.6 }
+@container chat-screen (min-width:850px) {
+  .screen[data-screen=chat] .chat-workspace.live-overview { margin:14px 16px 16px; height:calc(100% - 30px); background:transparent; border-radius:0; border:none }
+  .live-overview .live-tools { border:1px solid var(--rule); border-radius:13px; margin-bottom:12px }
+}
+@container chat-screen (width < 1200px) {
+  .live-tools .link span,.live-tools .wa-switch small { display:none }
+  .chat-workspace .live-tools { gap:8px; padding-inline:9px }
+  .live-column .live-filter button { padding-inline:5px; font-size:12px }
+  .live-row .live-title { gap:4px }
+  .live-rows .live-row { gap:7px; padding:0 6px }
+  .live-overview .live-channels,.live-overview .live-board { gap:6px }
+}
+@container chat-screen (width < 990px) {
+  .live-waiting span,.live-find kbd { display:none }
+  .live-find { flex-basis:220px }
+  .live-overview .inbox-bar.live-channels button { font-size:14px; gap:5px }
+}
+@container chat-screen (width < 850px) {
+  .chat-workspace .live-tools { flex-wrap:wrap; padding:5px 8px; gap:5px }
+  .live-overview .live-board,.live-overview .live-channels { min-width:1010px }
+  .live-overview .inbox-bar.live-channels button { height:49px; justify-content:flex-start }
+  .live-overview .live-channels .live-icon { display:grid; height:29px; width:29px }
+  .live-tools .link { padding:4px; min-height:28px }
+  .live-find { height:32px; flex:1 1 150px }
+}
+@container chat-screen (width < 650px) {
+  .live-find { order:3; flex-basis:100%; height:30px }
+  .live-tools .live-total { padding:0; border:0 }
+  .live-tools .live-waiting { padding:4px; font-size:12px }
+}
+@media (max-height:650px) {
+  .live-overview .inbox-bar.live-channels button { height:44px }
+  .live-overview .live-tools { margin-bottom:4px; padding-block:3px }
+}

@@ -75,7 +75,28 @@
 .sync-confirm span { flex:1 1 270px; line-height:1.6; overflow-wrap:anywhere }
 
 /* One card per account, with the same channel colours as the message columns. */
-.account-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,300px),1fr)); gap: 14px; margin-top: 12px }
+.account-scopes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,142px),1fr)); gap:10px; margin-bottom:18px }
+.account-scopes button {
+  --tone:var(--accent); --wash:var(--selected); gap:10px; font-size:13px; color:var(--body); min-height:62px;
+  padding:10px 14px; background:var(--rail); border:1px solid var(--rule); border-radius:12px;
+}
+.account-scopes button[data-scope=attention] { --tone:var(--alert); --wash:var(--tint) }
+.account-scopes button[aria-pressed=true],.account-scopes button:hover {
+  color:var(--tone); border-color:color-mix(in srgb,var(--tone) 38%,var(--rule)); background:var(--wash);
+}
+.account-scopes button[aria-pressed=true] { box-shadow:inset 0 -3px var(--tone); font-weight:600 }
+.account-scopes button svg { color:var(--tone); width:18px; height:18px }
+.account-scopes button strong { margin-left:auto; font-size:22px; font-weight:620 }
+.account-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,300px),1fr)); gap: 14px; margin-top: 14px }
+.account-cards .account-card { box-shadow:var(--panel-shadow); background:linear-gradient(142deg,color-mix(in srgb,var(--wash) 48%,transparent),transparent 40%),var(--surface) }
+.account-cards .account-card:focus-within { border-color:var(--signal) }
+.account-card .account-issue { display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; font-size:13px; color:var(--alert); background:var(--tint) }
+.account-card .account-issue svg { flex:none }
+@media(max-width:680px) {
+  .account-scopes { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+  .account-scopes button { min-height:42px; padding:6px 10px; gap:5px }
+  .account-scopes button strong { font-size:18px }
+}
 .account-card { --tone: var(--accent); --wash: var(--selected); display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-lg) }
 .account-card[data-role=support] { --tone: light-dark(#265ebd,#a4caff); --wash: color-mix(in srgb,#609cff 17%,var(--paper)) }
 .account-card[data-role=vip] { --tone: light-dark(#995100,#ffca76); --wash: color-mix(in srgb,#ffb428 22%,var(--paper)) }

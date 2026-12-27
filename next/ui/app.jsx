@@ -33,6 +33,7 @@ import './modules.css'
 import './desk.css'
 import './workspace.css'
 import './reception.css'
+import './workbench.css'
 import {homeCards} from './home-cards.mjs'
 import {receptionState} from './reception-state.mjs'
 
@@ -283,6 +284,12 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       if(e.altKey&&e.key==='ArrowLeft'){e.preventDefault(); returnToSource();return}
       if(e.key==='F1'){e.preventDefault();go('help');return}
       if(!(e.ctrlKey||e.metaKey)||e.isComposing) return
+      if(!e.altKey&&!e.shiftKey&&/^[1-9]$/.test(e.key)&&!document.querySelector('.drawer-on')
+        &&!e.target.closest?.('input,textarea,select,[contenteditable=true]')){
+        const key=tabs[Number(e.key)-1]
+        if(key){e.preventDefault();go(key)}
+        return
+      }
       if(e.ctrlKey&&!e.altKey&&!e.metaKey&&['Tab','PageUp','PageDown'].includes(e.key)&&!document.querySelector('.drawer-on')){
         e.preventDefault()
         const step=e.key==='PageUp'||e.key==='Tab'&&e.shiftKey?-1:1
@@ -504,7 +511,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         {!expanded&&<div class="workspace-name" title={options.name}>{options.name}</div>}
         {stack.length>0 && <button class="icon desk-back" aria-label="返回来源" title={'返回'+routes[stack.at(-1)][1]+' · Alt + ←'} onClick={returnToSource}><Undo/></button>}
         <div class="current-page">
-          <label class="page-switch" title={pageTitle}>
+          <label class="page-switch" title={pageTitle+' · Ctrl / ⌘ + 1–9 切换已打开的页面'}>
             <PageIcon/><span>{pageTitle}</span><ChevronDown/>
             <select ref={pageSwitch} value={page} aria-label="切换已打开的页面" onChange={e=>go(e.currentTarget.value)}>
               {tabs.map(key=><option key={key} value={key}>{tabTitle(key)}</option>)}
@@ -527,7 +534,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           <RotateCcw/><span>有新数据</span>
         </button>}
         <button class="demo-label" title={label+' · 工作区设置'} onClick={()=>go('settings')}>{trial?'试用':demo?'演示':label}</button>
-        <button class="quick" aria-label="搜索" title="搜索客户或功能" aria-keyshortcuts="Control+K Meta+K" onClick={()=>go('search')}><Search/><span>搜索</span><Kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} K</Kbd></button>
+        <button class="quick" aria-label="搜索" title="搜索客户或功能" aria-keyshortcuts="Control+K Meta+K" onClick={()=>go('search')}><Search/><span>搜索客户、号码或功能</span><Kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} K</Kbd></button>
+        {!trial&&!demo&&<button class="icon quick-lock" title="立即锁定 · Ctrl / ⌘ + L" aria-keyshortcuts="Control+L Meta+L" aria-label="立即锁定" onClick={()=>lock()}><Lock/></button>}
         <button class="icon palette" onClick={()=>change({berry:!berry})} aria-label={paletteLabel} title={paletteLabel}>
           <Palette/>
         </button>

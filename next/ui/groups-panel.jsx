@@ -69,7 +69,7 @@ export function MemberCells({row:r,t,roles,portrait,show,actions,retry,disabled}
       <button class="link" aria-label={t('成员操作')} onClick={actions}>•••</button>}</td></>
 }
 
-export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go,notify,close,select,openChat,startChat,retry,busy,actions}) {
+export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go,notify,close,select,openChat,startChat,retry,busy,actions,steps}) {
   const [data,setData]=useState()
   const [choosing,choose]=useState(false)
   const [error,warn]=useState('')
@@ -109,10 +109,14 @@ export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go
     catch{notify(t('无法访问剪贴板'))}
   }
   return <aside class="grp-side" aria-label={t('成员详情')}>
-    <div class="grp-side-title"><h2>{t('成员详情')}</h2><button class="icon" aria-label={t('关闭成员详情')} onClick={close}><X/></button></div>
-    {portrait(row)}
-    <h3 title={row.named?row.name:undefined}>{row.named?row.name:t(row.linked?'姓名待补充':'待核实')}{verified&&<Check/>}{!!row.vip&&<span><Crown/>VIP</span>}</h3>
-    <button class="grp-phone" aria-label={t('复制号码')} disabled={!verified} onClick={copy}>{mask(row.phone)}<Copy/></button>
+    <div class="grp-side-title"><h2>{t('成员详情')}</h2>{steps}<button class="icon" aria-label={t('关闭成员详情')} onClick={close}><X/></button></div>
+    <div class="grp-person-head">
+      {portrait(row)}
+      <div>
+        <h3 title={row.named?row.name:undefined}><strong>{row.named?row.name:t(row.linked?'姓名待补充':'待核实')}</strong>{verified&&<Check/>}{!!row.vip&&<span><Crown/>VIP</span>}</h3>
+        <button class="grp-phone" aria-label={t('复制号码')} disabled={!verified} onClick={copy}>{mask(row.phone)}<Copy/></button>
+      </div>
+    </div>
     <div class="grp-side-acts">
       <button class="btn primary" title={verified&&!data.accounts.length?t('请先绑定普通助理'):undefined} disabled={!data?.accounts?.length} onClick={()=>chat(data.accounts.find(a=>a.code===info.assistant))}><Message/>{t('发起私聊')}</button>
       <button class="btn" disabled={!verified} onClick={()=>go('customers',{customerId:customer})}><Contacts/>{t('查看档案')}</button>

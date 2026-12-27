@@ -530,6 +530,25 @@ dialog:has(.chat-actions) header { cursor:move; touch-action:none; user-select:n
 .chat .identity .chat-portrait { margin: 0 }
 .chat-workspace .details dl { padding-bottom: 8px }
 .chat-workspace .chat-summary button { border-bottom: 1px solid var(--rule); border-radius: 0 }
+.chat-workspace .live-row .live-group-art { background:var(--wash); color:var(--tone) }
+.chat-workspace:not(.live-overview) .live-channels button[aria-pressed=true] {
+  background:color-mix(in srgb,var(--wash) 60%,var(--paper)); box-shadow:inset 0 -3px var(--tone); color:var(--tone)
+}
+.chat-workspace .chat .people .person { border-radius:10px }
+.chat-workspace .chat .people .person time { font-variant-numeric:tabular-nums; font-size:11px }
+.chat-workspace .chat-center .chat-bar { box-shadow:0 2px 4px #102f3704; border-color:var(--rule) }
+.chat-workspace .chat-center .messages { background:color-mix(in srgb,var(--rail) 85%,var(--paper)) }
+.chat-workspace .chat-center .message>div:not(.bubble-tools) { line-height:1.6; box-shadow:0 1px 3px #132a4210 }
+.chat-workspace .chat-center .message:not(.outgoing)>div:not(.bubble-tools) { box-shadow:0 1px 3px #132a4209,0 0 0 1px var(--rule) }
+.chat-workspace .chat-center .message time { font-variant-numeric:tabular-nums }
+.chat-workspace .chat-center .compose { box-shadow:0 3px 12px #102f3708; border-radius:14px }
+.chat-workspace .chat-center .compose:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent) }
+.chat-workspace .chat .empty-chat>svg { width:58px; height:58px; padding:14px; color:var(--accent); background:var(--selected); border-radius:18px }
+.chat-workspace .chat .empty-chat>p { max-width:36em; line-height:1.8; color:var(--quiet) }
+.chat-workspace .chat .live-info .live-identity { padding:18px 8px; border-radius:12px; background:var(--rail); gap:8px }
+.chat-workspace .chat .live-info dl { border-top:0 }
+.chat-workspace .chat .live-info button { align-items:center; font-size:13px }
+.chat-workspace .chat .live-info button b { color:var(--tone); background:var(--wash); min-width:24px; text-align:center; border-radius:7px; padding:3px 5px; font-size:12px }
 @container chat-screen (width < 800px) { .inbox-bar { display: none } }
 @media (max-height: 650px) { .inbox-bar { display: none } }
 .phrase-bar { display:flex; gap:8px; align-items:center; margin-bottom:8px }

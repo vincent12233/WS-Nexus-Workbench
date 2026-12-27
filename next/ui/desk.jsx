@@ -46,25 +46,29 @@ const searchable=value=>value.toLowerCase().replace(/\s+/g,'')
 
 export function Launcher({panel,go,openChat,pages,routes,configure,options,notify,tabs,setTabs,page}) {
   const [query,setQuery]=useState('')
+  const [scope,setScope]=useState('all')
+  const people=scope!=='tools', tools=scope!=='people'
   const [matches,receive]=useState(null)
   const [section,setSection]=useState('')
   const search=useRef(),pending=useRef()
   const q=query.trim().toLowerCase()
   const term=searchable(q)
-  const shortcuts=q?features.filter(([label])=>searchable(label).includes(term)):[]
-  const groups=q||!section?sections:section==='tabs'?[['已打开',...tabs]]:
+  const shortcuts=q&&tools?features.filter(([label])=>searchable(label).includes(term)):[]
+  const groups=!tools?[]:q||!section?sections:section==='tabs'?[['已打开',...tabs]]:
     section==='pins'?[['已固定',...options.pins.filter(k=>Object.hasOwn(pages,k))]]:sections.filter(([name])=>name===section)
+  const visibleGroups=groups.map(([name,...keys])=>[name,...keys.filter(k=>!q||searchable([k,pages[k][1],pages[k][3]].join(' ')).includes(term))])
+    .filter(group=>group.length>1)
   const allResults=()=>go('customers',{q:query.trim(),tab:'主档'})
   useLayoutEffect(()=>{
-    if(!q){receive(null);return}
+    if(!q||!people){receive(null);return}
     let live=true
     const timer=setTimeout(()=>call('desk.people',{query:q}).then(rows=>{
       if(live)receive({query:q,rows})
     }).catch(e=>{if(live){receive({query:q,error:e.message});notify(e.message)}}),140)
     return ()=>{live=false;clearTimeout(timer)}
-  },[q])
+  },[q,people])
   const pin=k=>configure({pins:options.pins.includes(k)?options.pins.filter(x=>x!==k):[...options.pins,k]})
-  const result=matches?.query===q?matches:null
+  const result=people&&matches?.query===q?matches:null
   // Keep the last customer rows in place while typing. They must be
   // unreachable both by pointer and by the launcher's keyboard navigation.
   const hits=result||matches
@@ -72,7 +76,7 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
   function openFirst() {
     const first=search.current.closest('.desk-launch').querySelector(resultsSelector)
     if(first)first.click()
-    else if(!result.error)allResults()
+    else if(people&&!result?.error)allResults()
   }
   useEffect(()=>{
     if(result&&pending.current===q){
@@ -112,7 +116,7 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
         e.preventDefault()
         const exact=items.find(b=>searchable(b.getAttribute('aria-label')||'')===term)
         if(exact)exact.click()
-        else if(result)openFirst()
+        else if(result||!people)openFirst()
         else pending.current=q
       }
       return
@@ -124,13 +128,22 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
     else input.focus()
   }
   return <div class="desk-launch" onKeyDown={navigate}>
-    <div class="find"><Search/><SearchInput inputRef={search} placeholder="搜索模块、功能、客户或号码" value={query} maxLength={120}
+    <div class="find"><Search/><SearchInput inputRef={search} placeholder={!tools?'搜索客户或号码':!people?'搜索模块或功能':'搜索模块、功能、客户或号码'} value={query} maxLength={120}
       aria-label="搜索模块或客户" autoFocus onCompositionStart={()=>pending.current=null} onBlur={()=>pending.current=null}
       onInput={e=>{pending.current=null;setQuery(e.currentTarget.value)}}/>
       <button disabled={!query} onMouseDown={e=>{if(e.button===0)e.preventDefault()}}
         onClick={()=>{pending.current=null;setQuery('');search.current.focus()}} aria-label="清空搜索"><X/></button>
     </div>
-    {q&&<>
+    <div class="desk-scope" role="group" aria-label="搜索范围">
+      {[['all','全部',Search],['people','仅搜客户',Contacts],['tools','仅搜功能',Layout]].map(([key,label,Icon])=>
+        <button key={key} aria-pressed={scope===key} onClick={()=>{
+          pending.current=null
+          setScope(key)
+          search.current.focus()
+        }}><Icon/>{label}</button>)}
+    </div>
+    {!q&&!tools&&<Empty>输入客户姓名或电话号码查找档案。</Empty>}
+    {q&&people&&<>
       <header><h3>客户档案</h3><button class="link" onClick={allResults}>全部结果<ChevronRight/></button></header>
       <div class="desk-hits" aria-live="polite" inert={!result} aria-busy={!result}>{hits?.rows?.length?hits.rows.map(c=>
         <div key={c.id} class="desk-hit">
@@ -141,13 +154,14 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
             title="打开最近会话" aria-keyshortcuts={recent?'Control+Enter Meta+Enter':null}
             onClick={()=>result&&openChat(c.threadId)}><Message/>会话{recent&&<kbd>{/Mac/.test(navigator.platform)?'⌘':'Ctrl'} ↵</kbd>}</button>}
         </div>):<small>{!hits?'':hits.error||'没有匹配的客户'}</small>}</div>
-      {shortcuts.length>0&&<div class="desk-features">{shortcuts.map(([label,key,tab])=>{
+    </>}
+    {q&&!people&&!visibleGroups.length&&!shortcuts.length&&<Empty>没有匹配的功能，请更换关键词。</Empty>}
+    {shortcuts.length>0&&<div class="desk-features">{shortcuts.map(([label,key,tab])=>{
         const [Icon,name]=routes[key]
         return <button class="btn" key={label} title={name+' · '+label} aria-label={label}
           onClick={()=>go(key,typeof tab==='object'?tab:{tab:tab||label})}><Icon/>{label}<ArrowUpRight/></button>
       })}</div>}
-    </>}
-    {!q&&<div class="desk-shortcuts">
+    {!q&&tools&&<div class="desk-shortcuts">
       <button class="btn primary" onClick={()=>go('customers',{tab:'新建客户'})}><UserPlus/>新建客户</button>
       <button class="btn" onClick={()=>go('customers',{tab:'快速录入'})}><Clipboard/>快速录入</button>
       <button class="btn" title="客户文件 · 模板、导入与导出" onClick={()=>go('customers',{tab:'文件'})}><Files/>文件</button>
@@ -159,10 +173,8 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
         {sections.map(([name])=><option>{name}</option>)}
       </select>
     </div>}
-    {!q&&section==='pins'&&!options.pins.length&&<Empty>还没有固定模块。选择「全部模块」，点击图钉即可固定。</Empty>}
-    {groups.map(([name,...keys])=>{
-      const matches=keys.filter(k=>!q||searchable([k,pages[k][1],pages[k][3]].join(' ')).includes(term))
-      if(!matches.length)return null
+    {!q&&tools&&section==='pins'&&!options.pins.length&&<Empty>还没有固定模块。选择「全部模块」，点击图钉即可固定。</Empty>}
+    {visibleGroups.map(([name,...matches])=>{
       return <section key={name}><h3>{name}</h3><div class="desk-grid">
         {matches.map(key=>{
           const [Icon,label,,hint]=pages[key]
@@ -189,7 +201,7 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
       </div></section>
     })}
     {q?<small class="desk-key-hint"><span><ArrowUp/><ArrowDown/>选择结果</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span></small>
-      :panel==='more'&&<small>点图钉将常用模块固定在工作区。在「已打开」分组中拖动模块可调整顺序。</small>}
+      :tools&&panel==='more'&&<small>点图钉将常用模块固定在工作区。在「已打开」分组中拖动模块可调整顺序。</small>}
   </div>
 }
 
@@ -249,7 +261,8 @@ export function GroupNotices({go,alerts,active,revision}) {
 export function Help() {
   return <>{[['⌘ / Ctrl + K','搜索客户或功能'],['⌘ / Ctrl + N','新建客户'],['⌘ / Ctrl + I','快速录入'],
     ['⌘ / Ctrl + O','客户文件'],['⌘ / Ctrl + B','备份与恢复'],['⌘ / Ctrl + L','锁定工作区'],
-    ['Ctrl + PgUp / PgDn','切换已打开的页面'],['方向键 / Home / End','在导航或页签中移动焦点'],
+    ['Ctrl + PgUp / PgDn','切换已打开的页面'],['⌘ / Ctrl + 1–9','按顺序切换已打开的页面（输入时除外）'],
+    ['方向键 / Home / End','在导航或页签中移动焦点'],
     ['Ctrl / ⌘ + Enter','全局搜索 · 打开唯一匹配客户的最近会话'],['Ctrl + F','消息工作台 · 查找当前会话'],
     ['← / →','搜索结果 · 在档案和最近会话间切换'],['Alt + ←','返回来源'],['↑ / ↓　Enter','搜索时选择和打开结果'],['Esc','关闭对话框'],['F1','查看快捷键'],['Shift + F10','助理私聊 · 打开会话操作'],
     ...Object.values(boxNames).map((name,i)=>['Alt + '+(i+1),'消息工作台 · '+name])].map(([key,name])=>
