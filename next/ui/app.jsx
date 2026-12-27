@@ -24,6 +24,9 @@ import { Assistant, Enrich } from './assistant.jsx'
 import { Automation } from './automation.jsx'
 import { Groups } from './groups.jsx'
 import { Maintenance, Accounts, ResetWorkspace } from './maintenance.jsx'
+import { Admin, useWebAdmin } from './admin.jsx'
+import Star from '~icons/tabler/star'
+import Manage from '~icons/tabler/world'
 import { Business, Tasks } from './business.jsx'
 import { Analytics } from './analytics.jsx'
 import { Launcher, Preferences, Alerts, ReviewQueue, GroupNotices, Dock, Help, defaultLayout } from './desk.jsx'
@@ -34,10 +37,12 @@ import './desk.css'
 import './workspace.css'
 import './reception.css'
 import './workbench.css'
+import './nexus-shell.css'
 import {homeCards} from './home-cards.mjs'
-import {receptionState} from './reception-state.mjs'
+import {receptionState,waitingForArchive} from './reception-state.mjs'
 
 const pages = {
+  admin:[Manage,'Web 管理',Admin,'管理中心 远程后台 服务器 配对码'],
   home:[OverviewIcon,'运行总览',Overview,'今日待办 近期跟进 今日工作台 工作摘要'],
   chat:[Messages,'消息工作台',Chat,'助理私聊 群聊 普通 WS WhatsApp 私聊记录 会话总览 客服 VIP 三方 在线群目录'],
   phone:[Phone,'手机号登记',Registry,'独立号码台账 批量导入 设备'],
@@ -66,13 +71,13 @@ const routes={...pages,...panels}
 // One menu for every page and layout. Pages that share a menu entry switch
 // through the tabs in the top bar.
 const navigation=[
-  ['日常工作','home','chat','tasks','groups'],
-  ['客户运营','customers','review','business','analytics'],
-  ['系统管理','accounts','automation','phone','maintenance','more']
+  ['工作台','home','chat','customers','groups','tasks'],
+  ['业务运营','business','analytics','review','phone'],
+  ['管理','admin','accounts','automation','maintenance','more']
 ]
 const families=[['groups','notices'],['review','enrich'],['automation','assistant'],['maintenance','governance']]
 const familyOf=page=>families.find(keys=>keys.includes(page))
-const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多',analytics:'分析',tasks:'跟进',accounts:'账号',business:'业务',automation:'自动',maintenance:'数据'}
+const short={home:'总览',chat:'消息',groups:'群组',customers:'客户',review:'核对',history:'动态',phone:'号码',more:'更多',analytics:'分析',tasks:'跟进',accounts:'账号',business:'业务',automation:'自动',maintenance:'数据',admin:'Web'}
 
 class ModuleBoundary extends Component {
   // Deliver deactivation once, then keep hidden forms mounted without redrawing them on every navigation.
@@ -88,13 +93,14 @@ class ModuleBoundary extends Component {
 function Account({accounts, account, contacts, openChat, go, connections}) {
   const connection=connections.rows.find(r=>(r.account?'助理 '+r.account:'监控号')===account)
   const notice=connection&&archiveNotice(connection)
+  const verifying=waitingForArchive(connection)
   const state = accounts.find(a=>a.name===account)
   const thread = contacts.find(c=>'助理 '+c.account===account)
   if (!state) return <p>未找到对应的账号。</p>
   return <>
-    <h3>{account} · {connection?(connection.phase==='reconnecting'?'正在重连':connection.archiveWaiting?'正在核对归档':'后台接收中'):state.online?'示例在线':'未连接'}</h3>
+    <h3>{account} · {connection?(connection.phase==='reconnecting'?'正在重连':verifying?'正在核对归档':'后台接收中'):state.online?'示例在线':'未连接'}</h3>
     {notice&&<p>{notice}</p>}
-    {!connection?.archiveWaiting&&<p>{connection?(connection.send?'已授权直接发送。':'本次仅接收。'):state.online?'演示连接，未登录真实账号。':'请在账号管理开启在线连接。'}</p>}
+    {!verifying&&<p>{connection?(connection.send?'已授权直接发送。':'本次仅接收。'):state.online?'演示连接，未登录真实账号。':'请在账号管理开启在线连接。'}</p>}
     {state.gapMinutes>0 && <div class="issue">
       <strong>{state.gapStart} – {state.gapEnd}　有 {state.gapMinutes} 分钟记录待补回</strong>
       <p>中断期间的消息尚未取回，无法判断是否有新消息。</p>
@@ -148,6 +154,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [stack,setStack]=useState([])
   const [panel,setPanel]=useState('')
   const [layoutTask,setLayoutTask]=useState('')
+  const [settingsTab,setSettingsTab]=useState('')
+  const dragKey=useRef(null)
   const [account,setAccount]=useState('')
   const [drawer,setDrawer]=useState(false)
   const [wide,setWide]=useState(window.innerWidth>920)
@@ -168,9 +176,36 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const pollNow=useRef()
   const {dark,berry}=appearance
   const {pendingCount,unreadCount,alerts,factCount}=data
-  const change=patch=>{
-    const next={...appearance,...patch}
-    call('appearance.save',next).then(()=>setAppearance(next)).catch(e=>notify(e.message))
+  function applyOptions(settings,theme){
+    if(settings.revision<optionsRef.current.revision)return
+    if(settings.revision!==optionsRef.current.revision){
+      const next={...defaults,...settings.options,cards:homeCards(settings.options.cards)}
+      optionsRef.current=settings
+      setOptions(next)
+      setTabs(old=>[...new Set([...old,...next.pins.filter(k=>Object.hasOwn(pages,k))])])
+    }
+    setAppearance({...theme,followSystem:settings.options.followSystem??(theme.dark==null)})
+  }
+  const webAdmin=useWebAdmin(!demo&&!trial,(settings,live)=>{
+    // The bridge has committed this revision. Serialize reads with local edits,
+    // and never let an old response replace a newer revision or an unlocked session.
+    const refresh=saving.current.then(async()=>{
+      if(!live())return
+      const theme=await call('appearance.load')
+      if(live())applyOptions(settings,theme)
+    })
+    saving.current=refresh.catch(()=>false)
+    return refresh
+  })
+  const managed=webAdmin.state?.connected===true
+  const change=async patch=>{
+    const followSystem=patch.followSystem??(patch.dark==null&&appearance.followSystem===true)
+    const next={...appearance,...patch,followSystem}
+    try{
+      if(patch.followSystem!==true)await call('appearance.save',{dark:next.dark,berry:next.berry})
+      if(followSystem!==options.followSystem&&!await configure({followSystem}))return
+      setAppearance(next)
+    }catch(e){notify(e.message)}
   }
   function configure(patch) {
     saving.current=saving.current.then(async()=>{
@@ -204,7 +239,10 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     setDrawer(false)
     if(key in panels){
       if(key==='account') setAccount(target)
-      if(key==='settings') setLayoutTask(target?.layoutTask||'')
+      if(key==='settings'){
+        setLayoutTask(target?.layoutTask||'')
+        setSettingsTab(target?.tab||'')
+      }
       setPanel(key)
       return
     }
@@ -400,13 +438,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           return
         }
         if(other){
-          if(settings.revision!==optionsRef.current.revision){
-            const next={...defaults,...settings.options,cards:homeCards(settings.options.cards)}
-            optionsRef.current=settings
-            setOptions(next)
-            setTabs(old=>[...new Set([...old,...next.pins.filter(k=>Object.hasOwn(pages,k))])])
-          }
-          if(theme.dark!=null)setAppearance(theme)
+          applyOptions(settings,theme)
           peerChanged(i=>i+1)
         }
         version=current
@@ -460,13 +492,36 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const health=receptionState(connections)
   const expanded=drawer||wide&&options.layout==='left'
   const family=familyOf(page)
-  const pinned=options.pins.filter(k=>Object.hasOwn(pages,k)&&!navigation.some(group=>group.includes(k)))
-  const item=key=>{
+  const pinned=options.pins.filter(k=>Object.hasOwn(pages,k))
+  const groups=[['我的收藏',...pinned],...navigation.map(([label,...items])=>{
+    const order=options.navOrder?.[label]
+    const first=Array.isArray(order)?order.filter(k=>items.includes(k)):[]
+    return [label,...new Set([...first,...items].filter(k=>!pinned.includes(k)))]
+  })].filter(group=>group.length>1)
+  function reorder(label,items,from,to){
+    if(from===to||!items.includes(from)||!items.includes(to))return
+    const next=items.slice()
+    next.splice(items.indexOf(to),0,...next.splice(items.indexOf(from),1))
+    configure(label==='我的收藏'?{pins:next}:{navOrder:{...options.navOrder,[label]:next}})
+  }
+  const item=(key,group,items)=>{
     const [Icon,label]=routes[key]
     const count=key==='chat'?(data.chatUnread?Object.values(data.chatUnread).reduce((a,b)=>a+b,0):unreadCount):key==='review'?pendingCount+factCount:0
     const status=count>0?(key==='chat'?count+' 条未读消息':count+' 项待核对'):undefined
     return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':family?.[0]===key&&!pinned.includes(page)?'true':null}
-      title={status?label+' · '+status:label} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
+      draggable={items.length>1} onDragStart={e=>{
+        dragKey.current=key
+        e.dataTransfer.effectAllowed='move'
+        e.dataTransfer.setData('text/plain',label)
+      }} onDragEnd={()=>dragKey.current=null}
+      onDragOver={e=>{if(items.includes(dragKey.current))e.preventDefault()}}
+      onDrop={e=>{e.preventDefault();reorder(group,items,dragKey.current,key);dragKey.current=null}}
+      onKeyDown={e=>{
+        if(!e.altKey||!e.shiftKey||!['ArrowUp','ArrowDown'].includes(e.key))return
+        e.stopPropagation();e.preventDefault()
+        reorder(group,items,key,items[items.indexOf(key)+(e.key==='ArrowUp'?-1:1)])
+      }}
+      title={(status?label+' · '+status:label)+' · 拖动排序或 Alt + Shift + ↑ ↓'} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
       <Icon/><span class="full-label">{label}</span><span class="compact-label">{short[key]||label.slice(0,2)}</span>
       {count>0&&<Badge variant="secondary">{key==='chat'?count:count>99?'99+':count}</Badge>}</button>
   }
@@ -477,28 +532,31 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const [PageIcon]=pages[page]
   const tabTitle=key=>key==='customers'&&(!targets.customers?.tab||targets.customers.tab==='主档')?'客户主档':pages[key][1]
   const pageTitle=tabTitle(page)
-  const context={...data,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,clearChat,lock,close,
-    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing,legacyWeb}
+  const recentPages=[...new Set(stack.slice().reverse())].filter(key=>key!==page&&Object.hasOwn(pages,key)).slice(0,8)
+  const context={...data,recentPages,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,clearChat,lock,close,
+    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing,legacyWeb,webAvailable,webAdmin,initialTab:settingsTab}
   const label=trial?'临时试用':demo?'演示数据':'本机加密'
-  const themeLabel=dark?'切换至浅色':'切换至深色'
-  const paletteLabel=berry?'换成松绿与琥珀橙':'换成桑葚红与杏黄'
+  const themeLabel=managed?'深浅模式由 Web 管理后台控制':dark?'切换至浅色':'切换至深色'
+  const paletteLabel=berry?'换成靛蓝与琥珀橙':'换成桑葚红与杏黄'
   const Panel=panels[panel]?.[2]
   const avatar=options.avatar||(demo?localPhoto:'')
-  const toggleTheme=()=>change({dark:!dark})
+  const toggleTheme=()=>managed?go('admin'):change({dark:!dark})
   function toggleNav(){
     if(window.innerWidth<=920)return setDrawer(!drawer)
     configure({layout:expanded?'compact':'left'})
   }
-  return <div data-reception={reception||undefined} class={'shell layout-'+options.layout+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
+  return <div data-density={options.density} data-reception={reception||undefined} class={'shell layout-'+options.layout+' tone-'+options.tone+(dark?' dark':'')+(berry?' berry':'')+
     (drawer?' drawer-on':'')+(expanded?' nav-toggle':'')}>
     {drawer&&<button class="scrim" tabIndex={-1} aria-label="收起菜单" onClick={()=>setDrawer(false)}/>}
     <aside class="sidebar">
       <Brand workspace={expanded?options.name:undefined}/>
       <nav aria-label="主导航" onKeyDown={e=>moveFocus(e,'.nav-item',true)}>
-        {navigation.map(([group,...keys],i)=><><h4>{group}</h4>{keys.map(item)}
-          {i===1 && pinned.map(item)}</>)}
+        {groups.map(([group,...keys])=><><h4>{group}</h4>{keys.map(key=>item(key,group,keys))}</>)}
       </nav>
       <div class="nav-bottom">
+        <button class="rail-health" data-alert={health.alert} onClick={()=>go('accounts',{tab:'accounts'})} title="账号管理 · 连接状态">
+          <Radio/><span>{health.alert?'连接需关注':connections.rows.length?connections.rows.length+' 个接收任务':'账号与接收'}</span><ChevronRight/>
+        </button>
         <button class="profile" onClick={()=>go('settings')} aria-label="工作区设置" title={options.admin+' · '+label}>
           {avatar?<img src={avatar} alt="" class="avatar"/>:<Lock/>}
           <span>{options.admin}<small>{label}</small></span><Settings/>
@@ -517,6 +575,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
               {tabs.map(key=><option key={key} value={key}>{tabTitle(key)}</option>)}
             </select>
           </label>
+          <button class="icon nav-favorite" aria-pressed={pinned.includes(page)} title={pinned.includes(page)?'从我的收藏移除':'加入我的收藏'}
+            onClick={()=>configure({pins:pinned.includes(page)?pinned.filter(k=>k!==page):[page,...pinned]})}><Star/></button>
           {!primary.includes(page)&&<button class="icon close-page" title={'关闭'+pageTitle}
             aria-label={'关闭'+pageTitle} onClick={()=>closeTab(page)}><X/></button>}
         </div>
@@ -570,7 +630,7 @@ function App() {
   const [workspace,setWorkspace]=useState(null)
   const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
   const [chosen,setAppearance]=useState({})
-  const appearance={dark:systemDark,berry:false,...chosen}
+  const appearance={berry:false,...chosen,dark:chosen.followSystem?systemDark:(chosen.dark??systemDark)}
   useEffect(()=>{
     const theme=matchMedia('(prefers-color-scheme: dark)')
     const sync=()=>setSystemDark(theme.matches)
@@ -579,7 +639,7 @@ function App() {
   },[])
   async function open({demo,session,empty,dataVersion}) {
     const [theme,preferences,initial]=await Promise.all([call('appearance.load'),call('desk.options'),snapshot()])
-    setAppearance(theme)
+    setAppearance({...theme,followSystem:preferences.options.followSystem??(theme.dark==null)})
     setWorkspace({demo,session,empty,initial,preferences,dataVersion})
   }
   async function lock({flush=true,disconnect=false,maintenance=false}={}) {
@@ -608,7 +668,7 @@ function App() {
     {trial&&<div class="trial-bar" title="云端临时处理，刷新、退出或闲置 30 分钟后清空">仅用虚构资料 · 刷新清空<button onClick={()=>lock()}>退出试用</button></div>}
     <Workbench key={workspace.session} {...workspace} lock={lock} appearance={appearance} setAppearance={setAppearance}/>
   </Theme>
-  return <Entry initial={entry} open={open} dark={appearance.dark} toggle={()=>setAppearance({...appearance,dark:!appearance.dark})}/>
+  return <Entry initial={entry} open={open} dark={appearance.dark} toggle={()=>setAppearance({...appearance,followSystem:false,dark:!appearance.dark})}/>
 }
 
 render(<App/>,document.getElementById('app'))

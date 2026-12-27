@@ -52,6 +52,7 @@ def check(context, home, runtime, automatic=False):
         click("解锁并进入", page)
         # Visit the board before the first third-party grant, caching local-only mode.
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         third = page.locator('.live-column[data-role="third"]')
         expect(third).to_be_visible()
         click("更多模块", page)
@@ -62,6 +63,7 @@ def check(context, home, runtime, automatic=False):
         expect(grant.get_by_label("允许 AI 分析")).to_have_count(0)
         grant.get_by_label("允许保存三方私聊记录").check()
         click("保存设置", grant)
+        click("手动设置（可选）", setup)
         setup.get_by_label("本人登录号码").fill(SELF)
         # Account management and the inbox should open the same full-range
         # picker. Nothing is read until the user confirms the scope.

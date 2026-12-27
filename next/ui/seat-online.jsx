@@ -11,7 +11,6 @@ const label=row=>(row.role==='vip'?'VIP ':'客服 ')+row.account
 
 export function seatPending(row) {
   if(row.phase==='reconnecting')return '正在重连'
-  if(row.archiveWaiting)return '等待核实归档状态'
   return row.catalogReady?'':'正在读取群目录'
 }
 
@@ -91,13 +90,14 @@ function BindRoom({row,room,back,open}) {
           </div>:<LocalRooms {...{row,choose}}/>}
       </>}
       {(!existing||target)&&<>
-        {backupDevice(row)?<small>仅接收所选未归档群的新文字消息，断线期间可能漏收。</small>:<>
+        {backupDevice(row)?<small>仅接收所选群的新文字消息，断线期间可能漏收。</small>:<>
         <div role="group" aria-label="接收内容" class="seat-scope">
           <button aria-pressed={!media} disabled={busy} onClick={()=>{if(media){setMedia(false);check(false)}}}><Message/>仅文字</button>
           <button aria-pressed={media} disabled={busy} onClick={()=>{if(!media){setMedia(true);check(false)}}}><Files/>文字和附件</button>
         </div>
         <small>{media?'保存可核实成员发来的图片、音视频和文档，单件最多 8 MiB。':'不下载群附件。'}
           {row.transport==='device'?'断线期间可能漏收，手动补收仅含文字。':media?'包括本机服务仍可提供的历史附件。':'停止接收后保留历史和草稿。'}</small></>}
+        <small>已在手机上归档的群也会接收。要停收，请在该群会话中点击「停止接收」。</small>
         <label><input type="checkbox" checked={checked} disabled={busy} onChange={e=>check(e.currentTarget.checked)}/>
           {existing?'我已核对群编号和本地会话，确认是同一群':'我已核对账号和群编号，同意接收此群消息'}</label>
       </>}
@@ -129,7 +129,7 @@ function Directory({row,initial,open,close}) {
   useLayoutEffect(()=>{
     if(pending){
       show(null);select(null)
-      if(row.phase==='reconnecting'||row.archiveWaiting)return
+      if(row.phase==='reconnecting')return
     }
     if(room||busy)return
     let live=true,timer

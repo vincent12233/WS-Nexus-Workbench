@@ -74,7 +74,7 @@ func (g *groupReceiver) submit(cmd Object) {
 		}
 	} else {
 		o.watch = g.watches[o.jid]
-		if !s.cfg.GroupChat || o.watch == nil || o.watch.token != o.token || !g.permits(o.watch, 0) {
+		if !g.permits(o.watch) || o.watch.token != o.token {
 			deny()
 			return
 		}
@@ -122,7 +122,7 @@ func (g *groupReceiver) submitDone(e groupSubmission) {
 	}
 	g.sending = nil
 	o.cancel()
-	if !e.ok || g.catalog[o.jid] == "" || !o.monitor && !g.permits(o.watch, e.at) {
+	if !e.ok || g.catalog[o.jid] == "" || !o.monitor && !g.permits(o.watch) {
 		o.failure(g.s, true)
 	} else if o.monitor {
 		g.s.emit("monitor-result", Object{"id": o.id, "jid": o.jid, "operation": o.op, "ok": true, "dispatched": true})

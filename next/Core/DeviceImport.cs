@@ -165,7 +165,9 @@ internal sealed partial class DeviceImport(object serial)
         if(action.StartsWith("device.book",StringComparison.Ordinal))return BookAction(db,action,args);
         if(action.StartsWith("device.contact",StringComparison.Ordinal))return ContactAction(db,action,args);
         if(action=="device.resume")return Resume(db,args);
-        if(action=="device.syncOverview")return SyncOverview(new ModuleDb(db));
+        if(action=="device.syncOverview")return SyncOverview(new ModuleDb(db),args.Flag("withFailures"));
+        if(action=="device.syncDetails")return SyncDetails(new ModuleDb(db),args);
+        if(action=="device.gapReviewed")return GapReviewed(db,args);
         if(action=="device.list") return new {
             revision,rows=jobs.Values.Where(j=>j.Background||j.Restoring).Select(j=>j.Progress()).ToArray(),
             errors=errors.Select(p=>new {account=p.Key,role=p.Value.Role,error=p.Value.Error}).ToArray()
@@ -251,6 +253,7 @@ internal sealed partial class DeviceImport(object serial)
                     catch { Remove(db,job); throw new InvalidOperationException("无法保存本机接收设置，已停止连接。"); }
                     break;
                 case "device.enableMessaging": job.EnableMessaging(db,args); revision++; break;
+                case "device.gapControl": job.GapControl(db,args); revision++; break;
                 case "device.enableSend": job.EnableSend(db,args); revision++; break;
                 case "device.now": job.Wake(db); break;
                 case "device.retryArchive": job.RetryArchive(db,args); break;

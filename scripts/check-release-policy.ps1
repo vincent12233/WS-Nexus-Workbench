@@ -48,7 +48,7 @@ $example.SignerCertificate.Issuer = $example.SignerCertificate.Subject
 Assert-Blocked { Assert-FoundationSigner $example }
 
 . "$PSScriptRoot/windows-installer.ps1"
-$projectVersions = '0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4'
+$projectVersions = '0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0'
 foreach ($allowed in $projectVersions) {
     if ((Get-ReleaseArtifactName $allowed) -cne 'Build-Windows-X64') { throw "项目证书构建来源错误 $allowed" }
 }
@@ -61,11 +61,12 @@ $invalid031 = '0.3.01','v0.3.1','0.3.1.0','0.3.1-rc.1','0.3.1-preview','0.3.1-te
 $invalid032 = '0.3.02','v0.3.2','0.3.2.0','0.3.2-rc.1','0.3.2-preview','0.3.2-test','0.3.2-dev','0.3.2+build',"0.3.2`n"
 $invalid033 = '0.3.03','v0.3.3','0.3.3.0','0.3.3-rc.1','0.3.3-preview','0.3.3-test','0.3.3-dev','0.3.3+build',"0.3.3`n"
 $invalid034 = '0.3.04','v0.3.4','0.3.4.0','0.3.4-rc.1','0.3.4-preview','0.3.4-test','0.3.4-dev','0.3.4+build',"0.3.4`n"
-foreach ($bad in $invalid36 + $invalid37 + $invalid38 + $invalid39 + $invalid40 + $invalid031 + $invalid032 + $invalid033 + $invalid034) {
+$invalid040 = '0.04.0','0.4.00','v0.4.0','0.4.0.0','0.4.0-rc.1','0.4.0-preview','0.4.0-test','0.4.0-dev','0.4.0+build',"0.4.0`n"
+foreach ($bad in $invalid36 + $invalid37 + $invalid38 + $invalid39 + $invalid40 + $invalid031 + $invalid032 + $invalid033 + $invalid034 + $invalid040) {
     Assert-Blocked { Assert-NewVersion $bad 'v0.2.35' }
     if ((Get-ReleaseArtifactName $bad) -cne 'Signed-Windows-X64') { throw "错误允许项目签名 $bad" }
 }
-foreach ($other in '0.2.28','0.2.31','0.2.34','0.2.41','0.3.0','0.3.5','0.3.40','0.3.10','0.3.20','0.3.30','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.350','0.2.035','v0.2.35','0.2.35-rc','0.2.35+build',"0.2.35`n",'0.2.29-rc','0.2.290','0.2.300','0.2.030','v0.2.30','0.2.30-rc','0.2.30+build',"0.2.30`n",
+foreach ($other in '0.2.28','0.2.31','0.2.34','0.2.41','0.3.0','0.3.5','0.3.6','0.4.1','0.4.00','0.40.0','0.3.40','0.3.10','0.3.20','0.3.30','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.350','0.2.035','v0.2.35','0.2.35-rc','0.2.35+build',"0.2.35`n",'0.2.29-rc','0.2.290','0.2.300','0.2.030','v0.2.30','0.2.30-rc','0.2.30+build',"0.2.30`n",
     '0.2.320','0.2.032','v0.2.32','0.2.32-rc','0.2.32+build',"0.2.32`n",
     '0.2.330','0.2.033','v0.2.33','0.2.33-rc','0.2.33+build',"0.2.33`n",'1.0.0') {
     if ((Get-ReleaseArtifactName $other) -cne 'Signed-Windows-X64') { throw "错误允许项目签名 $other" }
@@ -83,7 +84,7 @@ Assert-Blocked { Assert-LocalReleaseSigner $badLocal $pin }
 $badLocal = $local.Clone()
 $badLocal.TimeStamperCertificate = $null
 Assert-Blocked { Assert-LocalReleaseSigner $badLocal $pin }
-foreach ($other in '0.2.31','0.2.34','0.2.41','0.3.0','0.3.5','0.3.40','0.3.10','0.3.20','0.3.30','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.36-rc') {
+foreach ($other in '0.2.31','0.2.34','0.2.41','0.3.0','0.3.5','0.3.6','0.4.1','0.4.00','0.40.0','0.3.40','0.3.10','0.3.20','0.3.30','0.2.400','0.2.40-rc','0.2.390','0.2.39-rc','0.2.380','0.2.38-rc','0.2.370','0.2.37-rc','0.2.360','0.2.36-rc') {
     try {
         Set-LocalReleaseSignature 'missing' $other ('a'*40) 'missing' $pin
         throw "未拦截 $other 的项目签名。"
@@ -175,6 +176,16 @@ if ($notes034.Contains('已有 v13 资料库无需迁移') -or $notes034.Contain
 }
 
 $version = Get-StableVersion
+$notes040 = Get-ReleaseDescription '0.4.0' ('a'*40)
+foreach ($required in '统一收件箱','Web 管理','断线文字核对','v14','升级前的备份','项目自签名证书','未知发布者','WS-Nexus-0.4.0-Windows-x64-Setup.exe','SHA256SUMS.txt') {
+    if (!$notes040.Contains($required)) { throw "0.4.0 发布说明缺失 $required" }
+}
+if ($notes040.Contains('SignPath') -or !(Get-ReleaseDescription '0.4.1' ('a'*40)).Contains('SignPath Foundation')) {
+    throw '项目证书例外不得扩展至其他版本。'
+}
+Assert-NewVersion '0.4.0' 'v0.3.5'
+Assert-Blocked { Assert-NewVersion '0.4.0' 'v0.4.0' }
+Assert-Blocked { Assert-NewVersion '0.4.0' 'v0.4.1' }
 Assert-NewVersion '0.3.4' 'v0.3.3'
 Assert-Blocked { Assert-NewVersion '0.3.4' 'v0.3.4' }
 Assert-Blocked { Assert-NewVersion '0.3.4' 'v0.3.5' }
@@ -223,7 +234,7 @@ foreach ($bad in '0.2.27','0.2.26','0.2.28-rc.1','0.2.28-alpha','0.2.28-beta','0
     Assert-Blocked { Assert-NewVersion $bad 'v0.2.27' }
 }
 
-foreach ($sample in '0.2.29','0.2.30','0.2.31','0.2.32','0.2.33','0.2.34','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.2.41','0.3.0','0.3.1','0.3.2','0.3.3','0.3.4','0.3.5',$version) {
+foreach ($sample in '0.2.29','0.2.30','0.2.31','0.2.32','0.2.33','0.2.34','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.2.41','0.3.0','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0','0.3.5',$version) {
     $plan = @{tag_name="v$sample"; name='WS Nexus'; target_commitish='a'*40; draft=$true; prerelease=$false}
     $draft = $plan.Clone()
     $draft.id = 123

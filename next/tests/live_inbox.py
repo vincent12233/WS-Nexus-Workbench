@@ -87,6 +87,7 @@ def check(context, home, items):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入", exact=True).click()
         nav.click()
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         with workspace(home) as call:
             for col, n in zip([assistant, support, vip, third], [7, 6, 5, 5]):
                 expect(col.locator(".live-row")).to_have_count(n)

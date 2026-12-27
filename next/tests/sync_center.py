@@ -38,7 +38,8 @@ def check(browser, home):
         assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
         dialog.get_by_role("button", name="关闭", exact=True).click()
         expect(page.locator(".live-total b")).to_have_text("1")
-        expect(page.locator(".live-board")).to_be_visible()
+        expect(page.locator(".unified-list")).to_be_visible()
+        expect(page.locator(".chat-center")).to_have_count(0)
         assert not errors, errors
     finally:
         ctx.close()

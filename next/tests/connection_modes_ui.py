@@ -35,6 +35,7 @@ def check(browser, home, mock):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入", page)
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         click("关联设备", page)
         expect(dialog.locator("[data-connect-account]")).to_have_count(4)
         dialog.locator("[data-connect-account=S]").click()

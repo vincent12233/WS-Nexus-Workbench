@@ -1,0 +1,14 @@
+.wa-roles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+.wa-roles button { border:1px solid var(--border); padding:12px; color:var(--body); font-weight:600 }
+.wa-roles button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--selected) }
+.wa-roles button svg { width:21px; height:21px; flex-shrink:0 }
+.wa-roles small { display:block; white-space:normal; margin-top:2px }
+.wa-grants { display:grid; gap:5px; padding:14px; background:var(--rail); border-radius:var(--radius); border:1px solid var(--rule) }
+.wa-grants p,.wa-explain p { font-size:13px; line-height:1.65; color:var(--body) }
+.wa-grants small { white-space:normal }
+.wa-fast { display:grid; gap:12px }
+.wa-fast .btn.primary { justify-content:center; min-height:42px }
+.wa-explain { margin:6px 0 14px; color:var(--quiet); font-size:13px }
+.wa-explain summary { cursor:pointer }
+.wa-explain p { margin:6px 0 }
+@media(max-width:420px) { .wa-roles button { padding:8px; gap:5px } }

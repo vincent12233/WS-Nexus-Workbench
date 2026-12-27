@@ -41,6 +41,7 @@ def check(context, home, peer):
         click("会话摘要")
         expect(area).to_contain_text("请先选择一个私聊会话")
         click("打开消息工作台")
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         page.locator(".live-column[data-role=assistant] .live-row").filter(has_text="合成会话").click()
         expect(page.locator(".identity h2")).to_have_text("合成会话")
         page.locator(".page-switch select").select_option("assistant")

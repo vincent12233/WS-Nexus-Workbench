@@ -188,17 +188,18 @@ function Edit({data,close,done}) {
   </Modal>
 }
 
-export function Photo({id,src,close,update,archived,title='客户头像',alt='客户头像',onReload,magnify=false,notice}) {
+export function Photo({id,version,src,close,update,archived,title='客户头像',alt='客户头像',onReload,magnify=false,notice,source,stamp,children}) {
   const [zoom,setZoom]=useState(false)
   const [reload,setReload]=useState(0)
   const [full,setFull]=useState(false)
   const [broken,setBroken]=useState(false)
+  const [size,setSize]=useState(null)
   const view=useRef(null)
   const drag=useRef(null)
   const {run,busy,error}=useAction()
   const zoomLabel=magnify?'放大 2 倍':'原始尺寸'
   const toggleZoom=()=>setZoom(zoom?false:magnify?'double':'original')
-  useLayoutEffect(()=>{setBroken(false);setZoom(false)},[src])
+  useLayoutEffect(()=>{setBroken(false);setZoom(false);setSize(null)},[src])
   useLayoutEffect(()=>{
     if(!magnify||zoom!=='double')return
     const frame=view.current
@@ -228,11 +229,17 @@ export function Photo({id,src,close,update,archived,title='客户头像',alt='�
       onLostPointerCapture={()=>{drag.current=null}}>
       {full&&<button class="btn" onPointerDown={e=>e.stopPropagation()} onClick={toggle}>退出全屏</button>}
       {notice||(broken?<p role="alert">图片读取失败，请重载或重新导入图片。</p>:
-        src?<img key={reload} src={src} draggable={false} alt={alt} onError={()=>setBroken(true)}/>:<Empty>暂无头像</Empty>)}
+        src?<img key={reload} src={src} draggable={false} alt={alt} onError={()=>setBroken(true)}
+          onLoad={source?e=>setSize([e.currentTarget.naturalWidth,e.currentTarget.naturalHeight]):undefined}/>:<Empty>暂无头像</Empty>)}
     </div>
+    {source && size && !broken && <div class="crm-photo-info" role="status">
+      <strong>{source}</strong><span>{size.join(' × ')} px</span>{stamp&&<span>{stamp}</span>}
+      {Math.min(...size)<256&&<span>图片较小，放大后可能模糊</span>}
+    </div>}
+    {children}
     <div class="toolbar">
       {id && window.nexusAvatarWindow===true &&
-          <button class="btn" disabled={busy} onClick={()=>run(()=>call('desk.avatar',{id}))}>独立窗口打开</button>}
+          <button class="btn" disabled={busy} onClick={()=>run(()=>call('desk.avatar',{id,version}))}>独立窗口打开</button>}
         {src && <><button class="btn" onClick={toggleZoom}>{zoom?'适合窗口':zoomLabel}</button>
         {magnify&&zoom!=='original'&&<button class="btn" onClick={()=>setZoom('original')}>原始尺寸</button>}
         <button class="btn" disabled={busy} onClick={()=>run(async()=>{await onReload?.();setBroken(false);setReload(x=>x+1)})}><RotateCcw/>重载</button>
@@ -243,11 +250,134 @@ export function Photo({id,src,close,update,archived,title='客户头像',alt='�
             const photo=await fileData(file)
             const image=new Image();image.src=photo
             await image.decode().catch(()=>{throw Error('图片无法读取。')})
+            if(Math.max(image.naturalWidth,image.naturalHeight)>6144||image.naturalWidth*image.naturalHeight>4096**2)
+              throw Error('头像长边不能超过 6144 像素，总像素不能超过 1677 万。')
             if(!view.current?.isConnected)return
             await update({photo});close()})}}/></label>}
     </div>
     <ErrorMessage error={error}/>
   </Modal>
+}
+
+// The local portrait stays available without a device. Only an explicit click
+// starts a full-size lookup, tied to the selected thread and connection grant.
+function CustomerPhoto({row,src,close,update,onReload,notice,refresh}){
+  const [access,setAccess]=useState(null)
+  const [account,select]=useState('')
+  const [preview,show]=useState(null)
+  const [cache,setCache]=useState(null)
+  const [busy,setBusy]=useState(false)
+  const [error,warn]=useState('')
+  const request=useRef()
+  function release(){
+    const current=request.current
+    request.current=null
+    if(current?.ticket)call('device.contactCancel',{ticket:current.ticket}).catch(()=>{})
+  }
+  const clear=()=>{release();show(null);setCache(null);warn('');setBusy(false)}
+  useLayoutEffect(()=>{
+    let live=true
+    if(notice)clear()
+    window.addEventListener('nexus-lock',clear)
+    if(!trial&&!row.archived&&!notice){
+      call('device.contactSources',identity(row)).then(data=>{
+        if(!live)return
+        setAccess(data)
+        select(data.sources.length===1?data.sources[0].account:'')
+      }).catch(()=>{if(live)setAccess(null)})
+    }
+    return ()=>{live=false;window.removeEventListener('nexus-lock',clear);release()}
+  },[row.id,row.version,!!notice])
+  async function load(){
+    const target=access?.sources.find(item=>item.account===account)
+    if(!target||busy)return
+    // Keep only a handle when returning to the local photo. The server
+    // rechecks the live connection and media grant before returning any pixels.
+    const reuse=cache&&cache===request.current&&cache.account===account&&Date.now()<cache.expiresAt
+    if(!reuse)clear()
+    const job=reuse?cache:(request.current={account})
+    setBusy(true);warn('')
+    try{
+      let result=reuse?
+        await call('device.contactValidate',{ticket:job.ticket,reopen:true,account,...identity(row)}):
+        await call('device.contact',{...target,photo:true,confirm:true,portrait:true})
+      if(job!==request.current){
+        if(result.ticket)call('device.contactCancel',{ticket:result.ticket}).catch(()=>{})
+        return
+      }
+      if(!reuse)job.ticket=result.ticket
+      while(result.ticket){
+        await new Promise(done=>setTimeout(done,180))
+        if(job!==request.current)return
+        result=await call('device.contactPoll',{ticket:job.ticket})
+        if(job!==request.current)return
+      }
+      if(!result.photo||result.preview!==job.ticket)throw Error(result.note||'设备未提供可用的大图，已保留本地头像。')
+      const img=new Image()
+      img.src=result.photo
+      await img.decode().catch(()=>{throw Error('无法读取设备图片，已保留本地头像。')})
+      if(job===request.current){
+        if(!(result.expiresAt>Date.now()))throw Error('设备预览已过期，请重新读取。')
+        job.expiresAt=result.expiresAt
+        setCache(job)
+        show(result)
+      }
+    }catch(e){
+      if(job===request.current){clear();warn(e.message)}
+    }finally{if(job===request.current)setBusy(false)}
+  }
+  useEffect(()=>{
+    if(!cache)return
+    const expiry=setTimeout(()=>{if(cache===request.current)clear()},Math.max(0,cache.expiresAt-Date.now()))
+    return ()=>clearTimeout(expiry)
+  },[cache])
+  useEffect(()=>{
+    if(!cache||busy)return
+    let active=true,timer
+    async function check(){
+      clearTimeout(timer)
+      try{
+        await call('device.contactValidate',{ticket:cache.ticket})
+        if(active){clearTimeout(timer);timer=setTimeout(check,2500)}
+      }catch(e){
+        if(active&&request.current===cache){clear();warn(e.message)}
+      }
+    }
+    timer=setTimeout(check,2500)
+    window.addEventListener('nexus-devices',check)
+    return ()=>{active=false;clearTimeout(timer);window.removeEventListener('nexus-devices',check)}
+  },[cache,busy])
+  async function save(){
+    if(!preview||busy)return
+    const job=request.current
+    setBusy(true)
+    try{
+      await call('device.contactSave',{...identity(row),ticket:preview.preview,confirm:true})
+      if(job===request.current){request.current=null;close();await refresh()}
+    }catch(e){if(job===request.current){clear();warn(e.message)}}
+  }
+  const sources=access?.sources||[]
+  return <Photo magnify id={!preview&&src&&!row.archived?row.id:null} version={row.version}
+    src={preview?.photo||src} source={preview?'设备预览 · 未保存':access?.source||'本地头像'}
+    stamp={preview?'本次读取 '+preview.readAt:'本地更新 '+(access?.updatedAt||'时间未知')}
+    close={close} notice={notice} archived={row.archived} update={preview||busy?null:update}
+    onReload={preview?undefined:onReload}>
+    {!notice&&sources.length>0&&<div class="crm-photo-device">
+      {preview?<><button class="btn" onClick={()=>show(null)} disabled={busy}>返回本地头像</button>
+        {preview.photo===src?<small>与本地头像一致</small>:access.canSave?
+          <button class="btn primary" onClick={save} disabled={busy}>{src?'确认替换本地头像':'保存到客户档案'}</button>:
+          <small>已锁定或人工维护的档案仅可预览</small>}</>:
+        <>{sources.length>1?<select aria-label="查询头像的账号" disabled={busy} value={account} onChange={e=>{clear();select(e.currentTarget.value)}}>
+          <option value="">选择授权账号</option>
+          {sources.map(s=><option key={s.account} value={s.account}>{s.role==='third'?'三方':'助理'} {s.account}</option>)}
+        </select>:<small>{sources[0].role==='third'?'三方':'助理'} {sources[0].account}</small>}
+        {busy?<button class="btn" onClick={clear}>取消查询</button>:
+          <button class="btn" onClick={load} disabled={!account}>查看设备大图</button>}
+        <small role="status">{busy?'正在读取设备头像…':cache?'可复看本次预览，首次读取 2 分钟后清除':'仅预览，需确认后才保存'}</small></>}
+      {cache&&!busy&&<button class="btn" onClick={clear}>清除设备预览</button>}
+    </div>}
+    <ErrorMessage error={error}/>
+  </Photo>
 }
 
 function Archive({c,close,done}) {
@@ -340,8 +470,30 @@ async function checkedThread(customer,selected){
   return thread.id
 }
 
+const openTask=task=>task.status==='待跟进'
+const overdueTask=task=>openTask(task)&&!!task.due&&task.due.slice(0,10)<dayKey()
+function CustomerFollowUp({tasks,active,show,pendingOnly}){
+  const [filter,choose]=useState(pendingOnly?'待跟进':'全部任务')
+  const open=tasks.filter(openTask).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||a.id-b.id)
+  const late=open.filter(overdueTask)
+  const views={'全部任务':[...open,...tasks.filter(t=>!openTask(t))],待跟进:open,已逾期:late}
+  if(!tasks.length)return <Empty>尚未安排跟进</Empty>
+  return <section aria-label="客户跟进" class="crm-follow">
+    <div role="group" aria-label="按跟进状态筛选">
+      {Object.keys(views).map(key=><button key={key} type="button" aria-pressed={key===filter}
+        onClick={()=>choose(key)}>{key}<span>{views[key].length}</span></button>)}
+    </div>
+    {views[filter].map(t=><button key={t.id} class="row" disabled={!active} onClick={()=>show(t.id)}>
+      <span><strong>{t.title}</strong><small>{t.owner||'未分配负责人'} · {t.status}{openTask(t)&&t.due?' · '+t.due:''}</small></span>
+      {openTask(t)?<NextDate row={{nextDue:t.due}}/>:<small>{t.due}</small>}<ChevronRight/>
+    </button>)}
+    {!views[filter].length&&<Empty>{filter==='已逾期'?'没有逾期的跟进任务':'没有待跟进任务'}</Empty>}
+  </section>
+}
+
 function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,quality,initialTab,initialModal,resume,returnToSource,fromLink}) {
   const [tab,setTab]=useState(initialTab)
+  const [pendingOnly,setPendingOnly]=useState(false)
   const [filledOnly,setFilledOnly]=useState(false)
   const [offset,setOffset]=useState(0)
   const [source,setSource]=useState('')
@@ -359,11 +511,12 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
   const update=async fields=>{await rpc('save',{...identity(c),...fields});await refresh()}
   const leave=async()=>{close();await refresh()}
   const jump=(page,extra={})=>{resume(id,tab);close();go(page,{customerId:id,...extra})}
-  const change=key=>{setTab(key);setOffset(0)}
+  const change=key=>{setPendingOnly(false);setTab(key);setOffset(0)}
   const completeness=c && ['phone','job','city','age','investor','years'].filter(k=>c[k]).length
-  const pending=d?.tasks.filter(t=>t.status==='待跟进').length||0
+  const pending=d?.tasks.filter(openTask).length||0
+  const overdue=d?.tasks.filter(overdueTask).length||0
   const active=c&&!c.archived
-  return <Modal wide title={'客户档案 #'+id} close={close}>
+  return <Modal wide side title={'客户档案 #'+id} close={close}>
     {fromLink && <button class="link" onClick={()=>{close();returnToSource()}}><Undo/>返回来源</button>}
     <ErrorMessage {...result}/>
     {c && <div class="crm-card" inert={result.loading} aria-busy={result.loading}>
@@ -397,7 +550,9 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
         <div class="crm-brief"><strong>核心资料 {completeness} / 6</strong>
           <progress max="6" value={completeness}/>
           <strong>评级 {c.rating||'未登记'}</strong>
-          <span>{!active?'封存中':pending?'请查看 '+pending+' 项待跟进任务':!c.phone?'请先核实号码':
+          <span>{!active?'封存中':pending?<button class="link" aria-label="查看待跟进任务" onClick={()=>{
+            change('跟进');setPendingOnly(true)
+          }}>{pending} 项待跟进{!!overdue&&<strong class="crm-overdue">{overdue} 项已逾期</strong>}<ChevronRight/></button>:!c.phone?'请先核实号码':
             c.hot?'可为热聊客户安排下次跟进':completeness<6?'可从会话核对缺失资料':'核心资料已登记'}</span></div>
         {active && <div class="toolbar">
           <small>话题建议　{pending?'确认下次联系时间和待办进展':d.entries.length?'了解上次业务办理体验':'了解最近关注的问题和偏好的联系方式'}</small>
@@ -453,11 +608,8 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
         {!!d.receipts.length && <button class="link" onClick={()=>exportCsv('客户回执-'+id,['群组','消息','状态','回执时间'],
           d.receipts.map(r=>[r.name,r.message,receiptState(r),r.read_at]))}>导出回执</button>}
       </>}
-      {tab==='跟进' && <>
-        {d.tasks.map(t=><button class="row" disabled={!active} onClick={()=>jump('tasks',{taskId:t.id})}>
-          {t.title}<small>{t.status}　{t.due}</small><ChevronRight/></button>)}
-        {!d.tasks.length && <Empty>尚未安排跟进</Empty>}
-      </>}
+      {tab==='跟进' && <CustomerFollowUp tasks={d.tasks} active={active} pendingOnly={pendingOnly}
+        show={taskId=>jump('tasks',{taskId})}/>}
       {ledgers.includes(tab) && <>
         {d.entries.filter(x=>x.kind===tab).map(x=><button class="row" disabled={!active} onClick={()=>jump('business',{tab,entryId:x.id})}>
           {x.title}　{x.status}{x.confirmed_minor!=null && ' · '+x.currency+' '+(x.confirmed_minor/100).toFixed(2)}<small>{x.day}</small><ChevronRight/></button>)}
@@ -495,7 +647,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
       {modal==='merge' && <Merge c={c} close={back} done={leave}/>}
       {modal==='vip' && <VipConflict c={c} close={back} refresh={refresh}/>}
       {['申请','确认','撤回'].includes(modal) && <RemovalRequest data={d} action={modal} close={back} refresh={refresh}/>}
-      {modal==='photo' && <Photo magnify id={d.photo&&active?id:null} src={d.photo} archived={c.archived} close={back} update={update} onReload={result.retry}/>}
+      {modal==='photo' && <CustomerPhoto key={c.id+'/'+c.version} row={c} src={d.photo} close={back} update={update} refresh={refresh} onReload={result.retry}/>}
     </div>}
   </Modal>
 }
@@ -1239,7 +1391,7 @@ function ClientPhoto({row}){
       try{
         const data=await rpc('portrait',identity(row))
         if(live&&data.photo){
-          const thumb=await portraitThumbnail(data.photo)
+          const thumb=await portraitThumbnail(data.photo,host.current?.clientWidth)
           if(live)setPhoto(thumb)
         }
       }catch{ /* An invalidated or unreadable portrait falls back to initials. */ }
@@ -1273,8 +1425,8 @@ function DirectoryPortrait({row,close,refresh}){
   const notice=row.hasPhoto&&!src?(result.loading?<p role="status">正在读取头像…</p>:
     <p role="alert">{result.error||'头像已变化或不可用，请关闭后刷新名单。'}</p>):null
   const update=async fields=>{await rpc('save',{...identity(row),...fields});await refresh()}
-  return <Photo magnify id={src?row.id:null} src={src} close={close} notice={notice}
-    update={notice?null:update} onReload={result.retry}/>
+  return <CustomerPhoto key={row.id+'/'+row.version} row={row} src={src} close={close} notice={notice}
+    update={notice?null:update} refresh={refresh} onReload={result.retry}/>
 }
 
 // Move only within the loaded page. The parent remounts the panel for each

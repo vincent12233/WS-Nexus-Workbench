@@ -105,7 +105,7 @@ internal sealed partial class DeviceImport
             KeepReceipts();
             if(receipts.Count==0)return;
             string connection=device.Connection;
-            if(rooms!=null && (connection=="" || device.ArchiveWaiting)){receipts.Clear();return;}
+            if(rooms!=null && connection==""){receipts.Clear();return;}
             if(receipts.TrueForAll(row=>row.Expires>Environment.TickCount64))return;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
@@ -153,7 +153,7 @@ internal sealed partial class DeviceImport
                 }
             }
             receipts.RemoveRange(keep,receipts.Count-keep);
-            if(rooms!=null && (device.Connection!=connection || device.ArchiveWaiting))return;
+            if(rooms!=null && device.Connection!=connection)return;
             tx.Commit();
             Committed|=changed>0;
         }

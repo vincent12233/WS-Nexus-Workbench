@@ -27,6 +27,14 @@ def seed(home, runtime):
         for ack in range(-1, 5):
             phone.private(f"私聊 {ack}", outgoing=True, ack=ack, at=at + ack)
         wait(lambda: call("workspace.thread", **target), lambda page: len(page["messages"]) == 6)
+        summary, = call("device.syncOverview", withFailures=True)["rows"]
+        assert summary["failed"] == 1 and summary["unconfirmed"] == 0, summary
+        args = {k: summary[k] for k in ("account", "role", "generation")}
+        issue, = call("device.syncDetails", **args, failures=True)["rows"]
+        assert issue["available"] and "私聊 -1" not in str(issue)
+        nav = call("device.syncDetails", **args, failures=True, key=issue["key"], locate=True)
+        messages = call("workspace.thread", **target)["messages"]
+        assert nav["messageId"] == next(m["id"] for m in messages if m["text"] == "私聊 -1")
         call("device.stop", ticket=ticket)
 
         bind(call, "S", "support")
@@ -58,6 +66,7 @@ def check(context, home):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         private = page.locator("[data-role=assistant] .live-row")
         group = page.locator("[data-role=support] .live-row")
         expect(private.locator(".chat-receipt")).to_have_attribute("aria-label", "已播放")

@@ -64,7 +64,7 @@ public static partial class Workspace
         return changed;
     }
 
-    static string Digest(string text,byte[]? bytes)=>Convert.ToHexString(SHA256.HashData(
+    internal static string Digest(string text,byte[]? bytes)=>Convert.ToHexString(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new {Text=text,media=bytes==null?null:SHA256.HashData(bytes)})));
 
     // A linked phone can report a delivery after the request lost its connection.

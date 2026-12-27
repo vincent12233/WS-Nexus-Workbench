@@ -177,7 +177,7 @@ internal sealed partial class DirectClient
         if(sending is not {} item || PacketKey(data,"id")!=item.Id)return false;
         bool matches=WireText(data,"jid")==item.Target && WireText(data,"token")==item.Grant;
         if(matches && kind=="group-send-error" && TryFlag(data,"dispatched",out var dispatched) && !dispatched)
-            item.Result.TrySetException(new InvalidOperationException("设备未发出群消息，请核对连接、群聊和归档状态。"));
+            item.Result.TrySetException(new InvalidOperationException("设备未发出群消息，请核对连接和当前群聊的发送授权。"));
         else if(matches && kind=="group-text" && Selected(Connection,item.Target,item.Grant) &&
             TryFlag(data,"outgoing",out var mine) && mine && WireText(data,"author")=="我" &&
             WireText(data,"body",16000)==item.Text &&

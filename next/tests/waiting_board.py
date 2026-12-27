@@ -82,6 +82,7 @@ def check(context, home, runtime, mock):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
         page.locator(".page-switch select").select_option("chat")
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         expect(third).to_be_visible()
         expect(toolbar).to_have_count(0)
         # The same tab opens separate private and group queues.

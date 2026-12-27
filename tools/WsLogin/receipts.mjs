@@ -89,7 +89,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         if(!incoming(key) || !active() || !live())return;
         const fields={id:key.id,outgoing:false};
         if(groupChat){
-            if(key.id.length>140 || !token || !selected(jid,token) || !archive.permits(jid,null,at) ||
+            if(key.id.length>140 || !token || !selected(jid,token) ||
                 jid!==key.remoteJid || !room.test(jid) || key.remoteJidAlt)return;
             return emit('desktop-self-read',{...fields,jid,token});
         }
@@ -146,7 +146,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             if(!token || !selected(jid,token) || (!member && status>2))return;
             const message=jid+'/'+token+'/'+id;
             if(member && members.get(message)>=status)return;
-            if(!await allowed(jid) || !selected(jid,token) || !archive.permits(jid))return;
+            if(!await allowed(jid) || !selected(jid,token))return;
             if(member){
                 if(members.get(message)>=status)return;
                 if(members.size>=256 && !members.has(message))members.delete(members.keys().next().value);

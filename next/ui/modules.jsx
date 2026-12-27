@@ -45,14 +45,14 @@ export function Tabs({items,value,onChange}) {
   })}</div>
 }
 
-export function Modal({title,close,wide,children}) {
+export function Modal({title,close,wide,side,children}) {
   const ref = useRef(null)
   useLayoutEffect(()=>{
     const dialog = ref.current
     dialog.showModal()
     return ()=>dialog.close()
   },[])
-  return <dialog class={wide?'modal-wide':''} ref={ref} aria-label={typeof title==='string'?title:undefined}
+  return <dialog class={wide?'modal-wide':''} data-side={side||undefined} ref={ref} aria-label={typeof title==='string'?title:undefined}
     onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current) close()}}>
     <section class="modal">
       <header><h2>{title}</h2><button type="button" class="icon" onClick={close} aria-label="关闭"><X/></button></header>

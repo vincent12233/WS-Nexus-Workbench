@@ -47,8 +47,9 @@ public static class Desk
                 customer=sql.Rows("""
                     SELECT c.id,c.name,nullif(p.avatar_data,'') FROM ws_customer c
                     LEFT JOIN crm_profile p ON p.customer=c.id WHERE c.id=$p0 AND c.archived=0
+                    AND p.merged_into IS NULL AND ($p1=0 OR c.version=$p1)
                     """, r=>new {id=r.GetInt32(0),name=r.GetString(1),avatarData=r.IsDBNull(2)?null:r.GetString(2)},
-                    args.Int("id")).SingleOrDefault()
+                    args.Int("id"),args.Int("version")).SingleOrDefault()
             },
             "desk.popout" => new {
                 open=args.Flag("open"), dark=args.Flag("dark"), berry=args.Flag("berry"),
@@ -56,7 +57,7 @@ public static class Desk
             },
             "desk.options" => sql.Rows("SELECT options,revision FROM desk_options WHERE id=1",
                 r=>new { options=JsonSerializer.Deserialize<JsonElement>(r.GetString(0)), revision=r.GetInt64(1) }).Single(),
-            "desk.save" => Save(sql,args),
+            "desk.save" => Save(db,args),
             "desk.reviews" => Reviews(sql,args),
             "desk.alerts" => Alerts(sql),
             "desk.notices" => new {rows=Notices(sql,args.Int("offset"))},
@@ -64,15 +65,56 @@ public static class Desk
         };
     }
 
-    static object Save(ModuleDb sql, JsonElement args)
+    internal static object SaveAppearance(SqliteConnection db, JsonElement args)
+    {
+        bool dark=args.GetProperty("dark").GetBoolean(), berry=args.GetProperty("berry").GetBoolean();
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        if(sql.Exec("""
+            INSERT INTO appearance(id,dark,berry) VALUES(1,$p0,$p1)
+            ON CONFLICT(id) DO UPDATE SET dark=excluded.dark,berry=excluded.berry
+            WHERE appearance.dark<>excluded.dark OR appearance.berry<>excluded.berry
+            """,dark,berry)>0)
+            sql.Log("工作区设置","外观 · "+(dark?"深色":"浅色")+" · "+(berry?"桑葚红":"靛蓝"));
+        tx.Commit();
+        return new { };
+    }
+
+    static object Save(SqliteConnection db, JsonElement args)
     {
         var options=args.GetProperty("options");
         var value=options.GetRawText();
         if (options.ValueKind!=JsonValueKind.Object || value.Length>360000)
             throw new ArgumentException("请检查工作区设置和头像大小。");
         var revision=args.Int("revision");
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        var previous=sql.Scalar("SELECT options FROM desk_options WHERE id=1") as string;
         if (sql.Exec("UPDATE desk_options SET options=$p0,revision=revision+1 WHERE id=1 AND revision=$p1", value,revision)!=1)
             throw new InvalidOperationException("另一窗口已更新设置。本次未覆盖，请关闭设置等候同步，再重新核对。");
+        // Only fixed setting labels are logged. No user text, account lists, avatars,
+        // layout names or arbitrary client-provided property names enter the audit.
+        using var before=JsonDocument.Parse(previous??"{}");
+        bool Changed(string key)
+        {
+            bool existed=before.RootElement.TryGetProperty(key,out var old);
+            bool exists=options.TryGetProperty(key,out var current);
+            return existed!=exists || exists && !JsonElement.DeepEquals(old,current);
+        }
+        var fields=new List<string>();
+        if(Changed("notifications"))fields.Add("本机通知");
+        if(Changed("idle"))fields.Add("自动锁定");
+        if(Changed("windowsCloseToTray")||Changed("tray"))fields.Add("关闭窗口");
+        if(Changed("legacyWeb"))fields.Add("旧版网页窗口");
+        if(Changed("name")||Changed("admin")||Changed("avatar"))fields.Add("工作区资料");
+        if(Changed("start"))fields.Add("启动页面");
+        if(Changed("inboxView"))fields.Add("消息视图");
+        if(Changed("density"))fields.Add("界面密度");
+        if(Changed("followSystem"))fields.Add("跟随系统深浅色");
+        if(new[]{"layout","tone","cards","hidden","dock","pins","navOrder","presets"}.Any(Changed))
+            fields.Add("布局");
+        if(fields.Count>0)sql.Log("工作区设置","修订 "+(revision+1)+" · "+string.Join("、",fields));
+        tx.Commit();
         return new { revision=revision+1 };
     }
 

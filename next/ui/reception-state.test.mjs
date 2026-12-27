@@ -54,3 +54,13 @@ test('group alerts follow their seat and distinguish an empty selection from a d
   connections.rows[1].groupGap=false
   assert.equal(receptionState(connections,'vip').description,'群接收待核对')
 })
+
+test('legacy room archive flags cannot mask a directory, network or delivery issue',()=>{
+  for(const role of ['support','vip']){
+    const row={role,archiveWaiting:true,archiveLimited:true,canRetryArchive:true,phase:'online',catalogReady:true,watching:[3]}
+    assert.equal(receptionState({rows:[row]}).alert,false)
+    assert.equal(receptionState({rows:[{...row,watching:[]}]}).description,'未选群')
+    assert.equal(receptionState({rows:[{...row,phase:'reconnecting',groupGap:true}]}).description,'重连中，群消息待核对')
+    assert.equal(receptionState({rows:[row,{role:'third',archiveWaiting:true}]}).description,'1 个核对归档')
+  }
+})

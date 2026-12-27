@@ -113,7 +113,7 @@ export default function makeSocket(config){
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
     let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
-    let privacy='all',mappedPeer=peer,firstArchive;
+    let privacy='all',mappedPeer=peer;
     if(!process.env.MOCK_PREVIEW || process.env.MOCK_PREVIEW==='room-key-rotate')config.auth.creds.myAppStateKeyId='available';
     globalThis.fetch=async(url,options)=>{
         if(url.href!=='https://pps.whatsapp.net/synthetic' || options.redirect!=='error')throw Error('unexpected address');
@@ -122,7 +122,7 @@ export default function makeSocket(config){
     };
     function trigger(event){
         if(event==='room-key'){roomKey('12025550199:4@s.whatsapp.net','app-key');mark('room-key-end');return;}
-        if(event==='complete-first'){firstArchive();setImmediate(()=>mark('first-complete'));return;}
+        if(event==='replace-owner'){config.auth.creds.me={id:'changed'};mark('replaced-owner');return;}
         if(event?.frameMiB){
             const attrs=event.phone?{from:owner,category:'peer',id:'control'}:{from:jid,id:event.id};
             ws.emit('CB:message',{attrs,content:[{tag:'enc',content:Buffer.alloc(event.frameMiB*1024*1024)}]});
@@ -415,7 +415,7 @@ export default function makeSocket(config){
             mark('archive-query');
             if(roomBootstrap && !config.auth.creds.myAppStateKeyId)return {attrs:{type:'error'}};
             if(process.env.MOCK_PREVIEW==='key' && !config.auth.creds.myAppStateKeyId)return {attrs:{type:'error'}};
-            if(await new Promise(r=>{firstArchive??=r;release=r})===false)throw Error('archive snapshot unavailable');
+            if(await new Promise(r=>{release=r})===false)throw Error('archive snapshot unavailable');
             return {attrs:{type:'result'},content:[{tag:'sync',content:[{tag:'collection',attrs:{name:'regular_low',version:'0'}}]}]};
         }
         if(node.attrs.to==='@g.us'){
@@ -464,6 +464,7 @@ export default function makeSocket(config){
             return {key:{id:messageId,remoteJid,fromMe:true},messageTimestamp:1730000000,message:{documentMessage:{caption}}};
         }
         mark('send');
+        if(text==='delayed-send')await new Promise(r=>{release=r;mark('pending-send');});
         if(text==='drop')throw Error('uncertain');
         if(quoted && remoteJid===jid){
             const {key,message}=quoted;
@@ -532,11 +533,13 @@ async function run(t,groupChat,monitorActions=false,{preview=false,archive='read
             const {value:line,done}=await lines.next();
             assert(!done,'exited waiting for '+state);
             if(line.startsWith('MOCK ')){
+                if(groupChat===true)assert.notEqual(line,'MOCK archive-query');
                 calls.push(line.slice(5));
                 if(line.slice(5)===state)return;
                 continue;
             }
             const item=JSON.parse(line.slice(5));
+            if(groupChat===true)assert(!item.state.startsWith('archive-'));
             if(item.state==='online')connectionId=item.connectionId;
             if(connectionId)assert.equal(item.connectionId,connectionId);
             if(item.state==='session-error' && state!==item.state)assert.fail('unexpected session error');
@@ -596,19 +599,38 @@ test('isolated primary transports preserve 1000 inbound keys per private and gro
     assert.deepEqual(archiveRows(assistant.packets).map(x=>x.key),ids);
     for(const role of ['support','vip']){
         const {watch,until,simulate,packets,directory}=await run(t,true);
-        watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+        watch([{jid,token}]);await directory();
         simulate({roomBurst:1000});await until('burst-end');await directory();
         assert.deepEqual(packets.filter(x=>x.state==='group-text').map(x=>x.id),ids,role);
     }
 });
 
-test('a watched room receives its own picture only after archive verification',{timeout:10000},async t=>{
+test('a watched room never queries archive state and receives messages and receipts across archive changes',{timeout:10000},async t=>{
+    const {watch,until,simulate,directory,calls,packets,send}=await run(t,true,false,{clock:true});
+    watch([{jid,token}]);await directory();
+    assert(!calls.includes('archive-query'));
+    for(const state of ['unknown','archive','unarchive']){
+        if(state!=='unknown'){simulate(state);await until(state+'d');}
+        const start=packets.length;
+        simulate({roomBurst:2});await until('burst-end');await directory();
+        const rows=packets.slice(start);
+        assert.deepEqual(rows.filter(p=>p.state==='group-text').map(p=>p.id),['in-0','in-1']);
+        assert.deepEqual(rows.filter(p=>p.state==='desktop-ack').map(p=>p.id),['out-0','out-1']);
+        send(state==='unknown'?'A':state==='archive'?'B':'C');
+        assert.equal((await until('group-text','group-send-error')).submitted,true);
+    }
+    simulate({advance:90000});await until('advanced');await directory();
+    assert(!calls.includes('archive-query') && !calls.includes('retry-unacked'));
+    assert(!packets.some(p=>p.state.startsWith('archive-')));
+});
+
+test('a watched room receives its own picture only under a current grant',{timeout:10000},async t=>{
     const {write,until,simulate,calls,directory}=await run(t,true);
     const grant={action:'watch-groups',groups:[{jid,token}],pictures:true};
-    write(grant);
-    await until('archive-query');
+    simulate('archive');await until('archived');
+    write({...grant,groups:[]});await directory();
     assert(!calls.includes('group-picture-query'));
-    simulate('proceed');
+    write(grant);
     const image=await until('group-picture');
     assert.equal(image.jid,jid);
     assert.equal(image.token,token);
@@ -622,86 +644,68 @@ test('first room login holds the offline request until an actual watch',{timeout
     simulate('initial-preview');await until('preview-end');
     watch([]);await directory();
     assert(!calls.includes('offline-request'));
-    watch([{jid,token}]);await until('archive-query');
-    await directory();
-    assert(!calls.includes('offline-request'),'archive gate must be ready before draining');
-    simulate('proceed');await until('archive-ready');
-    await directory();
+    watch([{jid,token}]);await directory();
     assert.equal(calls.filter(x=>x==='offline-request').length,1);
 });
 
-test('revoking the first room watch drains an empty preview and invalidates its late index',{timeout:10000},async t=>{
+test('revoking the first room watch excludes live frames and receipts after a phone key change',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
     simulate('initial-preview');await until('preview-end');
-    watch([]);await directory();
-    assert(!calls.includes('offline-request'));
-    watch([{jid,token}]);await until('archive-query');
+    watch([{jid,token}]);watch([]);await directory();
+    assert.equal(calls.filter(x=>x==='offline-request').length,1);
+    simulate('key-arrived');await until('key-arrived');
     simulate({roomBurst:1});await until('burst-end');
-    watch([]);await directory();
-    simulate('complete-first');await until('first-complete');
     simulate({advance:46000});await until('advanced');await directory();
     assert(!packets.some(p=>['group-text','desktop-ack','archive-ready','archive-wait'].includes(p.state)));
-    assert.equal(calls.filter(x=>x==='offline-request').length,1);
     assert(!calls.includes('retry-unacked'));
-});
-
-test('a stale archive query cannot clear or authorize a new room watch',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,calls,packets}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');
-    watch([]);watch([{jid,token:'b'.repeat(32)}]);await until('archive-query');
-    assert.equal(calls.filter(x=>x==='archive-query').length,2);
-    simulate({roomBurst:1});await until('burst-end');
-    simulate('complete-first');await until('first-complete');
-    simulate('key-arrived');await until('key-arrived');await directory();
-    assert.equal(calls.filter(x=>x==='archive-query').length,2);
-    assert(!packets.some(p=>['group-text','desktop-ack','archive-ready'].includes(p.state)));
-    simulate('proceed');await until('archive-ready');await directory();
-    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.token),['b'.repeat(32)]);
 });
 
 test('room pending byte limits count only unreleased phone and group frames',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,packets}=await run(t,true);
     const frame=async fields=>{simulate({frameMiB:10,...fields});await until('frame-end');assert(!calls.includes('retry-unacked'));};
     await frame({phone:true});
-    watch([{jid,token}]);await until('archive-query');
+    watch([{jid,token}]);await directory();
     assert(calls.includes('decoded-control'));
+    watch([]);await directory();
     await frame({id:'revoked'});
-    watch([]);watch([{jid,token}]);await until('archive-query');
-    await frame({id:'fresh'});
-    simulate('proceed');await until('archive-ready');await directory();
+    watch([{jid,token}]);await directory();
+    await frame({id:'fresh'});await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['fresh']);
 });
 
-test('room pending byte limits still disconnect an oversized live backlog',{timeout:10000},async t=>{
-    const {until,watch,simulate,packets}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');
+test('room pending byte limits still disconnect an oversized backlog before watch renewal',{timeout:10000},async t=>{
+    const {until,watch,simulate,packets,directory}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    simulate('reconnect');await until('online');
     simulate({frameMiB:10,id:'one'});await until('frame-end');
     simulate({frameMiB:7,id:'two'});await until('retry-unacked');
     assert(!packets.some(p=>p.state==='group-text'));
 });
 
-test('room reads acquire evidence when the renewed grant and archive release offline receipts',{timeout:10000},async t=>{
+test('room reads acquire evidence when the renewed grant releases offline receipts',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    watch([{jid,token}]);await directory();
     simulate('reconnect');await until('online');
     const member='4242@lid',fresh='b'.repeat(32);
     const raw=(id,from,recipient,participant=member)=>({id,from,recipient,participant,t:'1730000001',type:'read',offline:true});
     const receipts=async rawReceipts=>{simulate({rawReceipts,membersRead:[]});await until('flushed');};
     await receipts([raw('before',jid,directPeer),raw('from-owner',member,jid)]);
-    await directory();watch([{jid,token:fresh}]);await until('archive-query');
+    await directory();
     await receipts([raw('during',jid,directPeer),raw('outgoing',jid,undefined,directPeer),raw('late-owner',member,jid)]);
     simulate({advance:34000});await until('advanced');await directory();
     assert(!calls.some(x=>x.startsWith('decoded-') || x.startsWith('ignored-')));
     assert(!packets.some(p=>p.state==='desktop-self-read' || p.state==='desktop-ack'));
-    simulate('proceed');await until('archive-ready');await directory();
+    simulate('archive');await until('archived');
+    watch([{jid,token:fresh}]);await directory();
     const reads=packets.filter(p=>p.state==='desktop-self-read');
     assert.deepEqual(reads.map(p=>p.id).sort(),['before','during','from-owner','late-owner']);
     assert(reads.every(p=>p.token===fresh && p.jid===jid));
     assert.deepEqual(packets.filter(p=>p.state==='desktop-ack').map(p=>[p.id,p.token,p.ack]),[['outgoing',fresh,3]]);
 });
 
-test('room keys from the offline batch unblock first pairing and renewal without exposing conversations',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview:'room-key'});
+for(const preview of ['room-key','room-key-rotate','room-key-none'])
+test('first pairing and renewal deliver selected rooms without private traffic: '+preview,{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview});
     for(const fresh of [token,'b'.repeat(32)]){
         if(fresh!==token){
             simulate('missing-key');await until('missing-key');
@@ -709,126 +713,80 @@ test('room keys from the offline batch unblock first pairing and renewal without
         }
         const start=packets.length,before=calls.length;
         assert.equal(calls.filter(x=>x==='offline-request').length,fresh===token?0:1);
-        watch([{jid,token:fresh}]);await until('archive-query');await directory();
+        simulate('archive');await until('archived');
+        watch([{jid,token:fresh}]);await directory();
         const marks=calls.slice(before);
         assert.equal(marks.filter(x=>x==='offline-request').length,1);
-        assert.deepEqual(marks.filter(x=>x.startsWith('decoded-')),['decoded-app-key']);
+        assert.deepEqual(marks.filter(x=>x.startsWith('decoded-')),preview==='room-key-none'?[]:['decoded-app-key']);
         assert(!marks.includes('scope-leaked'));
-        assert(!packets.slice(start).some(x=>x.state==='group-text'||x.state==='desktop-ack'));
-        simulate('proceed');await until('archive-ready');await directory();
         assert.deepEqual(packets.slice(start).filter(x=>x.state==='group-text'||x.state==='desktop-ack')
             .map(x=>[x.id,x.token]).sort(),[['protected',fresh],['protected-ack',fresh]]);
         assert(!packets.some(x=>x.state.startsWith('private-')));
     }
 });
 
-test('a rotated group key rechecks a rejected index and still excludes archived rooms',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview:'room-key-rotate'});
-    watch([{jid,token}]);await until('archive-query');
-    assert(!calls.includes('offline-request'));
-    simulate('fail-archive');await until('archive-wait');await directory();
-    assert(calls.includes('decoded-app-key'));
-    assert.equal(calls.filter(x=>x==='archive-query').length,2);
-    simulate('archive');await until('archived');
-    simulate('proceed');await until('archive-ready');await directory();
-    assert(!packets.some(x=>x.state==='group-text'||x.state==='desktop-ack'));
-});
-
 test('direct phone control frames before selection stay encrypted until a verified room is watched',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls}=await run(t,true,false,{preview:'room-key-inline'});
     watch([]);await directory();
     assert(!calls.includes('decoded-app-key'));
-    watch([{jid,token}]);await until('archive-query');await directory();
+    watch([{jid,token}]);await directory();
     assert.equal(calls.filter(x=>x==='decoded-app-key').length,1);
-    simulate('proceed');await until('archive-ready');
 });
 
-test('a missing phone key cannot release group messages or revive a canceled watch',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,calls,packets,send}=await run(t,true,false,{preview:'room-key-none'});
-    watch([{jid,token}]);await until('archive-wait');await directory();
+test('a missing phone key does not block group sends or revive a canceled watch',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,send}=await run(t,true,false,{preview:'room-key-none'});
+    watch([{jid,token}]);await directory();
     assert(calls.includes('batch-forwarded'));
-    simulate('unarchive');await until('unarchived');
     send('D');
-    const result=await until('group-send-error','group-text');
-    assert.equal(result.dispatched,false);
-    assert(!calls.includes('send'));
+    assert.equal((await until('group-send-error','group-text')).submitted,true);
     watch([]);await directory();
     simulate('room-key');await until('room-key-end');await directory();
-    assert.equal(calls.filter(x=>x==='archive-query').length,1);
-    assert(!packets.some(x=>x.state==='archive-ready'||x.state==='group-text'||x.state==='desktop-ack'));
+    send('E');
+    assert.equal((await until('group-send-error','group-text')).dispatched,false);
+    assert.equal(calls.filter(x=>x==='send').length,1);
 });
 
-test('a late first room selection gets its own archive budget and time to retry a 20s timeout',{timeout:10000},async t=>{
+test('a late first selection takes effect immediately and does not trip an archive deadline',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
     const advance=async ms=>{simulate({advance:ms});await until('advanced');};
     await advance(44000);
-    watch([{jid,token}]);await until('archive-query');
-    simulate({roomBurst:2});await until('burst-end');
-    await advance(20000);
-    assert(!calls.includes('retry-unacked'));
-    simulate('fail-archive');await until('archive-wait');
-    await advance(4000);await directory();
-    assert.equal(calls.filter(x=>x==='archive-query').length,2);
-    assert(!packets.some(x=>x.state==='group-text'||x.state==='desktop-ack'));
-    await advance(20000);simulate('proceed');await until('archive-ready');await directory();
+    watch([{jid,token}]);await directory();
+    simulate({roomBurst:2});await until('burst-end');await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['in-0','in-1']);
-    await advance(45000);
+    await advance(90000);await directory();
     assert(!calls.includes('retry-unacked'));
+    assert(!packets.some(p=>p.state==='group-gap'));
 });
 
-test('a group index in flight absorbs repeated key changes and retries once after rejection',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,calls}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');
-    for(let i=0;i<2;i++){simulate('key-arrived');await until('key-arrived');}
-    assert.equal(calls.filter(c=>c==='archive-query').length,1);
-    simulate('fail-archive');await until('archive-wait');await directory();
-    assert.equal(calls.filter(c=>c==='archive-query').length,2);
-    simulate('proceed');await until('archive-ready');await directory();
-    assert.equal(calls.filter(c=>c==='archive-query').length,2);
-});
-
-test('room recovery never acknowledges a failed archive backlog and requires a fresh grant after 45s',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{preview:'room-key-none',clock:true});
-    watch([{jid,token}]);await until('archive-wait');
+test('room recovery never acknowledges an unrenewed backlog and requires a fresh grant after 45s',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,calls,packets}=await run(t,true,false,{clock:true});
+    watch([{jid,token}]);await directory();
+    simulate('reconnect');await until('online');
+    simulate({roomBurst:1});await until('burst-end');
     simulate({advance:44999});await until('advanced');
     assert(!calls.includes('retry-unacked'));
-    watch([{jid,token}]);await directory();
     simulate({advance:1});await until('retry-unacked');await until('reconnecting');
     const current=await until('online');
     assert(!packets.some(x=>x.state==='group-text'||x.state==='desktop-ack'));
     await directory();simulate('key-arrived');await until('key-arrived');
     simulate({roomBurst:1});await until('burst-end');await directory();
     const start=packets.length,fresh='d'.repeat(32);
-    watch([{jid,token:fresh}]);await until('archive-query');
-    simulate('proceed');await until('archive-ready');await directory();
+    watch([{jid,token:fresh}]);await directory();
     assert(packets.slice(start).some(x=>x.state==='group-text'&&x.id==='in-0'));
     assert(packets.filter(x=>x.state==='group-text'||x.state==='desktop-ack')
         .every(x=>x.connectionId===current.connectionId && x.token===fresh));
 });
 
-test('direct room frames survive a failed archive snapshot under the original watch only',{timeout:10000},async t=>{
-    const {until,watch,simulate,directory,packets}=await run(t,true,false,{clock:true});
-    watch([{jid,token}]);await until('archive-query');
-    simulate('fail-archive');await until('archive-wait');
-    simulate({roomBurst:2});await until('burst-end');await directory();
-    const received=()=>packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]);
-    assert.deepEqual(received(),[]);
-    simulate({advance:30000});await until('archive-query');
-    simulate('proceed');await until('archive-ready');await directory();
-    assert.deepEqual(received(),[['in-0',token],['in-1',token]]);
-});
-
-test('a replacement watch cannot inherit frames held for the previous grant',{timeout:10000},async t=>{
+test('a replacement watch cannot inherit revoked offline frames',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,packets}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    watch([{jid,token}]);await directory();
     simulate('reconnect');await until('online');
     simulate({roomBurst:1});await until('burst-end');
     await directory();
-    watch([{jid,token:'b'.repeat(32)}]);await until('archive-query');
+    watch([]);await directory();
     simulate({roomBurst:2});await until('burst-end');
     const fresh='c'.repeat(32);
     watch([{jid,token:fresh}]);await directory();
-    simulate('proceed');await until('archive-ready');await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text' || p.state==='desktop-ack'),[]);
     simulate({roomBurst:1});await until('burst-end');await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]),[['in-0',fresh]]);
@@ -836,7 +794,8 @@ test('a replacement watch cannot inherit frames held for the previous grant',{ti
 
 test('room reads use exact current participant keys and reject stale watches',{timeout:10000},async t=>{
     const {until,watch,simulate,directory,calls,write}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    watch([{jid,token}]);await directory();
+    simulate('archive');await until('archived');
     simulate('backlog');await until('group-text');
     const read=id=>write({action:'group-read',id:id.repeat(32),jid,token,originalId:'early',additionalIds:[]});
     read('A');await until('group-read','group-send-error');
@@ -849,8 +808,8 @@ test('room reads use exact current participant keys and reject stale watches',{t
 });
 
 test('room reads recover a single privacy failure and preserve each sender in a mixed batch',{timeout:10000},async t=>{
-    const {until,watch,simulate,calls,write}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    const {until,watch,simulate,calls,write,directory}=await run(t,true);
+    watch([{jid,token}]);await directory();
     const keys=['12025550101@s.whatsapp.net','12025550102@s.whatsapp.net'].map((participant,i)=>({
         remoteJid:jid,id:'inbound'+i,fromMe:false,participant}));
     simulate({upsert:keys.map((key,i)=>({key,messageTimestamp:1730000001-i,message:{conversation:key.id}}))});
@@ -863,8 +822,8 @@ test('room reads recover a single privacy failure and preserve each sender in a 
 });
 
 test('room attention uses only current participant and message context, never visible text or a nested quote',{timeout:10000},async t=>{
-    const {until,watch,simulate,packets}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    const {until,watch,simulate,packets,directory}=await run(t,true);
+    watch([{jid,token}]);await directory();
     const peer='12025550101@s.whatsapp.net',owner='12025550199:4@s.whatsapp.net',lid='4242:8@lid';
     const quote={participant:owner,stanzaId:'original',remoteJid:jid,quotedMessage:{conversation:'not part of the reply'}};
     const make=(id,contextInfo,key={})=>({key:{remoteJid:jid,id,fromMe:false,participant:peer,...key},
@@ -898,7 +857,8 @@ test('room attention uses only current participant and message context, never vi
 test('group media requires a current watch, mapped sender and per-file approval',{timeout:10000},async t=>{
     const {until,calls,packets,watch,write,simulate,directory}=await run(t,true);
     watch([{jid,token}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');
+    await directory();
+    simulate('archive');await until('archived');
     async function files(){
         simulate('group-files');await until('group-files-end');
         return packets.filter(p=>p.state==='group-media-offer');
@@ -929,23 +889,23 @@ test('desktop seat waits for selection, rejects a revoked pending send, emits no
     const {until,identity,calls,packets,watch,send,directory,write,simulate}=await run(t,true);
     write({action:'groups-refresh',request:packets.at(-1).request});
     watch([{jid,token}]);
-    await until('archive-query');
-    send('A');
+    send('A','delayed-send');await until('pending-send');
     watch([]);
     await directory();
     simulate('proceed');
     const refused=await until('group-send-error');
-    assert.equal(refused.dispatched,false);
-    assert(!calls.includes('send'));
+    assert.equal(refused.dispatched,true);
+    assert(!packets.some(x=>x.state==='group-text'));
+    send('F');
+    assert.equal((await until('group-send-error')).dispatched,false);
     watch([{jid,token}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');
     send('B');send('B');
     assert.equal((await until('group-text')).submitted,true);
     send('C','drop');
     assert.equal((await until('group-send-error')).dispatched,true);
     simulate('pulse');
     await until('enabled');
-    assert.equal(calls.filter(s=>s==='send').length,2);
+    assert.equal(calls.filter(s=>s==='send').length,3);
     assert.equal(packets.filter(x=>x.state==='group-text' && x.outgoing).length,1);
     assert.deepEqual(packets.filter(x=>x.state==='group-text' && !x.outgoing).map(x=>x.author),
         ['12025550101@s.whatsapp.net','6789@lid']);
@@ -967,7 +927,7 @@ test('desktop seat waits for selection, rejects a revoked pending send, emits no
 test('a second group offline batch and receipts wait for the new grant without early acknowledgments',{timeout:10000},async t=>{
     const {until,calls,packets,watch,directory,simulate}=await run(t,true);
     watch([{jid,token}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');
+    await directory();
     simulate('reconnect');const online=await until('online');
     simulate({roomBurst:200});await until('burst-end');
     assert(!calls.some(c=>c.startsWith('ignored-in-')));
@@ -975,7 +935,7 @@ test('a second group offline batch and receipts wait for the new grant without e
     await directory();
     const fresh='e'.repeat(32);
     watch([{jid,token:fresh}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');await directory();
+    await directory();
     for(const [state,prefix] of [['group-text','in-'],['desktop-ack','out-']]){
         const rows=packets.filter(p=>p.state===state);
         assert.deepEqual(rows.map(r=>r.id),Array.from({length:200},(_,i)=>prefix+i));
@@ -986,21 +946,21 @@ test('a second group offline batch and receipts wait for the new grant without e
 test('overflow before group reauthorization does not acknowledge out-of-scope traffic',{timeout:10000},async t=>{
     const {until,calls,packets,watch,directory,simulate}=await run(t,true);
     watch([{jid,token}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');
+    await directory();
     simulate('reconnect');await until('online');
     simulate({roomBurst:550});await until('retry-unacked');const fresh=await until('online');
     assert(!calls.some(c=>c.startsWith('ignored-in-')));
     assert(!packets.some(p=>p.state==='group-text'||p.state==='desktop-ack'));
     simulate({roomBurst:1});await until('burst-end');
     await directory();watch([{jid,token}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');await directory();
+    await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(r=>[r.id,r.connectionId]),[['in-0',fresh.connectionId]]);
 });
 
 test('reconnecting waits for the current group grant before draining the offline batch',{timeout:10000},async t=>{
     const {until,identity,calls,packets,watch,directory,write,simulate}=await run(t,true);
     watch([{jid,token}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');
+    await directory();
     simulate('reconnect');
     const online=await until('online');
     simulate('backlog');await until('ignored-other');
@@ -1010,7 +970,6 @@ test('reconnecting waits for the current group grant before draining the offline
     assert(!packets.some(p=>p.state==='group-text'));
     const fresh='c'.repeat(32);
     watch([{jid,token:fresh}]);
-    await until('archive-query');simulate('proceed');await until('archive-ready');
     await directory();
     const received=()=>packets.filter(p=>p.state==='group-text');
     assert.deepEqual(received().map(p=>[p.id,p.notify,p.token,p.connectionId]),
@@ -1026,7 +985,6 @@ test('reconnecting waits for the current group grant before draining the offline
 test('group replies require a verified participant and a matching quote in the send result',{timeout:10000},async t=>{
     const {until,calls,write,simulate}=await run(t,true);
     write({action:'watch-groups',groups:[{jid,token}],sendFiles:true});
-    await until('archive-query');simulate('proceed');await until('archive-ready');
     const incoming={id:'IN',outgoing:false,sender:'+12025550101',text:'original'};
     const mine={...incoming,id:'SELF',outgoing:true,sender:'+12025550199'};
     let sequence=0;
@@ -1053,9 +1011,6 @@ test('group attachments require a separate grant and allow one confirmed caption
     const file={kind:'document',name:'example.txt',mime:'text/plain',data:Buffer.from('fixture').toString('base64')};
     const send=(id,text='')=>write({action:'group-send',id:id.repeat(32),jid,token,text,file});
     watch([{jid,token}]);
-    await until('archive-query');
-    simulate('proceed');
-    await until('archive-ready');
     send('A');
     assert.equal((await until('group-send-error')).dispatched,false);
     write({action:'watch-groups',groups:[{jid,token}],sendFiles:true});
@@ -1071,8 +1026,10 @@ test('group attachments require a separate grant and allow one confirmed caption
     simulate('archive');
     await until('archived');
     send('D');
-    assert.equal((await until('group-send-error')).dispatched,false);
-    assert.deepEqual(calls.filter(s=>s.startsWith('send')),['send-file','send-file']);
+    const archived=await until('group-text','group-send-error');
+    assert.equal(archived.id,'D'.repeat(32));
+    assert.equal(archived.submitted,true);
+    assert.deepEqual(calls.filter(s=>s.startsWith('send')),['send-file','send-file','send-file']);
     assert(!JSON.stringify(packets).includes(file.data));
 });
 
@@ -1345,13 +1302,12 @@ test('revocation discards a pending roster and subsequent membership events',{ti
     assert(!packets.some(x=>x.state==='roster' || x.state==='member-event'));
 });
 
-test('identity replacement during an archive check cannot reach sendMessage',{timeout:15000},async t=>{
+test('identity replacement after a room watch cannot reach sendMessage',{timeout:15000},async t=>{
     const {until,calls,watch,send,simulate,directory}=await run(t,true);
     watch([{jid,token}]);
-    await until('archive-query');
-    send('A');
     await directory();
-    simulate('change');
+    simulate('replace-owner');await until('replaced-owner');
+    send('A');
     await until('session-error');
     assert(!calls.includes('send'));
 });
@@ -1360,15 +1316,13 @@ const anchor={key:'seed',at:1730000000,outgoing:false,author:'12025550101@s.what
 const request='b'.repeat(32);
 const page={action:'desktop-history',request,jid,token,anchor};
 
-test('group history requires the current grant, exact peer session and archive state',{timeout:10000},async t=>{
+test('group history requires the current grant and exact peer session, including archived rooms',{timeout:10000},async t=>{
     const {until,packets,watch,simulate,write,directory,calls}=await run(t,true);
     write(page);
     assert.equal((await until('desktop-history')).result,'unavailable');
     assert(!calls.includes('requested'));
     watch([{jid,token}]);
-    await until('archive-query');
-    simulate('proceed');
-    await until('archive-ready');
+    await directory();
     write({...page,connectionId:'stale'});
     write({...page,token:'d'.repeat(32)});
     assert.equal((await until('desktop-history')).result,'unavailable');
@@ -1398,8 +1352,9 @@ test('group history requires the current grant, exact peer session and archive s
     simulate('archive');
     await until('archived');
     simulate('history');
-    await until('ignored-history');
-    assert.equal(packets.filter(p=>p.texts?.length).length,1);
+    const archived=await until('desktop-history','ignored-history');
+    assert.deepEqual(archived.texts,result.texts);
+    assert.equal(packets.filter(p=>p.texts?.length).length,2);
     assert(!packets.some(p=>p.state==='group-text' || p.state==='private-text'));
 });
 
@@ -1480,8 +1435,9 @@ test('live, offline, merged and delayed incoming reads preserve the approved mes
 });
 
 test('group read requires our receipt identity and never discloses the reader or changes the author',{timeout:10000},async t=>{
-    const {until,packets,watch,simulate,identity}=await run(t,true);
-    watch([{jid,token}]);await until('archive-query');simulate('proceed');await until('archive-ready');
+    const {until,packets,watch,simulate,identity,directory}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    simulate('archive');await until('archived');
     const member='4242@lid',other=directPeer,read=userJid=>({userJid,readTimestamp:1730000001});
     const item=(id,userJid,participant=other)=>({...privateRow(id),key:{remoteJid:jid,id,participant,fromMe:false},
         userReceipt:userJid?[read(userJid)]:[],status:4});

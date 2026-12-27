@@ -71,6 +71,7 @@ internal sealed partial class DeviceImport
         public Transfer? Sending {get;set;}
         public object Progress(string? image=null)=>new {
             ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
+            gap=GapStatus(),
             engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,
             watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),groupGap=direct?.GroupGap??false,
             notice=direct?.GroupGap==true?"部分群消息未确认写入，请对照手机。"+rooms?.Notice:rooms?.Notice,
@@ -82,7 +83,7 @@ internal sealed partial class DeviceImport
             historyMissingNumbers=direct?.HistoryMissingNumbers,historyNumberConflict=direct?.HistoryNumberConflict,
             historyWaitSeconds=direct?.HistoryWaitSeconds,directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
-            archiveWaiting=direct?.ArchiveWaiting==true && rooms?.Watching.Count!=0,archiveLimited=direct?.ArchiveLimited??false,
+            archiveWaiting=direct?.ArchiveWaiting==true,archiveLimited=direct?.ArchiveLimited??false,
             autoRead=AutoRead,readIssue,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
             readPending=Volatile.Read(ref readPending),readUnconfirmed=Interlocked.Read(ref readUnconfirmed),
             autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
@@ -316,6 +317,7 @@ internal sealed partial class DeviceImport
             if(direct!=null)
             {
                 readConnection=autoRead?direct.Connection:"";
+                gapConnection=direct.Connection;
                 direct.Activate(receiveMedia,includeArchived,known?.Keys.ToHashSet(),followCustomers);
                 direct.KeepRunning();
                 phase="online";
@@ -464,12 +466,14 @@ internal sealed partial class DeviceImport
             if(followCustomers && (phase is "waiting" or "reconnecting" || direct!=null && Background))RefreshCustomers(sql);
             if(direct!=null)
             {
+                if(Background)ObserveConnection(sql);
                 var picture=PollDevice(db,sql);
                 direct.Settle();
                 if(Background)
                 {
                     DrainSelfReads(db,direct);
                     DrainReceipts(db,direct);
+                    CheckGap(db);
                 }
                 return picture;
             }
@@ -802,6 +806,12 @@ internal sealed partial class DeviceImport
             tx.Commit();
             if(checkpoint!=null)File.Delete(checkpoint);
             unsavedReceipts=null;
+            // Queued text can survive a reconnect. Keep it in the inbox, but
+            // only a live arrival from this socket can bound a new gap check.
+            if(gapEnabled)foreach(var (peer,message,connection) in batch)
+                if(connection!="" && connection==gapConnection &&
+                    message.Notify && !message.FromMe && !message.ReceiptOnly && message.Change=="" && message.Attachment==null &&
+                    Allowed(sql,peer))TrackGap(peer,"wa:"+message.Id,message.At);
             completed=visited.Count;
             added=linked+pending;
             if(batch.Count>0)lastComplete=Now;
@@ -1113,6 +1123,7 @@ internal sealed partial class DeviceImport
             // Invalidate the previous UI's handles and history anchors without
             // changing the stream or its group subscription tokens.
             cancelSend.Cancel();
+            StopGap();
             CancelHistory();
             StopBook();
             bool revokeFiles=sendFiles && direct!=null;

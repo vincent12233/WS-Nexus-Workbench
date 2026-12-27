@@ -95,7 +95,7 @@ def unlock(page, legacy=False):
     click("解锁并进入", page)
     if page.evaluate("!!window.nexusWhatsAppWeb"):
         page.wait_for_function("n=>window.accountLoads>n", arg=loads)
-        expect(page.locator(".live-column")).to_have_count(4)
+        expect(page.locator(".unified-list")).to_be_visible()
         expect(page.locator(".wa-accounts")).to_have_count(0)
         if not legacy:
             expect(page.locator(".wa-switch")).to_have_count(0)

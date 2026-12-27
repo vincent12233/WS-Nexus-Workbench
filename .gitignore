@@ -40,4 +40,5 @@
 *.cer
 !Assets/ReleaseSigner.cer
 device.sealed*
+*.web-admin.sealed*
 device.lock

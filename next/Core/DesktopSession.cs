@@ -59,6 +59,7 @@ public sealed class DesktopSession : IDisposable
     readonly LegacyDatabase legacy=new();
     readonly CatalogBridge catalog;
     readonly UpdateJob updates=new();
+    readonly WebAdminClient webAdmin;
     readonly DeviceImport device;
     readonly GroupSync groups = new();
     readonly ConnectionCheck connection=new();
@@ -74,9 +75,10 @@ public sealed class DesktopSession : IDisposable
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
         "WSNexus-Next")) { }
 
-    internal DesktopSession(string folder,Func<string,ICatalogReader>? catalogReader=null)
+    internal DesktopSession(string folder,Func<string,ICatalogReader>? catalogReader=null,HttpClient? webTransport=null)
     {
         SQLitePCL.Batteries_V2.Init();
+        webAdmin=new(webTransport);
         device = new(serial);
         catalog = new(catalogReader);
         file = Path.Combine(folder, "workspace.db");
@@ -227,6 +229,9 @@ public sealed class DesktopSession : IDisposable
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
         switch (action)
         {
+            case "webAdmin.state" or "webAdmin.pair" or "webAdmin.open" or "webAdmin.openDefault" or "webAdmin.sync" or "webAdmin.disconnect":
+                if(usage==null)throw new InvalidOperationException("Web 管理仅限已解锁的桌面工作区。");
+                return webAdmin.Run(db,action,args,()=>device.WebSnapshot(db,groups));
             case "connection.start" or "connection.poll" or "connection.stop":
                 if(usage==null)throw new InvalidOperationException("连接自检仅限桌面版加密工作区。");
                 return connection.Run(db,action,args,code=>code==""?groups.Phase:device.Phase(code));
@@ -265,6 +270,7 @@ public sealed class DesktopSession : IDisposable
             case "maintenance.prepareReset":
                 return reset.Prepare(db);
             case "session.lock":
+                webAdmin.Stop();
                 if(args.Flag("disconnect") && usage!=null && !mustLock)
                 {
                     try { DeviceImport.ForgetReceivePlans(db); }
@@ -301,14 +307,7 @@ public sealed class DesktopSession : IDisposable
                     return reader.Read() ? new { dark = reader.GetBoolean(0), berry = reader.GetBoolean(1) } : new { };
                 }
             case "appearance.save":
-                using (var cmd = db.CreateCommand())
-                {
-                    cmd.CommandText = "INSERT OR REPLACE INTO appearance VALUES(1,$dark,$berry)";
-                    cmd.Parameters.AddWithValue("$dark",args.GetProperty("dark").GetBoolean());
-                    cmd.Parameters.AddWithValue("$berry",args.GetProperty("berry").GetBoolean());
-                    cmd.ExecuteNonQuery();
-                    return new { };
-                }
+                return Desk.SaveAppearance(db,args);
             case "model.inbox":
             case "model.auto":
                 if(usage==null)throw new InvalidOperationException("多语言自动补档和来信助手仅限桌面版加密工作区。");
@@ -329,6 +328,10 @@ public sealed class DesktopSession : IDisposable
                 return device.ReadRoomVisible(db,args);
             case "workspace.read" or "assistant.waitingRead" when usage!=null && args.TryGetProperty("readTicket",out _):
                 return device.ReadVisible(db,args,action=="assistant.waitingRead");
+            case "desk.admin": return DeviceImport.AdminStatus(db,usage!=null);
+            case "desk.adminUsage": return DeviceImport.AdminUsage(db);
+            case "desk.newWhatsApp": return usage!=null ? Maintenance.NewWhatsApp(db,args) :
+                throw new InvalidOperationException("请在本机加密工作区添加账号。");
             case "desk.version" when usage!=null:
                 // This poll must not queue behind a file that another program holds.
                 if(storage.Notice=="")lastVersion=new ModuleDb(db).Id("PRAGMA data_version");
@@ -486,6 +489,7 @@ public sealed class DesktopSession : IDisposable
 
     void StopDevices()
     {
+        webAdmin.Stop();
         receiver?.Dispose();
         receiver=null;
         catalog.Stop();

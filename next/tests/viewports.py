@@ -97,6 +97,8 @@ def exercise(context, tmp):
             if key == "chat":
                 expect(find(".inbox-bar button[aria-pressed]")).to_have_count(4)
                 expect(find(".inbox-bar")).to_be_visible()
+                expect(find(".unified-list")).to_be_visible()
+                find(".live-mode").get_by_text("四栏总览", exact=True).click()
                 expect(find(".live-column")).to_have_count(4)
                 find(".live-focus").click()
                 find(".chat-private .person").first.click()

@@ -201,7 +201,6 @@ internal sealed partial class DeviceImport
         {
             var state=rooms??throw Changed();
             int version=ApprovalVersion;
-            if(direct?.ArchiveWaiting==true)throw new InvalidOperationException("设备仍在核对归档状态，请稍后再试。");
             if(!send)throw new InvalidOperationException("本次连接只允许接收，请重新连接并勾选允许逐条发送。");
             if(Sending!=null)throw new InvalidOperationException("此账号有一条消息正在发送，请等待结果。");
             bool begin=action!="seat.prepare";

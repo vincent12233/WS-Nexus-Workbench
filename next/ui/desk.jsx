@@ -12,13 +12,13 @@ import { Page, Tabs, Empty, Pager, Status, CustomerPicker } from './modules.jsx'
 
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'left',pins:[],tone:'studio',
-  cards:homeCards(),hidden:[],idle:0,
+  cards:homeCards(),hidden:[],idle:0,density:'comfortable',inboxView:'unified',navOrder:{},
   notifications:false,tray:false,windowsCloseToTray:true,legacyWeb:false,dock:null,presets:[]
 }
 const sections=[
   ['日常工作','home','chat','groups','customers','tasks','business'],
   ['分析与辅助','analytics','review','enrich','assistant','automation','phone'],
-  ['数据与设置','governance','maintenance','accounts']
+  ['数据与设置','admin','governance','maintenance','accounts']
 ]
 const labels={waiting:'等待回复',trend:'客户趋势',connections:'账号同步',agenda:'近期跟进',summary:'工作摘要',inbox:'待核对',events:'最近动态'}
 const features=[
@@ -38,13 +38,15 @@ const features=[
   ['全局排除','accounts','excluded'],['备份与恢复','maintenance','backups'],['数据清理','maintenance','retention'],
   ['日志','maintenance','logs'],['健康检查','maintenance','health'],['身份待关联','enrich','pending'],['导入私聊 · WhatsApp TXT','enrich','import'],
   ['审核历史','enrich','done'],['归档核对','enrich','coverage'],['归档记录','enrich','all'],
-  ['日志与诊断','accounts','logs'],['设备直连 · 手机扫码、客服和 VIP 群聊','accounts','accounts'],['内置备用 · Whatsmeow 扫码','accounts','accounts']
+  ['日志与诊断','accounts','logs'],['设备直连 · 手机扫码、客服和 VIP 群聊','accounts','accounts'],['内置备用 · Whatsmeow 扫码','accounts','accounts'],
+  ['外观与布局 · 密度、主题、统一收件箱和四栏','settings','外观与布局'],['通知、托盘与自动锁定','settings','工作区'],
+  ['设置变更记录','maintenance',{tab:'logs',verb:'工作区设置'}],['消息同步中心 · 断线补收与手机已读','chat',{syncCenter:true}]
 ]
 
 const resultsSelector='.desk-hits:not([inert]) .row,.desk-features button,[data-launch]'
 const searchable=value=>value.toLowerCase().replace(/\s+/g,'')
 
-export function Launcher({panel,go,openChat,pages,routes,configure,options,notify,tabs,setTabs,page}) {
+export function Launcher({panel,go,openChat,pages,routes,configure,options,notify,tabs,setTabs,page,recentPages=[]}) {
   const [query,setQuery]=useState('')
   const [scope,setScope]=useState('all')
   const people=scope!=='tools', tools=scope!=='people'
@@ -54,7 +56,9 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
   const q=query.trim().toLowerCase()
   const term=searchable(q)
   const shortcuts=q&&tools?features.filter(([label])=>searchable(label).includes(term)):[]
+  const recentKeys=[...new Set(recentPages.filter(key=>typeof key==='string'&&Object.hasOwn(pages,key)))]
   const groups=!tools?[]:q||!section?sections:section==='tabs'?[['已打开',...tabs]]:
+    section==='recent'?[['最近使用',...recentKeys]]:
     section==='pins'?[['已固定',...options.pins.filter(k=>Object.hasOwn(pages,k))]]:sections.filter(([name])=>name===section)
   const visibleGroups=groups.map(([name,...keys])=>[name,...keys.filter(k=>!q||searchable([k,pages[k][1],pages[k][3]].join(' ')).includes(term))])
     .filter(group=>group.length>1)
@@ -170,10 +174,12 @@ export function Launcher({panel,go,openChat,pages,routes,configure,options,notif
       <button class="icon" onClick={()=>go('help')} title="快捷键" aria-label="快捷键"><Keyboard/></button>
       <select aria-label="模块分组" value={section} onChange={e=>setSection(e.currentTarget.value)}>
         <option value="">全部模块</option><option value="pins">已固定</option><option value="tabs">已打开</option>
+        <option value="recent">最近使用</option>
         {sections.map(([name])=><option>{name}</option>)}
       </select>
     </div>}
     {!q&&tools&&section==='pins'&&!options.pins.length&&<Empty>还没有固定模块。选择「全部模块」，点击图钉即可固定。</Empty>}
+    {!q&&tools&&section==='recent'&&!recentKeys.length&&<Empty>暂无最近使用的模块。打开页面后会显示在这里。</Empty>}
     {visibleGroups.map(([name,...matches])=>{
       return <section key={name}><h3>{name}</h3><div class="desk-grid">
         {matches.map(key=>{
@@ -284,7 +290,7 @@ const workLayouts=[
   {key:'groups',name:'群组核对',pins:['groups','notices','automation'],cards:['connections','waiting','summary','trend','agenda','events','inbox']},
   {key:'business',name:'业务复核',pins:['business','analytics','tasks'],cards:['waiting','summary','trend','agenda','connections','inbox','events']}
 ]
-const layoutSnapshot=({layout,tone,cards,hidden,dock,pins})=>({layout,tone,cards,hidden,dock,pins})
+const layoutSnapshot=({layout,tone,cards,hidden,dock,pins,density,inboxView,navOrder})=>({layout,tone,cards,hidden,dock,pins,density,inboxView,navOrder})
 const proposedLayout=(current,task)=>({...current,cards:task.cards,pins:[...new Set([...current.pins,...task.pins])]})
 
 function LayoutPreview({options,pages}) {
@@ -315,14 +321,19 @@ export function LayoutSuggestions({options,pages,onReview}) {
   </section>
 }
 
-export function Preferences({options,configure,go,close,lock,demo,change,appearance,notify,refresh,pages,layoutTask,webAvailable}) {
+const preferenceTabs=['工作区','外观与布局','自定义首页','布局预设','版本检查']
+const managedKeys=['notifications','idle','windowsCloseToTray','tray','density']
+export function Preferences({options,configure,go,close,lock,demo,change,appearance,notify,refresh,pages,layoutTask,webAvailable,webAdmin,initialTab}) {
+  const managed=webAdmin.state?.connected===true
+  const locked=key=>managed&&managedKeys.includes(key)
   const task=workLayouts.find(item=>item.key===layoutTask)
+  const original=useRef(options).current
   const [draft,setDraft]=useState(()=>task?proposedLayout(options,task):options)
   const [preset,setPreset]=useState('')
-  const [tab,setTab]=useState(task?'布局预设':'工作区')
+  const [tab,setTab]=useState(task?'布局预设':preferenceTabs.includes(initialTab)?initialTab:'工作区')
   const [error,setError]=useState('')
   const patch=v=>setDraft(d=>({...d,...v}))
-  const check=(key,label)=><label><input type="checkbox" checked={draft[key]} onChange={e=>patch({[key]:e.currentTarget.checked})}/>{label}</label>
+  const check=(key,label)=><label><input type="checkbox" disabled={locked(key)} checked={locked(key)?options[key]:draft[key]} onChange={e=>patch({[key]:e.currentTarget.checked})}/>{label}</label>
   const move=(from,to)=>{
     const cards=[...draft.cards]
     if(!cards.includes(from)||to<0||to>=cards.length)return
@@ -338,13 +349,22 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
   const save=async()=>{
     if(!draft.name.trim()||!draft.admin.trim()){setError('请填写工作区名称和管理员称呼。');return}
     const settings=changed?{...draft,presets:[{name:backup,snapshot:layoutSnapshot(options)},...draft.presets]}:draft
-    if(await configure(settings)){
+    // A second window can change unrelated options while this draft is open.
+    // Theme mode is saved immediately, outside this layout draft.
+    const keys=Object.keys(settings).filter(k=>k!=='followSystem'&&!locked(k)&&settings[k]!==original[k])
+    if(keys.some(k=>JSON.stringify(options[k])!==JSON.stringify(original[k])&&JSON.stringify(settings[k])!==JSON.stringify(options[k]))){
+      setError('其他窗口已更改同一项设置，请关闭后重新核对。')
+      return
+    }
+    if(await configure(Object.fromEntries(keys.map(k=>[k,settings[k]])))){
       close();notify(webAvailable&&draft.legacyWeb!==options.legacyWeb?'工作区设置已保存。锁定并重新解锁后，旧版网页窗口设置生效。':'工作区设置已保存',true)
       refresh().catch(e=>notify(e.message))
     }
   }
   return <div class="desk-preferences">
-    <Tabs items={['工作区','外观与布局','自定义首页','布局预设','版本检查']} value={tab} onChange={setTab}/>
+    <Tabs items={preferenceTabs} value={tab} onChange={setTab}/>
+    {managed&&['工作区','外观与布局'].includes(tab)&&<p>自动锁定、通知、关闭窗口行为、深浅模式和密度由 Web 管理后台控制。
+      <button class="link" onClick={()=>go('admin')}>查看连接</button></p>}
     {tab==='版本检查'&&<VersionInfo notify={notify} demo={demo}/>}
     {tab==='工作区'&&<>
       <div class="desk-lock">
@@ -364,7 +384,7 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
         }}/></label>
         <div class="desk-photo">{draft.avatar&&<><img class="avatar" src={draft.avatar} alt="本机头像"/><button class="link" onClick={()=>patch({avatar:''})}>移除头像</button></>}</div>
         {!demo&&<>
-          <label>无操作后自动锁定<select value={draft.idle} onChange={e=>patch({idle:+e.currentTarget.value})}>
+          <label>无操作后自动锁定<select disabled={managed} value={managed?options.idle:draft.idle} onChange={e=>patch({idle:+e.currentTarget.value})}>
             {[0,5,15,30,60].map(n=><option value={n}>{n?n+' 分钟':'不自动锁定'}</option>)}
           </select></label>
           <div class="field">{check('notifications','在本机显示消息、群组和跟进通知')}{window.chrome?.webview
@@ -377,6 +397,8 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
         <small>兼容旧版 WhatsApp 网页工作台。开启后，解锁时会自动打开已保存的网页账号。此设置不影响设备直连接收。保存后锁定并重新解锁即可生效。</small>
       </div>}
       <div class="desk-shortcuts">
+        <button class="btn" onClick={()=>go('admin')}><ArrowsOut/>Web 管理</button>
+        <button class="btn" onClick={()=>go('maintenance',{tab:'logs',verb:'工作区设置'})}>设置变更记录</button>
         <button class="btn" onClick={()=>go('accounts')}><Radio/>账号管理</button>
         <button class="btn" onClick={()=>go('maintenance',{tab:'backups'})}><Vault/>备份与恢复</button>
         <button class="btn" onClick={()=>go('customers',{tab:'字典设置'})}>资料字典</button>
@@ -386,6 +408,14 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
       </div>
     </>}
     {tab==='外观与布局'&&<>
+      <div class="form-grid">
+        <label>界面密度<select disabled={managed} value={managed?options.density:draft.density} onChange={e=>patch({density:e.currentTarget.value})}>
+          <option value="comfortable">舒适</option><option value="compact">紧凑</option>
+        </select></label>
+        <label>消息工作台默认视图<select value={draft.inboxView} onChange={e=>patch({inboxView:e.currentTarget.value})}>
+          <option value="unified">统一收件箱</option><option value="board">四栏工作台</option>
+        </select></label>
+      </div>
       <div class="desk-choice">{[['compact','紧凑侧栏'],['left','展开侧栏'],['top','顶部导航']].map(([key,label])=>
         <button aria-pressed={layout===key} onClick={()=>patch({layout:key})}>
           <i data-layout={key}/>{label}{layout===key&&<Check/>}</button>)}</div>
@@ -394,13 +424,16 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
           <option value="studio">Studio · 标准</option><option value="aurora">Fluent Aurora · 明亮</option>
           <option value="chroma">Chromatic Pro · 浓彩</option><option value="gradient">Gradient Theme · 渐变</option>
         </select></label>
-        <button class="btn" onClick={()=>change({berry:!appearance.berry})}>{appearance.berry?'使用松绿与琥珀橙':'使用桑葚红与杏黄'}</button>
-        <button class="btn" onClick={()=>change({dark:!appearance.dark})}>{appearance.dark?<Sun/>:<Moon/>}切换{appearance.dark?'浅':'深'}色</button>
+        <button class="btn" onClick={()=>change({berry:!appearance.berry})}>{appearance.berry?'使用靛蓝与琥珀橙':'使用桑葚红与杏黄'}</button>
+        <button class="btn" disabled={managed} onClick={()=>change({dark:!appearance.dark})}>{appearance.dark?<Sun/>:<Moon/>}切换{appearance.dark?'浅':'深'}色</button>
+        <button class="btn" disabled={managed} aria-pressed={appearance.followSystem===true}
+          onClick={()=>change({followSystem:true})}>{appearance.followSystem===true&&<Check/>}跟随系统深浅色</button>
       </div>
       <div class="toolbar">
         <button class="btn" onClick={()=>patch({dock:dock?null:{width:328,float:false}})}><Layout/>{dock?'收起':'开启'}客户资料分屏</button>
         <button class="link" onClick={reset}>恢复默认布局</button>
       </div>
+      <p>{managed?'配色立即生效。布局和默认视图需保存设置。':'配色和深浅模式立即生效。密度、布局和默认视图需保存设置。'}</p>
     </>}
     {tab==='自定义首页'&&<>
       <p>拖动排序或用箭头调整位置，取消勾选即可隐藏。右栏内容在窄窗口下自动移到底部。</p>
@@ -428,7 +461,7 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
         <button class="btn" onClick={()=>{patch({...p.snapshot,cards:homeCards(p.snapshot.cards)});setTab('外观与布局')}}>使用</button>
         <button class="link" onClick={()=>patch({presets:draft.presets.filter(v=>v!==p)})}>移除</button>
       </div>)}
-      <p>布局预设包括侧栏、首页、固定模块和资料分屏。使用相同名称会更新已有预设。</p>
+      <p>布局预设包括侧栏、导航顺序、首页、固定模块、资料分屏、密度和消息视图。使用相同名称会更新已有预设。</p>
     </>}
     {error&&<p role="alert" class="attention">{error}</p>}
     <div class="form-actions"><button class="btn" onClick={close}>取消</button><button class="btn primary" onClick={save}>保存设置</button></div>

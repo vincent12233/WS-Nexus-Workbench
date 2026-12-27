@@ -39,6 +39,7 @@ def check(home, browser):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入", exact=True).click()
         page.locator("nav [data-page=chat]").click()
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         page.evaluate("""()=>{
             const dispatch=window.dispatch
             window.dispatch=async req=>{

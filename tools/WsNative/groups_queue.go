@@ -86,20 +86,18 @@ func (g *groupReceiver) stage(w *groupWatch, fields Object, at int64) bool {
 		g.warnGap()
 		return false
 	}
-	if g.archiveReady {
-		g.issued, err = result.LastInsertId()
-		if err != nil {
-			g.warnGap()
-		}
-		fields["token"], fields["receipt"] = w.token, id
-		g.s.emit("group-text", fields)
+	g.issued, err = result.LastInsertId()
+	if err != nil {
+		g.warnGap()
 	}
+	fields["token"], fields["receipt"] = w.token, id
+	g.s.emit("group-text", fields)
 	return true
 }
 
-// Keep memory bounded and release the SQL reader before calling the SDK or
-// writing to the desktop pipe. A fresh socket starts at zero, rechecking every
-// scope and archive permission. Desktop message IDs make redelivery idempotent.
+// Release the SQL reader before writing to the desktop pipe. A fresh socket
+// rechecks the current selection and queue scope for every row. Desktop
+// message IDs make redelivery idempotent.
 func (g *groupReceiver) replay() {
 	db := g.s.queueDB
 	if db == nil {
@@ -134,10 +132,7 @@ func (g *groupReceiver) replay() {
 		}
 		for _, p := range batch {
 			w := g.watches[p.jid]
-			allowed := w != nil && w.queueID == p.scope && g.permits(w, p.at)
-			if !g.archiveReady {
-				return
-			} // Retry this row after a transient settings failure.
+			allowed := g.permits(w) && w.queueID == p.scope
 			g.issued = p.id
 			if !allowed {
 				if _, err := db.ExecContext(g.ctx, "DELETE FROM nexus_queue WHERE receipt=?", p.receipt); err != nil {

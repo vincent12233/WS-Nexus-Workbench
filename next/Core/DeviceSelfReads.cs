@@ -77,14 +77,14 @@ internal sealed partial class DirectClient
             !TryFlag(data,"outgoing",out var outgoing) || outgoing || id=="" ||
             data.TryGetProperty("ack",out _) || id.Length==64 && id.All(char.IsAsciiHexDigitUpper))return default;
         bool archived=false;
-        if(data.TryGetProperty("archived",out _) && !TryFlag(data,"archived",out archived))return default;
         var target=Field(PrivateSocket?"phone":"jid");
         var token=Field("token");
         if(PrivateSocket)
         {
+            if(data.TryGetProperty("archived",out _) && !TryFlag(data,"archived",out archived))return default;
             if(data.TryGetProperty("jid",out _) || data.TryGetProperty("token",out _))return default;
         }
-        else if(data.TryGetProperty("phone",out _) || token=="" || id.Length>140 || archived)return default;
+        else if(data.TryGetProperty("phone",out _) || token=="" || id.Length>140)return default;
         var read=new SelfRead(connection,target,token,id,archived);
         return Permits(read)?selfReads.Writer.WriteAsync(read,stop.Token):default;
     }
@@ -214,7 +214,8 @@ internal sealed partial class DeviceImport
             if(sql.Id("SELECT message FROM seat_seen WHERE room=$p0 AND external=$p1",grant.Id,external)==0)return null;
             // Do not move last_read: another member's earlier message can still be unread.
             return sql.Exec("""
-                UPDATE seat_seen SET quiet=1 WHERE room=$p0 AND external=$p1 AND quiet=0
+                UPDATE seat_seen SET quiet=CASE quiet WHEN 3 THEN 2 ELSE 1 END
+                WHERE room=$p0 AND external=$p1 AND quiet IN (0,3)
                 AND EXISTS(SELECT 1 FROM as_room_message m JOIN as_room r ON r.id=m.room
                    WHERE m.room=$p0 AND m.id=seat_seen.message AND m.outgoing=0 AND m.id>r.last_read)
                 """,grant.Id,external);

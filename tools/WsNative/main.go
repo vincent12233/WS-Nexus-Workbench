@@ -335,7 +335,7 @@ func run(input io.Reader, writer io.Writer) {
 	c := whatsmeow.NewClient(device, nil)
 	c.ManualHistorySyncDownload = true
 	c.SynchronousAck = true
-	c.EmitAppStateEventsOnFullSync = true
+	c.EmitAppStateEventsOnFullSync = cfg.DesktopPrivate
 	c.InitialAutoReconnect = device.ID != nil
 	keepRetrying(c)
 	c.PrePairCallback = func(j types.JID, _, _ string) bool {

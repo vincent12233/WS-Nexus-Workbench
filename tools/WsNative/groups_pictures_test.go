@@ -20,7 +20,6 @@ const groupPixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk
 func TestGroupPictures(t *testing.T) {
 	for _, chat := range []bool{false, true} {
 		h := groupTest(t, chat)
-		h.archiveReady = true
 		selectPictures := func(token string, enabled any) {
 			h.command(Object{"action": "watch-groups", "connectionId": "socket", "pictures": enabled,
 				"groups": []any{Object{"jid": groupA, "token": token}}})
@@ -79,7 +78,6 @@ func TestGroupPictures(t *testing.T) {
 
 func TestGroupPictureQueue(t *testing.T) {
 	h := groupTest(t, true)
-	h.archiveReady = true
 	h.command(Object{"action": "watch-groups", "connectionId": "socket", "pictures": true,
 		"groups": []any{Object{"jid": groupA, "token": groupGrantA}, Object{"jid": groupB, "token": groupGrantB}}})
 	first := h.next(t).(groupPictureResult)

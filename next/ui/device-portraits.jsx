@@ -4,14 +4,17 @@ import { Modal } from './modules.jsx'
 import { Photo } from './customers.jsx'
 import './device-portraits.css'
 
-export async function portraitThumbnail(photo) {
+export async function portraitThumbnail(photo,cssPixels=0) {
   const img=new Image()
   img.src=photo
   await img.decode()
   const size=Math.min(img.naturalWidth,img.naturalHeight)
   const canvas=document.createElement('canvas')
-  canvas.width=canvas.height=80
-  canvas.getContext('2d').drawImage(img,(img.naturalWidth-size)/2,(img.naturalHeight-size)/2,size,size,0,0,80,80)
+  const target=Math.min(size,Math.max(80,Math.min(256,Math.ceil(cssPixels*window.devicePixelRatio))))
+  canvas.width=canvas.height=target
+  const context=canvas.getContext('2d')
+  context.imageSmoothingQuality='high'
+  context.drawImage(img,(img.naturalWidth-size)/2,(img.naturalHeight-size)/2,size,size,0,0,target,target)
   return canvas.toDataURL()
 }
 

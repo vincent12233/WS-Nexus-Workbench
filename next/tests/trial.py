@@ -82,7 +82,8 @@ def exercise(context):
     click(b,"确认撤销")
     expect(b.locator(".ledger tbody tr")).to_have_count(0)
     b.locator(".page-switch select").select_option("chat")
-    b.locator(".chat-private .person").click()
+    expect(b.locator(".chat-center")).to_have_count(0)
+    b.locator(".unified-list .live-row").filter(has_text="示例小林").click()
     expect(b.locator(".messages")).to_contain_text("下周二方便回访")
     b.locator('[data-page=customers]').click()
     customers=b.locator('[data-screen=customers]')
@@ -147,7 +148,8 @@ def exercise(context):
     for action in ('session.create','session.unlock','session.status','session.recovery','legacy.chunk','legacy.inspect','legacy.scope','legacy.page','legacy.roster','legacy.conversations','legacy.chatPreview','legacy.chatApply','catalogBridge.info','catalogBridge.start','catalogBridge.poll','catalogBridge.stop','legacy.cancel','update.check','update.download','update.poll','update.stop','maintenance.verifyBackup','maintenance.directory','maintenance.export','automation.feed','device.probe','device.info','device.poll','device.code','device.check','device.start','device.stop','model.preview','model.providers','model.discover','model.start','model.poll','model.stop'):
         assert "error" in send(action,token,folder="/tmp",authorize=True,account="",generation=0)
     for action in ('seat.directory','seat.refresh','seat.watch','seat.unwatch','seat.prepare','seat.send','seat.poll','seat.resolve',
-                   'groupSync.start','groupSync.list','send.start','device.list'):
+                   'groupSync.start','groupSync.list','send.start','device.list','webAdmin.openDefault',
+                   'webAdmin.open','webAdmin.pair','webAdmin.sync','webAdmin.state','webAdmin.disconnect'):
         assert '需要桌面版' in send(action,token).get('error',''), action
     assert "error" in send('workspace.snapshot',"invalid-session")
     assert "result" in send('session.lock',token)

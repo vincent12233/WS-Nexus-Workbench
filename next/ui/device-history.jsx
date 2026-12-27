@@ -2,12 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Check, History } from './icons.js'
 import { Modal } from './modules.jsx'
+import { waitingForArchive } from './reception-state.mjs'
 
 // Keep the reviewed identity for the entire request, including cancellation.
 export function useDeviceHistory(row,scope,name,locate) {
   const [target,open]=useState(null)
   const [saved,remember]=useState(null)
-  const ready=row?.transport==='device'&&row.engine!=='whatsmeow'&&row.phase==='online'&&!row.archiveWaiting
+  const ready=row?.transport==='device'&&row.engine!=='whatsmeow'&&row.phase==='online'&&!waitingForArchive(row)
   const current=ready&&target&&target.ticket===row.ticket&&target.role===row.role&&
     target.account===row.account&&Object.keys(scope).every(key=>target[key]===scope[key])
   function start(){

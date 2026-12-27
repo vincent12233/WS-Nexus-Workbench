@@ -30,7 +30,7 @@ internal sealed partial class DirectClient
         if(!photo && data!="")throw new InvalidOperationException("未授权读取头像。");
         string image=data==""?"":WahaClient.ContactImage(data);
         string note=photo && image==""?"设备未提供头像。":"";
-        return new {name,pushname,photo=image,note,transport="device"};
+        return new ContactResult(name,pushname,image,note,"device");
     }
 
     internal async Task<(string Name,string Photo,string Retry)> CaptureProfile(string phone,bool name,bool photo,CancellationToken token)
@@ -107,6 +107,8 @@ internal sealed partial class WahaClient
         }
         if(mime=="" || expected!=null && MediaName("",expected)!=MediaName("",mime))
             throw new InvalidOperationException("设备头像格式或大小不受支持。");
+        try { PortraitImage.Pixels(data,mime); }
+        catch(ArgumentException){ throw new InvalidOperationException("设备头像格式或大小不受支持。"); }
         return "data:"+mime+";base64,"+Convert.ToBase64String(bytes);
     }
 }

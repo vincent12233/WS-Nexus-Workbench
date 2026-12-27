@@ -592,7 +592,9 @@ internal sealed partial class DirectClient : IDisposable
                 }
                 if(kind is "archive-wait" or "archive-ready")
                 {
-                    if(Status=="WORKING" && (PrivateSocket || data.Text("connectionId")==Connection))
+                    // Group access follows the selected JID and its current grant. Late
+                    // archive notices must not invalidate a seat's send or history approval.
+                    if(PrivateSocket && Status=="WORKING")
                     {
                         archiveWaiting=kind=="archive-wait";
                         verifiedArchive=archiveWaiting?"":packetConnection;
@@ -787,13 +789,13 @@ internal sealed partial class DirectClient : IDisposable
         catch { if(!stop.IsCancellationRequested && connection==Connection)Abandon("设备历史接收中断，请重新连接。"); }
     }
 
-    internal IReadOnlyList<(string Phone,WahaClient.Message Message)> Poll(
+    internal IReadOnlyList<(string Phone,WahaClient.Message Message,string Connection)> Poll(
         Func<string,bool> allowed,Func<string,bool> mediaAllowed,Func<string,string,bool,int> matchCount)
     {
-        var rows=new List<(string,WahaClient.Message)>();
+        var rows=new List<(string,WahaClient.Message,string)>();
         if(!PrivateSocket || !active || !CanDrain)return rows;
         bool CanFetch(string phone)=>media && Includes(phone) && allowed(phone) && mediaAllowed(phone);
-        void Add(JsonElement item,bool verified,bool file=false,bool batch=false)
+        void Add(JsonElement item,bool verified,bool file=false,bool batch=false,string connection="")
         {
             // A malformed history entry must not cancel the whole connection or
             // roll back unrelated live messages in the same poll.
@@ -826,7 +828,7 @@ internal sealed partial class DirectClient : IDisposable
             }
             if(!string.IsNullOrWhiteSpace(body))
                 rows.Add((phone,new(Key(phone,outgoing,id),body,outgoing,at,outgoing?Ack(item):null,name,bytes,archived,
-                    !batch && !history && notify,Reactions:Reactions(item))));
+                    !batch && !history && notify,Reactions:Reactions(item)),connection));
         }
         bool Consume((JsonElement Data,bool Archive) packet)
         {
@@ -847,7 +849,7 @@ internal sealed partial class DirectClient : IDisposable
                     if(payload.Text("state")=="desktop-reaction")
                     {
                         if(Reaction(payload) is {} reaction)
-                            rows.Add((peer,new(keyId,"",sent,0,ReceiptOnly:true,Reactions:[reaction])));
+                            rows.Add((peer,new(keyId,"",sent,0,ReceiptOnly:true,Reactions:[reaction]),connection));
                         break;
                     }
                     if(change is not ("edit" or "revoke"))break;
@@ -856,7 +858,7 @@ internal sealed partial class DirectClient : IDisposable
                         !stamp.TryGetInt64(out long at) || at<0 || at>DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400 ||
                         change=="edit" && (at<1_230_768_000 || string.IsNullOrWhiteSpace(text)))
                     {InvalidRows++;break;}
-                    rows.Add((peer,new(keyId,text,sent,0,Change:change,ChangedAt:at)));
+                    rows.Add((peer,new(keyId,text,sent,0,Change:change,ChangedAt:at),connection));
                     break;
                 case "private-media-offer":
                     if(Status!="WORKING")break;
@@ -876,7 +878,7 @@ internal sealed partial class DirectClient : IDisposable
                             int? ack=outgoing?Ack(payload):null;
                             var reactions=Reactions(payload);
                             if(ack!=null || reactions!=null)
-                                rows.Add((phone,new(id,"",outgoing,0,ack,ReceiptOnly:true,Reactions:reactions)));
+                                rows.Add((phone,new(id,"",outgoing,0,ack,ReceiptOnly:true,Reactions:reactions),connection));
                         }
                     }
                     replies.Add(()=>_=Fetch(payload.Text("token"),allow,connection));
@@ -884,8 +886,8 @@ internal sealed partial class DirectClient : IDisposable
                 case "private-media-error":
                     if(CanFetch(payload.Text("phone")))MediaIssues++;
                     break;
-                case "private-media": Add(payload,verified,file:true);return false;
-                default: Add(payload,verified);break;
+                case "private-media": Add(payload,verified,file:true,connection:connection);return false;
+                default: Add(payload,verified,connection:connection);break;
             }
             return true;
         }

@@ -37,6 +37,7 @@ def check(context, home, fixture):
             consent.check()
             method.select_option("device")
         expect(method).to_have_value("device")
+        button("手动设置（可选）").click()
         expect(dialog.get_by_label("指定联系人号码")).to_have_count(0)
         expect(dialog.get_by_label("本机端口")).to_have_count(0)
         expect(consent).not_to_be_checked()
@@ -55,6 +56,8 @@ def check(context, home, fixture):
         expect(dialog).to_contain_text(number)
         expect(dialog).to_contain_text("逐群选择是否接收附件")
         expect(dialog).to_contain_text("手动补收仅含文字")
+        expect(dialog).not_to_contain_text("未归档")
+        expect(dialog.get_by_role("checkbox", name="归档")).to_have_count(0)
         expect(dialog.get_by_label("允许逐条发送")).not_to_be_checked()
         dialog.get_by_label("我确认这是").check()
         dialog.get_by_label("允许逐条发送").check()
@@ -68,6 +71,9 @@ def check(context, home, fixture):
         expect(choices).to_have_count(2)
         expect(choices.filter(has_text=SECOND)).to_have_count(1)
         choices.filter(has_text=FIRST).click()
+        expect(dialog).not_to_contain_text("未归档")
+        expect(dialog).to_contain_text("已在手机上归档的群也会接收")
+        expect(dialog).to_contain_text("点击「停止接收」")
         expect(button("确认接收")).to_be_disabled()
         assert not fixture.watch()
         dialog.get_by_role("checkbox").check()
@@ -79,20 +85,36 @@ def check(context, home, fixture):
         button("解锁并进入").click()
         page.locator(".page-switch select").select_option("chat")
         page.locator(".live-focus").click()
+        # Also exercise UI compatibility with older status snapshots. Only the
+        # rendered connection flags change, never a bridge request or a grant.
+        page.evaluate("""() => {
+            const dispatch = window.dispatch
+            window.dispatch = async request => {
+                const response = await dispatch(request)
+                if (request.action === 'desk.version') {
+                    for (const row of response.result?.connections?.peers?.rows || []) {
+                        if (['support', 'vip'].includes(row.role))
+                            Object.assign(row, {archiveWaiting:true, archiveLimited:true, canRetryArchive:true})
+                    }
+                }
+                return response
+            }
+        }""")
         login(SELF, True)
-        fixture.incoming(FIRST, "客服群来信")
+        fixture.emit("archive-wait")
+        fixture.incoming(FIRST, "客服群来信", archived=True)
         expect(messages).to_contain_text("客服群来信")
         assert list(fixture.watch()) == [FIRST]
         draft.fill("客服群回复")
-        fixture.emit("archive-wait")
-        expect(status).to_contain_text("等待核实归档状态")
+        expect(status).to_contain_text("接收中")
+        expect(status.get_by_role("button", name="从手机补收")).to_be_enabled()
+        expect(button("在线发送")).to_be_enabled()
+        fixture.emit("reconnecting")
+        expect(status).to_contain_text("正在重连")
         expect(button("在线发送")).to_be_disabled()
         draft.press("Enter")
         expect(draft).to_have_value("客服群回复")
         assert not fixture.commands("group-send")
-        fixture.emit("reconnecting")
-        expect(status).to_contain_text("正在重连")
-        expect(button("在线发送")).to_be_disabled()
         fixture.emit("online")
         expect(status).to_contain_text("接收中")
         expect(draft).to_have_value("客服群回复")
@@ -105,11 +127,15 @@ def check(context, home, fixture):
         assert sent["jid"] == FIRST and sent["text"] == "客服群回复"
 
         login(VIP, False)
-        fixture.incoming(FIRST, "VIP 群来信")
+        fixture.emit("archive-wait")
+        fixture.incoming(FIRST, "VIP 群来信", archived=True)
         expect(messages).to_contain_text("VIP 群来信")
         expect(messages).not_to_contain_text("客服群来信")
         assert not fixture.commands("group-send")
         draft.fill("VIP 群回复")
+        expect(status).to_contain_text("接收中")
+        expect(status.get_by_role("button", name="从手机补收")).to_be_enabled()
+        expect(button("在线发送")).to_be_enabled()
         button("在线发送").evaluate("button=>{button.click(); button.click()}")
         expect(messages.locator(".message.outgoing")).to_contain_text("VIP 群回复")
         expect(dialog).not_to_be_visible()
@@ -118,6 +144,9 @@ def check(context, home, fixture):
 
         button("查看在线连接").click()
         row = page.locator(".device-row").filter(has_text="VIP V")
+        expect(row).to_be_visible()
+        expect(row).not_to_contain_text("归档")
+        expect(row).not_to_contain_text("重试历史")
         row.get_by_role("button", name="停止连接").click()
         expect(row).to_have_count(0)
         page.locator(".account-card").filter(has_text="测试设备-V").get_by_role("button", name="连接群聊").click()
@@ -127,6 +156,7 @@ def check(context, home, fixture):
         button("取消操作").click()
         button("清除本机配对").click()
         button("确认清除本机配对").click()
+        button("手动设置（可选）").click()
         expect(phone).to_have_value(VIP)
         expect(button("清除本机配对")).to_have_count(0)
         dialog.get_by_text("高级选项", exact=True).click()

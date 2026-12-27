@@ -12,7 +12,8 @@ function setup(){
         connectionId,onDemand:6,emit:(state,body)=>results.push({state,...body}),active:()=>true,
         groupChat:true,selected:(room,grant)=>room===jid && grant===token,
         ownMember:({identity})=>identity==='1002@lid',
-        archive:{permits:(room,alias,at)=>room===jid && at>=1729000000},allowed:async()=>true
+        archive:{permits:()=>assert.fail('room history must not inspect the archive index')},
+        allowed:async()=>assert.fail('room history uses the current watch, not a private scope')
     });
     const socket={fetchMessageHistory:async()=>info.peerDataRequestSessionId};
     return {results,history,socket};
@@ -30,9 +31,9 @@ test('history returns one bounded page of authorized text even with extra, invis
         row('too-long',{message:{conversation:'z'.repeat(16001)}}),
         ...Array.from({length:51},(_,i)=>row('valid'+i))
     ];
-    await history.receive({...info,messages},socket);
+    await history.receive({...info,chats:[{id:jid,archived:true}],messages},socket);
     assert.deepEqual(results.map(r=>[r.state,r.result,r.texts.length]),[['desktop-history','returned',50]]);
-    assert.deepEqual(results[0].texts.map(row=>row.id),Array.from({length:50},(_,i)=>'valid'+i));
+    assert.deepEqual(results[0].texts.map(row=>row.id),['archived-period',...Array.from({length:49},(_,i)=>'valid'+i)]);
     assert(!history.allow(info));
 });
 

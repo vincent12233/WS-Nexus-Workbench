@@ -1,0 +1,19 @@
+.module.web-connection { max-width:770px }
+.web-link { border-top:1px solid var(--rule); padding:clamp(12px,3cqi,24px) 0 4px; color:var(--body) }
+.web-link,.web-link form { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; justify-items:start }
+.web-link form,.web-link .field,.web-link .field input { width:100% }
+.web-server { width:100%; display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px }
+.web-server .field { min-width:0; flex:1 1 410px }
+.web-server input { min-width:0 }
+.web-link h2,.web-link .web-scope strong,.web-actions { color:var(--ink); display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.web-link h2 { font-size:18px }
+.web-link h2 svg { color:var(--success) }
+.web-link p { font-size:13px; line-height:1.7; overflow-wrap:anywhere }
+.web-link .web-origin { color:var(--accent); font-size:16px; overflow-wrap:anywhere; max-width:100% }
+.web-scope { display:grid; gap:6px; padding:16px; background:var(--rail); border-radius:var(--radius) }
+.web-scope svg { color:var(--accent); width:18px; height:18px }
+.web-consent { display:flex; align-items:flex-start; gap:8px; color:var(--ink); font-size:13px }
+.web-consent input { margin:3px 0 0; flex-shrink:0 }
+@container (max-width:430px) {
+  .web-actions,.web-actions .btn,.web-link form>.btn,.web-server .btn { width:100% }
+}

@@ -25,6 +25,10 @@ def check(context, home, create):
         if create:
             find("input[name=confirm]").fill(key)
             click("创建并进入")
+            # Move just the navigation item. No page or conversation should open.
+            find("nav [data-page=chat]").press("Alt+Shift+ArrowDown")
+            expect(find("nav [data-page=customers] + [data-page=chat]")).to_have_count(1)
+            expect(find(".screen:visible")).to_have_attribute("data-screen", "home")
             click("工作区设置")
             dialog.get_by_label("工作区名称").fill("合成工作区")
             dialog.get_by_label("无操作后自动锁定").select_option("15")
@@ -75,12 +79,15 @@ def check(context, home, create):
         else:
             click("解锁并进入")
         expect(find(".workspace-name")).to_have_text("合成工作区")
+        expect(find("nav [data-page=customers] + [data-page=chat]")).to_have_count(1)
         expect(find(".sidebar [data-page=maintenance]")).to_have_count(1)
         expect(notices).to_have_count(1)
         expect(find(".overview .trend")).to_be_hidden()
         expect(find(".overview .events")).to_have_css("order", "5")
         expect(find(".desk-summary")).to_have_css("order", "2")
         if not create:
+            find("nav [data-page=chat]").press("Alt+Shift+ArrowUp")
+            expect(find("nav [data-page=home] + [data-page=chat]")).to_have_count(1)
             click("工作区设置")
             expect(dialog.get_by_label("无操作后自动锁定")).to_have_value("15")
             expect(dialog.get_by_label("在本机显示消息、群组和跟进通知")).to_be_checked()
@@ -89,6 +96,7 @@ def check(context, home, create):
             click("使用", dialog.locator(".desk-sort").filter(has_text="助手调整前 2"))
             click("保存设置", dialog)
             expect(notices).to_have_count(0)
+            expect(find("nav [data-page=customers] + [data-page=chat]")).to_have_count(1)
             expect(find(".sidebar [data-page=maintenance]")).to_have_count(1)
             expect(find(".overview .events")).to_have_css("order", "4")
             expect(find(".desk-summary")).to_have_css("order", "6")

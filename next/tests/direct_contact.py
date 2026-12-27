@@ -2,6 +2,9 @@
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
+from datetime import datetime
+from time import time
+import re
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -34,8 +37,9 @@ globalThis.fetch=async (url,{redirect,signal})=>{
     }))
     return new Response(Buffer.from(mode()==='invalid'?'bm90IGFuIGltYWdl':'__PNG__','base64'))
 }
-const contacts=deviceContacts({ev,profilePictureUrl:async peer=>{
+const contacts=deviceContacts({ev,profilePictureUrl:async (peer,quality)=>{
     if(!media || peer!==jid)process.exit(1)
+    if(mode()==='portrait' && quality!=='image')process.exit(1)
     writeFileSync(flag('photo'),'ok')
     return mode()==='external'?'https://invalid.invalid/blocked':'https://pps.whatsapp.net/test'
 }},{
@@ -124,6 +128,60 @@ def check(call, runtime):
     assert call("workspace.portrait", **card)["photo"] in ("", None)
 
 
+def customer_portrait(call, runtime):
+    card = setup(call)
+    owner = dict(id=card["customerId"], version=card["version"])
+    fields = dict(scope="single", peer=CONTACT, media=True)
+    (runtime / "mode").write_text("portrait")
+    local = call("device.contactSources", **owner)
+    assert not local["sources"] and not local["updatedAt"]
+    ticket = call("device.probe", **grant(call), **fields, me=SELF, consent=True)["ticket"]
+    until(lambda: call("device.poll", ticket=ticket)["phase"] == "ready")
+    call("device.start", ticket=ticket, **fields, confirm=True, background=True)
+
+    def preview():
+        source, = call("device.contactSources", **owner)["sources"]
+        request = call("device.contact", **source, confirm=True, photo=True, portrait=True)
+        def read():
+            row = call("device.contactPoll", **request)
+            return row if "ticket" not in row else None
+        result = until(read)
+        assert result["photo"] == "data:image/png;base64," + solid_png()
+        datetime.strptime(result["readAt"], "%Y-%m-%d %H:%M:%S")
+        assert 90_000 < result["expiresAt"] - time()*1000 <= 120_000
+        assert call("device.contactValidate", **request) == {"valid": True}
+        assert call("device.contactValidate", **request, **owner, account="A", reopen=True) == result
+        return dict(ticket=result["preview"], **owner)
+
+    wrong = preview()
+    call("device.contactValidate", **wrong, account="B", reopen=True, expect_error="变化")
+    call("device.contactValidate", **wrong, expect_error="结束")
+    cleared = preview()
+    call("device.contactCancel", ticket=cleared["ticket"])
+    call("device.contactValidate", **cleared, expect_error="结束")
+    approved = preview()
+    assert not call("customers.portrait", **owner)["photo"]
+    call("device.contactSave", **approved, expect_error="确认")
+    call("device.contactSave", **dict(approved, id=999), confirm=True, expect_error="确认")
+    call("device.contactSave", **approved, confirm=True)
+    call("device.contactSave", **approved, confirm=True, expect_error="结束")
+    owner["version"] += 1
+    assert call("customers.portrait", **owner)["photo"] == "data:image/png;base64," + solid_png()
+    saved = call("device.contactSources", **owner)
+    assert saved["source"] == "设备大图"
+    datetime.strptime(saved["updatedAt"], "%Y-%m-%d %H:%M:%S")
+    approved = preview()
+    call("customers.save", **owner, photo="")
+    call("device.contactSave", **approved, confirm=True, expect_error="完整号码")
+    owner["version"] += 1
+    assert not call("device.contactSources", **owner)["canSave"]
+    denied = preview()
+    call("device.contactSave", **denied, confirm=True, expect_error="人工")
+    call("device.stop", ticket=ticket)
+    call("device.contactSave", **denied, confirm=True, expect_error="结束")
+    assert not call("customers.portrait", **owner)["photo"]
+
+
 def check_ui(context, home, runtime):
     with workspace(home, create=True) as call:
         setup(call)
@@ -143,6 +201,7 @@ def check_ui(context, home, runtime):
         click("更多模块", page)
         page.locator("[data-launch=accounts]").click()
         click("设备登录", page.locator("[data-screen=accounts]"))
+        click("手动设置（可选）")
         dialog.get_by_label("本人登录号码").fill(SELF)
         dialog.get_by_label("接收范围").select_option("single")
         dialog.get_by_label("指定联系人号码").fill(CONTACT)
@@ -173,11 +232,38 @@ def check_ui(context, home, runtime):
         expect(panel.get_by_alt_text("设备头像")).to_have_count(0)
         expect(panel.get_by_label("同时核对头像")).not_to_be_checked()
         page.keyboard.press("Escape")
+        page.locator("nav [data-page=customers]").click()
+        portrait = page.locator(".crm-board-list tbody .crm-face").first
+        portrait.click()
+        expect(dialog).to_contain_text("暂无头像")
+        click("查看设备大图")
+        expect(dialog).to_contain_text("160 × 160")
+        read_at = dialog.get_by_text(re.compile(r"^本次读取 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")).inner_text()
+        (runtime / "photo").unlink()
+        click("返回本地头像")
+        expect(dialog).to_contain_text("暂无头像")
+        click("查看设备大图")
+        expect(dialog).to_contain_text(read_at)
+        assert not (runtime / "photo").exists(), "Reopening the same preview must not query the phone."
+        click("返回本地头像")
+        click("清除设备预览")
+        expect(dialog.get_by_role("button", name="清除设备预览")).to_have_count(0)
+        click("查看设备大图")
+        expect(dialog).to_contain_text("160 × 160")
+        assert (runtime / "photo").exists()
+        click("保存到客户档案")
+        expect(dialog).to_have_count(0)
+        portrait.click()
+        expect(dialog).to_contain_text("设备大图")
+        expect(dialog).to_contain_text(re.compile(r"本地更新 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d"))
+        expect(dialog.locator(".crm-photo img")).to_have_attribute("src", "data:image/png;base64," + solid_png())
+        click("关闭")
         page.locator(".page-switch select").select_option("accounts")
         connection = page.locator(".device-row").filter(has_text="助理 A")
         expect(connection).to_contain_text("当前仅接收指定联系人")
         click("切换到全部私聊", connection)
         click("停止并重新核对", connection)
+        click("手动设置（可选）")
         expect(dialog.get_by_label("接收范围")).to_have_value("all")
         expect(dialog.get_by_label("我允许检查")).not_to_be_checked()
         assert not errors, errors
@@ -191,6 +277,8 @@ if __name__ == "__main__":
     with temporary_device(FAKE) as runtime, TemporaryDirectory() as home:
         with workspace(home, create=True) as call:
             check(call, runtime)
+        with TemporaryDirectory() as profile, workspace(profile, create=True) as call:
+            customer_portrait(call, runtime)
         with TemporaryDirectory() as second, sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("chromium"), args=["--no-sandbox"])
             check_ui(browser.new_context(offline=True), second, runtime)

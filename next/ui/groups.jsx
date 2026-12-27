@@ -28,6 +28,7 @@ const states={unknown:'未知',delivered:'已送达',unread:'明确未读',read:
 const labels={members:'成员名册',events:'进退动态',identity:'身份核对',tracks:'指定阅读',targets:'回执明细',speech:'群发言',syncLog:'同步记录',exclusions:'排除号码',log:'排除记录'}
 const titles={save:'群组设置',roster:'录入名册',event:'人工登记',resolve:'核实成员身份',track:'指定消息',speech:'登记发言',receipt:'登记回执',exclude:'批量排除',detail:'事件详情'}
 const en={
+  筛选姓名待补充的成员:'Filter members missing a name',筛选头像待补充的成员:'Filter members missing a photo',
   上一位成员:'Previous member',下一位成员:'Next member',清除成员筛选:'Clear member filters',移除筛选:'Remove filter',成员筛选条件:'Member filters',
   范围:'Scope',全局:'Global',当前监控号:'Current monitor',管理全局排除:'Manage global exclusion',全局排除设置:'Global exclusions',
   同步记录:'Sync log',已启用:'Enabled',监控中:'Monitored',本轮未发现:'Missing from latest directory',异常:'Issues',全部:'All',成员详情:'Member details',成员角色:'Role',成员操作:'Member actions',
@@ -1021,7 +1022,8 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
           </div>:<div class="grp-title grp-placeholder-title">
             {waitingDirectory?<span role="status">{t('正在读取群目录…')}</span>:<><span>{english?'No matching groups':'没有匹配的群组'}</span>{manage}</>}
           </div>}
-          {group?<GroupCoverage {...{group,t}}/>:<div class="grp-facts grp-placeholder-facts" aria-hidden="true"/>}
+          {group?<GroupCoverage {...{group,t}} profile={view.profile} filter={tab==='members'?filter:null}
+            disabled={busy||!!checked.length||!!retaining}/>:<div class="grp-facts grp-placeholder-facts" aria-hidden="true"/>}
           <Tabs items={['members','events','identity','tracks','speech','syncLog'].map(k=>[k,t(labels[k]),k==='identity'?group?.pending||null:null])}
             value={tab==='targets'?'tracks':tab} onChange={tab=>change({tab})}/>
           {enabled&&(tab==='tracks'||tab==='members'&&checked.length>0&&!shifted)&&<div class="grp-line">

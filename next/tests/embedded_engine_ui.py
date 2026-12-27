@@ -152,6 +152,7 @@ def check(context, home, runtime):
                                                 outgoing=False, at=int(time()) - 180, archived=True)])
         switch = page.locator(".page-switch select")
         switch.select_option("chat")
+        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
         column = page.locator(".live-column[data-role=assistant]")
         expect(column).to_contain_text("备用旧消息")
         expect(page.locator(".live-total b")).to_have_text("0")
@@ -198,6 +199,7 @@ def check(context, home, runtime):
         # accounts. The delayed result must not appear in the new dialog.
         old = Fixture(runtime).profile(SUPPORT, qr=True)
         click("连接群聊", panel.locator(".account-card").filter(has_text="测试设备-S"))
+        click("手动设置（可选）", dialog)
         dialog.get_by_label("本人登录号码").fill(SUPPORT)
         immediate.check()
         identity.check()
@@ -219,6 +221,7 @@ def check(context, home, runtime):
         page.keyboard.press("Escape")
         expect(image).to_have_count(0)
         click("连接群聊", panel.locator(".account-card").filter(has_text="测试设备-V"))
+        click("手动设置（可选）", dialog)
         expect(immediate).not_to_be_checked()
         page.evaluate("""async () => {
             window.releaseOldQR()
@@ -232,6 +235,7 @@ def check(context, home, runtime):
             seat = Fixture(runtime).profile(number, qr=True)
             click("连接群聊", panel.locator(".account-card").filter(has_text="测试设备-" + code))
             expect(method).to_have_value("device")
+            click("手动设置（可选）", dialog)
             if code == "V":
                 immediate.check()
                 method.select_option("whatsmeow")
