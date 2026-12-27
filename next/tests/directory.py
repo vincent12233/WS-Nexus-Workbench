@@ -68,6 +68,7 @@ def check(context, root, create):
               }
               await local('workspace.draft',{threadId,text:'助理甲的独立草稿'})
             }""")
+            page.locator(".live-focus").click()
             click("助理通讯录")
             click("新建会话", dialog)
             seats.select_option("B")

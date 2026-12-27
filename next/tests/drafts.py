@@ -37,6 +37,7 @@ def open_window(ctx,home,create=False):
 def switch_chat(p):
     p.locator(".page-switch select").select_option("home")
     p.locator(".page-switch select").select_option("chat")
+    p.locator(".live-focus").click()
     p.locator(".chat-private .person").click()
     expect(p.locator(".compose textarea")).to_be_enabled()
 def draft(p):return p.locator(".compose textarea")
