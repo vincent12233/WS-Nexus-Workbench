@@ -6,10 +6,22 @@ const fields={image:'imageMessage',document:'documentMessage',audio:'audioMessag
 const incoming={imageMessage:['image','image','图片.jpg','image/jpeg'],documentMessage:['document','document','附件','application/octet-stream'],
     audioMessage:['audio','audio','语音.ogg','audio/ogg'],videoMessage:['document','video','视频.mp4','video/mp4'],
     ptvMessage:['document','ptv','视频.mp4','video/mp4'],stickerMessage:['image','sticker','贴图.webp','image/webp']};
+// A duplicate offer must identify the same author and the same attachment
+// before it can share a read key. The first verified wire address wins.
+function sameRoomAttachment(entry,row,msg,readKey){
+    const {readKey:first,row:prior}=entry;
+    if(!first || !readKey || prior.author!==row.author || prior.at!==row.at ||
+        prior.kind!==row.kind || prior.caption!==row.caption ||
+        first.sender!==readKey.sender && first.linked!==readKey.sender && readKey.linked!==first.sender)return false;
+    const a=entry.msg.fileSha256,b=msg.fileSha256;
+    if(a?.length!==32 || b?.length!==32)return false;
+    for(let i=0;i<32;i++)if(a[i]!==b[i])return false;
+    return true;
+}
 export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead,groupContext){
     const pending=new Map();
     let processing,busy=false;
-    function offer(item,phone,notify=false,archived=false,history=false,room){
+    function offer(item,phone,notify=false,archived=false,history=false,room,readKey){
         if(!active())return;
         const k=item?.key,at=Number(item?.messageTimestamp);
         if(typeof k?.id!=='string' || !k.id || k.id.length>160 || typeof k.fromMe!=='boolean' || !Number.isSafeInteger(at) || at<=0)return;
@@ -25,10 +37,15 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
             const row={...info,...(room && groupContext?.(item,msg.contextInfo)),notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
                 mime:(msg.mimetype||mime).slice(0,120),caption:typeof msg.caption==='string'?msg.caption.slice(0,16000):''};
             if(!permits(row))return;
-            for(const {row:prior} of pending.values()){
+            for(const entry of pending.values()){
+                const prior=entry.row;
                 if(room){
                     if(prior.jid===room.jid && prior.token===room.token && prior.id===k.id){
                         if(prior.author===row.author && prior.at===row.at && row.fresh)prior.fresh=true;
+                        if(!sameRoomAttachment(entry,row,msg,readKey)){
+                            entry.readKey=undefined;
+                            return;
+                        }
                         onRead?.(item,row);
                         return;
                     }
@@ -52,7 +69,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
             }
             if(pending.size<64)busy=false;
             const token=randomUUID();
-            pending.set(token,{msg,row,size,downloadType,issue,key:k});
+            pending.set(token,{msg,row,size,downloadType,issue,key:k,readKey});
             if(room)emit('group-media-offer',{...info,request:token,name:row.name,mime:row.mime});
             else emit('private-media-offer',{token,...info});
             onRead?.(item,row);
@@ -68,7 +85,8 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
                 if(!entry.row.history){token=id;break;}
             }
             if(!token)break;
-            const {row,msg,size,downloadType,issue,key}=pending.get(token);
+            const entry=pending.get(token);
+            const {row,msg,size,downloadType,issue,key}=entry;
             const allowed=()=>pending.has(token) && active() && permits(row);
             try{
                 if(!allowed())continue;
@@ -82,7 +100,10 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
                 const bytes=Buffer.concat(parts);
                 if(total!==size || !createHash('sha256').update(bytes).digest().equals(Buffer.from(msg.fileSha256??[])))throw Error('integrity');
                 pending.delete(token); // Once serialized, a later echo needs its own receipt check.
-                remember?.(row.phone,key,row.at,!!row.history);
+                if(row.jid){
+                    // A duplicate may have invalidated the key during download.
+                    if(entry.readKey)remember?.(row.jid,row.token,row.id,entry.readKey.sender,row.at);
+                }else remember?.(row.phone,key,row.at,!!row.history);
                 await emit(row.jid?'group-media':'private-media',{...row,data:bytes.toString('base64')});
             }catch{if(allowed())issue('download');}
             finally{pending.delete(token);}
@@ -103,7 +124,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
     function recheck(){
         for(const [token,entry] of pending)if(!permits(entry.row))pending.delete(token);
     }
-    return {offer,take,clear,recheck,group:(item,room)=>offer(item,'',true,false,false,room)};
+    return {offer,take,clear,recheck,group:(item,room,readKey)=>offer(item,'',true,false,false,room,readKey)};
 }
 
 export async function sendMedia(socket,cmd,group){

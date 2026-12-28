@@ -143,6 +143,23 @@ test('a group read needs the original read/read-self frame with matching time, p
     assert.deepEqual(s.packets.map(p=>p.id),['read','second']);
 });
 
+test('out-of-order frames for the same room message preserve the exact read evidence consumed by the SDK',async ()=>{
+    const s=setup(true),at=1730000001;
+    for(const t of [at,at-1]){
+        s.raw({id:'from-phone',t:String(t)});
+        s.raw({id:'from-member',recipient:undefined,participant:peer,t:String(t)});
+    }
+    // The SDK can coalesce updates. Only the first frame survives here.
+    for(const readTimestamp of [at+1,at,at]){
+        s.member('8888@lid',{readTimestamp},{fromMe:false,participant:'8888@lid',id:'from-phone'});
+        s.member(peer,{readTimestamp},{participant:peer,id:'from-member'});
+    }
+    await flush();
+    assert.deepEqual(s.packets.map(p=>[p.event,p.id]),[
+        ['desktop-self-read','from-phone'],['desktop-ack','from-member']
+    ]);
+});
+
 test('member delivery and read are anonymous, exclude self, and expire when the group is reselected',async ()=>{
     const s=setup(true);
     s.server();

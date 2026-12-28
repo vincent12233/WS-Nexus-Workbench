@@ -46,6 +46,14 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     // Keep other members' traffic separate so a busy group cannot evict
     // our own cross-device read evidence. Consume each frame at most once.
     const frames=new Map(),memberFrames=new Map();
+    // Several devices may read one message before Baileys flushes a single
+    // update. A later frame must not overwrite the matching earlier evidence.
+    const frameKey=(jid,token,id,who,at)=>jid+'/'+token+'/'+id+'/'+who+'/'+at;
+    function consumeFrame(cache,key,token,who,at){
+        const index=frameKey(key.remoteJid,token,key.id,who,at);
+        const expires=cache.get(index);
+        return cache.delete(index) && expires>performance.now();
+    }
     // The desktop may hold offline nodes before SDK admission. Start the
     // 30-second evidence window at admission, under the renewed room token.
     if(groupChat)listenRoomReceipts(node=>{
@@ -64,9 +72,9 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         function record(id){
             if(!readableId(id) || id.length>140)return;
             const cache=own?frames:memberFrames;
-            const key=jid+'/'+token+'/'+id+(own?'':'/'+who);
+            const key=frameKey(jid,token,id,who,at);
             if(cache.size>=512 && !cache.has(key))cache.delete(cache.keys().next().value);
-            cache.set(key,{at,who,expires});
+            cache.set(key,expires);
         }
         record(attrs.id);
         const list=node.content?.[0];
@@ -80,10 +88,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         // A matched on-demand history page carries the phone's own stored
         // UserReceipt fields, without live receipt type conversion.
         if(history)return true;
-        const id=key.remoteJid+'/'+token+'/'+key.id,frame=frames.get(id);
-        if(!frame || frame.at!==seconds(at) || frame.who!==who || frame.expires<=performance.now())return false;
-        frames.delete(id);
-        return true;
+        return consumeFrame(frames,key,token,who,seconds(at));
     }
     function sendRead(key,{phone,jid,token,archived,at}){
         if(!incoming(key) || !active() || !live())return;
@@ -257,10 +262,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 // The SDK can label sender or playback notifications as a
                 // group read. Require the matching read stanza and grant.
                 if(!readableId(key.id) || base(key.participant)!==who)continue;
-                const token=watch(key.remoteJid),id=key.remoteJid+'/'+token+'/'+key.id+'/'+who;
-                const frame=memberFrames.get(id);
-                if(!frame || frame.at!==seconds(receipt.readTimestamp) || frame.expires<=performance.now())continue;
-                memberFrames.delete(id);
+                if(!consumeFrame(memberFrames,key,watch(key.remoteJid),who,seconds(receipt.readTimestamp)))continue;
                 await report(key,4,true);
             }else if(seconds(receipt.receiptTimestamp))await report(key,3,true);
         }
