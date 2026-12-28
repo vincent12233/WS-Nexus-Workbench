@@ -6,7 +6,8 @@ const picker = byId('picker'), content = byId('content'), login = byId('login')
 const tabs = document.querySelectorAll('[data-tab]')
 let data, tab = 'home', selected = '', dirty = false, busy = false, generation = 0
 let deviceScope = 'all'
-let flashTimer, codeTimer
+let reviewFilters = {channel:'all',issue:'all'}
+let flashTimer, codeTimer, snapshotTimer
 let unavailable = false, editorRevision, dialogValid
 
 async function api(path, body) {
@@ -70,6 +71,7 @@ function loginPage(message = '') {
   ++generation
   modal.close()
   clearTimeout(codeTimer)
+  clearTimeout(snapshotTimer)
   modal.replaceChildren()
   workspace.hidden = true
   entry.hidden = false
@@ -80,6 +82,7 @@ function loginPage(message = '') {
   selected = ''
   tab = 'home'
   deviceScope = 'all'
+  reviewFilters = {channel:'all',issue:'all'}
   content.replaceChildren()
   picker.replaceChildren()
   byId('identity').textContent='Web 管理中心'
@@ -96,7 +99,9 @@ function updatePicker() {
 }
 
 function show() {
+  clearTimeout(snapshotTimer)
   const focusedScope = document.activeElement?.dataset?.scope
+  const focusedFilter = document.activeElement?.closest('.review-controls') && document.activeElement.id
   const owner = data?.user.role === 'owner'
   const canEdit = !!data && (owner || data.user.role === 'operator') && !data.expired
   const canAdd = owner && !data.expired && !unavailable
@@ -120,13 +125,23 @@ function show() {
   selected = d?.id || ''
   updatePicker()
   let nodes
-  const summary = () => deviceSummary(data.devices, Date.now(), unavailable || data.expired)
-  if (tab === 'devices') nodes = devices(data, navigate, owner && !unavailable ? revoke : null, canEdit, summary(), deviceScope)
+  function summary() {
+    const result = deviceSummary(data.devices, Date.now(), unavailable || data.expired)
+    // Age out a device on time even between two 30-second network polls.
+    if (Number.isFinite(result.nextExpiry)) snapshotTimer = setTimeout(show, Math.max(1, result.nextExpiry - Date.now()))
+    return result
+  }
+  if (tab === 'devices') nodes = devices(data, navigate, owner && !unavailable ? revoke : null, canEdit, summary(),
+    deviceScope, reviewFilters, filters => {
+      reviewFilters = filters
+      show()
+      if (!content.contains(document.activeElement)) byId('review-channel')?.focus({preventScroll:true})
+    })
   else if (tab === 'enterprise') nodes = enterprise(data, editStaff, removeStaff, unavailable)
   else if (tab === 'audit') nodes = [audit(data.audit)]
   else if (!d) nodes = [canAdd ? welcome(addDevice, navigate, data.invites) :
     el('p','panel', '暂无已配对设备，请联系企业管理员。')]
-  else if (tab === 'home') nodes = overview(d, navigate, canEdit, summary())
+  else if (tab === 'home') nodes = overview(d, navigate, canEdit, summary(), deviceScope === 'review' ? reviewFilters : null)
   else {
     editorRevision = d.revision
     nodes = preferences(d, save, value => { dirty = value; return canSave() }, owner, () => {
@@ -144,6 +159,7 @@ function show() {
   }
   content.replaceChildren(...nodes.filter(Boolean))
   if (focusedScope) content.querySelector('[data-scope="' + focusedScope + '"]')?.focus({preventScroll:true})
+  if (focusedFilter) byId(focusedFilter)?.focus({preventScroll:true})
 }
 
 function leave() {
@@ -202,6 +218,9 @@ async function refresh() {
         dirty = false
         tab = 'devices'
         if (transition === 'revoked') alertUser('原设备已解除配对，未提交草稿。请重新选择设备。')
+      } else if (tab === 'home' && deviceScope === 'review' && !snapshot.devices.some(row => row.id === selected)) {
+        tab = 'devices'
+        alertUser('正在核对的设备已解除配对，请重新选择。')
       }
       show()
     }
@@ -408,8 +427,9 @@ function addDevice() {
   dialogValid = snapshot => !snapshot.expired
 }
 
-for (const control of tabs) control.onclick = () => navigate(control.dataset.tab)
-picker.onchange = () => navigate(tab, picker.value)
+for (const control of tabs) control.onclick = () =>
+  navigate(control.dataset.tab, selected, control.dataset.tab === 'devices' ? deviceScope : 'all')
+picker.onchange = () => navigate(tab, picker.value, deviceScope)
 modal.oncancel = event => { if (busy) event.preventDefault() }
 modal.onclose = () => {
   const paired = codeTimer != null

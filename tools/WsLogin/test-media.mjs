@@ -37,6 +37,21 @@ test('a caption travels in the same platform message and must be confirmed intac
     await assert.rejects(sendMedia(socket,{...fields,kind:'audio'}),/invalid/);
     assert.equal(calls,2);
 });
+test('an attachment is dispatched only after validation and a rejected SDK result never confirms it',async()=>{
+    const upload={phone,id,kind:'document',name:'a.txt',mime:'text/plain',data:'eA=='};
+    let attempts=0,options;
+    const socket={sendMessage:async()=>({key:{id,remoteJid:peer,fromMe:true},messageTimestamp:100,
+        message:{documentMessage:{}},...options})};
+    const send=cmd=>sendMedia(socket,cmd,undefined,()=>attempts++);
+    await assert.rejects(send({...upload,data:''}),/invalid/);
+    assert.equal(attempts,0);
+    for(options of [{status:0},{messageTimestamp:0},{messageTimestamp:NaN}])
+        await assert.rejects(send(upload),/unconfirmed/);
+    options={status:1};
+    assert.equal(await send(upload),100);
+    assert.equal(attempts,4);
+});
+
 test('disabled, view-once, refused and oversized offers never download; digest failure rejects bytes',async()=>{
     const events=[];let enabled=false, reads=0;
     const inbox=mediaInbox((type,data)=>events.push({type,...data}),async function*(){reads++;yield Buffer.from('X');},()=>enabled);

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {deviceSummary, dashboardTransition} from '../WebAdmin/wwwroot/views.js'
+import {deviceSummary, dashboardTransition, reviewDevices} from '../WebAdmin/wwwroot/views.js'
 
 const now = Date.parse('2026-11-01T10:00:00Z')
 const channel = {role:'assistant', pendingSend:0, pendingRead:0, unconfirmedRead:0, reviewWindows:0}
@@ -22,6 +22,10 @@ test('stale data cannot raise a current alert at the 150 second boundary', () =>
   assert.equal(stale.kind,'stale')
   assert.equal(stale.reasons,undefined)
   assert.equal(check(device(undefined,180000)).kind,'stale')
+  const rows = [device(channels,149999),device(channels,90000),device(channels,160000)]
+  assert.equal(deviceSummary(rows,now).nextExpiry,now+1)
+  assert.equal(deviceSummary(rows,now+1).nextExpiry,now+60000)
+  assert.equal(deviceSummary(rows,now,true).nextExpiry,Infinity)
 })
 
 test('missing, old-client and unreliable timestamps stay outside current diagnosis', () => {
@@ -48,6 +52,41 @@ test('offline or expired dashboards never diagnose cached snapshots as live', ()
   assert.deepEqual(cached.totals,{all:4,review:0,stale:0,missing:0})
   assert.ok(cached.rows.every(({check}) => check.kind === 'history' && !check.fresh && !check.reasons))
   assert.deepEqual(deviceSummary(devices, now).totals,{all:4,review:1,stale:1,missing:1})
+})
+
+test('a review must match the selected issue on the same channel of the same device', () => {
+  const a = device([{...channel,pendingSend:2},{...channel,role:'vip',reviewWindows:1}])
+  const b = device([{...channel,role:'vip',pendingSend:5,unconfirmedRead:3}])
+  const c = device([{...channel,role:'third',pendingSend:1}])
+  const summary = deviceSummary([a,b,c],now)
+  const result = reviewDevices(summary,{channel:'vip',issue:'pendingSend'})
+  assert.equal(result.reported,2)
+  assert.deepEqual(result.counts,{all:2,pendingSend:1,reviewWindows:1,unconfirmedRead:1})
+  assert.deepEqual(result.rows.map(row => row.device),[b])
+  assert.deepEqual(result.rows[0].check.reasons,['VIP · 发送结果未知 5 条'])
+  assert.equal(reviewDevices(summary,{channel:'assistant',issue:'reviewWindows'}).rows.length,0)
+  assert.equal(reviewDevices(summary,{channel:'third'}).rows[0].device,c)
+  assert.equal(summary.rows[1].check.reasons[0],'VIP · 发送结果未知 5 条，已读未确认 3 条')
+})
+
+test('issue counts measure distinct devices, while detail retains each affected channel', () => {
+  const d = device([{...channel,role:'support',unconfirmedRead:3},{...channel,role:'vip',unconfirmedRead:7}])
+  const result = reviewDevices(deviceSummary([d],now),{issue:'unconfirmedRead'})
+  assert.deepEqual(result.counts,{all:1,pendingSend:0,reviewWindows:0,unconfirmedRead:1})
+  assert.deepEqual(result.rows[0].check.reasons,['客服 · 已读未确认 3 条','VIP · 已读未确认 7 条'])
+})
+
+test('no recent reports is distinct from valid reports with no issues, including queued reads', () => {
+  const row = {...channel,role:'support',pendingRead:4}
+  const devices = [device([row]),device([{...row,pendingSend:2}],150000),device([row],-100),device(null)]
+  const summary = deviceSummary(devices,now)
+  const clear = reviewDevices(summary,{channel:'support'})
+  assert.equal(clear.reported,1)
+  assert.equal(clear.rows.length,0)
+  assert.equal(reviewDevices(summary,{channel:'vip'}).reported,0)
+  const cached = reviewDevices(deviceSummary([device([{...row,unconfirmedRead:5}])],now,true))
+  assert.equal(cached.reported,0)
+  assert.equal(cached.rows.length,0)
 })
 
 const user = {name:'operator01',role:'operator'}

@@ -195,7 +195,7 @@ export function conversationDirectory({lookup,active,ready,allowed,permits,archi
     };
 }
 
-export async function directHistory(batch,lookup,deliver,active,allowed=()=>true,permits=()=>true,archived,{onMedia,onMissing,withReactions,remember,onRead,accept,skipChats=false}={}) {
+export async function directHistory(batch,lookup,deliver,active,allowed=()=>true,permits=()=>true,archived,{onMedia,onMissing,needsAlias,withReactions,remember,onRead,accept,skipChats=false}={}) {
     if(!active())return;
     const {resolve,mappings}=historyResolver(batch,lookup),directory=new Map();
     if(!skipChats)for(const chat of batch.chats??[]){
@@ -240,6 +240,9 @@ export async function directHistory(batch,lookup,deliver,active,allowed=()=>true
             continue;
         }
         const alias=lid.test(jid)?jid:lid.test(msg.key.remoteJidAlt)?msg.key.remoteJidAlt:'';
+        // An unmatched archived LID may belong to this phone. Keep the
+        // original pending until its reverse mapping can be checked.
+        if(!alias && onMissing && needsAlias?.(jid)){onMissing(msg);continue;}
         const regular=await allowed(phone+'@s.whatsapp.net',alias,msg.messageTimestamp);
         if(!active())return;
         if(!regular && !archived?.('+'+phone,msg.key))continue;

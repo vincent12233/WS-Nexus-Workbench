@@ -127,7 +127,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
     return {offer,take,clear,recheck,group:(item,room,readKey)=>offer(item,'',true,false,false,room,readKey)};
 }
 
-export async function sendMedia(socket,cmd,group){
+export async function sendMedia(socket,cmd,group,onDispatch){
     const caption=cmd.text??'';
     if(typeof caption!=='string' || caption.length>1024 || caption.includes('\0') || (caption && cmd.kind==='audio'))
         throw Error('invalid attachment caption');
@@ -143,9 +143,12 @@ export async function sendMedia(socket,cmd,group){
     if(cmd.kind==='audio')content.ptt=true;
     if(cmd.kind==='document')content.fileName=cmd.name;
     const peer=group??cmd.phone.slice(1)+'@s.whatsapp.net';
+    onDispatch?.();
     const result=await socket.sendMessage(peer,content,{messageId:cmd.id});
     const sent=result && privateContent(result,peer)?.[fields[cmd.kind]];
+    const at=Number(result?.messageTimestamp);
     if(result?.key?.id!==cmd.id || result.key.fromMe!==true || result.key.remoteJid!==peer ||
-        !sent || (sent.caption??'')!==caption)throw Error('unconfirmed attachment');
-    return Number(result.messageTimestamp);
+        !sent || (sent.caption??'')!==caption || privateAck(result)===-1 ||
+        !Number.isSafeInteger(at) || at<=0)throw Error('unconfirmed attachment');
+    return at;
 }

@@ -121,7 +121,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         }else if(!Object.hasOwn(item,'status') || item.status!==4)return;
         return sendRead(key,scope);
     }
-    // Share a brief local lookup for a burst of reads from the same phone.
+    // Share a brief local lookup for a burst of statuses from the same phone.
     // A stalled mapping must not hold up other statuses or retain their keys.
     const readLookups=new Map();
     function readPeer(alias){
@@ -134,6 +134,24 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         ]).finally(()=>{clearTimeout(timer);readLookups.delete(alias);});
         readLookups.set(alias,lookup);
         return lookup;
+    }
+    async function probeStatus(alias,ref){
+        if(!active() || disputed.has(alias))return;
+        try{
+            const peer=base(await readPeer(alias));
+            if(pn.test(peer))ref.deref()?.retry(peer);
+        }catch{/* The mapping event can still release the original job. */}
+    }
+    function statusPeer(alias){
+        // Subscribe before lookup: mapping events can arrive in the same
+        // turn. The existing 15s queue owns the payload, never the SDK call.
+        const ready=Promise.withResolvers();
+        const job=waitForNumber?.(alias,ready.resolve);
+        if(!job)return job;
+        const ref=new WeakRef(job);
+        job.statusTimer=setTimeout(probeStatus,12000,alias,ref).unref();
+        void probeStatus(alias,ref);
+        return ready.promise;
     }
     // Each member of a large group can acknowledge the same message. Keep only
     // the strongest evidence per message for the current watch token.
@@ -177,13 +195,38 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         }
         let peer=jid;
         if(lid.test(jid)){
+            if(disputed.has(jid))return;
+            const mayDefer=!change?.body || canSync?.();
+            let busy=false;
+            if(retry===undefined && waitForNumber){
+                const valid=current??readGrant?.()??active;
+                if(valid())current=valid;
+                const pending=current && mayDefer?statusPeer(jid):undefined;
+                busy=pending===false;
+                if(pending){
+                    const resume=value=>{
+                        if(value && valid() && !disputed.has(jid))
+                            return report(key,status,false,change,grant,value,valid);
+                    };
+                    // Cache hits retain normal ordering. Slow lookups cannot
+                    // block the next receipt or the serial history importer.
+                    const value=await Promise.race([pending,new Promise(resolve=>setImmediate(resolve))]);
+                    if(value!==undefined)return resume(value);
+                    void pending.then(resume);
+                    return;
+                }
+            }
             peer=base(retry);
-            if(!peer && (!read || retry===undefined))try{
-                peer=base(await (read?readPeer(jid):socket.signalRepository.lidMapping.getPNForLID(jid)));
+            if(!peer && retry===undefined)try{
+                // A full wait list still permits cache hits, but must not
+                // turn each excess history row into a one-second stall.
+                const local=readPeer(jid);
+                peer=base(await (busy?Promise.race([local,new Promise(resolve=>setImmediate(resolve))]):local));
             }catch{/* Retry once on a later mapping. */}
             if(!peer && retry===undefined){
                 // Only the all-conversations grant may defer an unresolved LID's text.
-                if(change?.body && !canSync?.())change=undefined;
+                if(busy || current && !current())return;
+                if(!mayDefer || change?.body && !canSync?.())change=undefined;
                 if(ack || change || read && current())waitForNumber?.(jid,value=>report(key,status,false,change,grant,value,current));
                 return;
             }
@@ -194,9 +237,9 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         const inScope=()=>live() && includes(phone);
         const alias=jid===peer?other:jid;
         if(!inScope() && !await checkPrivate?.(phone))return;
-        if(read && (!current() || disputed.has(alias) || selfAddress(peer)))return;
+        if(current && (!current() || disputed.has(alias) || selfAddress(peer)))return;
         const regular=await allowed(peer,alias);
-        if(!inScope())return;
+        if(!inScope() || current && (!current() || disputed.has(alias)))return;
         const address={phone};
         if(!regular || !archive.permits(peer,alias)){
             if(!grant?.(phone,key))return;

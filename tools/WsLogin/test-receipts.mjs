@@ -5,13 +5,13 @@ import {setImmediate as flush} from 'node:timers/promises';
 import {deskReceipts} from './receipts.mjs';
 
 const peer='12025550123@s.whatsapp.net',phone='+12025550123',group='12345678@g.us';
-function setup(groupChat=false){
+function setup(groupChat=false,options={}){
     const state={cutoff:0,live:true,allowed:true,token:'first',packets:[]};
     const socket={ev:new EventEmitter(),ws:new EventEmitter(),
         user:{id:'12025550121:2@s.whatsapp.net',lid:'8888:3@lid'},
         signalRepository:{lidMapping:{getPNForLID:async jid=>jid==='9999@lid'?peer:undefined}}};
     const selfAddress=jid=>['12025550121@s.whatsapp.net','8888@lid'].includes(jid);
-    deskReceipts({socket,groupChat,live:()=>state.live,watch:jid=>jid===group?state.token:null,
+    const handlers=deskReceipts({socket,groupChat,live:()=>state.live,watch:jid=>jid===group?state.token:null,
         selfAddress,disputed:{has:id=>id===state.disputed},active:()=>state.live,
         selected:(jid,token)=>state.live && token===state.token,
         emit:(event,row)=>state.packets.push({event,...row}),
@@ -20,7 +20,8 @@ function setup(groupChat=false){
             assert(!groupChat,'room receipts must not inspect the archive index');
             return state.allowed && (!at || at>state.cutoff);
         }},
-        includeArchived:()=>state.archived});
+        includeArchived:()=>state.archived,...options});
+    state.replay=handlers.replayChange;
     const key={fromMe:true,id:'a',remoteJid:groupChat?group:peer};
     state.change=(update,fields={})=>socket.ev.emit('messages.update',[{key:{...key,...fields},update}]);
     state.update=(status,fields)=>state.change({status},fields);
@@ -210,6 +211,104 @@ test('an outgoing group read needs the same participant and a real read frame on
 const at=1730000001;
 const edit=(message,messageTimestamp=at)=>({message:{editedMessage:{message}},messageTimestamp});
 const revoke={message:null,messageStubType:1};
+function deferredPeer(){
+    const waiting=new Set();
+    const s=setup(false,{canSync:()=>true,waitForNumber:(alias,run)=>{
+        const job={alias,retry(value){
+            if(!waiting.delete(job))return;
+            clearTimeout(job.statusTimer);
+            run(value);
+        }};
+        waiting.add(job);
+        return job;
+    }});
+    s.release=value=>{for(const job of waiting)job.retry(value);};
+    return s;
+}
+
+test('stalled status mappings release the batch and history, late evidence applies once in order',async()=>{
+    const s=deferredPeer(),slow=Promise.withResolvers();
+    s.mapping.getPNForLID=()=>slow.promise;
+    const alias='9999@lid',key={remoteJid:alias,id:'original',fromMe:false};
+    s.batch([
+        {key:{...key,id:'sent',fromMe:true},update:{status:3}},
+        {key,update:edit({conversation:'live'})},
+        {key,update:revoke},
+        {key:{remoteJid:peer,id:'next',fromMe:true},update:{status:4}}
+    ]);
+    let drained=false;
+    const history=s.replay({key:{...key,id:'history'},...edit({conversation:'history'})},'history');
+    history.then(()=>{drained=true;});
+    for(let i=0;i<5;i++)await flush();
+    assert.equal(drained,true);
+    assert.deepEqual(s.packets.map(p=>p.id),['next']);
+    s.release(peer);await flush();
+    slow.resolve(peer);await flush();
+    assert.deepEqual(s.packets.map(p=>[p.id,p.change??p.ack]),[
+        ['next',3],['sent',2],['history','edit'],['original','edit'],['original','revoke']
+    ]);
+});
+
+test('a mapping event arriving during SDK lookup wins once and cannot revive a stale grant',async()=>{
+    for(const stop of ['allowed','denied','disputed','closed']){
+        const s=deferredPeer(),slow=Promise.withResolvers(),remoteJid='9999@lid';
+        s.mapping.getPNForLID=()=>slow.promise;
+        s.update(3,{remoteJid});
+        if(stop==='denied')s.allowed=false;
+        if(stop==='disputed')s.disputed=remoteJid;
+        if(stop==='closed')s.live=false;
+        s.release(peer);
+        await flush();await flush();
+        assert.equal(s.packets.length,stop==='allowed'?1:0,stop);
+        slow.resolve(peer);await flush();
+        assert.equal(s.packets.length,stop==='allowed'?1:0,stop);
+    }
+});
+
+test('a late cache hit retries only the local status lookup, never an expired or changed scope',async t=>{
+    t.mock.timers.enable({apis:['setTimeout']});
+    for(const stop of ['allowed','expired','disputed']){
+        const s=deferredPeer(),remoteJid='9999@lid';
+        let calls=0;
+        s.mapping.getPNForLID=async()=>++calls===1?undefined:peer;
+        s.update(3,{remoteJid});
+        await flush();await flush();
+        assert.deepEqual(s.packets,[]);
+        if(stop==='expired')s.release('');
+        if(stop==='disputed')s.disputed=remoteJid;
+        t.mock.timers.tick(12000);
+        await flush();
+        assert.equal(s.packets.length,stop==='allowed'?1:0,stop);
+        s.release(peer);await flush();
+        assert.equal(s.packets.length,stop==='allowed'?1:0,stop);
+    }
+});
+
+test('a full mapping queue still admits cache hits without blocking unrelated acknowledgements',async()=>{
+    const s=setup(false,{waitForNumber:()=>false});
+    const pending=Promise.withResolvers();
+    s.mapping.getPNForLID=alias=>alias==='1111@lid'?pending.promise:Promise.resolve(peer);
+    const item=(id,remoteJid)=>({key:{id,remoteJid,fromMe:true},update:{status:3}});
+    s.batch([item('stalled','1111@lid'),item('cached','9999@lid'),item('next',peer)]);
+    await flush();await flush();
+    assert.deepEqual(s.packets.map(p=>p.id),['cached','next']);
+    pending.resolve(peer);await flush();
+    assert.equal(s.packets.length,2);
+});
+
+test('an old restricted edit cannot enter a later all-conversations grant',async()=>{
+    let full=false;
+    const s=setup(false,{canSync:()=>full,readGrant:()=>{
+        const original=full;return ()=>original===full;
+    },waitForNumber:()=>assert.fail('unauthorized deferred body')});
+    const pending=Promise.withResolvers();
+    s.mapping.getPNForLID=()=>pending.promise;
+    s.change(edit({conversation:'old'}),{remoteJid:'9999@lid',fromMe:false});
+    full=true;
+    pending.resolve(peer);await flush();
+    assert.deepEqual(s.packets,[]);
+});
+
 test('private edits and revocations use the original id, sender and authorized address',async ()=>{
     const s=setup(),contextInfo={quotedMessage:{conversation:'private quote'}};
     s.change(edit({extendedTextMessage:{text:'new',contextInfo}}),{fromMe:false,remoteJid:'9999:2@lid',remoteJidAlt:peer});

@@ -158,7 +158,8 @@ internal sealed partial class DirectClient : IDisposable
     internal bool ArchiveVerified=>includeArchived && !archiveWaiting && Connection!="" && verifiedArchive==Connection;
 
     sealed class Pending(string target,string grant="",string text="",string originalId="",string control="",bool outgoing=true,
-        string sendConnection="",bool recoverText=false,string? submission=null)
+        string sendConnection="",bool recoverText=false,string? submission=null,int sendApproval=-1,
+        CancellationToken sendToken=default)
     {
         internal readonly string Control=control;
         internal readonly bool Outgoing=outgoing;
@@ -168,23 +169,32 @@ internal sealed partial class DirectClient : IDisposable
         long echo;
         int? echoAck;
         bool reported;
+        readonly object evidenceGate=new();
         long verifiedEcho;
         int? verifiedAck;
         internal bool HasEvidence=>reported || echo!=0 || verifiedAck>0;
 
-        // The reader processes these before the disconnect event. A receipt by itself
-        // cannot attest to the text, and a local SDK echo alone is not delivery.
+        // Only the reader writes evidence. The 45s submission deadline can
+        // also take a snapshot, so publish the echo and its status together.
         internal void ObserveReceipt(string connection,string peer,string token,string id,int ack)
         {
             if(connection==sendConnection && peer==Target && token==Grant && id==Id)
-                verifiedAck=Workspace.MergeAck(verifiedAck,ack);
+                lock(evidenceGate)verifiedAck=Workspace.MergeAck(verifiedAck,ack);
         }
 
-        internal void Disconnected(string connection)
+        internal bool CanRecover(string connection,int approval)=>recoverText && !sendToken.IsCancellationRequested && connection!="" &&
+            connection==sendConnection && approval==sendApproval;
+
+        internal void Interrupted(string connection)
         {
-            if(recoverText && connection==sendConnection && verifiedEcho>0)
-                Result.TrySetResult(new(Key(Target,true,Id),verifiedEcho,verifiedAck){EchoOnly=verifiedAck is not >0});
-            else Result.TrySetException(Unknown());
+            // A receipt cannot attest to the original text. A matching echo
+            // alone is saved as an observation, leaving the draft blocked.
+            lock(evidenceGate)
+            {
+                if(recoverText && connection!="" && connection==sendConnection && !sendToken.IsCancellationRequested && verifiedEcho>0)
+                    Result.TrySetResult(new(Key(Target,true,Id),verifiedEcho,verifiedAck){EchoOnly=verifiedAck is not >0});
+                else Result.TrySetException(Unknown());
+            }
         }
 
         // A stale "pending" or server status cannot cancel an earlier failure.
@@ -216,8 +226,11 @@ internal sealed partial class DirectClient : IDisposable
             echoAck=Workspace.MergeAck(echoAck,Ack(data));
             if(sendConnection!="" && WireText(data,"connectionId")==sendConnection)
             {
-                verifiedEcho=at;
-                verifiedAck=Workspace.MergeAck(verifiedAck,Ack(data));
+                lock(evidenceGate)
+                {
+                    verifiedEcho=at;
+                    verifiedAck=Workspace.MergeAck(verifiedAck,Ack(data));
+                }
             }
             if(reported)CompleteText();
         }
@@ -451,7 +464,7 @@ internal sealed partial class DirectClient : IDisposable
         if(PrivateSocket)_=Configure(initialSync:true);
     }
 
-    async Task Write(object command,string connection,CancellationToken token,CancellationToken? writing=null)
+    async Task Write(object command,string connection,CancellationToken token,CancellationToken? writing=null,Pending? submission=null)
     {
         await writer.WaitAsync(token).ConfigureAwait(false);
         try
@@ -459,6 +472,8 @@ internal sealed partial class DirectClient : IDisposable
             if(connection=="" || state.Connection!=connection || !active)throw new InvalidOperationException("连接已改变，请重新核对账号。");
             var line=JsonSerializer.Serialize(command);
             token.ThrowIfCancellationRequested();
+            if(submission!=null && PrivateSocket && (submission.Result.Task.IsCompleted || !Includes(submission.Target)))
+                throw new InvalidOperationException("未发送，请重新核对联系人授权。");
             await child.StandardInput.WriteLineAsync(line.AsMemory(),writing??token).ConfigureAwait(false);
         }
         finally { writer.Release(); }
@@ -466,7 +481,14 @@ internal sealed partial class DirectClient : IDisposable
 
     internal async Task Configure(IReadOnlySet<string>? update=null,string? request=null,bool initialSync=false)
     {
-        if(update!=null)known=update;
+        if(update!=null)
+        {
+            known=update;
+            // Re-adding the same customer cannot authorize a previous send.
+            // Keep unrelated customers' pending operations intact.
+            if(PrivateSocket && Volatile.Read(ref sending) is {} pending && !update.Contains(pending.Target))
+                pending.Result.TrySetException(Unknown());
+        }
         if(Status!="WORKING")return;
         string id=state.Connection;
         try
@@ -499,14 +521,16 @@ internal sealed partial class DirectClient : IDisposable
     // The next connection gets its own approval, archive state and history.
     void Disconnected(string status)
     {
-        string previous=active && !archiveWaiting && !stop.IsCancellationRequested?Connection:"";
+        var pending=Volatile.Read(ref sending);
+        string previous=Connection;
+        bool recover=pending!=null && CanRecoverSend(pending,previous);
         TakeCustomerRequest();
         archiveWaiting=archiveLimited=false;
         verifiedArchive="";
         Volatile.Write(ref history,History.Restart());
         selection=null;
         state=new(status);
-        sending?.Disconnected(previous);
+        pending?.Interrupted(recover?previous:"");
         foreach(var request in reading.Values)request.Result.TrySetResult(false);
     }
 
@@ -691,8 +715,15 @@ internal sealed partial class DirectClient : IDisposable
                         else pending.Result.TrySetException(Unknown());
                     }
                     else if(kind=="private-command-error")
-                        pending.Result.TrySetException(pending.HasEvidence || !TryFlag(data,"dispatched",out var dispatched) || dispatched
+                    {
+                        bool knownDispatch=TryFlag(data,"dispatched",out var dispatched);
+                        if(knownDispatch && dispatched && CanRecoverSend(pending,packetConnection) &&
+                            !data.TryGetProperty("jid",out _) && (!data.TryGetProperty("phone",out var recipient) ||
+                             recipient.ValueKind==JsonValueKind.String && recipient.ValueEquals(pending.Target)))
+                            pending.Interrupted(packetConnection);
+                        else pending.Result.TrySetException(pending.HasEvidence || !knownDispatch || dispatched
                             ?Unknown():new InvalidOperationException("设备未发出消息，请核对连接、联系人及归档状态。"));
+                    }
                     else if(pending.OriginalId=="")pending.ConfirmPrivate(kind,data);
                 }
                 else if(kind=="private-text" && sending is {OriginalId:""} current && PacketKey(data)==current.Id &&
@@ -939,7 +970,7 @@ internal sealed partial class DirectClient : IDisposable
         if(attachment!=null && !media)throw new InvalidOperationException("请先授权媒体并重新连接。");
         if(attachment==null && string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("请填写回复。");
         var pending=new Pending(peer,text:text,control:attachment==null?"send":"media-send",
-            sendConnection:connection,recoverText:attachment==null && replyTo==null);
+            sendConnection:connection,recoverText:attachment==null && replyTo==null,sendApproval:ApprovalVersion,sendToken:token);
         string mime=attachment==null?"":WahaClient.Mime(filename);
         string kind=WahaClient.MediaKind(mime,text);
         var quote=replyTo==null?null:new {id=replyTo.Id,outgoing=replyTo.Outgoing,text=replyTo.Text};
@@ -962,6 +993,9 @@ internal sealed partial class DirectClient : IDisposable
         };
         return Submit(pending,command,connection,token);
     }
+
+    bool CanRecoverSend(Pending pending,string connection)=>PrivateSocket && active && !archiveWaiting &&
+        !stop.IsCancellationRequested && connection==Connection && pending.CanRecover(connection,ApprovalVersion) && Includes(pending.Target);
 
     async Task<WahaClient.Sent> Submit(Pending pending,object command,string connection,CancellationToken token)
     {
@@ -987,10 +1021,17 @@ internal sealed partial class DirectClient : IDisposable
             }
             if(PrivateSocket)await Write(new {action="add",phone=pending.Target,connectionId=connection},connection,activeSend.Token,deadline.Token);
             started=true;
-            await Write(command,connection,activeSend.Token,deadline.Token);
-            return pending.Control=="read"
-                ? await AwaitRead(pending.Result.Task,connection,pending.Id,activeSend.Token)
-                : await pending.Result.Task.WaitAsync(activeSend.Token);
+            await Write(command,connection,activeSend.Token,deadline.Token,pending);
+            if(pending.Control=="read")return await AwaitRead(pending.Result.Task,connection,pending.Id,activeSend.Token);
+            try {return await pending.Result.Task.WaitAsync(activeSend.Token);}
+            catch(OperationCanceledException) when(deadline.IsCancellationRequested && !token.IsCancellationRequested &&
+                CanRecoverSend(pending,connection))
+            {
+                // Only a fully written plain text can recover on timeout.
+                // Locking the workspace or withdrawing a grant never qualifies.
+                pending.Interrupted(connection);
+                return await pending.Result.Task;
+            }
         }
         catch(InvalidOperationException ex) when(ex is not ObjectDisposedException){throw;}
         catch {throw started?Unknown():new InvalidOperationException("未发送，请重新核对设备连接。");}

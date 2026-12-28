@@ -55,12 +55,13 @@ export function groupText(item,desktop,ownMember){
 
 // A request belongs to one socket and one approved conversation. The SDK returns
 // a different ID for the peer operation. Only that ID can unlock its history.
-export function desktopHistory({connectionId,emit,active,groupChat,includes,selected,allowed,archive,includeArchived,onDemand,withReactions,remember,onRead,ownMember}){
+export function desktopHistory({connectionId,emit,active,groupChat,includes,selected,readGrant,allowed,archive,includeArchived,onDemand,withReactions,remember,onRead,ownMember}){
     let pending;
     // A canceled or repeated page must never enter automatic private archive import.
     const manual=new Set();
     const owns=batch=>manual.has(batch.peerDataRequestSessionId);
-    const granted=job=>active() && (groupChat?selected(job.jid,job.token):includes(job.phone));
+    const granted=job=>active() && (groupChat?selected(job.jid,job.token):
+        job.current?job.current():includes(job.phone));
     const permitted=(job,key,at=job.anchor.at)=>granted(job) && (groupChat || (job.scope.archived?
         includeArchived(job.phone,key):archive.permits(job.peer,key?.remoteJid??job.lid,at)));
     function finish(job,result,texts=[]){
@@ -83,7 +84,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
         if(pending?.scope.request===request)return;
         const scope=groupChat?{request,jid,token}:{request,phone};
         const peer=groupChat?jid:typeof phone==='string' && /^\+[1-9]\d{6,14}$/.test(phone) && phone.slice(1)+'@s.whatsapp.net';
-        const job={peer,scope,phone,jid,token,anchor};
+        const job={peer,scope,phone,jid,token,anchor,current:groupChat?undefined:readGrant?.(phone)};
         if(pending || !peer || !granted(job) || !validId(anchor?.key) || typeof anchor.outgoing!=='boolean' ||
            !Number.isSafeInteger(anchor.at) || anchor.at<=0 || anchor.at>253402300799 ||
            (groupChat && !anchor.outgoing && !authorId(anchor.author))){
@@ -110,13 +111,15 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
     }
     async function receive(batch,socket){
         const job=pending;
-        if(!job || batch.peerDataRequestSessionId!==job.session || !job.session)return;
+        if(!job || job.processing || batch.peerDataRequestSessionId!==job.session || !job.session)return;
+        job.processing=true;
         try{
             if(!allow(batch))return finish(job,'unavailable');
             const peer=job.peer;
             if(!groupChat && batch.messages?.some(m=>plain(m?.key?.remoteJid).endsWith('@lid'))){
                 const mapping=socket.signalRepository.lidMapping;
                 job.lid=plain(await mapping.getLIDForPN(peer).catch(()=>''));
+                if(pending!==job || !granted(job))return finish(job,'unavailable');
                 if(!job.lid.endsWith('@lid'))job.lid='';
                 if(job.lid){
                     // A stale local mapping must not override the phone's page.
@@ -128,7 +131,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
             if(pending!==job || !permitted(job) || !groupChat && !job.scope.archived && batch.chats?.some(c=>c.archived &&
                 (plain(c.id)===peer || plain(c.pnJid)===peer || job.lid && plain(c.id)===job.lid)))
                 return finish(job,'unavailable');
-            const texts=[],items=[];
+            const texts=[],items=[],roomKeys=new Map();
             for(const item of batch.messages??[]){
                 const key=item?.key;
                 if(!key || !validId(key.id) || key.id===job.anchor.key || item.messageStubType)continue;
@@ -141,19 +144,36 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                     if(job.lid && remote.endsWith('@lid') && remote!==job.lid ||
                         alt.endsWith('@s.whatsapp.net') && alt!==peer)continue;
                     const original=item.reactions?.length && withReactions?await withReactions(item,peer):item;
+                    if(pending!==job || !granted(job))return finish(job,'unavailable');
                     const parsed=privateText(original,peer,job.lid);
                     if(!parsed || parsed.body.length>16000 || parsed.body.includes('\0'))continue;
                     row={id:parsed.key,body:parsed.body,at:parsed.at,outgoing:parsed.outgoing,ack:parsed.ack,reactions:parsed.reactions};
                 }
                 if(!row || row.at>job.anchor.at || !permitted(job,key,row.at))continue;
+                if(groupChat){
+                    // A replay must not consume a slot and hide the recovery
+                    // boundary. Never certify a page with an ambiguous key.
+                    const previous=roomKeys.get(row.id);
+                    if(previous){
+                        if(previous.author!==row.author || previous.at!==row.at || previous.body!==row.body)
+                            return finish(job,'unavailable');
+                        if(row.ack!==undefined && previous.ack!==-1 &&
+                            (row.ack===-1 || previous.ack===undefined || row.ack>previous.ack))previous.ack=row.ack;
+                        if(row.mentionsMe)previous.mentionsMe=true;
+                        if(row.quotedOwnId)previous.quotedOwnId??=row.quotedOwnId;
+                        if(item.userReceipt?.length)items.push({item,at:row.at});
+                        continue;
+                    }
+                    roomKeys.set(row.id,row);
+                }
                 texts.push(row);
-                items.push(item);
+                items.push({item,at:row.at});
                 if(texts.length===50)break;
             }
             if(pending!==job || !permitted(job))return finish(job,'unavailable');
-            items.forEach((item,i)=>remember?.(job.phone,item.key,texts[i].at,true));
+            items.forEach(({item,at})=>remember?.(job.phone,item.key,at,true));
             finish(job,'returned',texts);
-            items.forEach((item,i)=>onRead?.(item,{...job.scope,at:texts[i].at,history:true}));
+            items.forEach(({item,at})=>onRead?.(item,{...job.scope,at,history:true}));
         }catch{finish(job,'error');}
     }
     return {command,receive,owns,allow,cancel,

@@ -99,3 +99,46 @@ test('a manual private page rejects a stale local alias when the phone maps it e
         messages:[{key:{id:'held',remoteJid:'38:1@lid'},messageTimestamp:1729999999,message:{conversation:'private'}}]},socket);
     assert.deepEqual(results.map(r=>[r.result,r.texts]),[['unavailable',[]]]);
 });
+
+test('a repeated room text cannot crowd the recovery boundary out of a 50-text page',async()=>{
+    const {history,results,socket}=setup();
+    await history.command(command,socket);
+    const row=(id,status)=>({key:{remoteJid:jid,id,fromMe:true},messageTimestamp:1729999999,
+        message:{conversation:id},status});
+    const messages=[row('repeat',1),row('repeat',2),...Array.from({length:49},(_,i)=>row('m'+i,1))];
+    await history.receive({...info,messages},socket);
+    const [page]=results;
+    assert.equal(page.result,'returned');
+    assert.equal(page.texts.length,50);
+    assert.equal(page.texts.at(-1).id,'m48');
+    assert.equal(page.texts[0].ack,1);
+});
+
+test('a room page with different authors for one key cannot certify the recovery boundary',async()=>{
+    const {history,results,socket}=setup();
+    await history.command(command,socket);
+    const messages=['1001@lid','1003@lid'].map(participant=>({
+        key:{remoteJid:jid,id:'same',fromMe:false,participant},
+        messageTimestamp:1729999999,message:{conversation:'same'}
+    }));
+    await history.receive({...info,messages},socket);
+    assert.deepEqual(results.map(r=>[r.result,r.texts]),[['unavailable',[]]]);
+});
+
+test('a canceled private history lookup cannot mutate the archive index',async()=>{
+    const phone='+12025550101',effects=[],lookup=Promise.withResolvers();
+    const history=desktopHistory({
+        connectionId,onDemand:6,emit:()=>effects.push('reply'),active:()=>true,
+        groupChat:false,includes:value=>value===phone,
+        archive:{permits:()=>true,link(){effects.push('link');}},allowed:async()=>true
+    });
+    const socket={fetchMessageHistory:async()=>info.peerDataRequestSessionId,
+        signalRepository:{lidMapping:{getLIDForPN:()=>lookup.promise}}};
+    await history.command({...command,phone},socket);
+    const receiving=history.receive({...info,messages:[{key:{id:'held',remoteJid:'38@lid'},
+        messageTimestamp:1729999999,message:{conversation:'hidden'}}]},socket);
+    history.cancel();
+    lookup.resolve('38@lid');
+    await receiving;
+    assert.deepEqual(effects,[]);
+});
