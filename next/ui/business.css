@@ -65,6 +65,7 @@
 .bz-preview dt {color:var(--quiet);font-size:12px}
 .bz-preview dd {margin:5px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:pre-wrap}
 .bz-scenes {min-height:0;overflow:auto;flex:1}
+.bz-scenes .module-pager {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:12px;font-variant-numeric:tabular-nums}
 .bz-scenes section>header {justify-content:space-between;font-size:14px;min-height:32px;margin-bottom:10px}
 .bz-task-board {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(245px,1fr);gap:12px;align-items:start}
 .bz-task-board section,.bz-calendar>section {min-width:0;padding:12px;border:1px solid var(--rule);border-radius:12px;background:var(--rail)}

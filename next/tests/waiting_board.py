@@ -105,6 +105,14 @@ def check(context, home, runtime, mock):
         assert ready["phase"] == "ready", ready
         api("device.start", ticket=waha, scope="all", confirm=True, background=True)
 
+        # Cross-day reminders survive the list refresh and only a genuine reply clears them.
+        carried = settle(5)
+        report = api("maintenance.supportReport")["text"]
+        assert all(text in report for text in ("主资料库", "助理私聊", "三方私聊", "结果未知", "已读回传")), report
+        assert not any(text in report for text in (CONTACT, FRESH, NOTE, SELF, THIRD_ME, WAHA_ME, "长候客户", "昨天以前", "等了很久", ticket)), report
+        assert carried[0]["phone"] == NOTE and carried[0]["minutes"] >= 25 * 60
+        assert queue("third", query=NOTE)["total"] == 1
+        t.private("补答昨日", phone=NOTE, key="T0-out", outgoing=True, ack=2, at=now-10)
         rows = settle(4)
         assert [(r["account"], r["role"], r["phone"], r["unlinked"]) for r in rows] == [
             ("A", "assistant", CONTACT, False), ("T", "third", CONTACT, False),
@@ -191,7 +199,7 @@ def check(context, home, runtime, mock):
         api("device.stop", ticket=ticket)
         refresh()
         expect(page.locator(".live-behind")).to_contain_text("助理 A 未连接")
-        expect(third.locator(".live-empty")).to_contain_text("近 24 小时暂无待回复")
+        expect(third.locator(".live-empty")).to_contain_text("暂无待回复")
         page.locator(".sidebar [data-page=home]").click()
         expect(waiting.locator(".waiting-row")).to_have_count(2)
         expect(waiting.locator(".waiting-behind")).to_contain_text("助理 A 未连接")

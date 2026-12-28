@@ -61,8 +61,15 @@ def expand_existing(call, dev, row):
     added, = [r for r in directory(call, job)["rows"] if r["jid"] == third]
     assert added["watching"] and added["media"]
     assert retained.items() <= dev.watch().items()
+    # Delayed signals must still match both the exact watched room and its grant.
+    dev.emit("group-discovery-gap", jid="99550022@g.us", token=dev.watch()[third])
+    dev.emit("group-discovery-gap", jid=third, token=retained[FIRST])
     dev.incoming(third, "新群首条消息", id="joined", fresh=True)
     wait(lambda: call("assistant.room", **job, id=added["id"]), lambda room: room["unread"] == 1)
+    assert not call("device.poll", **job)["groupGap"]
+    dev.emit("group-discovery-gap", jid=third, token=dev.watch()[third])
+    alert = wait(lambda: call("device.poll", **job), lambda state: state["groupGap"])
+    assert "部分群消息未确认写入" in alert["notice"] and third not in alert["notice"]
     # A failed directory cannot authorize sends, but the current room grant
     # continues to admit messages while waiting for a verified replacement.
     hold.touch()
@@ -109,9 +116,13 @@ def seat(runtime, engine, role, phone):
             until(lambda: set(dev.watch()) == {FIRST})
             assert dev.watch()[FIRST] != old
             dev.emit("archive-ready")
+            if engine == "baileys":
+                # A manual watch does not authorize all-room discovery warnings.
+                dev.emit("group-discovery-gap", jid=FIRST, token=dev.watch()[FIRST])
             dev.incoming(FIRST, "重连后收到", id="new")
             wait(lambda:call("chat.unread"), lambda counts:counts[role]==1)
             if engine == "baileys":
+                assert not call("device.poll", ticket=row["ticket"])["groupGap"]
                 expand_existing(call, dev, row)
             call("device.stop", ticket=row["ticket"])
             assert not plan.exists()

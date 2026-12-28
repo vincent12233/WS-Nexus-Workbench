@@ -7,6 +7,7 @@
   <ItemGroup>
     <None Update="Check-Signing.cmd;README.md" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../Core/PackageFeed.cs" Link="PackageFeed.cs" />
+    <Compile Include="../Core/WindowsReleaseProof.cs" Link="WindowsReleaseProof.cs" />
     <Compile Include="../Windows/LocalInstall.cs" Link="LocalInstall.cs" />
     <EmbeddedResource Include="../../Assets/ReleaseSigner.cer" LogicalName="Nexus.ReleaseSigner" />
   </ItemGroup>

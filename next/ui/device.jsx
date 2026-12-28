@@ -1,5 +1,5 @@
 import { resumeReceiver } from './web-sessions.js'
-import {canRetryArchive,seatRole,syncingHistory,waitingForArchive} from './reception-state.mjs'
+import {canRetryArchive,readGuidance,seatRole,syncingHistory,waitingForArchive} from './reception-state.mjs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Radio, History } from './icons.js'
@@ -565,6 +565,8 @@ function historyNotice(row){
     if(historyGap)return '历史批次不连续，正在等待缺少的批次。'
     return '正在接收手机历史'+(historyProgress>0?' '+historyProgress+'%':'')
   }
+  if(historyGap||historyMissingNumbers)return (historyMissingNumbers?'部分号码尚未核实。':'历史批次不连续。')+
+    (historyStatus[historySync]||'请对照手机核查。')
   if(historySync==='requested'&&historyAttempt)return '正在自动补收历史（第 '+historyAttempt+' 次）'
   return historyStatus[historySync]
 }
@@ -666,7 +668,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
             disabled={busy||verifying} onClick={()=>run(r,'enableMessaging')}>启用手动发送{r.allRoomMedia?'（含附件）':''}和手机已读同步（对方可能看到蓝勾）</button>}
           {r.autoRead&&<small>已开启{seat?'群聊':'私聊'}已读回传。停止连接可关闭。</small>}
           {seat&&!compact&&<AllRoomAccess row={r} compact/>}
-          {r.readIssue&&<small role="status" class="sync-issue">部分已读回传未确认，请核对手机。</small>}
+          {(r.readIssue||readGuidance(r))&&<small role="status" class="sync-issue">{readGuidance(r)||'部分已读回传未确认，请核对手机。'}</small>}
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
           {personal&&!verifying&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}

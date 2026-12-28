@@ -2,7 +2,8 @@
 from tempfile import TemporaryDirectory
 from time import monotonic, time
 
-from capture import workspace
+from capture import group_customer, workspace
+from third_online import THIRD, configure
 from device import CONTACT, SELF as MOBILE, grant, poll
 from device_direct import temporary_device, until
 from device_history import AUTHOR, HistoryDevice, seed_private
@@ -20,7 +21,7 @@ BURST = FAKE.replace("emit(state,fields)", """
 
 
 def verify(call, role, target, ordered):
-    group = role != "assistant"
+    group = role in ("support", "vip")
     seen, cursor = [], {}
     while True:
         page = call("assistant.room" if group else "workspace.thread", **target, **cursor)
@@ -48,6 +49,16 @@ def burst(home, role, runtime):
             call("device.start", **scope, ticket=ticket, background=True, confirm=True)
             until(lambda: device.commands("add"))
             peer, field = dict(phone=CONTACT), "key"
+        elif role == "third":
+            access = configure(call, "device")
+            customer = group_customer(call, "三方测试", CONTACT)
+            device.profile(MOBILE)
+            ticket = call("device.probe", **access, scope="all", me=MOBILE, consent=True)["ticket"]
+            assert poll(call, ticket)["phase"] == "ready"
+            call("device.start", role="third", scope="all", ticket=ticket, background=True, confirm=True)
+            until(lambda: device.commands("sync-settings"))
+            device.emit("archive-ready")
+            peer, field = dict(phone=CONTACT), "key"
         else:
             bind(call, "S", role)
             seat = open_seat(call, device, "S", role, SELF if role == "support" else VIP)
@@ -67,6 +78,10 @@ def burst(home, role, runtime):
         elapsed = monotonic() - began
         assert (progress["linked"], progress["duplicate"], progress["liveReceived"]) == (1000, 100, 1000)
         assert not progress["invalid"] and not progress["skipped"] and not call("device.list")["errors"]
+        if role == "third":
+            contact, = call("workspace.snapshot", inboxPage=True, role=role)["contacts"]
+            assert contact["id"] == customer["id"]
+            target = dict(THIRD, customerId=customer["id"], threadId=contact["threadId"])
         verify(call, role, target, ordered)
         assert not any(device.commands(name) for name in ("group-read", "desktop-read", "send", "group-send"))
         call("device.stop", ticket=ticket)
@@ -77,6 +92,6 @@ def burst(home, role, runtime):
 
 if __name__ == "__main__":
     with temporary_device(BURST) as runtime:
-        for role in ("assistant", "support", "vip"):
+        for role in ("assistant", "third", "support", "vip"):
             with TemporaryDirectory() as home:
                 burst(home, role, runtime)

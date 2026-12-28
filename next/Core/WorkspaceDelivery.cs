@@ -384,7 +384,48 @@ public static partial class Workspace
             sql.Exec("DELETE FROM as_draft_file WHERE thread=$p0 AND token=$p1",thread,token);
     }
 
-    internal static string? FinishSend(SqliteConnection db,Outbound item,string outcome,string external="",long at=0,int? ack=null,
+    internal sealed record DeliveryProof(string Operation,string? Peer=null,string? External=null,string? Digest=null);
+
+    // A confirmed waiting send no longer has an outbox row. Absence alone
+    // could also mean manual resolution. Require its exact outgoing echo,
+    // positive ACK, owner generation and payload before advancing a live poll.
+    internal static bool ConfirmedSend(ModuleDb sql,string account,string role,DeliveryProof proof)
+    {
+        if(proof.Peer==null)return sql.Id("""
+            SELECT 1 FROM wa_delivery d JOIN maintenance_account a ON a.code=d.account
+            WHERE d.operation=$p0 AND d.account=$p1 AND a.role=$p2 AND d.phase='sent'
+              AND d.operation GLOB 'device:'||a.generation||':*'
+            """,proof.Operation,account,role)==1;
+        // LinkWaiting can move this still-unknown operation after dispatch.
+        // Match its exact rewritten ID, including the file token, in the same
+        // owner's thread. A different operation with identical text cannot win.
+        var echo=sql.Rows($"""
+            SELECT p.body,f.attachment FROM as_pending p
+            JOIN maintenance_account a ON a.code=p.account AND a.role=$p2
+            JOIN wa_pending_ack r ON r.pending=p.id AND r.ack BETWEEN 1 AND 4
+            LEFT JOIN wa_waiting_media f ON f.pending=p.id
+            WHERE p.account=$p1 AND p.phone=$p3 AND p.external=$p4 AND p.outgoing=1 AND p.message IS NULL
+              AND $p0 GLOB 'device:'||a.generation||':0:*'
+              AND NOT EXISTS(SELECT 1 FROM wa_waiting_delivery WHERE operation=$p0)
+              AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1))
+            UNION ALL
+            SELECT m.body,f.attachment FROM as_pending p
+            JOIN maintenance_account a ON a.code=p.account AND a.role=$p2
+            JOIN ws_message m ON m.id=p.message AND m.outgoing=1
+            JOIN ws_thread t ON t.id=m.thread AND t.account=p.account
+            JOIN ws_customer c ON c.id=t.customer AND c.phone=p.phone
+            JOIN wa_delivery d ON d.message=m.id AND d.thread=t.id AND d.account=p.account AND d.peer=p.phone
+            LEFT JOIN as_meta f ON f.message=m.id
+            WHERE p.account=$p1 AND p.phone=$p3 AND p.external=$p4 AND p.outgoing=1
+              AND $p0 GLOB 'device:'||a.generation||':0:*'
+              AND d.operation=replace($p0,':0:',':'||t.customer||':') AND d.phase='sent' AND d.ack BETWEEN 1 AND 4
+              AND {AvailableEvidence}
+            """,r=>new {text=r.GetString(0),file=r.IsDBNull(1)?null:(byte[])r[1]},
+            proof.Operation,account,role,proof.Peer,proof.External).SingleOrDefault();
+        return echo!=null && Digest(echo.file!=null && echo.text=="[附件]"?"":echo.text,echo.file)==proof.Digest;
+    }
+
+    internal static DeliveryProof? FinishSend(SqliteConnection db,Outbound item,string outcome,string external="",long at=0,int? ack=null,
         string? submission=null,Action<ModuleDb,string>? onSaved=null,long? fillGeneration=null,bool fillWhenLinked=false)
     {
         if(outcome is not ("sent" or "failed" or "unknown"))throw new ArgumentException("发送结果无效。");
@@ -450,11 +491,23 @@ public static partial class Workspace
             UpdateAck(sql,item.Account,item.Phone,external,ack??0);
             onSaved?.Invoke(sql,external);
         }
+        DeliveryProof? proof=null;
+        if(outcome=="unknown" && submission!=null && Guid.TryParseExact(submission,"N",out _))
+        {
+            // An earlier inbound transaction may have already committed both
+            // pieces of evidence before the operation acquired its device ID.
+            // Reconcile once in this transaction, without dispatching anything.
+            string echo="wa:"+DirectClient.Key(item.Phone,true,submission);
+            proof=waiting?new(operation,item.Phone,echo,Digest(item.Text,item.Bytes)):new(operation);
+            int confirmed=waiting ? ConfirmWaitingEcho(sql,item.Account,item.Phone,echo,submission) :
+                ConfirmEcho(sql,item.Account,item.Phone,echo,submission);
+            if(confirmed>0)outcome="sent";
+        }
         if(waiting && outcome!="unknown")sql.Exec("DELETE FROM wa_waiting_delivery WHERE operation=$p0",item.Operation);
         sql.Log("单条在线回复",outcome switch {
             "sent"=>"已提交，送达及阅读以平台回执为准", "failed"=>"未发出，保留草稿", _=>"结果未确认，已阻止重复发送"
         },waiting?null:item.ThreadId);
         tx.Commit();
-        return !waiting && outcome=="unknown" && submission!=null?operation:null;
+        return proof;
     }
 }

@@ -10,7 +10,7 @@ internal sealed partial class DeviceImport
     sealed record Receipt(string Account,string Role,string Ticket,string Phase,string Error)
     {
         // Local outbox correlation only. Never serialize the device id to the UI.
-        internal string? DeliveryKey {get;init;}
+        internal Workspace.DeliveryProof? DeliveryKey {get;init;}
     }
     readonly Dictionary<string,Receipt> receipts=new();
     (string Ticket,int Version,string Sender)? approvedConnection;
@@ -35,11 +35,7 @@ internal sealed partial class DeviceImport
             var ticket=args.Text("ticket",40);
             if(!receipts.TryGetValue(ticket,out var receipt)||receipt.Role!=role||receipt.Account!=account)
                 throw new InvalidOperationException("本次发送信息已失效，请先核对手机和会话记录。");
-            if(receipt.Phase=="unknown" && receipt.DeliveryKey is {} key && new ModuleDb(db).Id("""
-                SELECT 1 FROM wa_delivery d JOIN maintenance_account a ON a.code=d.account
-                WHERE d.operation=$p0 AND d.account=$p1 AND a.role=$p2 AND d.phase='sent'
-                  AND d.operation GLOB 'device:'||a.generation||':*'
-                """,key,account,role)==1)
+            if(receipt.Phase=="unknown" && receipt.DeliveryKey is {} key && Workspace.ConfirmedSend(new ModuleDb(db),account,role,key))
                 receipts[ticket]=receipt=receipt with {Phase="sent",Error="",DeliveryKey=null};
             return receipt;
         }

@@ -446,7 +446,7 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
     </div>
     <div class="live-filter">
       {['全部','未读',...(personal||!demo&&!trial?['待回复']:[])].map((label,i)=><button key={label} aria-pressed={i===(waitingOnly?2:Number(unreadOnly))}
-        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'近 24 小时对方最后来信、尚未回复，按等待时间从长到短':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
+        title={i===2?group?'@我、引用我和手动标记的来信，保留至处理完成':'尚未回复的来信，跨天保留，等待最久的排在前面':null} onClick={()=>patch({unreadOnly:i===1,waitingOnly:i===2,taskFilter:'open'})}>{label}</button>)}
       <select value={account} aria-label={name+'账号'} onChange={e=>patch({account:e.currentTarget.value})}>
         <option value="">全部账号</option>
         {account&&!options.some(a=>a.code===account)&&<option value={account}>{account}（不可用）</option>}
@@ -472,7 +472,7 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
       {!visible&&!error&&<p class="empty">正在加载…</p>}
       {visible&&!error&&!visible.rows.length&&<div class="live-empty">
         <span class="live-icon"><Icon/></span>
-        {visible.params.query?'没有匹配的会话':tasks?taskFilter==='open'?'暂无群聊待回复':'暂无符合条件的群消息':waitingOnly?'近 24 小时暂无待回复':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
+        {visible.params.query?'没有匹配的会话':tasks?taskFilter==='open'?'暂无群聊待回复':'暂无符合条件的群消息':waitingOnly?'暂无待回复':unreadOnly?'暂无未读消息':account?'此账号暂无会话':'暂无会话'}
         {personal&&!visible.params.query&&!unreadOnly&&!waitingOnly&&<ReceptionHint {...{role,account,connections}}/>}
         {lookup&&!account&&!unreadOnly&&!waitingOnly?null:
           account||visible.params.query||unreadOnly||waitingOnly?<button class="link" onClick={()=>patch(defaults)}>{lookup?'清除此栏筛选':'清除筛选并显示全部'}</button>:

@@ -761,42 +761,26 @@ function TaskCards({rows,person,taskControls,selectTask,selection}){
   </article>)
 }
 
-function TaskBoard(props){
-  const today=day()
-  const lanes=['已逾期','今天','接下来','未安排','已完成','已忽略'].map(title=>({title,rows:[]}))
-  for(const row of props.rows){
-    const index=row.status==='已完成'?4:row.status==='已忽略'?5:!row.due?3:row.due<today?0:row.due===today?1:2
-    lanes[index].rows.push(row)
-  }
-  const pending=lanes.slice(0,4).some(l=>l.rows.length)
+function TaskBoard({lanes,limit,changeLane,...props}){
+  const pending=lanes.slice(0,4).some(l=>l.total)
   return <div class="bz-task-board" aria-label="按跟进日期分组">
-    {lanes.map(({title,rows},index)=>((index<4&&pending)||rows.length>0)&&
-      <section key={title} data-group={index}>
-        <header><strong>{title}</strong><span>{rows.length}</span></header>
-        {rows.length?<TaskCards {...props} rows={rows}/>:<small>本页无此类任务</small>}
+    {lanes.map(({total,offset},index)=>((index<4&&pending)||total>0)&&
+      <section key={index} data-group={index}>
+        <header><strong>{['已逾期','今天','接下来','未安排','已完成','已忽略'][index]}</strong><span>{total}</span></header>
+        {total?<TaskCards {...props} rows={props.rows.filter(row=>row.lane===index)}/>:<small>暂无此类任务</small>}
+        <Pager {...{limit,total,offset}} onChange={v=>changeLane(index,v)}/>
       </section>)}
   </div>
 }
 
-function TaskCalendar({from,to,change,...props}){
+function TaskCalendar({calendar,limit,change,selectDate,...props}){
   const today=day()
-  const [pick,select]=useState(null)
-  const dated=props.rows.filter(r=>r.due)
-  const pivot=from||dated[0]?.due||to||today
-  const [year,month]=pivot.split('-').map(Number)
-  const date=(offset,n)=>new Date(Date.UTC(year,month-1+offset,n))
+  const {agenda,dates,undated,count,offset}=calendar
+  const [year,month]=calendar.month.split('-').map(Number)
+  const date=(offset,n)=>{const d=new Date(0);d.setUTCFullYear(year,month-1+offset,n);return d}
   const iso=d=>d.toISOString().slice(0,10)
-  const start=iso(date(0,1)),end=iso(date(1,0))
   const shift=offset=>change({from:iso(date(offset,1)),to:iso(date(offset+1,0))})
-  const rowsByDate=new Map()
-  for(const row of props.rows){
-    const key=row.due||''
-    if(!rowsByDate.has(key))rowsByDate.set(key,[])
-    rowsByDate.get(key).push(row)
-  }
-  const active=pick!==null&&rowsByDate.has(pick)&&(!pick||pick>=start&&pick<=end)?pick:null
-  const agenda=active===null?dated.filter(r=>r.due>=start&&r.due<=end):rowsByDate.get(active)
-  const unplanned=rowsByDate.get('')||[]
+  const rowsByDate=new Map(dates.map(day=>[day.due,day]))
   const first=(date(0,1).getUTCDay()+6)%7
   return <div class="bz-calendar">
     <section>
@@ -806,25 +790,26 @@ function TaskCalendar({from,to,change,...props}){
       <div class="bz-month">
         {Array.from('一二三四五六日',s=><span key={s}>{s}</span>)}
         {Array.from({length:date(1,0).getUTCDate()},(_,i)=>{
-          const key=iso(date(0,i+1)),items=rowsByDate.get(key)||[]
+          const key=iso(date(0,i+1)),items=rowsByDate.get(key)
           return <button key={key} style={i===0?{gridColumnStart:first+1}:undefined}
-            aria-label={key+' · '+items.length+' 项跟进'} aria-pressed={active===key} disabled={!items.length}
-            data-today={key===today} data-late={key<today&&items.some(r=>r.status==='待跟进')}
-            onClick={()=>select(active===key?null:key)}>
-            {i+1}{items.length>0&&<b>{items.length}</b>}
+            aria-label={key+' · '+(items?.count||0)+' 项跟进'} aria-pressed={agenda===key} disabled={!items}
+            data-today={key===today} data-late={key<today&&items?.pending>0}
+            onClick={()=>selectDate(agenda===key?'':key)}>
+            {i+1}{items&&<b>{items.count}</b>}
           </button>
         })}
       </div>
       <div class="bz-links">
-        <button type="button" class="link" onClick={()=>{select(null);change({from:today.slice(0,7)+'-01',to:iso(new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)))})}}>回到本月</button>
-        <button type="button" class="link" onClick={()=>select(null)}>整月日程</button>
-        {!!unplanned.length&&<button type="button" class="link" onClick={()=>select('')}>未安排 {unplanned.length}</button>}
+        <button type="button" class="link" onClick={()=>change({from:today.slice(0,7)+'-01',to:iso(new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)))})}>回到本月</button>
+        <button type="button" class="link" onClick={()=>selectDate('')}>整月日程</button>
+        {!!undated&&<button type="button" class="link" onClick={()=>selectDate('undated')}>未安排 {undated}</button>}
       </div>
       <small>按计划日期排列。切换月份会更新起止日期，其余筛选保持不变。</small>
     </section>
-    <section><header><strong>{active===null?'本月日程':active||'未安排日期'}</strong><span>本页 {agenda.length} 项</span></header>
-      <TaskCards {...props} rows={agenda}/>
-      {!agenda.length&&<Empty>本页此范围内暂无任务。</Empty>}
+    <section><header><strong>{agenda==='undated'?'未安排日期':agenda||'本月日程'}</strong><span>共 {count} 项</span></header>
+      <TaskCards {...props}/>
+      {!count&&<Empty>此范围内暂无任务。</Empty>}
+      <Pager total={count} {...{limit,offset}} onChange={v=>selectDate(agenda,v)}/>
     </section>
   </div>
 }
@@ -858,6 +843,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
   const [offset,page]=useState(0)
   const [advanced,toggle]=useState(false)
   const [view,setView]=useState('列表')
+  const [schedule,setSchedule]=useState({})
   const [selection,select]=useState([])
   const [editor,edit]=useState(null)
   const [busy,wait]=useState(false)
@@ -879,15 +865,18 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
     if(periods.includes(tab))args.period=tab
   }
   const cards=tasks&&view!=='列表'
-  const limit=cards?200:50
-  const scope=JSON.stringify([tab,args.customer,args.id,args.entry,args.batch,args.taskIds,revision,serial,limit])
-  const {data,feedback,loading,offset:shown}=useData('business.'+action,{...args,offset,limit},[revision,serial],active&&!board,scope)
+  const limit=cards?30:50
+  const scope=JSON.stringify([tab,args.customer,args.id,args.entry,args.batch,args.taskIds,revision,serial])
+  const layout=cards?{...schedule,taskView:view==='看板'?'board':'calendar'}:{}
+  const {data,feedback,loading,offset:shown}=useData('business.'+action,{...args,offset,limit,...layout},[revision,serial],active&&!board,scope)
+  // While switching views keep the last complete layout inert until its replacement arrives.
+  const scenes=tasks&&(data?.lanes||data?.calendar)
   const rows=data?.rows||[]
   const selected=rows.filter(row=>selection.includes(row.id))
   const eligible=rows.filter(row=>tasks?row.status==='待跟进':!!row.id)
   const selectable=(tasks&&(args.status==='待跟进'||!args.status))||['跟票','入金'].includes(tab)
   const change=(newFilters,next=tab)=>{
-    filter(newFilters);choose(next);page(0);select([])
+    filter(newFilters);choose(next);page(0);select([]);setSchedule({})
   }
   const switchTab=next=>change(filters.customer?{customer:filters.customer}:{},next)
   const patch=values=>change({...filters,...values})
@@ -1146,7 +1135,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
       {(ledger||tasks)&&<div class="bz-tools">
         {tasks&&<div role="group" aria-label="跟进任务视图" class="bz-switch">
           {taskViews.map(([name,Icon])=><button type="button" key={name} aria-pressed={view===name}
-            onClick={()=>{if(view!==name){setView(name);select([]);page(0)}}}><Icon/>{name}</button>)}
+            onClick={()=>{if(view!==name){setView(name);select([]);page(0);setSchedule({})}}}><Icon/>{name}</button>)}
         </div>}
         {ledger&&<div class="bz-links">
           <button type="button" class="link" onClick={()=>patch({from:day(-6),to:day()})}>近 7 日</button>
@@ -1155,7 +1144,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
         </div>}
         {Object.entries(shortFilters).map(([key,label])=>!!filters[key]&&<button type="button" key={key} class="bz-chip"
           onClick={()=>patch({[key]:''})} aria-label={'清除'+label+'筛选'}>{label} · {filters[key]} ×</button>)}
-        {cards&&<small>按当前页分组 · 本页 {rows.length} 项</small>}
+        {cards&&<small>按全部筛选结果统计，任务分批显示</small>}
       </div>}
       <div class="toolbar bz-summary" aria-busy={loading} inert={loading}>
         <strong>{data?.total??'…'} 条记录</strong>
@@ -1179,12 +1168,14 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
         </button>}
       </div>
       {feedback}
-      {data&&!rows.length&&!(tasks&&view==='日历')&&<Empty>没有匹配的{work?'跟进记录':'业务记录'}。请调整筛选范围或新增记录。</Empty>}
-      {cards&&data&&<div aria-busy={loading} inert={loading} class="bz-scenes">
-        {view==='看板'?<TaskBoard {...cardProps}/>:<TaskCalendar {...cardProps} from={args.from} to={args.to} change={patch}
-          key={JSON.stringify([tab,args,shown])}/>}
+      {data&&!rows.length&&!data.calendar&&<Empty>没有匹配的{work?'跟进记录':'业务记录'}。请调整筛选范围或新增记录。</Empty>}
+      {scenes&&<div aria-busy={loading} inert={loading} class="bz-scenes">
+        {data.lanes?<TaskBoard {...cardProps} lanes={data.lanes} limit={data.limit}
+          changeLane={(index,v)=>{setSchedule({laneOffsets:{...schedule.laneOffsets,[index]:v}});select([])}}/>:
+          <TaskCalendar {...cardProps} calendar={data.calendar} limit={data.limit} change={patch}
+            selectDate={(agenda,v=0)=>{setSchedule({agenda});page(v);select([])}}/>}
       </div>}
-      {!cards&&!!rows.length&&<div class="module-table" aria-busy={loading} inert={loading}><table>
+      {!scenes&&!!rows.length&&<div class="module-table" aria-busy={loading} inert={loading}><table>
         <thead><tr>
           {selectable&&<th><input type="checkbox" aria-label="选择本页" disabled={!eligible.length} checked={all} onChange={()=>select(all?[]:eligible.map(r=>r.id))}/></th>}
           {headings.map(h=><th key={h}>{h}</th>)}
@@ -1198,7 +1189,7 @@ function Desk({work=false,active=true,target,revision,notify,refresh,go,openChat
           </tr>
         })}</tbody>
       </table></div>}
-      <Pager pending={loading} limit={limit} total={data?.total||0} offset={shown??offset} onChange={v=>{page(v);select([])}}/>
+      {!scenes&&data&&<Pager pending={loading} limit={50} total={data.total} offset={shown??offset} onChange={v=>{page(v);select([])}}/>}
     </>}
     {editor?.mode==='preview'?<LedgerPreview row={editor.row} {...{close,history,go}}/>:
       editor?.mode==='plan'?<TaskPlan item={editor} {...{submit,close,error,busy,warn}}

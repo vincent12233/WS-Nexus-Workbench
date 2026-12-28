@@ -1,4 +1,4 @@
-import {el, button, time, overview, devices, audit, preferences, welcome} from './views.js'
+import {el, button, time, overview, devices, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
 
 const byId = id => document.getElementById(id)
 const workspace = byId('workspace'), modal = byId('modal'), entry = byId('entry')
@@ -51,16 +51,27 @@ function loginPage(message = '') {
   tab = 'home'
   content.replaceChildren()
   picker.replaceChildren()
+  byId('identity').textContent='Web 管理中心'
+  byId('username').focus()
   alertUser('')
   byId('updated').textContent = ''
   byId('flash').textContent = ''
   byId('login-error').textContent = message
   login.reset()
-  byId('password').focus()
 }
 
 function show() {
+  const owner = data?.user.role === 'owner'
+  const canEdit = !!data && data.user.role !== 'viewer' && !data.expired
+  const canAdd = owner && !data.expired
+  byId('add').hidden = !canAdd
+  if (data) byId('identity').textContent = data.license.company + ' · ' + staffRoles[data.user.role] + ' / ' + data.user.name
+  if ((tab === 'audit' && !owner) || (tab === 'preferences' && !canEdit)) {
+    tab = 'home'
+    dirty = false
+  }
   for (const control of tabs) {
+    control.hidden = (control.dataset.tab === 'audit' && !owner) || (control.dataset.tab === 'preferences' && !canEdit)
     if (control.dataset.tab === tab) {
       control.setAttribute('aria-current', 'page')
       byId('heading').textContent = control.textContent
@@ -72,11 +83,20 @@ function show() {
   selected = d?.id || ''
   picker.replaceChildren(...data.devices.map(row => new Option(row.name, row.id, false, selected === row.id)))
   let nodes
-  if (tab === 'devices') nodes = devices(data, navigate, revoke)
+  if (tab === 'devices') nodes = devices(data, navigate, owner ? revoke : null, canEdit)
+  else if (tab === 'enterprise') nodes = enterprise(data, editStaff, removeStaff)
   else if (tab === 'audit') nodes = [audit(data.audit)]
-  else if (!d) nodes = [welcome(addDevice, navigate, data.invites)]
-  else if (tab === 'home') nodes = overview(d, navigate)
-  else nodes = preferences(d, save, value => { dirty = value })
+  else if (!d) nodes = [canAdd ? welcome(addDevice, navigate, data.invites) :
+    el('p','panel', '暂无已配对设备，请联系企业管理员。')]
+  else if (tab === 'home') nodes = overview(d, navigate, canEdit)
+  else nodes = preferences(d, save, value => { dirty = value }, owner)
+  const expiry = data.license.expiresAt
+  if (expiry && (data.expired || Date.parse(expiry) - Date.now() <= 14*86400000)) {
+    const alert = el('p', 'warning', data.expired ? '授权已到期。配对、设置同步与下载已暂停。设备仍可在本机工作、备份和导出。' :
+      '企业授权将于 ' + time(expiry) + ' 到期，请及时联系服务商续期。')
+    alert.setAttribute('role','status')
+    nodes.unshift(alert)
+  }
   content.replaceChildren(...nodes.filter(Boolean))
 }
 
@@ -142,11 +162,11 @@ async function action(run) {
   } catch (error) {
     if (entry.hidden && error.status === 401) loginPage('登录已过期，请重新登录。')
     else if (!entry.hidden) {
-      login.reset()
+      byId('password').value = ''
       byId('login-error').textContent = error.message
     } else if (modal.open) byId('modal-error').textContent = error.message
     else {
-      alertUser(error.status === 409 ? '设置已在其他位置更新。请刷新并重新核对，再提交更改。' : error.message)
+      alertUser(error.message)
       byId('alert').scrollIntoView({block:'nearest'})
     }
   } finally {
@@ -174,6 +194,51 @@ function dialog(title, ...children) {
   error.setAttribute('role', 'alert')
   modal.replaceChildren(h, ...children, error)
   if (!modal.open) modal.showModal()
+}
+
+function editStaff(existing) {
+  const name = el('input')
+  name.required = true
+  name.value = existing?.name || ''
+  name.readOnly = !!existing
+  name.autocomplete = 'off'
+  name.maxLength = 40
+  name.placeholder = '例 support01'
+  const role = el('select')
+  for (const key of ['viewer','operator']) role.add(new Option(staffRoles[key], key))
+  role.value = existing?.role || 'viewer'
+  const password = el('input')
+  password.type = 'password'
+  password.required = !existing
+  password.minLength = 16
+  password.maxLength = 512
+  password.autocomplete = 'new-password'
+  const form = el('form','',el('label','','登录名',name),el('label','','权限',role),
+    el('label','',existing?'新密码，留空则保留原密码':'独立密码，至少 16 个字符',password),
+    el('small','',existing?'保存后此员工须重新登录。':'请通过安全方式交付员工密码，勿复用管理员密码。'),
+    el('div','buttons',button('取消',()=>modal.close()),el('button','primary','保存账号')))
+  form.onsubmit = event => {
+    event.preventDefault()
+    action(async () => {
+      await api('staff',{name:name.value.trim(),role:role.value,password:password.value,revision:existing?.revision||''})
+      password.value = ''
+      modal.close()
+      flash('员工账号已保存。')
+      await refresh()
+    })
+  }
+  dialog(existing?'修改员工权限':'添加员工',form)
+}
+
+function removeStaff(row) {
+  const submit = button('确认移除',()=>action(async()=>{
+    await api('staff/remove',{name:row.name,revision:row.revision})
+    modal.close()
+    flash('已移除员工，原登录会话已失效。')
+    await refresh()
+  }),'danger')
+  dialog('移除员工',el('p','','确定移除 '+row.name+' 的访问权限？操作记录将保留。'),
+    el('div','buttons',button('取消',()=>modal.close()),submit))
 }
 
 function revoke(row, invite) {
@@ -275,7 +340,7 @@ login.onsubmit = event => {
   event.preventDefault()
   byId('login-error').textContent = ''
   action(async () => {
-    await api('login', {password:byId('password').value})
+    await api('login', {name:byId('username').value.trim(),password:byId('password').value})
     login.reset()
     await dashboard()
   })

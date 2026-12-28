@@ -86,7 +86,7 @@ internal sealed partial class DeviceImport
             historyWaitSeconds=direct?.HistoryWaitSeconds,directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting==true,archiveLimited=direct?.ArchiveLimited??false,
-            autoRead=AutoRead,readIssue,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
+            autoRead=AutoRead,readPause=ReadPause,readIssue=readFailure!="",readFailure,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
             readPending=Volatile.Read(ref readPending),readUnconfirmed=Interlocked.Read(ref readUnconfirmed),
             autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
@@ -1063,8 +1063,9 @@ internal sealed partial class DeviceImport
             new ModuleDb(db).Log("授权逐条发送与前台已读回传",Role+" · "+Account+(files?" · 含群附件发送":""));
             if(cancelSend.IsCancellationRequested){cancelSend.Dispose();cancelSend=new();}
             send=true;
-            readIssue=false;
+            if(Interlocked.Read(ref readUnconfirmed)==0)readFailure="";
             readConnection=direct.Connection;
+            readLocked=false;
             if(files && !sendFiles)
             {
                 sendFiles=true;
@@ -1141,6 +1142,7 @@ internal sealed partial class DeviceImport
             CancelHistory();
             StopBook();
             bool revokeFiles=sendFiles && direct!=null;
+            readLocked|=readConnection!="";
             readConnection="";
             send=sendFiles=false;
             if(rooms!=null)

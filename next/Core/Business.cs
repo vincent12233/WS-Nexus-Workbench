@@ -293,19 +293,73 @@ public static class Business
                         """;
                 return new {rows=Page(),revision};
             }
-            var rows=Page();
-            var totals=mode!="entry"?null:Query("SELECT x.currency,sum(x.confirmed_minor) amount,count(*) n"+from+
-                " AND x.status='已核实' AND x.kind='入金' AND x.removed=0 GROUP BY x.currency",values.ToArray());
             var progress=mode!="task"?null:Query("""
                 SELECT count(*) total,count(*) FILTER (WHERE x.status='已完成') done
                 FROM ws_task x LEFT JOIN ws_customer c ON c.id=x.customer
                 WHERE x.status<>'已忽略' AND (x.customer IS NULL OR c.archived=0)
                 """)[0];
+            if(mode=="task" && Text(args,"taskView") is "board" or "calendar")
+                return TaskSchedule(args,select,from,values,progress,order);
+            var rows=Page();
+            var totals=mode!="entry"?null:Query("SELECT x.currency,sum(x.confirmed_minor) amount,count(*) n"+from+
+                " AND x.status='已核实' AND x.kind='入金' AND x.removed=0 GROUP BY x.currency",values.ToArray());
             var confirmed=mode=="entry"&&Text(args,"kind")=="报名"?Num("SELECT count(*)"+from+
                 " AND x.status='已确认' AND x.removed=0",values.ToArray()):0;
             int latest=mode=="entry"?LatestBatch():0;
             return new {rows,total=Num("SELECT count(*)"+from,values.ToArray()),totals,progress,confirmed,
                 batch=Mixed(latest)?0:latest};
+        }
+
+        // Count before paging, under the same read transaction as the cards.
+        // Only a bounded page of full task/customer details crosses the bridge.
+        object TaskSchedule(JsonElement args,string select,string from,List<object> values,object? progress,string order)
+        {
+            int limit=Math.Clamp(args.Int("limit",30),1,50);
+            int ClampOffset(int requested,int count)=>Math.Min(requested,Math.Max(count-1,0)/limit*limit);
+            var rows=new List<Dictionary<string,object?>>();
+            if(Text(args,"taskView")=="board")
+            {
+                string lane=$"""
+                    CASE WHEN x.status='已完成' THEN 4 WHEN x.status='已忽略' THEN 5
+                    WHEN x.due='' THEN 3 WHEN x.due<$p{values.Count} THEN 0
+                    WHEN x.due=$p{values.Count} THEN 1 ELSE 2 END
+                    """;
+                values.Add(Today());
+                var counts=sql.Rows($"SELECT {lane},count(*)"+from+" GROUP BY 1",r=>(Lane:r.GetInt32(0),Count:r.GetInt32(1)),
+                    values.ToArray()).ToDictionary(x=>x.Lane,x=>x.Count);
+                bool paged=args.TryGetProperty("laneOffsets",out var pages) && pages.ValueKind==JsonValueKind.Object;
+                var lanes=Enumerable.Range(0,6).Select(i=>{
+                    int total=counts.GetValueOrDefault(i);
+                    int offset=ClampOffset(paged?Id(pages,i.ToString(CultureInfo.InvariantCulture)):0,total);
+                    if(total>0)rows.AddRange(Query($"SELECT {select},c.name,c.phone,{i} AS lane"+from+
+                        $" AND ({lane})={i} ORDER BY {order} LIMIT {limit} OFFSET {offset}",values.ToArray()));
+                    return new {total,offset};
+                }).ToArray();
+                return new {rows,total=counts.Values.Sum(),progress,lanes,limit};
+            }
+            var summary=sql.Rows("SELECT count(*),count(*) FILTER (WHERE x.due=''),coalesce(min(nullif(x.due,'')),'')"+from,
+                r=>new {total=r.GetInt32(0),undated=r.GetInt32(1),first=r.GetString(2)},values.ToArray()).Single();
+            string agenda=Text(args,"agenda");
+            var pivot=Date(Text(args,"from"),true);
+            // Keep a selected day open even when its last task has just been rescheduled.
+            if(pivot=="" && agenda is not ("" or "undated"))pivot=Date(agenda);
+            if(pivot=="")pivot=summary.first!=""?summary.first:Date(Text(args,"to"),true);
+            string month=(pivot==""?Today():pivot)[..7];
+            if(agenda!="" && agenda!="undated" &&
+                (Date(agenda)!=agenda || !agenda.StartsWith(month+"-",StringComparison.Ordinal)))
+                throw new ArgumentException("请在当前月份内选择日期。");
+            string monthFilter=$"x.due BETWEEN $p{values.Count} AND $p{values.Count+1}";
+            var dates=sql.Rows("SELECT x.due,count(*),count(*) FILTER (WHERE x.status='待跟进')"+from+
+                $" AND {monthFilter} GROUP BY x.due ORDER BY x.due",
+                r=>new {due=r.GetString(0),count=r.GetInt32(1),pending=r.GetInt32(2)},[..values,month+"-01",month+"-31"]);
+            int count=agenda=="undated"?summary.undated:dates.Where(d=>agenda=="" || d.due==agenda).Sum(d=>d.count);
+            int start=ClampOffset(Id(args,"offset"),count);
+            string where=agenda==""?monthFilter:$"x.due=$p{values.Count}";
+            if(agenda=="")values.AddRange([month+"-01",month+"-31"]);
+            else values.Add(agenda=="undated"?"":agenda);
+            rows=Query($"SELECT {select},c.name,c.phone"+from+
+                $" AND {where} ORDER BY {order} LIMIT {limit} OFFSET {start}",values.ToArray());
+            return new {rows,summary.total,progress,calendar=new {month,dates,summary.undated,agenda,count,offset=start},limit};
         }
 
         public object History(JsonElement args)

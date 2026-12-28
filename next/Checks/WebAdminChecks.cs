@@ -24,6 +24,8 @@ internal static class WebAdminChecks
         internal int Count;
         internal int Revision;
         internal string Mode="normal";
+        internal Entitlement? License;
+        internal bool? Reported;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage msg,CancellationToken ct)
         {
             Count++;
@@ -38,10 +40,15 @@ internal static class WebAdminChecks
                     Check(msg.Headers.Authorization==null && input.Code==Code && input.Status.Valid() &&
                         input.Status.Accounts.Any(x=>x.Role=="assistant"&&x.Total>=1) &&
                         !json.Contains("\"code\":\"WA001\""),"账号汇总");
-                    return Json(new Paired(Token,1,input.Settings));
+                    Check(input.Status.Channels==null && msg.Headers.GetValues("X-Nexus-Management").Single()=="2","协商前不发渠道明细");
+                    return Json(new Paired(Token,1,input.Settings,License));
                 case "/device/sync":
                     Check(msg.Headers.Authorization?.ToString()=="Bearer "+Token,"设备凭据");
-                    Revision=JsonSerializer.Deserialize<Report>(json,Wire.Json)!.ReportedRevision;
+                    var report=JsonSerializer.Deserialize<Report>(json,Wire.Json)!;
+                    Revision=report.ReportedRevision;
+                    Check(report.Status.Valid() && (report.Status.Channels==null ||
+                        report.Status.Channels.Any(c=>c.Role=="assistant")),"渠道计数");
+                    Reported=report.Status.Channels!=null;
                     if(Mode=="wait"){Started.TrySetResult();await Release.Task.WaitAsync(ct);}
                     if(Mode=="stale")return Json(new Policy(1,Policy with {Idle=0}));
                     if(Mode=="bad")return Json(new {revision=3,settings=Policy,command="forbidden"});
@@ -50,7 +57,8 @@ internal static class WebAdminChecks
                     if(Mode=="legacy")return Json(new {error="设备授权已失效，请重新配对。"},HttpStatusCode.Unauthorized);
                     if(Mode=="challenge")return Json(new {error="login",code="sso_required"},HttpStatusCode.Unauthorized);
                     if(Mode=="revoked")return Json(new {error="设备授权已失效。",code="device_revoked"},HttpStatusCode.Unauthorized);
-                    return Json(new Policy(2,Policy));
+                    if(Mode=="expired")return Json(new {error="expired",code="subscription_expired"},HttpStatusCode.Forbidden);
+                    return Json(new Policy(2,Policy,License));
                 case "/device/disconnect":
                     Check(msg.Headers.Authorization?.Parameter==Token,"解除授权");
                     Closed.TrySetResult();
@@ -147,6 +155,29 @@ internal static class WebAdminChecks
         Wait();
         Call("webAdmin.disconnect",new {confirm=true});
         Check(server.Closed.Task.Wait(5000) && !File.Exists(path),"主动断开");
+        server.Mode="normal";
+        server.License=new("Example","Trial",1,DateTimeOffset.UtcNow.AddHours(4),72);
+        Call("webAdmin.pair",pair);
+        Wait();
+        Call("webAdmin.sync");
+        var managed=Wait().GetProperty("state");
+        Check(server.Reported==false && !managed.Flag("detailed") && !managed.Flag("graceEnded"),"默认不报渠道");
+        Call("webAdmin.reporting",new {enabled=true},true);
+        Call("webAdmin.reporting",new {enabled=true,confirm=true});
+        Call("webAdmin.sync");
+        Check(Wait().GetProperty("state").Flag("detailed") && server.Reported==true,"开启脱敏汇总");
+        Call("webAdmin.reporting",new {enabled=false,confirm=true});
+        server.License=server.License with {ExpiresAt=DateTimeOffset.UtcNow.AddHours(-4)};
+        Call("webAdmin.sync");
+        Check(!Wait().GetProperty("state").Flag("graceEnded") && server.Reported==false,"停报及宽限期");
+        server.License=server.License with {ExpiresAt=DateTimeOffset.UtcNow.AddDays(-4)};
+        Call("webAdmin.sync");
+        Check(Wait().GetProperty("state").Flag("graceEnded"),"到期宽限结束");
+        server.Mode="expired";
+        Call("webAdmin.sync");
+        var expired=Wait().GetProperty("state");
+        Check(expired.Flag("connected") && expired.Text("error").Contains("到期"),"保留配对以便续期");
+        Call("webAdmin.disconnect",new {confirm=true});
         Console.WriteLine("Web 管理 · 授权、密封、脱敏、异步同步、冲突保护、回执、离线、网关认证和撤销通过");
     }
 }

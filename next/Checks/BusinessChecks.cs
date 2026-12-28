@@ -311,6 +311,29 @@ public static class BusinessChecks
         Run("stage",new {id=first,version=1,phase="持续跟进"});
         Reject("planApply",Plan(token,true));
         Check(Run("tasks",new {}).Int("total")==afterRequest+2,"客户版本变动不写入");
+
+        const string owner="分页专测";
+        sql.Exec("""
+            WITH RECURSIVE series(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM series WHERE n<202)
+            INSERT INTO ws_task(customer,title,due,owner)
+            SELECT $p0,'同日跟进 '||n,CASE WHEN n=202 THEN '' ELSE $p1 END,$p2 FROM series
+            """,first,day,owner);
+        var calendar=Run("tasks",new {owner,taskView="calendar",agenda=day,offset=200,limit=50});
+        var month=calendar.GetProperty("calendar");
+        Check(calendar.Int("total")==202 && month.Int("count")==201 && month.Int("undated")==1 &&
+            month.GetProperty("dates")[0].Int("pending")==201 && calendar.GetProperty("rows").GetArrayLength()==1,
+            "日历覆盖筛选范围的全部日期，所选日独立分页");
+        Check(Run("tasks",new {owner,taskView="calendar",agenda="undated"}).GetProperty("rows")[0].Text("due")=="",
+            "日历可查看未安排日期的任务");
+        var previousMonth=DateTime.Today.AddMonths(-1).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+        var emptyMonth=Run("tasks",new {owner,taskView="calendar",agenda=previousMonth,offset=30}).GetProperty("calendar");
+        Check(emptyMonth.Int("count")==0 && emptyMonth.Int("offset")==0 && emptyMonth.Text("month")==previousMonth[..7],
+            "所选日最后一项改期后保留原日期并归零页码");
+        var board=Run("tasks",new {owner,taskView="board",laneOffsets=new Dictionary<string,int>{{"1",200}},limit=50});
+        var lanes=board.GetProperty("lanes");
+        Check(board.Int("total")==202 && lanes[1].Int("total")==201 && lanes[1].Int("offset")==200 &&
+            lanes[3].Int("total")==1 && board.GetProperty("rows").GetArrayLength()==2 &&
+            board.GetProperty("rows")[1].Int("lane")==3,"看板各列独立翻页，未安排任务不会被前一列挤出");
     }
 
     public static void CheckImport(SqliteConnection db,int size=100000)

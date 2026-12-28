@@ -3,11 +3,14 @@
 !Core/
 Core/*
 !Core/WebAdminProtocol.cs
+!Core/WindowsReleaseProof.cs
 !WebAdmin/
 WebAdmin/*
 !WebAdmin/Nexus.WebAdmin.csproj
 !WebAdmin/Program.cs
 !WebAdmin/Store.cs
+!WebAdmin/Enterprise.cs
+!WebAdmin/CustomerDownloads.cs
 !WebAdmin/wwwroot/
 !WebAdmin/wwwroot/index.html
 !WebAdmin/wwwroot/console.css

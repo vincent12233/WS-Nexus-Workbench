@@ -32,6 +32,7 @@ const emit=(state,fields={})=>{
 let identifyOwner=false;
 let desktopGroups=false,desktopPrivate=false,monitorActions=false,desktopConnection,privateHistoryWindow=0,requestHistory=false;
 let monitorSocket=makeSocket;
+const maxWatchGroups=5000;
 let groupChat=false,allGroups=false,pinnedGroup='',mediaEnabled=false,privateMode=false,accountHistory=false,discover=false,scopes=[],control,targetTitle,watchSelection=new Map(),socket,timer,auth,stopped=false,revision=0,retries=0;
 function stop(){
     if(stopped)return;
@@ -521,19 +522,33 @@ function connect(restore){
     // Only an explicit all-room watch can ask for discovery. Keep the first
     // encrypted frames outside the SDK (no decode/ack) until both a newer
     // directory and a watch for this same socket prove group membership.
-    let discoverRooms=false,catalogEpoch=0,discoveryTimer,joinBytes=0;
-    const joining=[];
+    let discoverRooms=false,catalogEpoch=0,discoveryTimer,discoveryRetry,joinBytes=0;
+    // Keep one directory epoch per affected JID, never an overflow payload,
+    // sender or message key. This is bounded by the same limit as a watch.
+    const joining=[],missedJoins=new Map();
+    const discoveryPending=()=>joining.length>0 || missedJoins.size>0;
     const unseenGroup=jid=>discoverRooms && typeof jid==='string' &&
         /^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/.test(jid) && !watchSelection.has(jid) && active();
     function clearDiscovery(){
         clearTimeout(discoveryTimer);
-        discoveryTimer=undefined;
+        clearTimeout(discoveryRetry);
+        discoveryTimer=discoveryRetry=undefined;
         joining.length=joinBytes=0;
+        missedJoins.clear();
     }
     function discoverGroup(){
         if(discoveryTimer)return;
         discoveryTimer=setTimeout(clearDiscovery,45000).unref();
         emit('group-discovery');
+    }
+    function retryDiscovery(remaining=2){
+        if(!remaining || !discoveryPending() || discoveryRetry)return;
+        discoveryRetry=setTimeout(()=>{
+            if(!active() || !discoverRooms || !discoveryPending())return;
+            emit('group-discovery');
+            discoveryRetry=undefined;
+            retryDiscovery(remaining-1);
+        },15000).unref();
     }
     function awaitGroup(jid,node,deliver){
         if(!unseenGroup(jid) || node.attrs.recipient || node.attrs.category==='peer' ||
@@ -545,18 +560,28 @@ function connect(restore){
         if(joining.length<128 && joinBytes+size<=8*1024*1024){
             joining.push({jid,deliver,epoch:catalogEpoch,size});
             joinBytes+=size;
-        }
+        }else if(missedJoins.size<maxWatchGroups && !missedJoins.has(jid))missedJoins.set(jid,catalogEpoch);
+        retryDiscovery();
         return true;
     }
     function confirmDiscovery(enabled){
         discoverRooms=enabled;
         if(!enabled){clearDiscovery();return;}
         for(const frame of joining.splice(0)){
-            if(frame.epoch===catalogEpoch){joining.push(frame);continue;}
+            // A join notification can precede the server's directory update.
+            // Keep encrypted frames only within the original 45-second window.
+            // A listed group omitted from the renewed selection is out of scope.
+            if(frame.epoch===catalogEpoch || !joined.has(frame.jid)){joining.push(frame);continue;}
             joinBytes-=frame.size;
             if(selected(frame.jid,watchSelection.get(frame.jid)))frame.deliver();
         }
-        if(!joining.length)clearDiscovery();
+        for(const [jid,epoch] of missedJoins){
+            if(epoch===catalogEpoch || !joined.has(jid))continue;
+            missedJoins.delete(jid);
+            const token=watchSelection.get(jid);
+            if(selected(jid,token))emit('group-discovery-gap',{jid,token});
+        }
+        if(!discoveryPending())clearDiscovery();
     }
     if(roomInbox){
         current.ev.on('groups.upsert',groups=>{
@@ -1795,7 +1820,7 @@ function connect(restore){
     });
 }
 function readSelection(rows=[]){
-    if(!Array.isArray(rows) || rows.length>5000)throw Error('invalid watch list');
+    if(!Array.isArray(rows) || rows.length>maxWatchGroups)throw Error('invalid watch list');
     const map=new Map();
     for(const {jid,token} of rows){
         if(typeof jid!=='string' || !/^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/.test(jid) || typeof token!=='string' || !/^[0-9a-f]{32}$/.test(token))throw Error('invalid watch');

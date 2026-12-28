@@ -58,8 +58,7 @@ public static partial class Groups
         static string ProfileRows=>$"""
             SELECT m.id,c.id,c.version,m.stamp,
                 {Workspace.MissingName},
-                c.avatar IS NULL AND NOT EXISTS(
-                    SELECT 1 FROM crm_history h WHERE h.customer=c.id AND h.verb='更换头像'),
+                c.avatar IS NULL AND NOT {Customers.ManualPortrait},
                 m.identity,m.phone,coalesce(p.avatar_data,'')=''
             FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
             JOIN ws_group_identity i ON i.generation=g.generation AND i.identity=m.identity AND i.phone=m.phone

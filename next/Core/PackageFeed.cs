@@ -9,7 +9,7 @@ using System.Text.Json;
 namespace Nexus;
 
 // Manual update only. No browser URL, repository or verification key comes from the UI.
-internal sealed class PackageFeed : IDisposable
+internal sealed partial class PackageFeed : IDisposable
 {
     internal sealed record Release(Version Version,long Size,string Digest,long AssetId)
     {
@@ -21,6 +21,7 @@ internal sealed class PackageFeed : IDisposable
     readonly HttpClient client;
     readonly RSA publisher;
     Release? verified;
+    readonly string? service=null;
 
     internal PackageFeed():this(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false},Signer()) { }
 
@@ -50,7 +51,22 @@ internal sealed class PackageFeed : IDisposable
     async Task<HttpResponseMessage> Fetch(long? asset,string token,CancellationToken ct)
     {
         if(token.Length>512 || token.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
-            throw new InvalidDataException("请核对 GitHub 只读令牌格式。");
+            throw new InvalidDataException(service==null?"请核对 GitHub 只读令牌格式。":"设备授权无效，请重新配对。");
+        if(service!=null)
+        {
+            if(token.Length!=43)throw new InvalidOperationException("请先在 Web 管理中配对本机。");
+            string path=asset==null?service:verified!=null && verified.AssetId==asset ? service+"/"+verified.Filename : throw Invalid();
+            using var req=new HttpRequestMessage(HttpMethod.Get,path);
+            req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
+            var result=await client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
+            if(result.StatusCode==HttpStatusCode.OK)return result;
+            result.Dispose();
+            throw new InvalidOperationException(result.StatusCode switch {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden=>"设备授权已变化，请在 Web 管理中检查配对与下载权限。",
+                HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable=>"企业下载中心暂无可验证的正式版，请联系管理员。",
+                _=>"企业下载请求失败，未跟随重定向。请稍后重试。"
+            });
+        }
         Uri uri=new(Api+(asset==null?"latest":FormattableString.Invariant($"assets/{asset}")));
         for(int step=0;step<5;step++)
         {
@@ -122,6 +138,19 @@ internal sealed class PackageFeed : IDisposable
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
         var release=await Metadata(null,token,deadline.Token);
+        if(service!=null)
+        {
+            if(release.GetRawText().Length>16384)throw Invalid();
+            try
+            {
+                var info=WindowsReleaseProof.Verify(Convert.FromBase64String(Text(release,"proof")),
+                    Convert.FromBase64String(Text(release,"signature")),publisher);
+                long zipLength=Number(release,"zipBytes");
+                if(zipLength>MaxZip)throw Invalid();
+                return verified=new(info.Version,zipLength,info.ZipHash,info.Id);
+            }
+            catch(FormatException){throw Invalid();}
+        }
         Field(release,"draft",JsonValueKind.False);
         Field(release,"prerelease",JsonValueKind.False);
         var manifest=Asset(release,"update-next.json");

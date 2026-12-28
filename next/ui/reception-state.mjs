@@ -7,6 +7,35 @@ export const canRetryArchive=row=>!!row?.canRetryArchive&&!seatRole(row.role)
 export const syncingHistory=r=>r.historyQueued>0||['requested','accepted','receiving','retrying'].includes(r.historySync)
 const reviewHistory=r=>r.historySync!=='scheduled'&&!gap(r)&&(canRetryArchive(r)||r.historySync==='unsupported')
 
+export function recoveryStatus(item){
+  const r=item.device,window=r?.gap?.enabled?r.gap:null
+  // A successful interval check only covers that interval's text. It
+  // cannot clear an independent SDK gap, even while a retry is scheduled.
+  if(r&&(r.groupGap||gap(r)))return '存在缺口'
+  if(item.gapCount&&item.gapId!==window?.marker)return '断线记录待核对'
+  if(!r)return '—'
+  if(!item.connected)return '等待重连'
+  if(r.recovering)return '正在补收'
+  if(window?.checking)return '正在核对断线文字'
+  if(!window?.reviewed&&(window?.review||window?.limited))return '断线记录待核对'
+  if(window?.waiting)return '等待新来信'
+  if(window?.started&&!window.checked&&!window.reviewed)return '断线范围未核实'
+  if(r.historySync==='scheduled')return '已安排补收'
+  if(r.historyQueued>0)return '待入库 '+r.historyQueued
+  if(canRetryArchive(r)||r.notice)return '请核对记录'
+  if(waitingForArchive(r))return '等待归档核对'
+  return window?.reviewed?'已人工核对断线记录':window?.checked?'已核对文字边界':'未报告缺口'
+}
+
+export function readGuidance(device){
+  if(!device)return ''
+  const pause={reconnect:'连接已更换，已读回传暂停。',locked:'锁定后已暂停发送和回传。'}[device.readPause]
+  const reason={identity:'部分消息标识未核实，已跳过回传。',queue:'回传队列已满。',
+    changed:'回传时连接或授权已改变。',cancelled:'回传中途被取消。',unconfirmed:'设备未确认回传。'}[device.readFailure]
+  return [pause,pause&&device.phase==='online'&&'可在连接详情重新授权，授权后仅回传新阅读的消息。',
+    reason,reason&&'请对照手机核查，不会自动重试。'].filter(Boolean).join('')
+}
+
 // No account numbers or exception text in the global bar. A channel summary
 // should never report another channel's interrupted session as its own.
 export function receptionState(connections,role){
@@ -59,6 +88,8 @@ export function syncAccounts(accounts,connections){
     const receipts=[device?.readSubmitted>0&&'已提交 '+device.readSubmitted,device?.readPending>0&&'处理中 '+device.readPending,
       device?.readUnconfirmed>0?'未确认 '+device.readUnconfirmed:device?.readIssue&&'待核对'].filter(Boolean).join(' · ')
     return {...a,device,room,stopped,status,connected,canSend,outgoing,receipts,health,
-      alert:health.alert||a.unconfirmed>0||device?.readUnconfirmed>0||device?.unresolvedLids>0}
+      alert:health.alert||a.unconfirmed>0||device?.readUnconfirmed>0||device?.unresolvedLids>0||
+        a.gapCount>0||!!(device?.gap?.enabled&&device.gap.marker&&!device.gap.reviewed)||
+        device?.readPause==='reconnect'||device?.readPause==='locked'}
   })
 }

@@ -15,15 +15,15 @@ export function expectedHash(name, manifest) {
       matches.push((gnu ? gnu[1] : bsd[2]).toLowerCase())
     }
   }
-  if (!matches.length) throw new Error('清单中没有对应文件名的 SHA-256，请检查 ZIP 名称和清单版本。')
+  if (!matches.length) throw new Error('清单中没有对应文件名的 SHA-256，请检查安装包名称和清单版本。')
   if (matches.length > 1) throw new Error('清单中有多条同名记录，请改用来源明确且只列出一次该文件的清单。')
   return matches[0]
 }
 
 export async function checkPackage(file, manifest, signal, progress) {
-  if (!file?.size || !/\.zip$/i.test(file.name)) throw new Error('请选择非空 ZIP 文件。')
+  if (!file?.size || !/(?:\.zip|-Windows-x64-Setup\.exe)$/i.test(file.name)) throw new Error('请选择完整 ZIP 或 Windows 安装程序。')
   if (!manifest?.size || !/\.txt$/i.test(manifest.name) || manifest.size > 256 * 1024)
-    throw new Error('请选择随包提供的 SHA256.txt，清单须在 256 KiB 以内。')
+    throw new Error('请选择随包提供的 SHA256SUMS.txt，清单须在 256 KiB 以内。')
   signal.throwIfAborted()
   const expected = expectedHash(file.name, await manifest.text())
   const hash = sha256.create()
@@ -54,7 +54,7 @@ export async function checkPackage(file, manifest, signal, progress) {
 
 // Only the versioned Windows build has an installer. A matching source ZIP is still source.
 export function packageInfo(name, installed) {
-  const match = /^WS-Nexus-(\d+\.\d+\.\d+)-(Windows-x64|Source)\.zip$/i.exec(name)
+  const match = /^WS-Nexus-(\d+\.\d+\.\d+)-(Windows-x64|Source)(?:\.zip|-Setup\.exe)$/i.exec(name)
   if (!match) return {warning:'无法从文件名确定版本和用途，请查阅下载说明。'}
   const [,version,kind] = match
   if (kind.toLowerCase()==='source') return {version,warning:'这是源码包。要使用桌面程序，请选择 Windows x64 试用包。'}

@@ -271,6 +271,7 @@ internal sealed partial class DeviceImport
             Committed|=changed;
             if(inserted==0)return;
             linked+=inserted;
+            historyReceived+=inserted-realtime;
             added=linked;
             lastComplete=Now;
             if(realtime!=0){lastLive=lastComplete;liveReceived+=realtime;}

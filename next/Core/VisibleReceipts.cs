@@ -57,8 +57,17 @@ internal sealed partial class DeviceImport
         long readAfter;
         int readPending;
         long readUnconfirmed;
-        volatile bool readIssue;
+        volatile string readFailure="";
+        bool readLocked;
         bool AutoRead=>send && Background && direct!=null && readConnection!="" && direct.Connection==readConnection;
+        string ReadPause=>AutoRead || direct==null || !Background || Native ? "" :
+            readConnection!="" ? "reconnect" : readLocked ? "locked" : "local";
+
+        void UnconfirmedRead(int count,string reason)
+        {
+            Interlocked.Add(ref readUnconfirmed,count);
+            readFailure=reason;
+        }
 
         internal Action? CaptureRoomRead(ModuleDb sql,JsonElement args)
         {
@@ -72,7 +81,7 @@ internal sealed partial class DeviceImport
             catch(InvalidOperationException){return null;}
             string jid=grant.Group.group;
             if(SeatOnline.Read(sql,rooms.Seat,room).Jid!=jid)return null;
-            var keys=sql.Rows("""
+            var candidates=sql.Rows("""
                 SELECT s.external FROM seat_seen s JOIN as_room_message m ON m.id=s.message AND m.room=s.room
                 JOIN as_room r ON r.id=m.room WHERE s.room=$p0 AND m.id>$p1 AND m.id>r.last_read
                 AND m.id<=$p2 AND m.outgoing=0 AND s.quiet IN (0,3) AND m.id IN (SELECT value FROM json_each($p3))
@@ -80,9 +89,12 @@ internal sealed partial class DeviceImport
                 AND NOT EXISTS(SELECT 1 FROM crm_excluded e WHERE e.phone=m.sender OR '+'||e.phone=m.sender)
                 ORDER BY m.id
                 """,r=>r.GetString(0),room,readAfter,last,selected.GetRawText())
-                .Select(x=>DirectClient.ReferenceKey(x,jid,false,group:true)).OfType<string>()
-                .Where(x=>x.Length<=140 && !direct.AmbiguousRead(jid,x) && !direct.AwaitingReadCheck(jid,x)).ToArray();
-            return keys.Length==0?null:()=>ReportVisible(jid,approval,keys,grant.Token);
+                .Select(x=>DirectClient.ReferenceKey(x,jid,false,group:true)).OfType<string>().ToArray();
+            var keys=candidates.Where(x=>x.Length<=140 && !direct.AmbiguousRead(jid,x) && !direct.AwaitingReadCheck(jid,x)).ToArray();
+            return ()=>{
+                if(candidates.Length!=keys.Length)readFailure="identity";
+                if(keys.Length>0)ReportVisible(jid,approval,keys,grant.Token);
+            };
         }
 
         internal string[] ReadKeys(ModuleDb sql,JsonElement args,bool waiting,string peer,int approval)
@@ -118,57 +130,57 @@ internal sealed partial class DeviceImport
                     AND c.phone=p.phone AND t.id=$p4 AND t.customer=$p5 AND c.archived=0 AND {Workspace.AvailableEvidence})
                 ORDER BY p.stamp,p.id
                 """,ReadKey,Account,peer,readAfter,ids,args.Int("threadId"),args.Int("customerId"));
-            return rows.OfType<string>().Where(key=>ExternalIds(sql,peer,DirectClient.Key(peer,false,key)).Count==1).ToArray();
+            var keys=rows.OfType<string>().Where(key=>ExternalIds(sql,peer,DirectClient.Key(peer,false,key)).Count==1).ToArray();
+            if(keys.Length!=rows.Count)readFailure="identity";
+            return keys;
 
             string? ReadKey(SqliteDataReader row)
             {
                 if(row.GetBoolean(1) && !direct.ArchiveVerified)return null;
                 var id=DirectClient.ReferenceKey(row.GetString(0),peer,false);
                 if(id==null || !direct.AmbiguousRead(peer,id) && !direct.AwaitingReadCheck(peer,id))return id;
-                readIssue=true;
                 return null;
             }
         }
 
         public void ReportVisible(string peer,int approval,string[] keys,string? roomToken=null)
         {
-            if(!AutoRead || approval!=ApprovalVersion)return;
+            if(!AutoRead || approval!=ApprovalVersion){UnconfirmedRead(keys.Length,"changed");return;}
             // Bound outstanding work by message count rather than number of UI
             // updates. A slow privacy check must not discard the ninth arrival.
             // Only keys captured before the local commit can enter this queue.
             if(Interlocked.Add(ref readPending,keys.Length)>512)
             {
                 Interlocked.Add(ref readPending,-keys.Length);
-                Interlocked.Add(ref readUnconfirmed,keys.Length);
-                readIssue=true;
+                UnconfirmedRead(keys.Length,"queue");
                 return;
             }
             _=Report(direct!,readConnection,cancelSend.Token);
             async Task Report(DirectClient client,string connection,CancellationToken token)
             {
+                int submitted=0;
                 try
                 {
                     // Capture before the same local read transaction clears unread IDs.
                     // The phone accepts at most 50 keys per request. Never retry an
                     // uncertain receipt or continue a batch under a new grant.
-                    int submitted=0;
                     foreach(var part in keys.Chunk(50))
                     {
                         if(token.IsCancellationRequested)return;
-                        if(!await client.ReportVisible(connection,approval,peer,part,token,roomToken))
-                        {
-                            if(!token.IsCancellationRequested)
-                            {
-                                Interlocked.Add(ref readUnconfirmed,keys.Length-submitted);
-                                readIssue=true;
-                            }
-                            return;
-                        }
+                        if(!await client.ReportVisible(connection,approval,peer,part,token,roomToken))return;
                         submitted+=part.Length;
                         Interlocked.Add(ref readSubmitted,part.Length);
                     }
                 }
-                finally {Interlocked.Add(ref readPending,-keys.Length);}
+                finally
+                {
+                    // A lock or socket change can interrupt a multi-part read
+                    // after local commit. Never lose or replay the remainder.
+                    if(submitted<keys.Length)UnconfirmedRead(keys.Length-submitted,
+                        token.IsCancellationRequested?"cancelled":
+                        client.Connection!=connection || client.ApprovalVersion!=approval?"changed":"unconfirmed");
+                    Interlocked.Add(ref readPending,-keys.Length);
+                }
             }
         }
     }

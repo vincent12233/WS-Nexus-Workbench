@@ -167,7 +167,7 @@ def interrupted(call, runtime):
     call("device.stop", ticket=ticket)
 
 
-def unlinked(call, runtime):
+def unlinked(call, runtime, delayed=False, link_before_echo=False):
     auth = configure(call, "device")
     device = HistoryDevice(runtime).profile(SELF)
     scope = dict(scope="all", role="third")
@@ -181,6 +181,48 @@ def unlinked(call, runtime):
     payload = waiting_reply(call, "third pending")
     operation = start(call, payload)
     key = until(lambda: device.commands("send"))[0]["id"]
+    if delayed:
+        # Waiting conversations do not have a linked wa_delivery row. Their
+        # poll still needs to reflect a later, exact ACK after reconnecting.
+        if not link_before_echo:
+            device.private("third pending", key=key, outgoing=True, ack=0)
+        device.emit("reconnecting")
+        status = lambda: call("send.poll", **THIRD, ticket=operation)
+        report = wait(status, lambda row: row["phase"] != "sending")
+        assert report["phase"] == "unknown" and pending(call)["composer"]["draft"] == "third pending"
+        device.emit("online")
+        wait(lambda: call("device.poll", ticket=ticket), lambda row: row["phase"] == "online")
+        device.emit("archive-ready")
+        if link_before_echo:
+            # The original poll ticket still refers to the waiting operation.
+            # The customer link and delivery record migrate before the echo.
+            customer = call("customers.save", phone=CONTACT, name="linked after dispatch", channel="客户中心")
+            contact, = call("workspace.snapshot", inboxPage=True, role="third")["contacts"]
+            assert contact["id"] == customer["id"]
+            thread = lambda: call("workspace.thread", **THIRD, threadId=contact["threadId"], customerId=customer["id"])
+            assert thread()["deliveryWarning"] and status()["phase"] == "unknown"
+            device.private("third pending", key=key, outgoing=True, ack=0)
+            message = wait(thread, lambda state: len(state["messages"]) == 2)["messages"][-1]
+        device.emit("desktop-ack", phone=OTHER, id=key, outgoing=True, ack=4)
+        if link_before_echo:
+            # Wait for another acknowledged outgoing message as a processing
+            # barrier. Neither a wrong peer nor repeated text proves this send.
+            device.private("third pending", key="WRONG", outgoing=True, ack=3)
+            other = wait(thread, lambda state: len(state["messages"]) == 3)
+            assert other["deliveryWarning"] and other["draft"] == "third pending"
+        assert status()["phase"] == "unknown"
+        device.emit("desktop-ack", phone=CONTACT, id=key, outgoing=True, ack=2)
+        if link_before_echo:
+            saved = wait(thread, lambda state: not state["deliveryWarning"])
+            original, = [row for row in saved["messages"] if row["id"] == message["id"]]
+            assert not saved["draft"] and original["delivery"] == "已送达"
+        report = wait(status, lambda row: row["phase"] == "sent", timeout=6)
+        assert not report["error"] and CONTACT not in str(report) and key not in str(report)
+        if not link_before_echo:
+            assert not pending(call)["composer"]["draft"]
+        assert len(device.commands("send")) == 1
+        call("device.stop", ticket=ticket)
+        return
     device.private("different pending text", key=key, outgoing=True, ack=3)
     device.emit("private-sent", id=key)
     report = wait(lambda: call("send.poll", **THIRD, ticket=operation), lambda row: row["phase"] != "sending")
@@ -192,6 +234,9 @@ def unlinked(call, runtime):
 
 if __name__ == "__main__":
     with temporary_device(HELD) as runtime:
+        for migrate in (True, False):
+            with TemporaryDirectory() as home, workspace(home, create=True) as call:
+                unlinked(call, runtime, delayed=True, link_before_echo=migrate)
         for check in (linked, unlinked, interrupted):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 check(call, runtime)

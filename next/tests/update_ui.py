@@ -15,6 +15,7 @@ MOCK = """release => {
   const u=window.updates={calls:[],state:'checking',next:0}
   window.dispatch=async req=>{
     const {action,args,id}=req
+    if(action==='webAdmin.state' && u.paired)return {id,result:{connected:true,origin:'https://updates.example.org'}}
     if(!action.startsWith('update.'))return local(req)
     u.calls.push([action,args])
     if(action==='update.check'){
@@ -86,6 +87,9 @@ def check(context, home):
         click("解锁并进入")
         click("工作区设置")
         click("版本检查")
+        expect(online.get_by_role("button", name="检查企业正式版")).to_be_disabled()
+        expect(token).to_have_count(0)
+        online.locator("select").select_option("legacy")
         expect(token).to_be_visible()
         assert page.evaluate("updates.calls") == []
 
@@ -120,6 +124,8 @@ def check(context, home):
                 click("取消", page.locator(".desk-preferences > .form-actions"))
                 click("工作区设置")
             click("版本检查")
+            expect(online.locator("select")).to_have_value("enterprise")
+            online.locator("select").select_option("legacy")
             stopped(job)
             assert previous.evaluate("input=>input.value") == ""
         assert not page.evaluate("updates.calls.some(([op])=>op==='update.download')")
@@ -143,19 +149,34 @@ def check(context, home):
         assert [a["token"] for a in checks] == ["fixture-token"] * 5 + [""] + ["fixture-token"] * 4
         assert all(a["confirmed"] for a in checks)
         assert [a for op, a in calls if op == "update.download"] == [
-            dict(confirmed=True, ticket=f"test-{job}", digest=digest, token="fixture-token") for job in (9, 10)]
+            dict(confirmed=True, ticket=f"test-{job}", digest=digest, token="fixture-token", managed=False) for job in (9, 10)]
         assert all(set(a) == {"ticket"} for op, a in calls if op in ("update.poll", "update.stop"))
 
-        panel.get_by_label("更新包（ZIP）").set_input_files(
+        panel.get_by_label("更新包（EXE 或 ZIP）").set_input_files(
             dict(name=name, mimeType="application/zip", buffer=data.getvalue()))
         expect(panel.get_by_role("button", name="校验更新包")).to_be_disabled()
         for checksum, result in [("0" * 64, "摘要不一致"), (digest, "摘要一致")]:
-            panel.get_by_label("校验清单（SHA256.txt）").set_input_files(
-                dict(name="SHA256.txt", mimeType="text/plain", buffer=f"{checksum}  {name}".encode()))
+            panel.get_by_label("校验清单（SHA256SUMS.txt）").set_input_files(
+                dict(name="SHA256SUMS.txt", mimeType="text/plain", buffer=f"{checksum}  {name}".encode()))
             click("校验更新包")
             expect(panel.locator(":scope > div[role=status] > strong")).to_contain_text(result)
         expect(panel.locator("p code")).to_have_text([digest, digest])
         assert page.evaluate("updates.calls") == calls
+
+        # A paired device uses the local sealed credential. No secret is requested from the renderer.
+        page.evaluate("updates.paired=true; updates.state='new'")
+        click("工作区")
+        click("版本检查")
+        expect(online).to_contain_text("https://updates.example.org")
+        expect(token).to_have_count(0)
+        click("检查企业正式版")
+        expect(download).to_be_enabled()
+        download.click()
+        expect(online.get_by_label("下载进度")).to_have_attribute("value", "524288")
+        page.evaluate("updates.state='saved'")
+        expect(online).to_contain_text("C:/Downloads/" + name)
+        managed = [a for op, a in page.evaluate("updates.calls")[len(calls):] if op in ("update.download", "update.check")]
+        assert len(managed) == 2 and all(a["managed"] and a["token"] == "" for a in managed), managed
         if shots:
             page.screenshot(path=shots / "update.png")
         assert not errors, errors

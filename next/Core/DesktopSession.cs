@@ -254,9 +254,9 @@ public sealed class DesktopSession : IDisposable
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
         switch (action)
         {
-            case "webAdmin.state" or "webAdmin.pair" or "webAdmin.open" or "webAdmin.openDefault" or "webAdmin.sync" or "webAdmin.disconnect":
+            case "webAdmin.state" or "webAdmin.reporting" or "webAdmin.pair" or "webAdmin.open" or "webAdmin.openDefault" or "webAdmin.sync" or "webAdmin.disconnect":
                 if(usage==null)throw new InvalidOperationException("Web 管理仅限已解锁的桌面工作区。");
-                return webAdmin.Run(db,action,args,()=>device.WebSnapshot(db,groups));
+                return webAdmin.Run(db,action,args,detail=>device.WebSnapshot(db,groups,detail));
             case "connection.start" or "connection.poll" or "connection.stop":
                 if(usage==null)throw new InvalidOperationException("连接自检仅限桌面版加密工作区。");
                 return connection.Run(db,action,args,code=>code==""?groups.Phase:device.Phase(code));
@@ -274,7 +274,7 @@ public sealed class DesktopSession : IDisposable
             case "update.check" or "update.download" or "update.poll" or "update.stop":
                 if(usage==null || !OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture!=System.Runtime.InteropServices.Architecture.X64)
                     throw new InvalidOperationException("在线更新仅适用于 Windows x64 桌面版的加密工作区。");
-                return updates.Run(action,args);
+                return updates.Run(action,args,updates.NeedsPairing(action,args)?WebAdminClient.DownloadAccess(db):null);
             case "legacy.chunk" or "legacy.inspect" or "legacy.scope" or "legacy.page" or "legacy.cancel":
             case "legacy.roster":
             case "legacy.conversations" or "legacy.chatPreview" or "legacy.chatApply":
@@ -365,6 +365,9 @@ public sealed class DesktopSession : IDisposable
                 return Desk.Run(db,action,args,sweeps.Revision+model.Revision,model.ActiveAccount,args.Flag("watchConnections")?
                     new {peers=device.Run(db,"device.list",args),groups=groups.Run(db,"groupSync.list",args)}:null,
                     lastVersion,storage.Notice);
+            case "maintenance.supportReport":
+                if(usage==null)throw new InvalidOperationException("售后诊断仅限桌面版加密工作区。");
+                return new {text=device.SupportReport(db)};
             case "maintenance.diagnostics":
                 if(usage==null)throw new InvalidOperationException("运行日志仅限桌面版加密工作区。");
                 return new {text=RunLog.Read(file)};

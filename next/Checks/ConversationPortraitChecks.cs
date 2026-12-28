@@ -57,9 +57,24 @@ static class ConversationPortraitChecks
             Workspace.ConversationPortraitTarget(sql,"B",peer,refresh:true)==linked,"设备原图不变时不修改档案版本");
         var next=Workspace.ConversationPortraitTarget(sql,"B",extra)!;
         Workspace.SaveConversationPortrait(sql,"B",1,next,image);
-        Customers.Run(db,"customers.save",Args(new {name="人工清除",phone=extra,photo=""}));
+        int cleared=Args(Customers.Run(db,"customers.save",Args(new {name="人工清除",phone=extra,photo=""}))).Int("id");
         Check(Workspace.ConversationPortraitTarget(sql,"B",extra,refresh:true)==null &&
             sql.Id("SELECT count(*) FROM crm_profile WHERE avatar_data<>''")==1,"以人工选择为准");
+        void RejectResume(object request)
+        {
+            try { Customers.Run(db,"customers.save",Args(request)); }
+            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException) { return; }
+            throw new Exception("未拦截无效的头像恢复请求");
+        }
+        RejectResume(new {id=cleared,version=1,resumePortrait=true});
+        RejectResume(new {id=cleared,version=1,resumePortrait=true,confirm=true,photo=""});
+        Customers.Run(db,"customers.save",Args(new {id=cleared,version=1,resumePortrait=true,confirm=true}));
+        Check(Workspace.ConversationPortraitTarget(sql,"B",extra,refresh:true) is {Photo:true} &&
+            sql.Id("SELECT count(*) FROM crm_history WHERE customer=$p0 AND verb='恢复头像自动更新'",cleared)==1,
+            "显式恢复允许下次授权更新，保留人工操作记录");
+        RejectResume(new {id=cleared,version=2,resumePortrait=true,confirm=true});
+        Customers.Run(db,"customers.save",Args(new {id=cleared,version=2,photo=""}));
+        Check(Workspace.ConversationPortraitTarget(sql,"B",extra,refresh:true)==null,"再次人工删除后重新保护");
         // Archiving a second spelling does not prove it belonged to the same person.
         const string ambiguous="+12025550114";
         var prior=Args(Customers.Run(db,"customers.save",Args(new {name="旧号码",phone=ambiguous[1..]}))).Int("id");

@@ -9,6 +9,7 @@
     <ContainerEnvironmentVariable Include="NEXUS_WEB_DATA" Value="/data" />
     <ContainerPort Include="8080" Type="tcp" />
     <Compile Include="../Core/WebAdminProtocol.cs" Link="WebAdminProtocol.cs" />
+    <Compile Include="../Core/WindowsReleaseProof.cs" Link="WindowsReleaseProof.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
   </ItemGroup>

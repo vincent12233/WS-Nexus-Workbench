@@ -13,6 +13,7 @@ internal sealed class UpdateJob(Func<PackageFeed>? create=null,string? folder=nu
         internal readonly PackageFeed Feed=feed;
         internal readonly CancellationTokenSource Cancel=new(TimeSpan.FromSeconds(45));
         internal Task<PackageFeed.Release> Request=null!;
+        internal (string Origin,string Token)? Managed;
         internal Task<string>? Transfer;
         internal long Bytes;
 
@@ -25,20 +26,30 @@ internal sealed class UpdateJob(Func<PackageFeed>? create=null,string? folder=nu
     }
 
     Check? current;
+    // A legacy check and a cancel must still work with an absent or damaged pairing.
+    public bool NeedsPairing(string action,JsonElement args)=>action switch {
+        "update.check"=>args.Flag("managed"),
+        "update.poll" or "update.download"=>current?.Managed!=null,
+        _=>false
+    };
+
     public void Stop()
     {
         current?.Dispose();
         current=null;
     }
 
-    public object Run(string action,JsonElement args)
+    public object Run(string action,JsonElement args,(string Origin,string Token)? access=null)
     {
         if(action=="update.check")
         {
-            if(!args.Flag("confirmed"))throw new ArgumentException("请确认从本项目的 GitHub 发行页检查版本。");
-            var token=args.Text("token",512);
+            if(!args.Flag("confirmed"))throw new ArgumentException("请先确认更新来源。");
+            var managed=args.Flag("managed");
+            if(managed && access==null)throw new InvalidOperationException("请先在 Web 管理中配对本机并核对下载权限。");
+            var token=managed?access!.Value.Token:args.Text("token",512);
             Stop();
-            var job=current=new Check(create?.Invoke()??new PackageFeed());
+            var job=current=new Check(create?.Invoke()??(managed?new PackageFeed(access!.Value.Origin):new PackageFeed()))
+                {Managed=managed?access:null};
             var ct=job.Cancel.Token;
             job.Request=Task.Run(()=>job.Feed.LatestAsync(token,ct),ct);
             return new {ticket=job.Ticket};
@@ -46,6 +57,11 @@ internal sealed class UpdateJob(Func<PackageFeed>? create=null,string? folder=nu
         var item=current;
         if(item==null || item.Ticket!=args.Text("ticket"))throw new InvalidOperationException("本次检查已结束，请重新检查。");
         if(action=="update.stop"){Stop();return new {};}
+        if(item.Managed!=null && item.Managed!=access)
+        {
+            Stop();
+            throw new InvalidOperationException("设备配对或授权已变化，已取消本次更新。");
+        }
         if(action=="update.download")
         {
             if(!args.Flag("confirmed") || !item.Request.IsCompletedSuccessfully || item.Transfer!=null)
@@ -54,7 +70,7 @@ internal sealed class UpdateJob(Func<PackageFeed>? create=null,string? folder=nu
             if(selected.Version<=Current || args.Text("digest")!=selected.Digest)
                 throw new InvalidOperationException("版本不适用或校验信息有变，请重新检查。");
             var destination=folder??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads","WS Nexus");
-            var token=args.Text("token",512);
+            var token=item.Managed?.Token??args.Text("token",512);
             item.Cancel.CancelAfter(TimeSpan.FromMinutes(15));
             var ct=item.Cancel.Token;
             item.Transfer=Task.Run(()=>item.Feed.DownloadAsync(selected,destination,token,

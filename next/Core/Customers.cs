@@ -12,6 +12,13 @@ namespace Nexus;
 /// <summary>One customer identity, separate profile metadata and reversible local changes.</summary>
 public static class Customers
 {
+    // A manual import or removal stays protected until the operator explicitly
+    // opts back in. Use the append-only history so existing records retain their choice.
+    internal const string ManualPortrait = """
+        coalesce((SELECT ph.verb='更换头像' FROM crm_history ph
+                  WHERE ph.customer=c.id AND ph.verb IN ('更换头像','恢复头像自动更新')
+                  ORDER BY ph.id DESC LIMIT 1),0)
+        """;
     public const string UpgradeV3 = """
         CREATE TABLE IF NOT EXISTS crm_duplicate(
             id INTEGER PRIMARY KEY,batch INTEGER NOT NULL REFERENCES crm_batch(id),
@@ -648,6 +655,30 @@ public static class Customers
             {string.Join(',',Profile.Select(k=>k+"=excluded."+k))}
             """;
 
+        // Preview and save must classify a row identically, including an existing
+        // customer whose group was frozen while a bulk edit was being prepared.
+        string? FilingIssue(Dictionary<string,object?>? old,Dictionary<string,string> next)
+        {
+            var phone=Normalize(next["phone"]);
+            if (old==null || phone!=Value(old,"phone") ||
+                new[]{"group_name","group_code","channel","group_status"}.Any(k=>Value(old,k)!=next[k]))
+            {
+                long generation=Maintenance.Generation(sql,"");
+                // Keep the common new-import lookup on the generation/phone key.
+                if(sql.Id("""
+                    SELECT 1 FROM ws_group_filing WHERE generation=$p0 AND group_id IS NULL
+                    AND phone IN (ltrim($p1,'+'),'+'||ltrim($p1,'+')) LIMIT 1
+                    """,generation,phone)>0 || old!=null && sql.Id("""
+                    SELECT 1 FROM ws_group_filing WHERE generation=$p0 AND group_id IS NULL
+                    AND (phone=$p1 OR customer=$p2) LIMIT 1
+                    """,generation,Value(old,"phone"),Id(old))>0)
+                    return "跨群登记已暂停，请先在群组监控中指定唯一有效群。";
+            }
+            if(old!=null && Id(old,"effective_group_id")>0 && next["group_status"]!=Value(old,"group_status"))
+                return "群状态已由有效群更新，请刷新客户资料。";
+            return null;
+        }
+
         int Write(Dictionary<string,object?>? old, Dictionary<string,string> next, string verb)
         {
             var id = old==null ? 0 : Id(old);
@@ -656,14 +687,7 @@ public static class Customers
             Date(next["created_day"]);
             bool newNumber = old==null || phone!=Value(old,"phone");
             if (newNumber) CheckIdentity(phone,id);
-            if ((newNumber || old!=null && new[]{"group_name","group_code","channel","group_status"}.Any(k=>Value(old,k)!=next[k]))
-                && sql.Id("""
-                    SELECT 1 FROM ws_group_filing WHERE generation=$p0 AND group_id IS NULL
-                    AND (phone IN ($p1,$p2) OR (customer<>0 AND customer=$p3))
-                    """,Maintenance.Generation(sql,""),phone,old==null?"":Value(old,"phone"),id)>0)
-                throw new InvalidOperationException("跨群登记已暂停，请先在群组监控中指定唯一有效群。");
-            if(old!=null && Id(old,"effective_group_id")>0 && next["group_status"]!=Value(old,"group_status"))
-                throw new InvalidOperationException("群状态已由有效群更新，请刷新客户资料。");
+            if(FilingIssue(old,next) is string issue)throw new InvalidOperationException(issue);
             if (old==null)
             {
                 id = (int)sql.Id("""
@@ -700,6 +724,17 @@ public static class Customers
         {
             RejectRegistry(a);
             var old = a.Int("id")==0 ? null : Current(a);
+            if(a.Flag("resumePortrait"))
+            {
+                if(old==null || !a.Flag("confirm") || a.TryGetProperty("photo",out _) || Id(old,"locked")!=0 ||
+                    sql.Id($"SELECT {ManualPortrait} FROM ws_customer c WHERE c.id=$p0 AND c.avatar IS NULL",Id(old))!=1)
+                    throw new InvalidOperationException("头像保护状态已变化，请重新打开客户资料核对。");
+                int customer=Id(old);
+                sql.Exec("UPDATE ws_customer SET version=version+1 WHERE id=$p0",customer);
+                History(customer,"恢复头像自动更新","保留现图，允许已授权连接更新");
+                sql.Log("恢复头像自动更新","客户 #"+customer);
+                return new {id=customer};
+            }
             var fields = FieldsOf(old);
             foreach (var k in Fields) fields[k]=TextField(a,k,fields[k]);
             if (old==null && fields["created_day"]=="") fields["created_day"]=DateTime.Today.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
@@ -1049,9 +1084,6 @@ public static class Customers
                     if (PhoneIssue(row,phone) is string problem) return Skip(problem);
                     if (!seen.Add(phone)) return Skip("同批次已出现此号码。","重复");
                     existing.TryGetValue(phone,out old);
-                    if (old==null && sql.Id("SELECT 1 FROM ws_group_filing WHERE generation=$p0 AND phone=$p1 AND group_id IS NULL",
-                        Maintenance.Generation(sql,""),phone)!=0)
-                        return Skip("跨群登记已暂停，请先指定唯一有效群。");
                     if (old==null && archived.Contains(phone))
                         return Skip("号码有封存记录，请先核实归属。");
                     if (old!=null && Id(old,"locked")==1) return Skip("此档案已锁定，请人工核实。");
@@ -1075,6 +1107,7 @@ public static class Customers
                 if (old==null && next["name"]=="") return Skip("请补充客户姓名。");
                 if (old==null && next["created_day"]=="") next["created_day"]=DateTime.Today.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                 Date(next["created_day"]);
+                if(FilingIssue(old,next) is string issue)return Skip(issue);
                 string due=Date(row.Text("due"));
                 if (old!=null && !bulk) due="";
                 if (!changed && due=="") return Skip(bulk?"保持原值":"已有同号客户，没有空白字段可补。",bulk?"未变":"重复");

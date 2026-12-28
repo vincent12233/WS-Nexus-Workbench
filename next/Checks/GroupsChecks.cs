@@ -276,6 +276,10 @@ public static class GroupsChecks
             Assert(N(applied,"created")==0 && N(applied,"held")==2 &&
                 sql.Id("SELECT count(*) FROM ws_customer WHERE phone=$p0",number)==0 &&
                 N(Conflict(number),"customerId")==0,"首次跨群观察顺序无关，不建档");
+            var alias=JsonSerializer.SerializeToElement(Customers.Run(db,"customers.preview",
+                JsonSerializer.SerializeToElement(new {rows=new[]{new {name="号码异写",phone="+"+number}}})));
+            Assert(Text(alias.GetProperty("rows")[0],"reason").Contains("跨群登记已暂停"),
+                "号码添加前导加号不绕过跨群暂停");
             var oldChoice=Choice(number,b);
             var laterJoin=new {groupId=b,phone=number,source="复核-"+number,kind="join",stamp="2026-05-03 15:00"};
             Assert(N(Call("event",laterJoin),"held")==1 && N(Call("event",laterJoin),"duplicates")==1,"重复提醒去重");
@@ -352,6 +356,48 @@ public static class GroupsChecks
         Call("ignore",new {groupId=review,ids=new[]{unresolvedId}});
         Assert(N(Read(),"total")==2,"忽略冲突后恢复原目标，不重建回执");
         Assert(N(Call("list",new {tab="members",groupId=review,nonVip=true}),"total")==2,"无标签成员可独立筛选");
+
+        {
+            const string number="0980004444";
+            int original=Create("correct-A"), alternate=Create("correct-B");
+            JsonElement Crm(string action,object args)=>JsonSerializer.SerializeToElement(
+                Customers.Run(db,"customers."+action,JsonSerializer.SerializeToElement(args)));
+            Call("event",new {groupId=original,kind="join",source="原群",phone=number,stamp=before});
+            Call("event",new {groupId=alternate,kind="join",source="候选群",phone=number,stamp=before});
+            int customerId=N(Conflict(number),"customerId");
+            int normal=N(Crm("save",new {name="另一个客户",phone="0980004445"}),"id");
+            int Version()=> (int)sql.Id("SELECT version FROM ws_customer WHERE id=$p0",customerId);
+            var edits=new[]{new {id=customerId,version=Version(),channel="新渠道"},new {id=normal,version=1,channel="新渠道"}};
+            var editPlan=Crm("preview",new {bulk=true,rows=edits});
+            Assert(Text(editPlan.GetProperty("rows")[0],"reason").Contains("跨群登记已暂停") &&
+                Text(editPlan.GetProperty("rows")[1],"status")=="修改","预览提前标出已暂停的来源变更");
+            Crm("apply",new {bulk=true,rows=edits,confirm=true,revision=Text(editPlan,"revision")});
+            Assert(sql.Id("SELECT count(*) FROM crm_profile WHERE customer=$p0 AND channel='新渠道'",normal)==1 &&
+                sql.Id("SELECT count(*) FROM crm_profile WHERE customer=$p0 AND channel='转介'",customerId)==1,
+                "批量提交跳过暂停登记项，其余行仍按预览保存");
+            Call("designate",Choice(number,original));
+            var statusPlan=Crm("preview",new {bulk=true,rows=new[]{new {id=customerId,version=Version(),group_status="已退群"}}});
+            Assert(Text(statusPlan.GetProperty("rows")[0],"reason").Contains("有效群"),"自动群状态在批量预览阶段受保护");
+            object Correct(int groupId,bool confirm=true,string reason="工作人员核对") => new {
+                generation=Maintenance.Generation(sql,""),phone=number,customerId,groupId,reassign=true,confirm,reason,
+                revision=Text(Call("conflicts",new {customerId,reassign=true}).GetProperty("rows")[0],"revision")};
+            Reject("designate",Correct(original));
+            Reject("designate",Correct(alternate,false));
+            Reject("designate",Correct(alternate,reason:""));
+            var stale=Correct(alternate);
+            Call("event",new {groupId=alternate,kind="leave",source="新观察",phone=number,stamp="2026-02-03 10:00"});
+            Reject("designate",stale);
+            var change=Correct(alternate);
+            Call("designate",change);
+            Reject("designate",change);
+            Assert(sql.Id("SELECT group_id FROM ws_group_filing WHERE customer=$p0",customerId)==alternate &&
+                sql.Id("SELECT count(*) FROM crm_profile WHERE customer=$p0 AND group_code='correct-A' AND group_status='已退群'",customerId)==1,
+                "重新指定仅采用新有效群的最新状态，保留原来源");
+            Call("designate",Correct(original));
+            Assert(sql.Id("SELECT group_id FROM ws_group_filing WHERE customer=$p0",customerId)==original &&
+                sql.Id("SELECT count(*) FROM crm_history WHERE customer=$p0 AND verb='重新指定有效群' AND detail LIKE '%工作人员核对%'",customerId)==2,
+                "重新指定可撤回为原群，每次均有原因记录");
+        }
 
         // Original WS-Nexus one-group frame, native headers and Zhike linked directory.
         const string jid="1234567890@g.us", other="12345-67890@g.us", title="授权目录";

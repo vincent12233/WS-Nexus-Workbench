@@ -42,6 +42,79 @@ internal static class PackageFeedChecks
         return data.ToArray();
     }
 
+    static async Task ManagedUpdates(RSA key,byte[] zip)
+    {
+        const string origin="https://updates.example.org";
+        const string route=origin+"/api/downloads/windows";
+        const string stem="WS-Nexus-999.5.4-Windows-x64";
+        var digest=Convert.ToHexStringLower(SHA256.HashData(zip));
+        var token=new string('a',43);
+        var data=zip;
+        var protocol="WS-Nexus-Desktop/stable/signpath/v2";
+        var valid=string.Join('\n',protocol,"vincent12233/WS-Nexus-Desktop","531","v999.5.4",
+            new string('b',40),stem+"-Setup.exe sha256:"+digest,stem+".zip sha256:"+digest,"SHA256SUMS.txt sha256:"+digest);
+        byte[] Metadata(string text,bool corrupt=false)
+        {
+            var proof=Encoding.ASCII.GetBytes(text);
+            var signature=key.SignData(proof,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
+            if(corrupt)signature[1]^=1;
+            return JsonSerializer.SerializeToUtf8Bytes(new {proof,signature,zipBytes=zip.LongLength});
+        }
+        var metadata=Metadata(valid);
+        var status=HttpStatusCode.OK;
+        HttpResponseMessage Respond(HttpRequestMessage request)
+        {
+            var uri=request.RequestUri!.AbsoluteUri;
+            Check(request.Method==HttpMethod.Get && request.Headers.Authorization?.ToString()=="Bearer "+token,"设备授权");
+            Check(uri==route || uri==route+"/"+stem+".zip","企业更新仅访问配对站点");
+            if(status!=HttpStatusCode.OK)return new(status){Headers={Location=new Uri("https://other.example.org/")}};
+            return new(HttpStatusCode.OK){Content=new ByteArrayContent(uri==route?metadata:data)};
+        }
+        using var feed=new PackageFeed(new Handler(Respond),key.ExportParameters(false),origin);
+        Task<PackageFeed.Release> Latest()=>feed.LatestAsync(token,default);
+        await Reject<InvalidOperationException>(()=>feed.LatestAsync("",default));
+        foreach(var code in new[]{HttpStatusCode.Found,HttpStatusCode.Forbidden,HttpStatusCode.ServiceUnavailable})
+        {
+            status=code;
+            await Reject<InvalidOperationException>(Latest);
+        }
+        status=HttpStatusCode.OK;
+        foreach(var bytes in new[]{Metadata(valid,true),Metadata(valid.Replace("vincent12233/","other/")),
+            Metadata(valid.Replace("v999.5.4","v999.5.4-rc")),Metadata(valid.Replace(protocol,"WS-Nexus-Desktop/stable/v1")),
+            Metadata(valid.Replace(".zip ",".exe ")),Metadata(valid+"\n")})
+        {
+            metadata=bytes;
+            await Reject<InvalidDataException>(Latest);
+        }
+        metadata=Metadata(valid);
+        var updates=new UpdateJob(()=>new PackageFeed(new Handler(Respond),key.ExportParameters(false),origin));
+        var request=JsonSerializer.SerializeToElement(new {managed=true,confirmed=true,token="ignored"});
+        Check(updates.NeedsPairing("update.check",request) && !updates.NeedsPairing("update.stop",request),"配对读取范围");
+        await Reject<InvalidOperationException>(()=>Task.FromResult(updates.Run("update.check",request)));
+        var start=JsonSerializer.SerializeToElement(updates.Run("update.check",request,(origin,token)));
+        try
+        {
+            Check(!start.GetRawText().Contains(token) && updates.NeedsPairing("update.poll",start),"配对凭据仅在本机后端使用");
+            await Reject<InvalidOperationException>(()=>Task.FromResult(updates.Run("update.poll",start,(origin,new string('b',43)))));
+            Check(!updates.NeedsPairing("update.poll",start),"替换设备授权后停止更新任务");
+        }
+        finally {updates.Stop();}
+        var release=await Latest();
+        Check(release.Digest==digest && release.AssetId==531,"企业正式版发布证明");
+        var folder=Directory.CreateTempSubdirectory("ws-managed-test-");
+        try
+        {
+            Task<string> Download()=>feed.DownloadAsync(release,folder.FullName,token,_=>{},default);
+            data=zip.ToArray();
+            data[0]^=1;
+            await Reject<InvalidDataException>(Download);
+            Check(!folder.EnumerateFiles().Any(),"校验失败不得保留下载");
+            data=zip;
+            Check(File.ReadAllBytes(await Download()).SequenceEqual(zip),"企业更新校验并保存");
+        }
+        finally {folder.Delete(true);}
+    }
+
     internal static async Task Run()
     {
         const string api="https://api.github.com/repos/vincent12233/WS-Nexus-Next/releases/";
@@ -52,6 +125,7 @@ internal static class PackageFeedChecks
         byte[] release=[],manifest=[],bytes=[];
         var zip=Package();
         using var testKey=RSA.Create(2048);
+        await ManagedUpdates(testKey,zip);
         void Publish(string version=current,string? name=null,bool oldSignature=false,bool prerelease=false,
             bool draft=false,string? tag=null,byte[]? payload=null)
         {

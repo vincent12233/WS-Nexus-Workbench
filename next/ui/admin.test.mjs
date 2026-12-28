@@ -86,6 +86,26 @@ test('pairing polls a pending exchange and applies committed desk settings just 
   assert.equal(h.delay(),undefined)
 })
 
+test('channel reporting opt-in and withdrawal trigger an immediate sync and never overlap pending requests',async()=>{
+  const h=harness()
+  h.respond(paired)
+  await h.client.start()
+  h.respond({...paired,detailed:true})
+  assert.equal(await h.client.reporting(true),true)
+  assert.deepEqual(h.calls.at(-1),['webAdmin.reporting',{enabled:true,confirm:true}])
+  assert.equal(h.delay(),0)
+  h.respond({state:{...paired,detailed:true,pending:true},options:null})
+  await h.fire()
+  assert.equal(await h.client.reporting(false),false)
+  assert.equal(h.delay(),1000)
+  h.respond({state:{...paired,detailed:true},options:null})
+  await h.fire()
+  h.respond({...paired,detailed:false})
+  assert.equal(await h.client.reporting(false),true)
+  assert.deepEqual(h.calls.at(-1),['webAdmin.reporting',{enabled:false,confirm:true}])
+  assert.equal(h.delay(),0)
+})
+
 test('locking cancels polling, ignores stale settings and blocks concurrent bridge calls',async()=>{
   const h=harness()
   h.respond(paired)

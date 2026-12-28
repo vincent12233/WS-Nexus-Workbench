@@ -7,12 +7,13 @@ internal sealed partial class DeviceImport
 {
     // Listing options is local. A matching phone alone, a group membership or a
     // connection that allows only text must never initiate a device request.
-    static (string Source,string UpdatedAt,bool CanSave) PortraitPolicy(ModuleDb sql,int customer,int version)
+    static (string Source,string UpdatedAt,bool CanSave,bool CanResume) PortraitPolicy(ModuleDb sql,int customer,int version)
     {
-        var row=sql.Rows("""
+        var row=sql.Rows($"""
             SELECT c.avatar IS NOT NULL OR coalesce(p.locked,0),
-                EXISTS(SELECT 1 FROM crm_history h WHERE h.customer=c.id AND h.verb='更换头像'),
-                CASE WHEN h.verb='更换头像' THEN '本机导入'
+                {Customers.ManualPortrait},
+                CASE WHEN h.verb='更换头像' AND h.detail='已移除' THEN '已移除'
+                    WHEN h.verb='更换头像' THEN '本机导入'
                     WHEN h.verb='群组同步' THEN '群成员同步'
                     WHEN h.detail='保存设备头像大图' THEN '设备大图'
                     WHEN h.detail='自动更新设备头像' THEN '设备自动同步'
@@ -27,7 +28,7 @@ internal sealed partial class DeviceImport
             """,r=>(Protected:r.GetBoolean(0),Manual:r.GetBoolean(1),Source:r.GetString(2),UpdatedAt:r.GetString(3)),
             customer,version).SingleOrDefault();
         if(row.Source==null)throw Changed();
-        return (row.Source,row.UpdatedAt,!row.Protected && !row.Manual);
+        return (row.Source,row.UpdatedAt,!row.Protected && !row.Manual,!row.Protected && row.Manual);
     }
 
     static void CheckPortrait(ModuleDb sql,string account,int customer,int thread,int version,string peer)
@@ -43,7 +44,7 @@ internal sealed partial class DeviceImport
     object ContactSources(SqliteConnection db,ModuleDb sql,JsonElement args)
     {
         int customerId=args.Int("id"),version=args.Int("version");
-        var (source,updatedAt,canSave)=PortraitPolicy(sql,customerId,version);
+        var (source,updatedAt,canSave,canResume)=PortraitPolicy(sql,customerId,version);
         List<object> sources=[];
         if(jobs.Count>0)
         {
@@ -68,7 +69,7 @@ internal sealed partial class DeviceImport
                     connection=job.Ticket,approval=job.ApprovalVersion});
             }
         }
-        return new {source,updatedAt,canSave,sources};
+        return new {source,updatedAt,canSave,canResume,sources};
     }
 
     sealed partial class Job

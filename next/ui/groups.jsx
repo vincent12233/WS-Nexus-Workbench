@@ -30,7 +30,7 @@ const labels={members:'成员名册',events:'进退动态',identity:'身份核�
 const titles={save:'群组设置',roster:'录入名册',event:'人工登记',resolve:'核实成员身份',track:'指定消息',speech:'登记发言',receipt:'登记回执',exclude:'批量排除',detail:'事件详情'}
 const en={
   已补充离群原因:'Departure clarified',全部离群:'All departures',已移除:'Removed','已离群（原因未知）':'Left (reason unknown)',暂停登记:'Registration paused',拒绝登记:'Registration declined',
-  跨群登记核对:'Review cross-group registration',来源群:'Source group',唯一有效群:'Designated group',未指定:'None selected',
+  跨群登记核对:'Review cross-group registration',来源群:'Source group',唯一有效群:'Designated group',未指定:'None selected',重新指定有效群:'Change designated group',
   '登记已暂停，核对跨群记录':'Registration paused · Review groups',非有效群:'Not the designated group',
   筛选姓名待补充的成员:'Filter members missing a name',筛选头像待补充的成员:'Filter members missing a photo',
   上一位成员:'Previous member',下一位成员:'Next member',清除成员筛选:'Clear member filters',移除筛选:'Remove filter',成员筛选条件:'Member filters',
@@ -1076,7 +1076,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       </aside>}
       {selected&&<div class="grp-frame" inert={!!retaining}><MemberPanel key={[generation,groupId,selected.id,selected.customer,selected.version,selected.stamp,selected.linked].join('/')}
         row={selected} revision={loaded.revision} {...{groupId,generation,portrait,roles,t,go,notify,select,startChat,openChat,busy}}
-        review={()=>edit('conflicts',{customerId:selected.customer})}
+        review={reassign=>edit('conflicts',{customerId:selected.customer,reassign})}
         steps={<RecordSteps rows={display.rows} current={selected} open={setFocus} previous={t('上一位成员')} next={t('下一位成员')}/>}
         close={closeMember} retry={()=>retry(selected)} actions={()=>setAction(selected.id)}/></div>}
       {actionRow&&<Modal title={t('成员操作')} close={()=>setAction(null)}>
@@ -1089,7 +1089,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
         </div>
       </Modal>}
     </div>}
-    {editor&&(editor.type==='conflicts'?active&&<GroupConflicts customerId={editor.record?.customerId} close={()=>setEditor(null)} refresh={refresh}/>:
+    {editor&&(editor.type==='conflicts'?active&&<GroupConflicts customerId={editor.record?.customerId} reassign={editor.record?.reassign} close={()=>setEditor(null)} refresh={refresh}/>:
       editor.type==='sync'?active&&canSync(catalog.monitor)&&<GroupSync {...editor} close={()=>setEditor(null)} refresh={refresh} notify={notify} go={go}/>:
       editor.type==='batch'?active&&<GroupActions generation={editor.generation} sync={editor.record}
         close={()=>setEditor(null)} setup={canSync(catalog.monitor)?()=>edit('sync'):null} refresh={refresh}/>:

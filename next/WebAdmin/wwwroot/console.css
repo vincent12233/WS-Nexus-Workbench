@@ -73,8 +73,8 @@ button.danger:hover:enabled { background: #931734; border-color: transparent }
 aside { background: var(--navy); position: sticky; top: 0; padding: 28px 16px; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 38px }
 aside .brand { padding: 0 14px }
 nav { display: grid; gap: 6px }
-nav button { padding: 12px 16px; color: #c7cfee; background: none; border: none; justify-content: start; gap: 12px; font-size: 15px }
-nav button:hover:enabled { background: #ffffff10; color: white }
+nav :is(button,a) { padding: 12px 16px; color: #c7cfee; background: none; border: none; justify-content: start; gap: 12px; font-size: 15px }
+nav :is(button,a):hover:enabled { background: #ffffff10; color: white }
 nav button[aria-current], nav button[aria-current]:hover:enabled { color: white; background: #5354cf; font-weight: 600 }
 .note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #d1dbff; font-size: 13px; margin: auto 8px 0; border-top: 1px solid #ffffff21; padding-top: 24px }
 .note .icon { color: #68dfc8 }
@@ -174,7 +174,7 @@ dialog .warning { font-size: 13px }
   aside .brand { padding-inline: 5px }
   aside .brand svg { width: 24px; height: 24px }
   nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) }
-  nav button { justify-content: center; padding: 9px 4px; gap: 6px; font-size: 14px }
+  nav :is(button,a) { justify-content: center; padding: 9px 4px; gap: 6px; font-size: 14px }
   .note, header strong { display: none }
   header { height: 54px; gap: 4px }
   #updated { margin-right: auto }
@@ -186,7 +186,7 @@ dialog .warning { font-size: 13px }
 }
 @media (max-width: 640px) {
   :root { --gutter: 14px }
-  nav button { flex-direction: column; font-size: 13px }
+  nav :is(button,a) { flex-direction: column; font-size: 13px }
   aside { padding: 14px 10px 10px }
   .topline { margin-bottom: 16px }
   #picker { order: 3; width: 100%; max-width: none }
@@ -215,3 +215,14 @@ dialog .warning { font-size: 13px }
   .field input::after { display: none }
   nav button[aria-current] { outline: 2px solid Highlight }
 }
+
+nav a { display: inline-flex; align-items: center; text-decoration: none; border-radius: 8px; line-height: 20px }
+nav a:hover { color: white; background: #323d69 }
+#login label { margin-block: 18px 7px }
+#identity { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+dialog label :is(input, select) { width: 100% }
+@media(max-width:860px) {
+  nav { grid-template-columns: repeat(auto-fit, minmax(85px,1fr)) }
+  nav a { justify-content: center }
+}
+@media(max-width:390px) { nav { grid-template-columns: repeat(3,minmax(0,1fr)) } }

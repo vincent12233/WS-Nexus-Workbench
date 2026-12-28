@@ -65,6 +65,12 @@ def check(call, runtime, role):
     assert not device.commands("desktop-history")
     gap = info()["gap"]
     assert gap["started"] and gap["waiting"] == 1
+    detail = {k: info()[k] for k in ("ticket", "account", "role", "generation", "approval")}
+    detail["gapId"] = gap["marker"]
+    scoped, = call("device.gapDetails", **detail)["rows"]
+    assert scoped["state"] == "waiting" and not scoped["retryable"]
+    assert FIRST not in str(scoped) and CONTACT not in str(scoped)
+    rejected(lambda: call("device.gapDetails", **(detail | dict(generation=999))), "授权|变化")
     # A link that drops again before its first live arrival has no newer
     # anchor. The original authorized window must remain recoverable.
     if role == "support":
@@ -79,6 +85,25 @@ def check(call, runtime, role):
     receive("C", at + 2)
     command = device.request()
     assert command["anchor"]["key"] == "C"
+    if role == "vip":
+        # A timeout can be retried only from the exact same live window, with
+        # explicit consent. Duplicate clicks and stale sessions cannot enqueue.
+        device.reply(command, [], result="timeout")
+        expired = wait(info, lambda d: d["gap"]["review"] == 1)
+        detail["approval"] = expired["approval"]
+        row, = call("device.gapDetails", **detail)["rows"]
+        assert row["key"] == scoped["key"] and row["reason"] == "timeout" and row["retryable"]
+        retry = detail | dict(key=row["key"])
+        rejected(lambda: call("device.gapRetry", **retry), "授权|变化")
+        retry["confirm"] = True
+        for wrong in (dict(key="x"), dict(gapId=-1), dict(approval=-1)):
+            rejected(lambda: call("device.gapRetry", **(retry | wrong)), "授权|变化")
+        call("device.gapRetry", **retry)
+        rejected(lambda: call("device.gapRetry", **retry), "授权|变化")
+        device.reply(command, ["stale"])
+        again = device.request(1)
+        assert command["anchor"] == again["anchor"] and command["request"] != again["request"]
+        command = again
     reply = [dict(id=k, at=t, outgoing=False, body=k) for k, t in (("A", at), ("B", at+1))]
     device.reply(command, reply)
     done = wait(info, lambda d: d["gap"]["checked"] == 1)
@@ -92,18 +117,18 @@ def check(call, runtime, role):
     if group:
         rotate()
         receive("D", at + 4)
-        head = device.request(1)
+        head = device.request(2 if role == "vip" else 1)
         assert head["anchor"]["key"] == "D"
         batch = [dict(id=f"p{i}", at=at+3, outgoing=False, body=f"p{i}") for i in range(50)]
         device.reply(head, batch)
-        second = device.request(2)
+        second = device.request(3 if role == "vip" else 2)
         assert second["anchor"]["key"] == "p49"
         device.reply(second, [dict(id="C", at=at+2, outgoing=False, body="C"), batch[0]])
         done = wait(info, lambda d: d["gap"]["checked"] == 1)
         assert done["gap"]["added"] == 50 and call("chat.unread")[role] == 54
     rotate()
     receive("E", at + 4)
-    late = device.request(3 if group else 1)
+    late = device.request(4 if role == "vip" else 3 if group else 1)
     enable(False)
     device.reply(late, ["revoked"])
     receive("F", at + 5)
@@ -112,7 +137,9 @@ def check(call, runtime, role):
     rotate()
     receive("G", at + 6)
     until(lambda: "G" in rows())
-    assert len(device.commands("desktop-history")) == (4 if group else 2)
+    assert len(device.commands("desktop-history")) == (5 if role == "vip" else 4 if group else 2)
+    assert not info()["gap"]["started"] and not info()["gap"]["marker"]
+    rejected(lambda: call("device.gapDetails", **detail), "授权|变化")
     assert not call("device.list")["errors"]
     summary, = call("device.syncOverview")["rows"]
     assert summary["gapCount"] == 1 and summary["gapSince"]
