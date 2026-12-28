@@ -98,6 +98,16 @@ def linked(call, runtime):
     device.emit("private-command-error", id=key, dispatched=False)
     uncertain(result, "contradiction")
 
+    result, key = submit("receipt without text")
+    device.emit("desktop-ack", phone=CONTACT, id=key, outgoing=True, ack=2)
+    device.emit("private-command-error", id=key, dispatched=True)
+    uncertain(result, "receipt without text")
+
+    result, key = submit("conflicting destination")
+    device.private("conflicting destination", key=key, outgoing=True, ack=2)
+    device.emit("private-command-error", id=key, phone=OTHER, dispatched=True)
+    uncertain(result, "conflicting destination")
+
     result, key = submit("reordered")
     device.emit("private-sent", id=key)
     device.private("reordered", key=key, outgoing=True, ack=1)
@@ -118,7 +128,7 @@ def linked(call, runtime):
     call("device.stop", ticket=ticket)
 
 
-def interrupted(call, runtime):
+def interrupted(call, runtime, command_error=False):
     target = seed_private(call)
     device = HistoryDevice(runtime).profile(SELF)
     scope = dict(scope="single", peer=CONTACT)
@@ -132,7 +142,7 @@ def interrupted(call, runtime):
     def available():
         return call("send.available", account="A", peer=CONTACT)["available"]
 
-    for index, text in enumerate(("early receipt", "inline receipt", "unconfirmed")):
+    for index, text in enumerate(("early receipt", "inline receipt", "unconfirmed", "changed approval")):
         state = read()
         call("workspace.draft", **target, expectedDraft=state["draft"], text=text)
         proof = dict(target, generation=state["generation"], expectedDraft=text, lastId=state["lastId"])
@@ -142,16 +152,28 @@ def interrupted(call, runtime):
         device.emit("desktop-ack", phone=OTHER, id=key, outgoing=True, ack=4)
         if index == 0:
             device.emit("desktop-ack", phone=CONTACT, id=key, outgoing=True, ack=3)
-        device.private(text, key=key, outgoing=True, ack=2 if index == 1 else 0)
-        # The socket closes before the helper's final private-sent event.
-        device.emit("reconnecting")
-        wait(available, lambda ready: not ready)
-        device.emit("online")
-        wait(available, bool)
-        wait_for_result(call, result, "unknown" if index == 2 else "sent")
+        device.private(text, key=key, outgoing=True, ack=2 if index in (1, 3) else 0)
+        if index == 3:
+            # The same socket can become available again with a different
+            # archive approval. The previous observation cannot clear a draft.
+            device.emit("archive-wait")
+            device.emit("archive-ready")
+        # The helper can lose its final private-sent event either because
+        # the socket closes or because the SDK throws after dispatch.
+        if command_error:
+            device.emit("private-command-error", id=key, dispatched=True)
+        else:
+            device.emit("reconnecting")
+            wait(available, lambda ready: not ready)
+            device.emit("online")
+            wait(available, bool)
+        wait_for_result(call, result, "unknown" if index >= 2 else "sent")
         saved = read()
         assert len(device.commands("send")) == index + 1
-        if index == 2:
+        if index == 3:
+            assert saved["draft"] == text and saved["deliveryWarning"]
+            assert len(saved["messages"]) == index
+        elif index == 2:
             assert saved["draft"] == text and saved["deliveryWarning"]
             call("send.prepare", **dict(proof, lastId=saved["lastId"]), expect_error="阻止重复发送")
             # The phone can send just the ACK after reconnecting. The earlier
@@ -234,6 +256,8 @@ def unlinked(call, runtime, delayed=False, link_before_echo=False):
 
 if __name__ == "__main__":
     with temporary_device(HELD) as runtime:
+        with TemporaryDirectory() as home, workspace(home, create=True) as call:
+            interrupted(call, runtime, command_error=True)
         for migrate in (True, False):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 unlinked(call, runtime, delayed=True, link_before_echo=migrate)

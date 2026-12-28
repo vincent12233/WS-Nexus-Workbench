@@ -42,36 +42,90 @@ const item = (name, value) => el('div', 'datum', el('dt', '', name), el('dd', ''
 const pending = invites => invites.filter(i => Date.parse(i.expiresAt) > Date.now())
 
 const scopes = {all:'全部设备', review:'消息待核对', stale:'上报超时', missing:'缺少渠道数据'}
+const freshnessMs = 150000
+const channelNames = {all:'全部渠道', assistant:'助理私聊', third:'三方私聊', support:'客服群聊', vip:'VIP 群聊'}
+const issues = {
+  pendingSend:{label:'发送结果未知',unit:'条',help:'在「发送异常」查看待核对明细，对照手机后再决定是否重发。'},
+  reviewWindows:{label:'断线待核对',unit:'次',help:'在「接收排查」查看断线时间，逐段对照手机上的消息。'},
+  unconfirmedRead:{label:'已读未确认',unit:'条',help:'在「已读待查」检查连接和回传授权，再核对手机未读。'}
+}
+
+function reviewDetails(channels, {channel='all',issue='all'} = {}) {
+  const reported = channels.filter(row => channel === 'all' || row.role === channel)
+  const affected = new Set()
+  const reasons = []
+  for (const row of reported) {
+    const parts = []
+    for (const [key, info] of Object.entries(issues)) {
+      if (!(row[key] > 0)) continue
+      affected.add(key)
+      if (issue === 'all' || issue === key) parts.push(info.label + ' ' + count(row[key]) + ' ' + info.unit)
+    }
+    if (parts.length) reasons.push(roles[row.role] + ' · ' + parts.join('，'))
+  }
+  return {reported:reported.length > 0, affected, reasons}
+}
+
 // Pending reads are in transit. Silence and the age of a message are never
 // evidence of a gap. Only the last server-received snapshot can raise a flag.
 function assess(d, now) {
   if (!d.lastSeen) return {kind:'missing', label:'等待首次上报'}
   const age = now - Date.parse(d.lastSeen)
   if (!Number.isFinite(age) || age < 0) return {kind:'missing', label:'上报时间待核实'}
-  if (age >= 150000) return {kind:'stale', label:'上报超时'}
+  if (age >= freshnessMs) return {kind:'stale', label:'上报超时'}
   const channels = d.status?.channels
   if (!channels?.length) return {kind:'missing', fresh:true}
-  const reasons = []
-  for (const row of channels) {
-    const issues = [
-      row.pendingSend > 0 && '发送结果未知 ' + count(row.pendingSend) + ' 条',
-      row.reviewWindows > 0 && '断线待核对 ' + count(row.reviewWindows) + ' 次',
-      row.unconfirmedRead > 0 && '已读未确认 ' + count(row.unconfirmedRead) + ' 条'
-    ].filter(Boolean)
-    if (issues.length) reasons.push(roles[row.role] + ' · ' + issues.join('，'))
-  }
+  const {reasons} = reviewDetails(channels)
   return {kind:reasons.length ? 'review' : 'clear', fresh:true, reasons}
 }
 
 export function deviceSummary(devices, now = Date.now(), historical = false) {
   const totals = {all:devices.length, review:0, stale:0, missing:0}
+  let nextExpiry = Infinity
   const rows = devices.map(device => {
     if (historical) return {device, check:{kind:'history', label:'历史快照'}}
     const check = assess(device, now)
+    if (check.fresh) nextExpiry = Math.min(nextExpiry, Date.parse(device.lastSeen) + freshnessMs)
     if (check.kind !== 'clear') totals[check.kind]++
     return {device, check}
   })
-  return {totals, rows, historical}
+  return {totals, rows, historical, nextExpiry}
+}
+
+// Count devices, not messages. An issue in another channel on the same
+// device must not qualify it for the selected channel.
+export function reviewDevices(summary, filters = {}) {
+  const counts = {all:0, pendingSend:0, reviewWindows:0, unconfirmedRead:0}
+  const rows = []
+  let reported = 0
+  for (const {device,check} of summary.rows) {
+    if (!check.fresh || check.kind === 'missing') continue
+    const details = reviewDetails(device.status.channels, filters)
+    if (details.reported) reported++
+    if (details.affected.size) counts.all++
+    for (const key of details.affected) counts[key]++
+    if (details.reasons.length) rows.push({device,check:{...check,reasons:details.reasons}})
+  }
+  return {reported, counts, rows}
+}
+
+function reviewControls(result, filters, change) {
+  function choices(key, label, options) {
+    const select = el('select')
+    select.id = 'review-' + key
+    for (const [value,text] of Object.entries(options)) select.add(new Option(text,value))
+    select.value = filters[key]
+    select.onchange = () => change({...filters,[key]:select.value})
+    return el('label','',label,select)
+  }
+  const labels = {all:'全部事项'}
+  for (const [key,info] of Object.entries(issues)) labels[key] = info.label
+  for (const key of Object.keys(labels)) labels[key] += ' · ' + count(result.counts[key]) + ' 台'
+  const status = el('small','', count(result.reported) + ' 台近期上报 · ' + count(result.rows.length) + ' 台符合条件')
+  status.setAttribute('role','status')
+  return el('div','review-controls',
+    choices('channel','渠道',channelNames), choices('issue','待核对事项',labels),
+    button('重置',()=>change({channel:'all',issue:'all'}),'link'),status)
 }
 
 function filterDevices(totals, go, active) {
@@ -149,28 +203,36 @@ export function enterprise(data, edit, remove, unavailable) {
   return nodes
 }
 
-function channels(rows, check) {
+function channels(rows, check, filters) {
   if (!rows) return el('section','panel',heading('渠道汇总'),el('p','blank','请在新版桌面端的 Web 管理中开启渠道汇总。'))
   if (!rows.length) return el('section','panel',heading('渠道汇总'),el('p','blank','此次快照没有可统计的消息渠道。'))
+  const review = check.fresh && reviewDetails(rows,filters || {})
+  const steps = review && [...review.affected].filter(key => !filters || filters.issue === 'all' || filters.issue === key)
   const table = el('table','',el('thead','',el('tr','',...['渠道','实时新增','历史补收','今日导入','上报时距上次新增','发送待核对','已读排队','已读未确认','待核对断线'].map(label=>el('th','',label)))),
-    el('tbody','',...rows.map(row=>el('tr','',el('th','',roles[row.role]),
+    el('tbody','',...rows.map(row=>el('tr',check.fresh && row.role === filters?.channel ? 'review-match' : '',el('th','',roles[row.role]),
       ...[row.live,row.recovered,row.imported].map(value=>el('td','',count(value))),
       el('td','',row.lastLiveMinutes==null?'暂无':row.lastLiveMinutes===0?'不足 1 分钟':row.lastLiveMinutes+' 分钟'),
       ...['pendingSend','pendingRead','unconfirmedRead','reviewWindows'].map(key=>el('td','',
         check.fresh && key !== 'pendingRead' && row[key] ? badge(count(row[key]),'amber') : count(row[key])))))))
   table.setAttribute('aria-label','渠道汇总')
   return el('section','panel',heading('渠道汇总',!check.fresh ? badge('历史快照') : null),
-    check.kind === 'review' ? el('div','warning channel-review',
-      ...check.reasons.map(reason => el('div','',reason)),
-      el('div','','请在这台设备的「消息同步中心」核对记录。发送结果未知时，请先对照手机再决定是否重发。')) : null,
+    review && review.reasons.length ? el('div','warning channel-review',
+      ...review.reasons.map(reason => el('div','',reason)),
+      el('strong','','请在这台设备的「消息同步中心」核对'),
+      ...steps.map(key => el('div','',issues[key].help))) : null,
+    filters && review && !review.reasons.length ? el('p','review-cleared',
+      review.reported ? '最新快照中没有符合原筛选条件的事项。' : '这台设备近期没有上报所选渠道。') : null,
     el('div','table-wrap',table),
     el('small','','以上次上报为准。实时、补收和已读按当前后台接收任务累计，任务重启会重置。今日导入按设备当地消息日期统计旧记录。发送和断线待核对来自本地记录。未确认数量不代表手机未读条数。'))
 }
 
-export function overview(d, go, canEdit, summary) {
+export function overview(d, go, canEdit, summary, review) {
   const status = d.status
   const check = summary.rows.find(row => row.device === d).check
-  const filters = summary.historical ? null : filterDevices(summary.totals, go)
+  const filters = review ? el('div','review-back',
+    button('返回待核对列表',()=>go('devices',d.id,'review'),'link','arrow'),
+    summary.historical ? null : el('small','',channelNames[review.channel] + ' · ' + (issues[review.issue]?.label || '全部事项'))
+  ) : summary.historical ? null : filterDevices(summary.totals, go)
   const head = el('section', 'panel device', icon('monitor'),
     el('div', 'expand', heading(d.name, state(check)),
       el('p', '', '最近上报 · ' + time(d.lastSeen))),
@@ -178,17 +240,19 @@ export function overview(d, go, canEdit, summary) {
   if (!status) return [filters, head, empty('等待设备上报', '请在已配对的桌面端解锁工作区，稍后刷新本页。')]
   const totals = key => status.accounts.reduce((sum, a) => sum + a[key], 0)
   const frequency = status.backupMinutes
+  const details = channels(status.channels, check, review)
   return [
     filters, head,
     !check.fresh && !summary.historical ? el('p', 'warning', check.kind === 'stale'
       ? '超过 150 秒未上报。设备可能已锁定、退出或断网。以下为最后一次快照。'
       : '上报时间无法核实。以下只显示历史快照，请检查时间并刷新。') : null,
+    review ? details : null,
     el('section', 'panel metrics',
       metric('在线账号', totals('online'), totals('total'), 'signal'),
       metric('可接收账号', totals('authorized'), totals('total'), 'shield'),
       metric('当日接收', status.received, null, 'receive'),
       metric('当日发送', status.sent, null, 'send')),
-    channels(status.channels, check),
+    review ? null : details,
     el('div', 'split',
       el('section', 'panel', heading('账号状态'),
         accountsTable(status.accounts),
@@ -204,21 +268,26 @@ export function overview(d, go, canEdit, summary) {
   ]
 }
 
-export function devices(data, go, revoke, canEdit, summary, scope) {
+export function devices(data, go, revoke, canEdit, summary, scope, filters, change) {
   const invites = pending(data.invites)
-  const rows = summary.rows.filter(row => summary.historical || scope === 'all' || row.check.kind === scope)
+  const review = !summary.historical && scope === 'review' && reviewDevices(summary,filters)
+  const rows = review ? review.rows : summary.rows.filter(row => summary.historical || scope === 'all' || row.check.kind === scope)
+  const emptyText = !data.devices.length ? '还没有设备完成配对。' :
+    review && !review.reported ? '暂无符合渠道条件的近期上报。请检查设备连接及桌面端的渠道汇总设置。' :
+    review ? '已上报的设备中没有符合条件的待核对事项。' : '没有符合筛选条件的设备。'
   return [
     el('section', 'panel', heading('已配对设备', el('small', '', data.devices.length + ' 台')),
       summary.historical ? el('p','filter-hint','以下为上次读取的全部设备，已暂停按状态筛选。') :
         filterDevices(summary.totals, go, scope),
       summary.historical ? null : el('small','filter-hint','仅按最近 150 秒内上报的渠道汇总判断消息待核对项。未上报与没有新消息均不能说明漏信。'),
-      !rows.length ? el('p', 'blank', data.devices.length ? '没有符合筛选条件的设备。' : '还没有设备完成配对。') : null,
+      review ? reviewControls(review,filters,change) : null,
+      !rows.length ? el('p', 'blank', emptyText) : null,
       ...rows.map(({device:d,check}) => el('div', 'line',
         el('div', 'expand', heading(d.name, state(check)), el('small', '', '配对于 ' + time(d.pairedAt)),
           el('small', '', '最近上报 ' + time(d.lastSeen)),
           check.kind === 'missing' && check.fresh ? el('small','','暂无渠道汇总') : null,
           ...(check.reasons || []).map(reason => el('small','reason',reason))),
-        el('div', 'buttons', button(check.kind === 'review' ? '查看待核对项' : '查看', () => go('home', d.id)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
+        el('div', 'buttons', button(check.kind === 'review' ? '查看待核对项' : '查看', () => go('home', d.id, scope)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
           revoke ? button('撤销访问', () => revoke(d, false), 'risk') : null)))),
     el('section', 'panel', heading('待配对', el('small', '', invites.length + ' 个')),
       !invites.length ? el('p', 'blank', '当前没有有效的配对码。') : null,

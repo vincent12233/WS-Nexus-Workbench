@@ -150,6 +150,30 @@ test('desktop replies quote only the selected peer and capture the new text once
     channel.close();
 });
 
+test('a private reply verifies the returned quote text, peer and author before capture',async()=>{
+    const events=[],channel=privateChannel(phone,null,name=>events.push(name),()=>true,()=>false);
+    const quote={id:'original',outgoing:false,text:'selected text'},id='F'.repeat(32);
+    const cmd={action:'send',phone,id,text:'reply',quote};
+    let contextInfo,calls=0;
+    channel.attach({async sendMessage(){
+        calls++;
+        return {...item(id,'',true),message:{extendedTextMessage:{text:'reply',contextInfo}}};
+    }});
+    await channel.open();
+    const valid={stanzaId:quote.id,quotedMessage:{conversation:quote.text},participant:peer};
+    for(const bad of [{quotedMessage:{conversation:'not the selected message'}},
+        {participant:'12025550999@s.whatsapp.net'},{remoteJid:'123456789@g.us'}]){
+        contextInfo={...valid,...bad};
+        await assert.rejects(channel.command({...cmd},undefined,true),/unconfirmed/);
+    }
+    assert(!events.includes('private-sent') && !events.includes('private-text'));
+    contextInfo=valid;
+    await channel.command({...cmd},undefined,true);
+    assert.equal(calls,4);
+    assert.equal(events.filter(e=>e==='private-sent').length,1);
+    channel.close();
+});
+
 test('an invalid quote fails before dispatch and a mismatched confirmation never retries as plain text',async()=>{
     const events=[],id='A'.repeat(32),channel=privateChannel(phone,null,name=>events.push(name),()=>true,()=>false);
     let calls=0;

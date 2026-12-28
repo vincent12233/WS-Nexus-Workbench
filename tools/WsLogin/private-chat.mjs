@@ -40,6 +40,14 @@ export function privateAck(item){
         return item.status-1;
 }
 
+// A local SDK result can be pending. Never use a control payload, another
+// message's text or an explicit error to confirm a text submission.
+export function matchesSentText(item,peer,text){
+    const message=privateContent(item,peer,''),at=Number(item.messageTimestamp);
+    return Number.isSafeInteger(at) && at>0 && privateAck(item)!==-1 &&
+        (message?.conversation || message?.extendedTextMessage?.text)===text;
+}
+
 export function privateText(item,peer,lid) {
     const key=item?.key;
     const address=base(key?.remoteJid), alt=base(key?.remoteJidAlt);
@@ -153,7 +161,7 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
                 throw Error('unconfirmed change');
             return reacting?at:Number(sent.messageTimestamp);
         },
-        async command(cmd,archiveGrant,desktopPrivate=false){
+        async command(cmd,archiveGrant,desktopPrivate=false,authorized=()=>true){
             if(!online || !active() || cmd.phone!==phone)throw Error('conversation unavailable');
             if(cmd.action==='history'){if(cmd.anchor && (!oldest || cmd.anchor.at<oldest.at))oldest=cmd.anchor;if(oldest)await history();else status('anchor');return;}
             if(cmd.action==='read'){
@@ -164,8 +172,8 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
                 if(active() && typeof cmd.id==='string' && cmd.id.length<=64)emit('private-read',{id:cmd.id});
                 return;
             }
-            if(cmd.action!=='send' || !/^[A-F0-9]{32}$/.test(cmd.id) || typeof cmd.text!=='string' ||
-                !cmd.text.trim() || cmd.text.length>16000)throw Error('invalid send');
+            if(cmd.action!=='send' || typeof cmd.id!=='string' || !/^[A-F0-9]{32}$/.test(cmd.id) || typeof cmd.text!=='string' ||
+                !cmd.text.trim() || cmd.text.length>16000 || cmd.text.includes('\0'))throw Error('invalid send');
             const options={messageId:cmd.id},quote=cmd.quote;
             if(quote!=null){
                 if(!desktopPrivate || typeof quote.id!=='string' || !quote.id || quote.id.length>160 || /[@\s\p{Cc}]/u.test(quote.id) ||
@@ -177,9 +185,18 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
             cmd.dispatched=true;
             const sent=await socket.sendMessage(peer,{text:cmd.text},options);
             if(!active())return;
-            if(sent?.key?.id!==cmd.id || sent.key.fromMe!==true ||
-                quote && sent.message?.extendedTextMessage?.contextInfo?.stanzaId!==quote.id ||
-                !record(sent,false,archiveGrant))throw Error('unconfirmed send');
+            if(!authorized() || sent?.key?.id!==cmd.id || sent.key.fromMe!==true ||
+                !matchesSentText(sent,peer,cmd.text))throw Error('unconfirmed send');
+            if(quote){
+                const ref=sent.message?.extendedTextMessage?.contextInfo;
+                const author=base(ref?.participant);
+                if(ref?.stanzaId!==quote.id || ref.quotedMessage?.conversation!==quote.text ||
+                    ref.remoteJid && !same(ref.remoteJid) ||
+                    ref.participant && (!author || (quote.outgoing
+                        ? ![socket.user?.id,socket.user?.lid].some(id=>base(id)===author)
+                        : !same(author))))throw Error('unconfirmed quote');
+            }
+            if(!record(sent,false,archiveGrant))throw Error('unconfirmed send');
             if(autoBackfill() && !requested && oldest && oldest.key===sent.key.id)void history();
             emit('private-sent',{id:cmd.id});
         }
