@@ -2,7 +2,7 @@
 
 WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看助理会话、群组动态和客户档案，核对聊天原文后再更新资料。工作区保存在本机，使用 SQLCipher 加密。
 
-**[下载 Windows 正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)**　·　[首次使用](docs/guide/README.md)　·　[操作手册](next/README.md)　·　[0.2.27 回归记录](docs/next/recovery-0.2.27.md)
+**[下载 Windows 正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)**　·　[首次使用](docs/guide/README.md)　·　[操作手册](next/README.md)　·　[0.4.2 源码验收记录](docs/next/verification-0.4.2.md)
 
 ![消息工作台，左侧按业务状态筛选会话，右侧对照聊天原文核对客户资料](docs/guide/workbench-0.2.27.png)
 
@@ -10,6 +10,7 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 
 ## 0.4.2 源码变更
 
+- Windows 支持在较深的本机目录中创建、校验和恢复加密快照。原有快照无需重新生成。
 - 助理和三方私聊分别保留跨天待回复。同步中心列出逐会话断线核对、重试和已读回传暂停原因。客服、VIP 群在目录延迟时短暂保留新群首批消息，核对授权后才接收。
 - 跨群登记的预览和保存使用同一规则。更正唯一有效群需说明原因并确认，原来源群不变。支持恢复头像自动更新、跟进看板分列翻页和完整日历统计。
 - 独立云端后台增加员工权限、设备额度和到期管理。渠道汇总由本机单独授权。企业下载中心可提供已经签名发布的 Windows 正式版，桌面可核验发布证明并手动下载。

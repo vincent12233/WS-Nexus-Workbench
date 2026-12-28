@@ -337,6 +337,7 @@ public static class MaintenanceChecks
         PortraitLifecycle();
         for(int version=2;version<DesktopSession.SchemaVersion;version++) OlderBackup(version);
         Disk();
+        if (OperatingSystem.IsWindows()) LongBackupPath();
         ResetWorkspace();
         ConcurrentRestore();
     }
@@ -578,6 +579,45 @@ public static class MaintenanceChecks
         Run(db,"restore",new {id=current,preview=Preview(db,current),confirm=Confirm});
         Ensure(live.Id("SELECT count(*) FROM as_group_reply WHERE message=1 AND owner='负责人'")==1,
             "v14 加密备份保存群待回复负责人");
+    }
+
+    private static void LongBackupPath()
+    {
+        var folder=Directory.CreateTempSubdirectory("ws-long-");
+        try
+        {
+            using var db=DesktopSession.Connect(Path.Combine(folder.FullName,"test.db"),
+                Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),true);
+            var sql=new ModuleDb(db);
+            sql.Exec("INSERT INTO ws_account(code) VALUES('original')");
+            // Exercise both a long signed filename and a directory deep enough to affect the staging file.
+            string previous="";
+            foreach(int depth in new[]{90,210})
+            {
+                var chosen=folder.CreateSubdirectory("备份 #"+new string('a',depth)).FullName;
+                Run(db,"directory",new {folder=chosen,previous,authorize=true});
+                previous=chosen;
+                string id=Run(db,"backup").Text("id");
+                string file=Directory.EnumerateFiles(chosen,"*.wsbackup",SearchOption.AllDirectories).Single();
+                Ensure(file.Length>=260,"长路径快照覆盖 Windows 路径边界");
+                string digest=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));
+                var result=Run(db,"verifyBackup",new {id});
+                var timeout=System.Diagnostics.Stopwatch.StartNew();
+                while(result.TryGetProperty("ticket",out var ticket))
+                {
+                    Ensure(timeout.Elapsed<TimeSpan.FromSeconds(60),"长路径快照校验超时");
+                    Thread.Sleep(20);
+                    result=Run(db,"verifyBackup",new {ticket=ticket.GetString()});
+                }
+                Ensure(result.Text("digest")==digest,"长路径快照只读校验");
+                sql.Exec("INSERT INTO ws_account(code) VALUES('later')");
+                Run(db,"restore",new {id,preview=Preview(db,id),confirm=Confirm});
+                Ensure(sql.Id("SELECT count(*) FROM ws_account WHERE code='original'")==1 &&
+                    sql.Id("SELECT count(*) FROM ws_account WHERE code='later'")==0 &&
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))==digest,"长路径恢复保留原快照");
+            }
+        }
+        finally {folder.Delete(true);}
     }
 
     private static void Disk()
