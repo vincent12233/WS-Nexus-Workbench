@@ -142,3 +142,107 @@ test('a canceled private history lookup cannot mutate the archive index',async()
     await receiving;
     assert.deepEqual(effects,[]);
 });
+
+const phone='+12025550101',peer='12025550101@s.whatsapp.net',alias='38@lid';
+function privatePage(getLIDForPN,extra={}){
+    const results=[],links=[],reads=[],remembered=[];
+    const history=desktopHistory({
+        connectionId,onDemand:6,emit:(_,body)=>results.push(body),active:()=>true,groupChat:false,
+        includes:p=>p===phone,allowed:async()=>true,archive:{permits:()=>true,link:(a,b)=>links.push([a,b])},
+        remember:(_,key)=>remembered.push(key.id),onRead:item=>{if(item.status===4)reads.push(item.key.id);},...extra
+    });
+    const socket={fetchMessageHistory:async()=>info.peerDataRequestSessionId,signalRepository:{lidMapping:{getLIDForPN}}};
+    const start=()=>history.command({...command,phone},socket);
+    const receive=(messages,metadata)=>history.receive({...info,messages,...metadata},socket);
+    return {start,receive,history,results,links,reads,remembered};
+}
+const original=(id,remoteJid=peer,fromMe=false,status)=>({
+    key:{id,remoteJid,fromMe},message:{conversation:id},messageTimestamp:1729999999,status
+});
+
+test('a scoped page can use its own verified address pair before the SDK cache is populated',async()=>{
+    const p=privatePage(async()=>null);
+    await p.start();
+    await p.receive([original('cold','38:4@lid'),original('other','77@lid'),original('known')],
+        {lidPnMappings:[{lid:alias,pn:peer},{lid:'77@lid',pn:'12025550102@s.whatsapp.net'}]});
+    assert.deepEqual(p.results[0].texts.map(m=>m.id),['cold','known']);
+    assert.deepEqual(p.links,[[peer,alias]]);
+    assert.ok(!p.results[0].partial);
+});
+
+test('a private replay across phone and LID keeps 50 distinct texts, its best ACK and read proof',async()=>{
+    const p=privatePage(async()=>alias);
+    await p.start();
+    await p.receive([original('echo',alias,true,1),original('echo',peer,true,4),
+        original('copy',peer,false,1),original('copy',alias,false,4),
+        ...Array.from({length:48},(_,i)=>original('n'+i))]);
+    const [result]=p.results;
+    assert.equal(result.texts.length,50);
+    assert.equal(result.texts.at(-1).id,'n47');
+    assert.equal(result.texts[0].ack,3);
+    assert.deepEqual(p.reads,['copy']);
+    assert.equal(p.remembered.length,50);
+});
+
+test('a conflicting private replay cannot attest to the recovery boundary or send read hints',async()=>{
+    const p=privatePage(async()=>alias);
+    await p.start();
+    await p.receive([original('edge',peer,false,4),{...original('edge',alias),message:{conversation:'different'}}]);
+    assert.deepEqual(p.results.map(r=>[r.result,r.texts]),[['unavailable',[]]]);
+    assert.deepEqual([...p.remembered,...p.reads],[]);
+});
+
+test('an unresolved address keeps the page partial even if a known live boundary was found',async()=>{
+    const p=privatePage(async()=>null);
+    await p.start();
+    await p.receive([original('unverified',alias,false,4),original('edge')]);
+    assert.equal(p.results[0].partial,true);
+    assert.deepEqual(p.results[0].texts.map(m=>m.id),['edge']);
+    assert.deepEqual(p.reads,[]);
+});
+
+test('a stalled local lookup cannot hold the session for 45 seconds or mutate a settled page',async t=>{
+    t.mock.timers.enable({apis:['setTimeout']});
+    const late=Promise.withResolvers(),p=privatePage(()=>late.promise);
+    await p.start();
+    const receiving=p.receive([original('held',alias),original('edge')]);
+    t.mock.timers.tick(1500);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(p.results.length,1);
+    assert.equal(p.results[0].partial,true);
+    assert.deepEqual(p.remembered,['edge']);
+    late.resolve(alias);await receiving;
+    assert.deepEqual(p.links,[]);
+});
+
+test('a disputed identity during a scoped lookup cannot be resurrected by its cached alias',async()=>{
+    let valid=true;
+    const late=Promise.withResolvers(),p=privatePage(()=>late.promise,{
+        historyGuard:()=>item=>valid||item.key.remoteJid===peer
+    });
+    await p.start();
+    const receiving=p.receive([original('stale',alias,false,4),original('edge')]);
+    valid=false;late.resolve(alias);await receiving;
+    assert.equal(p.results[0].partial,true);
+    assert.deepEqual(p.remembered,['edge']);
+    assert.deepEqual([...p.links,...p.reads],[]);
+});
+
+test('unidentified private rows never expose a body or a read hint, and known foreign rows stay out',async()=>{
+    const p=privatePage(async()=>null);
+    await p.start();
+    const unknown={...original('unknown',alias,false,4),get message(){throw Error('not a verified peer');}};
+    await p.receive([unknown,original('edge')]);
+    assert.equal(p.results[0].result,'returned');
+    assert.equal(p.results[0].partial,true);
+    assert.deepEqual(p.remembered,['edge']);
+    assert.deepEqual(p.reads,[]);
+});
+
+test('two phone aliases claiming one peer cannot overwrite the archive binding',async()=>{
+    const p=privatePage(async()=>alias);
+    await p.start();
+    await p.receive([original('conflict','39@lid')],{lidPnMappings:[{lid:'39@lid',pn:peer}]});
+    assert.equal(p.results[0].result,'unavailable');
+    assert.deepEqual(p.links,[]);
+});

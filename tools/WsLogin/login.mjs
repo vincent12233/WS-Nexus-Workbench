@@ -289,10 +289,20 @@ function connect(restore){
     let archiveGrant,waitForNumber,clearPrivate,checkPrivate,scopeVersion=0;
     const readGrant=phone=>{
         const archived=archiveGrant,version=scopeVersion,customers=known,enrollment=known?.get(phone);
-        // Until the peer is known, any roster change invalidates the lookup.
-        // A known peer only needs uninterrupted permission for that customer.
-        return ()=>active() && !restore && !awaitingGrant && archived===archiveGrant && version===scopeVersion &&
-            (phone?includes(phone) && enrollment===known?.get(phone):customers===known);
+        const roster=rosterVersion;
+        return (resolved,checked=false)=>{
+            if(!active() || restore || awaitingGrant || archived!==archiveGrant || version!==scopeVersion)return false;
+            // Outbound operations are always bound to their original grant.
+            if(phone)return includes(phone) && enrollment===known?.get(phone);
+            if(customers===known)return true;
+            if(!customers || !known || !resolved)return false;
+            // A phone receipt may resolve its address after a roster refresh.
+            // Compare that customer's enrollment, never just their presence.
+            if(customers.has(resolved))return customers.get(resolved)===known.get(resolved);
+            // Only a successful customer check may admit a new enrollment
+            // from the next snapshot. A later removal/re-add cannot qualify.
+            return checked && followCustomers && known.get(resolved)===roster+1;
+        };
     };
     const onRead=desktopChat?(item,scope)=>embedded(item,scope):undefined;
     const includeArchived=(phone,key)=>archiveGrant?.(phone,key);
@@ -449,7 +459,7 @@ function connect(restore){
             if(pendingRead===request)pendingRead=undefined;
         }
     }
-    const history=desktopChat?desktopHistory({connectionId,emit,active,groupChat,includes,selected,readGrant,
+    const history=desktopChat?desktopHistory({connectionId,emit,active,groupChat,includes,selected,readGrant,historyGuard,
         allowed,archive,includeArchived,onDemand:ht.ON_DEMAND,remember,onRead,ownMember,
         withReactions:(item,peer)=>withReactions(item,peer,quickLookup)}):null;
     const selfAddress=jid=>typeof jid==='string' && jid && ownMember({identity:jid.replace(/:\d+(?=@)/,'')});
@@ -796,10 +806,9 @@ function connect(restore){
         });
         current.ev.on('messaging-history.set',batch=>{
             if(history?.owns(batch)){
-                const manual=privateBatch(batch);
-                // A manual page cannot clear a conflict from account sync.
-                const page=desktopPrivate && disputed.size?{...manual,messages:checkedHistory(manual,disputed).batch.messages}:manual;
-                void history.receive(page,current);
+                // Check the original page under the request's identity guard.
+                // Silently filtering disputed keys here would hide a partial page.
+                void history.receive(privateBatch(batch),current);
                 return;
             }
             if(!transportLive() || desktopGroups)return;
@@ -1558,7 +1567,7 @@ function connect(restore){
     const slots=new Map(),early=[],notices=new Map();
     function pruneWatchState(){
         for(const [id,attempt] of recentSends)
-            if(attempt && watchSelection.get(attempt.jid)!==attempt.token)recentSends.set(id,null);
+            if(attempt?.jid && watchSelection.get(attempt.jid)!==attempt.token)recentSends.set(id,null);
         if(!watchEvents)return notices.clear();
         for(const [key,event] of notices)if(watchSelection.get(event.jid)!==event.token)notices.delete(key);
     }
@@ -1579,19 +1588,57 @@ function connect(restore){
         return true;
     }
     const textDigest=text=>createHash('sha256').update(text,'utf16le').digest('hex');
+    // On a verified same-account reconnect retain the bounded command IDs.
+    // Copy only the target and digest for a still-watched plain text. A new
+    // grant must supply its own ACK, never a prior token, body or receipt.
+    const priorCommand=Symbol();
+    function roomSendGuards(){
+        return Array.from(recentSends,([id,attempt])=>attempt?.jid && watchSelection.get(attempt.jid)===attempt.token
+            ?[id,attempt.jid,attempt.digest]:[id]);
+    }
+    function renewRoomSends(next){
+        for(const [id,jid,digest] of restore?.roomSends??[]){
+            const token=next.get(jid);
+            recentSends.set(id,token?{jid,token,digest}:priorCommand);
+        }
+    }
+    // Same precedence as Workspace.MergeAck. A stale server ACK cannot
+    // reverse a failure, but proof of actual delivery can.
+    function mergeRoomAck(prior,next){
+        if(prior===undefined)return next;
+        const best=Math.max(prior,next);
+        return best<2 && (prior===-1 || next===-1)?-1:best;
+    }
+    function roomReceipt(state,data){
+        if(state==='desktop-ack' && data.outgoing && selected(data.jid,data.token)){
+            const attempt=recentSends.get(data.id);
+            if(attempt?.jid===data.jid && attempt.token===data.token && !attempt.echoed){
+                // The ordinary early-ACK queue lasts 30s. Pair a delayed
+                // echo during the full send window even if that queue drained.
+                const now=performance.now();
+                const prior=attempt.expires>now?attempt.ack:undefined;
+                const ack=mergeRoomAck(prior,data.ack);
+                if(ack!==prior){attempt.ack=ack;attempt.expires=now+45000;}
+            }
+        }
+        return emit(state,data);
+    }
     function takeRoomEcho(item,row,jid,token){
         const {key}=item,attempt=recentSends.get(key.id);
-        if(!attempt || attempt.jid!==jid || attempt.token!==token || !row ||
+        // An ID kept only for command replay protection cannot suppress
+        // ordinary phone traffic on a new subscription.
+        if(attempt===priorCommand)return true;
+        if(!attempt || attempt.echoed || attempt.jid!==jid || attempt.token!==token || !row ||
             row.at<1230768000 || row.at>Math.floor(Date.now()/1000)+86400 ||
             key.remoteJidAlt && key.remoteJidAlt!==jid ||
             [key.participant,key.participantAlt,item.participant].some(address=>address && !selfAddress(address)) ||
             textDigest(row.body)!==attempt.digest)return false;
         const ref=privateContent(item,jid,'')?.extendedTextMessage?.contextInfo;
         if(ref?.stanzaId || ref?.quotedMessage)return false;
-        // The desktop joins the body with a separate, same-room ACK. An
-        // upsert's own status must never turn an uncertain send into success.
+        // Only an independent receipt can supply a positive ACK.
         if(row.ack>0)delete row.ack;
-        recentSends.set(key.id,null);
+        if(attempt.expires>performance.now())row.ack=mergeRoomAck(row.ack,attempt.ack);
+        attempt.echoed=true;
         return true;
     }
     function live(){
@@ -1759,7 +1806,7 @@ function connect(restore){
         const readKey=linked || !isLid(sender)?{sender,linked}:undefined;
         files.group(item,{jid,token,author:number+'@s.whatsapp.net',fresh:fresh||undefined},readKey);
     }
-    const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
+    const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit:roomInbox?roomReceipt:emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
         listenRoomReceipts:listener=>{observeRoomReceipt=listener;},
         groupChat,watch:jid=>watchSelection.get(jid),selected});
@@ -1825,11 +1872,14 @@ function connect(restore){
         }
         if(cmd.action==='group-send'){
             const {jid,id,token,text,file,quote}=cmd;
+            // A replay with missing fields cannot prove that the first
+            // request stayed local. Only the original may report a result.
+            if(desktopGroups && attempted(id))return;
             if(!groupChat || cmd.connectionId!==connectionId || !selected(jid,token) ||
                 typeof id!=='string' || !/^[A-F0-9]{32}$/.test(id) || typeof text!=='string' ||
                 (file==null ? !text.trim() || text.length>16000 : !groupFiles || text.length>1024 || !file?.name) ||
                 (desktopGroups && text.includes('\0')))throw Error('invalid group send');
-            if(desktopGroups && !firstAttempt(id,recentSends))return;
+            if(desktopGroups)firstAttempt(id,recentSends);
             if(!await allowed(jid) || !selected(jid,token) || (file && !groupFiles))throw Error('group unavailable');
             const options={messageId:id};
             if(quote!=null){
@@ -1889,6 +1939,7 @@ function connect(restore){
                 if(files)mediaRooms=new Set(cmd.groups.filter(row=>row.media===true).map(row=>row.jid));
             }
             watchSelection=next;
+            if(roomInbox && restore?.rooms)renewRoomSends(next);
             if(roomInbox)confirmDiscovery(cmd.allRooms===true && haveDirectory);
             if(restore?.rooms && !renewedRooms)renewedRooms=new Map(next);
             pruneWatchState();
@@ -2026,7 +2077,7 @@ function connect(restore){
             clearTimeout(offlineTimer);
             pending.length=heldPhone.length=0;
             if(roomInbox && (watchSelection.size || discoverRooms))
-                restore={identity,rooms:new Set(watchSelection.keys()),allRooms:discoverRooms};
+                restore={identity,rooms:new Set(watchSelection.keys()),allRooms:discoverRooms,roomSends:roomSendGuards()};
             if(desktopPrivate && (known || discover || chats.size))restore??={identity,known,followCustomers,discover,disputed};
             if(desktopGroups)watchSelection.clear();
             if(!privateMode) current.ws.off('CB:notification,type:w:gp2',onNotice);

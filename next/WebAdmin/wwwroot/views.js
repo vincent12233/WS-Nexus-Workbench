@@ -41,7 +41,7 @@ const empty = (title, hint, control) => el('section', 'panel empty', icon('monit
 const item = (name, value) => el('div', 'datum', el('dt', '', name), el('dd', '', value))
 const pending = invites => invites.filter(i => Date.parse(i.expiresAt) > Date.now())
 
-const scopes = {all:'全部设备', review:'消息待核对', stale:'上报超时', missing:'缺少渠道数据'}
+const scopes = {all:'全部设备', review:'消息待核对', changes:'近期变化', stale:'上报超时', missing:'缺少渠道数据'}
 const freshnessMs = 150000
 const channelNames = {all:'全部渠道', assistant:'助理私聊', third:'三方私聊', support:'客服群聊', vip:'VIP 群聊'}
 const issues = {
@@ -66,6 +66,52 @@ function reviewDetails(channels, {channel='all',issue='all'} = {}) {
   return {reported:reported.length > 0, affected, reasons}
 }
 
+// Keep only a bounded set of aggregate counters in this tab. The first
+// report after a gap, a re-pairing or a clock regression is a new baseline.
+export function compareReports(previous, devices, now = Date.now()) {
+  const next = new Map()
+  for (const device of devices) {
+    const seen = Date.parse(device.lastSeen)
+    const prior = previous.get(device.id)
+    if (!device.id || !Number.isFinite(seen) || seen > now || now-seen >= freshnessMs ||
+        !device.status?.channels?.length) continue
+    const values = new Map(), changes = new Map()
+    // Do not compare replays to each other after an out-of-order response.
+    if (prior?.seen > seen) {
+      next.set(device.id,{seen:prior.seen,values,changes})
+      continue
+    }
+    const continuous = prior && now-prior.seen < freshnessMs
+    for (const row of device.status.channels) {
+      if (!Object.hasOwn(channelNames,row.role) || row.role === 'all') continue
+      for (const issue of Object.keys(issues)) {
+        const key = row.role + '/' + issue
+        const to = row[issue]
+        if (!Number.isSafeInteger(to) || to < 0) continue
+        values.set(key,to)
+        if (!continuous || !prior.values.has(key)) continue
+        const from = prior.values.get(key), change = prior.changes.get(key)
+        if (from !== to && prior.seen === seen) values.delete(key)
+        else if (from !== to) changes.set(key,{role:row.role,issue,from,to,at:seen})
+        else if (from === to && change && now-change.at < freshnessMs) changes.set(key,change)
+      }
+    }
+    next.set(device.id,{seen,values,changes})
+  }
+  return next
+}
+
+// A background refresh may have replaced a change before the click arrived.
+export function dismissChanges(history, rows) {
+  for (const {device,check} of rows) {
+    const current = history.get(device.id)?.changes
+    for (const change of check.changes || []) {
+      const key = change.role + '/' + change.issue
+      if (current?.get(key) === change) current.delete(key)
+    }
+  }
+}
+
 // Pending reads are in transit. Silence and the age of a message are never
 // evidence of a gap. Only the last server-received snapshot can raise a flag.
 function assess(d, now) {
@@ -79,22 +125,28 @@ function assess(d, now) {
   return {kind:reasons.length ? 'review' : 'clear', fresh:true, reasons}
 }
 
-export function deviceSummary(devices, now = Date.now(), historical = false) {
+export function deviceSummary(devices, now = Date.now(), historical = false, history) {
   const totals = {all:devices.length, review:0, stale:0, missing:0}
-  let nextExpiry = Infinity
+  let nextExpiry = Infinity, changeCount = 0
   const rows = devices.map(device => {
     if (historical) return {device, check:{kind:'history', label:'历史快照'}}
     const check = assess(device, now)
     if (check.fresh) nextExpiry = Math.min(nextExpiry, Date.parse(device.lastSeen) + freshnessMs)
+    const report = history?.get(device.id)
+    if (check.fresh && check.kind !== 'missing' && report?.seen === Date.parse(device.lastSeen)) {
+      check.changes = [...report.changes.values()].filter(change => now-change.at < freshnessMs)
+      if (check.changes.length) changeCount++
+      for (const change of check.changes) nextExpiry = Math.min(nextExpiry,change.at+freshnessMs)
+    }
     if (check.kind !== 'clear') totals[check.kind]++
     return {device, check}
   })
-  return {totals, rows, historical, nextExpiry}
+  return {totals, rows, historical, nextExpiry, changeCount}
 }
 
 // Count devices, not messages. An issue in another channel on the same
 // device must not qualify it for the selected channel.
-export function reviewDevices(summary, filters = {}) {
+export function reviewDevices(summary, filters = {}, changesOnly = false) {
   const counts = {all:0, pendingSend:0, reviewWindows:0, unconfirmedRead:0}
   const rows = []
   let reported = 0
@@ -102,14 +154,30 @@ export function reviewDevices(summary, filters = {}) {
     if (!check.fresh || check.kind === 'missing') continue
     const details = reviewDetails(device.status.channels, filters)
     if (details.reported) reported++
-    if (details.affected.size) counts.all++
-    for (const key of details.affected) counts[key]++
-    if (details.reasons.length) rows.push({device,check:{...check,reasons:details.reasons}})
+    const changes = (check.changes || []).filter(c => !filters.channel || filters.channel === 'all' || filters.channel === c.role)
+    const affected = changesOnly ? new Set(changes.map(c => c.issue)) : details.affected
+    if (affected.size) counts.all++
+    for (const key of affected) counts[key]++
+    if (changesOnly) {
+      const matches = changes.filter(c => !filters.issue || filters.issue === 'all' || filters.issue === c.issue)
+      if (matches.length) rows.push({device,check:{...check,changes:matches}})
+    } else if (details.reasons.length) rows.push({device,check:{...check,reasons:details.reasons}})
   }
   return {reported, counts, rows}
 }
 
-function reviewControls(result, filters, change) {
+function changeLines(changes) {
+  return changes.map(({role,issue,from,to,at}) => {
+    const label = from === 0 ? '新出现' : to === 0 ? '已归零' : to > from ? '增加' : '减少'
+    const stamp = new Date(at).toLocaleTimeString('zh-CN',{hour12:false})
+    return el('div','counter-change',badge(label,to > from ? 'amber' : ''),
+      el('span','',channelNames[role] + ' · ' + issues[issue].label),
+      el('strong','',count(from) + ' → ' + count(to) + ' ' + issues[issue].unit),
+      el('time','',stamp))
+  })
+}
+
+function reviewControls(result, filters, change, changesOnly) {
   function choices(key, label, options) {
     const select = el('select')
     select.id = 'review-' + key
@@ -124,14 +192,16 @@ function reviewControls(result, filters, change) {
   const status = el('small','', count(result.reported) + ' 台近期上报 · ' + count(result.rows.length) + ' 台符合条件')
   status.setAttribute('role','status')
   return el('div','review-controls',
-    choices('channel','渠道',channelNames), choices('issue','待核对事项',labels),
+    choices('channel','渠道',channelNames), choices('issue',changesOnly?'变化事项':'待核对事项',labels),
     button('重置',()=>change({channel:'all',issue:'all'}),'link'),status)
 }
 
-function filterDevices(totals, go, active) {
+function filterDevices(summary, go, active) {
+  const totals = {...summary.totals,changes:summary.changeCount}
   const filters = Object.keys(scopes).map(key => {
     const control = button(scopes[key] + ' ' + count(totals[key]), () => go('devices', undefined, key))
     control.dataset.scope = key
+    if (key === 'changes' && totals.changes > 0) control.className = 'has-changes'
     if (active) control.setAttribute('aria-pressed', String(active === key))
     return control
   })
@@ -207,6 +277,8 @@ function channels(rows, check, filters) {
   if (!rows) return el('section','panel',heading('渠道汇总'),el('p','blank','请在新版桌面端的 Web 管理中开启渠道汇总。'))
   if (!rows.length) return el('section','panel',heading('渠道汇总'),el('p','blank','此次快照没有可统计的消息渠道。'))
   const review = check.fresh && reviewDetails(rows,filters || {})
+  const changes = check.fresh && filters?.scope === 'changes' && (check.changes || []).filter(c =>
+    (filters.channel === 'all' || filters.channel === c.role) && (filters.issue === 'all' || filters.issue === c.issue))
   const steps = review && [...review.affected].filter(key => !filters || filters.issue === 'all' || filters.issue === key)
   const table = el('table','',el('thead','',el('tr','',...['渠道','实时新增','历史补收','今日导入','上报时距上次新增','发送待核对','已读排队','已读未确认','待核对断线'].map(label=>el('th','',label)))),
     el('tbody','',...rows.map(row=>el('tr',check.fresh && row.role === filters?.channel ? 'review-match' : '',el('th','',roles[row.role]),
@@ -216,6 +288,8 @@ function channels(rows, check, filters) {
         check.fresh && key !== 'pendingRead' && row[key] ? badge(count(row[key]),'amber') : count(row[key])))))))
   table.setAttribute('aria-label','渠道汇总')
   return el('section','panel',heading('渠道汇总',!check.fresh ? badge('历史快照') : null),
+    changes?.length ? el('div','change-detail',...changeLines(changes),
+      el('small','','计数归零不代表消息已送达或手机已读。')) : null,
     review && review.reasons.length ? el('div','warning channel-review',
       ...review.reasons.map(reason => el('div','',reason)),
       el('strong','','请在这台设备的「消息同步中心」核对'),
@@ -230,9 +304,9 @@ export function overview(d, go, canEdit, summary, review) {
   const status = d.status
   const check = summary.rows.find(row => row.device === d).check
   const filters = review ? el('div','review-back',
-    button('返回待核对列表',()=>go('devices',d.id,'review'),'link','arrow'),
+    button(review.scope === 'changes' ? '返回变化列表' : '返回待核对列表',()=>go('devices',d.id,review.scope),'link','arrow'),
     summary.historical ? null : el('small','',channelNames[review.channel] + ' · ' + (issues[review.issue]?.label || '全部事项'))
-  ) : summary.historical ? null : filterDevices(summary.totals, go)
+  ) : summary.historical ? null : filterDevices(summary, go)
   const head = el('section', 'panel device', icon('monitor'),
     el('div', 'expand', heading(d.name, state(check)),
       el('p', '', '最近上报 · ' + time(d.lastSeen))),
@@ -268,26 +342,32 @@ export function overview(d, go, canEdit, summary, review) {
   ]
 }
 
-export function devices(data, go, revoke, canEdit, summary, scope, filters, change) {
+export function devices(data, go, revoke, canEdit, summary, scope, filters, change, dismiss) {
   const invites = pending(data.invites)
-  const review = !summary.historical && scope === 'review' && reviewDevices(summary,filters)
+  const changesOnly = !summary.historical && scope === 'changes'
+  const review = !summary.historical && (scope === 'review' || changesOnly) && reviewDevices(summary,filters,changesOnly)
   const rows = review ? review.rows : summary.rows.filter(row => summary.historical || scope === 'all' || row.check.kind === scope)
   const emptyText = !data.devices.length ? '还没有设备完成配对。' :
     review && !review.reported ? '暂无符合渠道条件的近期上报。请检查设备连接及桌面端的渠道汇总设置。' :
+    changesOnly ? '暂无符合条件的变化。首次收到渠道上报时只记录当前计数。' :
     review ? '已上报的设备中没有符合条件的待核对事项。' : '没有符合筛选条件的设备。'
   return [
     el('section', 'panel', heading('已配对设备', el('small', '', data.devices.length + ' 台')),
       summary.historical ? el('p','filter-hint','以下为上次读取的全部设备，已暂停按状态筛选。') :
-        filterDevices(summary.totals, go, scope),
-      summary.historical ? null : el('small','filter-hint','仅按最近 150 秒内上报的渠道汇总判断消息待核对项。未上报与没有新消息均不能说明漏信。'),
-      review ? reviewControls(review,filters,change) : null,
+        filterDevices(summary, go, scope),
+      summary.historical ? null : el('small','filter-hint',changesOnly ?
+        '只显示近 150 秒内连续上报的计数变化，每项保留最近一次。接收任务重启可能重置已读计数。归零不代表消息已送达或手机已读。' :
+        '仅按最近 150 秒内上报的渠道汇总判断消息待核对项。未上报与没有新消息均不能说明漏信。'),
+      review ? reviewControls(review,filters,change,changesOnly) : null,
+      changesOnly && rows.length ? el('div','row dismiss-changes',el('small','','清除只影响本页提示，设备记录不变。'),
+        button('清除当前筛选的提示',()=>dismiss(rows),'link')) : null,
       !rows.length ? el('p', 'blank', emptyText) : null,
       ...rows.map(({device:d,check}) => el('div', 'line',
         el('div', 'expand', heading(d.name, state(check)), el('small', '', '配对于 ' + time(d.pairedAt)),
           el('small', '', '最近上报 ' + time(d.lastSeen)),
           check.kind === 'missing' && check.fresh ? el('small','','暂无渠道汇总') : null,
-          ...(check.reasons || []).map(reason => el('small','reason',reason))),
-        el('div', 'buttons', button(check.kind === 'review' ? '查看待核对项' : '查看', () => go('home', d.id, scope)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
+          ...(changesOnly ? changeLines(check.changes) : (check.reasons || []).map(reason => el('small','reason',reason)))),
+        el('div', 'buttons', button(changesOnly ? '查看变化' : check.kind === 'review' ? '查看待核对项' : '查看', () => go('home', d.id, scope)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
           revoke ? button('撤销访问', () => revoke(d, false), 'risk') : null)))),
     el('section', 'panel', heading('待配对', el('small', '', invites.length + ' 个')),
       !invites.length ? el('p', 'blank', '当前没有有效的配对码。') : null,

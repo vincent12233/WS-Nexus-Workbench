@@ -5,6 +5,7 @@ import {privateReaction} from './private-chat.mjs';
 // concerns our own unread count and must never enter that acknowledgement path.
 const base=value=>typeof value==='string'?value.replace(/:\d+(?=@)/,''):'';
 const pn=/^[1-9]\d{6,14}@s\.whatsapp\.net$/;
+const phoneFor=jid=>pn.test(jid)?'+'+jid.split('@')[0]:undefined;
 const lid=/^\d{1,22}@lid$/;
 const room=/^\d{5,20}(?:-\d{5,20})?@g\.us$/;
 const validId=id=>typeof id==='string' && id.length>0 && id.length<=160 && !/[\s@\p{Cc}]/u.test(id);
@@ -45,7 +46,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     // the original stanza, even when folded into an upsert. Never emit here.
     // Keep other members' traffic separate so a busy group cannot evict
     // our own cross-device read evidence. Consume each frame at most once.
-    const frames=new Map(),memberFrames=new Map();
+    const frames=new Map(),memberFrames=new Map(),deliveryFrames=new Map();
     // Several devices may read one message before Baileys flushes a single
     // update. A later frame must not overwrite the matching earlier evidence.
     const frameKey=(jid,token,id,who,at)=>jid+'/'+token+'/'+id+'/'+who+'/'+at;
@@ -58,20 +59,21 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     // 30-second evidence window at admission, under the renewed room token.
     if(groupChat)listenRoomReceipts(node=>{
         const attrs=node?.attrs;
-        if(node?.tag!=='receipt' || !['read','read-self'].includes(attrs?.type) || !active())return;
+        if(node?.tag!=='receipt' || !attrs || ![undefined,'read','read-self'].includes(attrs.type) || !active())return;
         const who=base(attrs.participant),recipient=base(attrs.recipient);
         if(!(pn.test(who) || lid.test(who)))return;
         const own=selfAddress(who),jid=room.test(attrs.from)?attrs.from:attrs.recipient;
         if(!room.test(jid))return;
         if(own){
+            if(attrs.type===undefined)return;
             if(jid===attrs.from?!(pn.test(recipient) || lid.test(recipient)):!selfAddress(base(attrs.from)))return;
-        }else if(attrs.type!=='read' || attrs.recipient!==undefined || jid!==attrs.from)return;
+        }else if(attrs.type==='read-self' || attrs.recipient!==undefined || jid!==attrs.from)return;
         const token=watch(jid),at=seconds(attrs.t);
         if(!token || !selected(jid,token) || !at || !/^\d{1,12}$/.test(attrs.t))return;
         const expires=performance.now()+30000;
         function record(id){
             if(!readableId(id) || id.length>140)return;
-            const cache=own?frames:memberFrames;
+            const cache=own?frames:attrs.type==='read'?memberFrames:deliveryFrames;
             const key=frameKey(jid,token,id,who,at);
             if(cache.size>=512 && !cache.has(key))cache.delete(cache.keys().next().value);
             cache.set(key,expires);
@@ -81,10 +83,12 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         if(list?.tag==='list' && Array.isArray(list.content))
             for(const entry of list.content.slice(0,511))if(entry?.tag==='item')record(entry.attrs?.id);
     });
+    function receiptTime(value){
+        return typeof value==='number' || typeof value?.toNumber==='function'?seconds(value):0;
+    }
     function ownReceipt(receipt,key,token,history=false){
         const who=base(receipt?.userJid),at=receipt?.readTimestamp;
-        if(!(pn.test(who) || lid.test(who)) || !selfAddress(who) ||
-            typeof at!=='number' && typeof at?.toNumber!=='function' || !seconds(at))return false;
+        if(!(pn.test(who) || lid.test(who)) || !selfAddress(who) || !receiptTime(at))return false;
         // A matched on-demand history page carries the phone's own stored
         // UserReceipt fields, without live receipt type conversion.
         if(history)return true;
@@ -162,7 +166,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         const read=!groupChat && status===4 && incoming(key);
         if(!ack && !change && !read || !live() || typeof key?.fromMe!=='boolean' || !validId(id))return;
         if(change && privateEcho)key=privateEcho({key}).key;
-        const jid=base(key.remoteJid);
+        let jid=base(key.remoteJid);
         const fields=ack && {id,outgoing:true,ack:status-1};
         if(groupChat){
             const token=watch(jid);
@@ -179,7 +183,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             return;
         }
         if(key.participant || !receiving())return;
-        const other=base(key.remoteJidAlt);
+        let other=base(key.remoteJidAlt);
         if((change || read) && (selfAddress?.(jid) || selfAddress?.(other)))return;
         if(read){
             if(!current){
@@ -188,10 +192,10 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 // the same scope. A deferred mapping must keep its old grant.
                 if(!current() && active() && await checkPrivate?.())current=readGrant?.()??active;
             }
-            if(!current() || key.participantAlt || disputed.has(jid) || disputed.has(other))return;
-            if(pn.test(jid) && lid.test(other)){
-                try{if(base(await readPeer(other))!==jid)return;}catch{return;}
-            }
+            if(!current(phoneFor(base(retry))) || key.participantAlt || disputed.has(jid) || disputed.has(other))return;
+            // A PN with an alternate LID needs the same verified pair as
+            // the reverse form. Keep the original key for the desktop.
+            if(pn.test(jid) && lid.test(other))[jid,other]=[other,jid];
         }
         let peer=jid;
         if(lid.test(jid)){
@@ -204,9 +208,14 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 const pending=current && mayDefer?statusPeer(jid):undefined;
                 busy=pending===false;
                 if(pending){
-                    const resume=value=>{
-                        if(value && valid() && !disputed.has(jid))
-                            return report(key,status,false,change,grant,value,valid);
+                    const resume=async value=>{
+                        const mapped=base(value),phone=phoneFor(mapped);
+                        if(!phone || other && other!==mapped || disputed.has(jid))return;
+                        if(valid(phone))return report(key,status,false,change,grant,mapped,valid);
+                        // The original message may already have refreshed the
+                        // roster while this read was waiting for its address.
+                        if(!read || !valid(phone,true) || !await checkPrivate?.(phone) || !valid(phone,true))return;
+                        return report(key,status,false,change,grant,mapped,readGrant?.(phone)??active);
                     };
                     // Cache hits retain normal ordering. Slow lookups cannot
                     // block the next receipt or the serial history importer.
@@ -232,21 +241,27 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             }
             if(other && other!==peer)return;
         }else if(other && !lid.test(other) && other!==jid)return;
-        if(!pn.test(peer))return;
-        const phone='+'+peer.split('@')[0];
+        const phone=phoneFor(peer);
+        if(!phone)return;
         const inScope=()=>live() && includes(phone);
         const alias=jid===peer?other:jid;
-        if(!inScope() && !await checkPrivate?.(phone))return;
-        if(current && (!current() || disputed.has(alias) || selfAddress(peer)))return;
+        if(!inScope()){
+            if(current && !current(phone) || !await checkPrivate?.(phone))return;
+            if(current){
+                if(!current(phone,true))return;
+                current=readGrant?.(phone)??active;
+            }
+        }
+        if(current && (!current(phone) || disputed.has(alias) || selfAddress(peer)))return;
         const regular=await allowed(peer,alias);
-        if(!inScope() || current && (!current() || disputed.has(alias)))return;
+        if(!inScope() || current && (!current(phone) || disputed.has(alias)))return;
         const address={phone};
         if(!regular || !archive.permits(peer,alias)){
             if(!grant?.(phone,key))return;
             address.archived=true;
         }
         if(ack)emit('desktop-ack',{...fields,...address});
-        if(read && current())sendRead(key,address);
+        if(read && current(phone))sendRead(key,address);
         if(change){
             const reaction=change.mine!==undefined;
             if(address.archived || archive.permits(peer,alias,reaction?Math.floor(change.at/1000):change.at))
@@ -285,6 +300,36 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     if(!groupChat)socket.ev.on('messages.reaction',async rows=>{
         for(const {key,reaction} of rows)await react(key,reaction);
     });
+    function otherMember(who){
+        const self=base(lid.test(who)?socket.user?.lid:socket.user?.id);
+        return self!==who && !selfAddress(who) && (pn.test(who) && pn.test(self) || lid.test(who) && lid.test(self));
+    }
+    // Baileys can fold member receipts into the outgoing upsert, suppressing
+    // message-receipt.update. Observe even a duplicate echo that the text
+    // importer will skip. Neither its status nor its body is receipt evidence.
+    if(groupChat)socket.ev.on('messages.upsert',({messages,type})=>{
+        if(!active() || !['notify','append'].includes(type))return;
+        for(const item of messages){
+            const key=item?.key,jid=key?.remoteJid;
+            if(key?.fromMe!==true || !readableId(key.id) || !room.test(jid) || key.remoteJidAlt ||
+                !Array.isArray(item.userReceipt) ||
+                [key.participant,key.participantAlt,item.participant].some(id=>id && !selfAddress(base(id))))continue;
+            const token=watch(jid);
+            if(!token || !selected(jid,token))continue;
+            let status=0;
+            for(const receipt of item.userReceipt){
+                const who=base(receipt?.userJid);
+                if(!otherMember(who))continue;
+                // Untyped receipt stanzas are delivery only. A read needs
+                // the same group's actual read stanza, sender, ID and time.
+                if(consumeFrame(deliveryFrames,key,token,who,receiptTime(receipt.receiptTimestamp)))status=3;
+                if(consumeFrame(memberFrames,key,token,who,receiptTime(receipt.readTimestamp))){
+                    status=4;break;
+                }
+            }
+            if(status)void report(key,status,true);
+        }
+    });
     if(groupChat)socket.ev.on('message-receipt.update',async rows=>{
         for(const {key,receipt} of rows){
             const who=base(receipt?.userJid);
@@ -292,22 +337,23 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 // For a live receipt Baileys instead uses participant for the
                 // reader. Never reuse it as the original message's author.
                 const jid=key.remoteJid,token=watch(jid);
-                if(!active() || base(key.participant)!==who || key.participantAlt || !ownReceipt(receipt,key,token))continue;
+                // The buffer groups by chat, ID and direction, retaining
+                // the first key. Our PN and LID may both read this message.
+                if(!active() || !selfAddress(base(key.participant)) || key.participantAlt || !ownReceipt(receipt,key,token))continue;
                 if(token && selected(jid,token) && await allowed(jid))sendRead(key,{jid,token});
                 continue;
             }
             // Never forward any participant identity with an outgoing ack.
-            const self=base(lid.test(who)?socket.user?.lid:socket.user?.id);
-            if(self===who || !(pn.test(who) && pn.test(self) || lid.test(who) && lid.test(self)))continue;
+            if(!otherMember(who))continue;
             if(key?.fromMe!==true || !room.test(key.remoteJid) || key.remoteJidAlt ||
                 key.participantAlt || key.participant && base(key.participant)!==who)continue;
             if(receipt.readTimestamp!=null){
                 // The SDK can label sender or playback notifications as a
                 // group read. Require the matching read stanza and grant.
                 if(!readableId(key.id) || base(key.participant)!==who)continue;
-                if(!consumeFrame(memberFrames,key,watch(key.remoteJid),who,seconds(receipt.readTimestamp)))continue;
+                if(!consumeFrame(memberFrames,key,watch(key.remoteJid),who,receiptTime(receipt.readTimestamp)))continue;
                 await report(key,4,true);
-            }else if(seconds(receipt.receiptTimestamp))await report(key,3,true);
+            }else if(receiptTime(receipt.receiptTimestamp))await report(key,3,true);
         }
     });
 

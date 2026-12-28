@@ -57,7 +57,7 @@ function PendingSends({item,go,openThread,failures=false}){
 }
 
 const gapStates={waiting:'等待新来信',queued:'待核对',checking:'核对中',checked:'文字边界已核对',review:'需对照手机'}
-const gapReasons={timeout:'手机未及时响应',unavailable:'手机暂未提供记录',interrupted:'请求中断',
+const gapReasons={timeout:'手机未及时响应',unavailable:'手机暂未提供记录',interrupted:'请求中断',identity:'部分消息的联系人尚未核实',
   expired:'超过 30 分钟',partial:'仅核实部分记录',limit:'已达请求上限',boundary:'未找到开始边界',unverified:'未能核实范围或记录'}
 
 function GapDetails({item,notify}){

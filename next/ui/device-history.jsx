@@ -81,7 +81,8 @@ function HistoryDialog({target,name,current,remember,view,me,close}) {
         if(result.firstId)remember(total)
         next=result.nextAnchor
         if(!result.added||!next||page===limit){
-          const note=!result.added&&page>1?'本批没有新增文字，已停止补收。':
+          const note=result.partial?'部分消息的联系人尚未核实，已停止继续补收。请与手机对照本批记录。':
+            !result.added&&page>1?'本批没有新增文字，已停止补收。':
             result.added&&page<limit?'没有更早的补收位置，已停止。':''
           job.current=null
           show({...total,phase:'done',note})

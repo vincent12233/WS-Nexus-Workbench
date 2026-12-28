@@ -1,4 +1,5 @@
-import {el, button, time, overview, devices, deviceSummary, dashboardTransition, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
+import {el, button, time, overview, devices, deviceSummary, compareReports, dismissChanges,
+  dashboardTransition, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
 
 const byId = id => document.getElementById(id)
 const workspace = byId('workspace'), modal = byId('modal'), entry = byId('entry')
@@ -6,7 +7,9 @@ const picker = byId('picker'), content = byId('content'), login = byId('login')
 const tabs = document.querySelectorAll('[data-tab]')
 let data, tab = 'home', selected = '', dirty = false, busy = false, generation = 0
 let deviceScope = 'all'
-let reviewFilters = {channel:'all',issue:'all'}
+const defaultFilters = {channel:'all',issue:'all'}
+let reviewFilters = defaultFilters, changeFilters = defaultFilters
+let reportHistory = new Map()
 let flashTimer, codeTimer, snapshotTimer
 let unavailable = false, editorRevision, dialogValid
 
@@ -82,7 +85,8 @@ function loginPage(message = '') {
   selected = ''
   tab = 'home'
   deviceScope = 'all'
-  reviewFilters = {channel:'all',issue:'all'}
+  reviewFilters = changeFilters = defaultFilters
+  reportHistory.clear()
   content.replaceChildren()
   picker.replaceChildren()
   byId('identity').textContent='Web 管理中心'
@@ -126,22 +130,29 @@ function show() {
   updatePicker()
   let nodes
   function summary() {
-    const result = deviceSummary(data.devices, Date.now(), unavailable || data.expired)
+    const result = deviceSummary(data.devices, Date.now(), unavailable || data.expired, reportHistory)
     // Age out a device on time even between two 30-second network polls.
     if (Number.isFinite(result.nextExpiry)) snapshotTimer = setTimeout(show, Math.max(1, result.nextExpiry - Date.now()))
     return result
   }
+  const filters = deviceScope === 'changes' ? changeFilters : reviewFilters
   if (tab === 'devices') nodes = devices(data, navigate, owner && !unavailable ? revoke : null, canEdit, summary(),
-    deviceScope, reviewFilters, filters => {
-      reviewFilters = filters
+    deviceScope, filters, next => {
+      if (deviceScope === 'changes') changeFilters = next
+      else reviewFilters = next
       show()
       if (!content.contains(document.activeElement)) byId('review-channel')?.focus({preventScroll:true})
+    }, rows => {
+      dismissChanges(reportHistory,rows)
+      show()
+      content.querySelector('[data-scope="changes"]')?.focus({preventScroll:true})
     })
   else if (tab === 'enterprise') nodes = enterprise(data, editStaff, removeStaff, unavailable)
   else if (tab === 'audit') nodes = [audit(data.audit)]
   else if (!d) nodes = [canAdd ? welcome(addDevice, navigate, data.invites) :
     el('p','panel', '暂无已配对设备，请联系企业管理员。')]
-  else if (tab === 'home') nodes = overview(d, navigate, canEdit, summary(), deviceScope === 'review' ? reviewFilters : null)
+  else if (tab === 'home') nodes = overview(d, navigate, canEdit, summary(),
+    ['review','changes'].includes(deviceScope) ? {...filters,scope:deviceScope} : null)
   else {
     editorRevision = d.revision
     nodes = preferences(d, save, value => { dirty = value; return canSave() }, owner, () => {
@@ -183,6 +194,7 @@ function navigate(page, id = selected, scope = 'all') {
 }
 
 function disconnected(message) {
+  reportHistory.clear()
   connection(message)
   // Keep the original version and inputs, even when manual refresh fails.
   if (!data) content.replaceChildren()
@@ -206,6 +218,7 @@ async function refresh() {
       flash(modal.dataset.pairing ? '配对码已使用或失效，请核对设备列表。' : '操作对象已变更，请重新核对。')
     }
     data = snapshot
+    reportHistory = snapshot.expired ? new Map() : compareReports(reportHistory,snapshot.devices)
     connection()
     if (transition === 'conflict' || transition === 'preserve') {
       updatePicker()
@@ -218,7 +231,7 @@ async function refresh() {
         dirty = false
         tab = 'devices'
         if (transition === 'revoked') alertUser('原设备已解除配对，未提交草稿。请重新选择设备。')
-      } else if (tab === 'home' && deviceScope === 'review' && !snapshot.devices.some(row => row.id === selected)) {
+      } else if (tab === 'home' && selected && !snapshot.devices.some(row => row.id === selected)) {
         tab = 'devices'
         alertUser('正在核对的设备已解除配对，请重新选择。')
       }

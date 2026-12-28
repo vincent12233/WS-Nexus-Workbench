@@ -6,8 +6,8 @@ from capture import group_customer, workspace
 from device import CONTACT, OTHER, SELF, grant, poll
 from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
-from direct_groups import FAKE
-from seat_online import wait
+from direct_groups import FAKE, bind, open_seat
+from seat_online import FIRST, SELF as SUPPORT, VIP, directory, wait, watch
 
 
 # Write the final packets and disconnect in one turn, before the desktop's next poll.
@@ -162,7 +162,37 @@ def gap_edges(call, runtime):
     call("device.stop", ticket=ticket)
 
 
+def room_receipts(call, runtime, role, phone):
+    """Only an ACK admitted by the previous watch may drain with its matching echo."""
+    device = HistoryDevice(runtime)
+    bind(call, "S", role)
+    seat = open_seat(call, device, "S", role, phone)
+    room = watch(call, seat, FIRST)
+    token = until(lambda: device.watch().get(FIRST))
+    common = dict(jid=FIRST, token=token, outgoing=True)
+    ack = dict(common, state="desktop-ack", id="OLD", ack=2)
+    device.emit("burst", rows=[
+        dict(common, state="group-text", id="OLD", author="我", body="echo", at=int(time()), ack=0, notify=True),
+        ack, dict(ack, id="UNMATCHED", ack=3), dict(state="reconnecting"),
+        dict(ack, ack=3)])
+    wait(lambda: call("device.poll", ticket=seat["ticket"]), lambda row: row["phase"] == "reconnecting")
+    messages = lambda: call("assistant.room", **room)["messages"]
+    wait(messages, lambda rows: len(rows) == 1 and rows[0]["delivery"] == "已有成员收到")
+    device.emit("online")
+    directory(call, seat)
+    until(lambda: device.watch().get(FIRST) not in (None, token))
+    device.emit("desktop-ack", **common, id="OLD", ack=3)
+    device.incoming(FIRST, "later", id="UNMATCHED", author="我", outgoing=True, ack=1, at=int(time())+1)
+    rows = wait(messages, lambda entries: len(entries) == 2)
+    assert rows[0]["delivery"] == "已有成员收到" and rows[1]["delivery"] != "已有成员已读", rows
+    assert not device.commands("group-read") and not device.commands("group-send")
+    call("device.stop", **seat)
+
+
 if __name__ == "__main__":
+    for role, phone in (("support", SUPPORT), ("vip", VIP)):
+        with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
+            room_receipts(call, runtime, role, phone)
     with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
         gap_edges(call, runtime)
     with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:

@@ -144,6 +144,14 @@ def check_private(call, runtime):
     result = finish(call, operation, more=True)
     assert not result["nextAnchor"]
     assert result["duplicate"] == 1 and result["firstId"] == result["added"] == 0
+    operation, command = request(call, device, target)
+    device.reply(command, [earlier], partial=True)
+    result = finish(call, operation, more=True)
+    assert result["partial"] and not result["nextAnchor"] and read()["messages"] == messages
+    operation, command = request(call, device, target)
+    device.reply(command, ["错误标记"], partial="false")
+    rejected(lambda: finish(call, operation), "范围")
+    assert read()["messages"] == messages
     for response, reason, count in (("timeout", "及时", 1), ("unavailable", "授权", 1), ("returned", "范围", 51)):
         operation, command = request(call, device, target)
         device.reply(command, ["错误包"] * count, result=response)

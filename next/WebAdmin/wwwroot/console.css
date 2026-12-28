@@ -107,6 +107,13 @@ main { max-width: 1320px; margin-inline: auto; padding: 30px var(--gutter) 56px;
 .device-filters { display: flex; flex-wrap: wrap; gap: 8px }
 .device-filters [data-scope="review"], .reason { color: #854b08 }
 .device-filters [aria-pressed="true"] { background: var(--wash); border-color: #9997e6; color: #3931a2; font-weight: 600 }
+.device-filters .has-changes::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
+.counter-change { display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap; margin-top: 8px; font-size: 13px }
+.counter-change strong { white-space: nowrap }
+.counter-change time { font-size: 12px }
+.change-detail { margin-top: 12px; padding: 4px 14px 12px; border-radius: 9px; background: #f6f8fc }
+.change-detail small { margin-top: 8px }
+.dismiss-changes { margin-bottom: 8px }
 .panel .device-filters { margin: 16px 0 8px }
 .filter-hint { margin-bottom: 16px }
 .channel-review { margin-top: 14px }
@@ -214,6 +221,7 @@ dialog .warning { font-size: 13px }
   .device button { width: 100% }
   .device-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
   .device-filters button { white-space: normal; padding-inline: 5px; font-size: 13px }
+  .device-filters [data-scope="changes"] { grid-column: 1/-1 }
   .review-controls { padding: 12px; gap: 6px 12px }
   .review-controls label { width: 100%; justify-content: space-between }
   .review-controls select { width: 65%; padding-inline: 6px }

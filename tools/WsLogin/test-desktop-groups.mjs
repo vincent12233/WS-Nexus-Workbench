@@ -1057,10 +1057,89 @@ test('uncertain room sends forward one matching echo independently of the delive
     await flush({upsert:[echo,{...echo,key:{...key,id:'other-phone'}}]});
     await directory();
     assert.deepEqual(texts().map(p=>[p.id,p.body,p.outgoing,p.submitted,p.ack]),
-        [[id,'drop',true,undefined,undefined],['other-phone','drop',true,undefined,1]]);
+        [[id,'drop',true,undefined,1],['other-phone','drop',true,undefined,1]]);
     assert.equal(texts()[0].token,token);
     assert(!JSON.stringify(packets).includes('@lid'));
     assert(!calls.includes('synthetic-echo-enabled'));
+    assert.equal(calls.filter(c=>c==='send').length,1);
+});
+
+test('late room echoes carry only independent receipts for the same live grant',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,send,packets}=await run(t,true,false,{clock:true});
+    watch([{jid,token}]);await directory();
+    const key=letter=>({remoteJid:jid,fromMe:true,id:letter.repeat(32)});
+    const echo=letter=>({key:key(letter),messageTimestamp:1730000001,message:{conversation:'drop'},status:4});
+    const flush=async event=>{simulate(event);await until('flushed');};
+    for(const letter of ['A','B','C','D','E']){
+        send(letter,'drop');await until('group-send-error');
+    }
+    // The desktop's ordinary early-receipt queue expires after 30 seconds.
+    await flush({ack:[
+        {key:key('A'),update:{status:2}},
+        {key:key('B'),update:{status:0}},{key:key('B'),update:{status:2}},
+        {key:key('C'),update:{status:2}},{key:key('D'),update:{status:2}},
+        {key:{...key('E'),remoteJid:'987654321@g.us'},update:{status:2}}
+    ]});
+    await flush({membersRead:[{key:key('C'),receipt:{userJid:'12025550101@s.whatsapp.net',receiptTimestamp:1730000001}}]});
+    await flush({ack:[{key:key('C'),update:{status:0}}]});
+    simulate({advance:31000});await until('advanced');
+    await flush({upsert:['A','B','C','E','A'].map(echo)});
+    simulate({advance:14000});await until('advanced');
+    await flush({upsert:[echo('D')]});
+    const rows=packets.filter(p=>p.state==='group-text');
+    assert.deepEqual(rows.map(p=>[p.id[0],p.ack]),[['A',1],['B',-1],['C',2],['E',undefined],['D',undefined]]);
+    assert(rows.every(p=>!p.submitted && p.jid===jid && p.token===token));
+    assert(!JSON.stringify(rows).includes('12025550101'));
+});
+
+test('room reconnect preserves replay guards without transferring prior ACKs or authorizations',{timeout:10000},async t=>{
+    const {until,write,watch,simulate,directory,send,packets,calls}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    const key=letter=>({remoteJid:jid,fromMe:true,id:letter.repeat(32)});
+    const echo=(letter,body='drop')=>({key:key(letter),messageTimestamp:1730000001,message:{conversation:body},status:4});
+    const flush=async event=>{simulate(event);await until('flushed');};
+    for(const letter of ['A','B']){send(letter,'drop');await until('group-send-error');}
+    await flush({ack:[{key:key('A'),update:{status:2}}]});
+    simulate('reconnect');const next=await until('online');await directory();
+    const fresh='b'.repeat(32);
+    watch([{jid,token:fresh}]);await directory();
+    await flush({ack:[{key:key('B'),update:{status:2}}]});
+    await flush({upsert:[echo('A','mismatched'),echo('A'),echo('B'),echo('B'),echo('C','other device')]});
+    for(const letter of ['A','B'])write({action:'group-send',jid,token:fresh,id:key(letter).id,text:'drop'});
+    await directory();
+    const rows=packets.filter(p=>p.state==='group-text');
+    assert.deepEqual(rows.map(p=>[p.id[0],p.body,p.ack]),[['A','drop',undefined],['B','drop',1],['C','other device',1]]);
+    assert(rows.every(p=>p.connectionId===next.connectionId && p.token===fresh && !p.submitted));
+    assert.equal(calls.filter(c=>c==='send').length,2);
+});
+
+test('a revoked renewal neither imports an old ACK nor hides new phone traffic',{timeout:10000},async t=>{
+    const {until,write,watch,simulate,directory,send,packets,calls}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    send('A','drop');await until('group-send-error');
+    const id='A'.repeat(32),key={remoteJid:jid,fromMe:true,id};
+    simulate({ack:[{key,update:{status:2}}]});await until('flushed');
+    simulate('reconnect');await until('online');await directory();
+    watch([]);await directory();
+    const fresh='c'.repeat(32);
+    watch([{jid,token:fresh}]);await directory();
+    simulate({upsert:[{key,messageTimestamp:1730000001,message:{conversation:'fresh phone message'}}]});
+    await until('flushed');
+    write({action:'group-send',jid,token:fresh,id,text:'drop'});await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>[p.token,p.body,p.ack]),
+        [[fresh,'fresh phone message',undefined]]);
+    assert.equal(calls.filter(c=>c==='send').length,1);
+});
+
+test('a malformed duplicate cannot mark an acknowledged in-flight send as not dispatched',{timeout:10000},async t=>{
+    const {until,watch,simulate,directory,send,packets,calls}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    send('A','delayed-send');await until('pending-send');
+    const id='A'.repeat(32),key={remoteJid:jid,fromMe:true,id};
+    simulate({ack:[{key,update:{status:2}}]});await until('flushed');
+    send('A','');await directory();
+    simulate('proceed');await until('group-text');await directory();
+    assert.deepEqual(packets.filter(p=>p.id===id).map(p=>p.state),['desktop-ack','group-text']);
     assert.equal(calls.filter(c=>c==='send').length,1);
 });
 
@@ -1668,6 +1747,63 @@ test('live, offline, merged and delayed incoming reads preserve the approved mes
     assert(!packets.some(p=>p.state==='desktop-ack' || p.state==='private-read'));
 });
 
+test('a phone read arriving before the original survives explicit customer enrollment',{timeout:7000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private');
+    const settings={action:'sync-settings',followCustomers:true,known:[]},phone='+12025550101';
+    const grant=async fields=>{write({...settings,...fields});write(readBook);await until('desktop-book');};
+    const send=async event=>{simulate(event);await until('flushed');};
+    await grant({});
+    const row=privateRow('early');
+    await send({ack:[{key:row.key,update:{status:4}}]});
+    const request=packets.find(p=>p.state==='customer-refresh').request;
+    assert(!packets.some(p=>p.state==='desktop-self-read'));
+    await grant({request,known:[phone]});
+    await send({upsert:[row]});
+    const reads=packets.filter(p=>p.state==='desktop-self-read');
+    assert.deepEqual(reads.map(p=>[p.id,p.phone,p.outgoing]),[['early',phone,false]]);
+    assert.equal(archiveRows(packets).filter(p=>p.key==='early').length,1);
+    assert(!calls.some(s=>s.startsWith('read ') || s.startsWith('sync-chat ')));
+});
+
+for(const renewed of [false,true])test('a delayed phone read resolves after the original enrolled its customer, re-added: '+renewed,{timeout:7000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const phone='+12025550101',lid='38@lid';
+    const grant=async(known,request)=>{
+        write({action:'sync-settings',followCustomers:true,known,request});write(readBook);await until('desktop-book');
+    };
+    const send=async event=>{simulate(event);await until('flushed');};
+    await grant([]);
+    await send({ack:[{key:privateRow('early',lid).key,update:{status:4}}]});
+    await send({upsert:[privateRow('early')]});
+    await grant([phone],packets.find(p=>p.state==='customer-refresh').request);
+    if(renewed){await grant([]);await grant([phone]);}
+    await send({alias:{lid,pn:directPeer}});
+    assert.equal(archiveRows(packets).filter(p=>p.key==='early').length,1);
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-self-read').map(p=>[p.id,p.phone]),renewed?[]:[['early',phone]]);
+});
+
+for(const direction of ['lid','pn'])for(const outcome of ['expanded','reenrolled','conflict']){
+    test('a delayed phone read retains only continuous customer enrollment: '+direction+' '+outcome,{timeout:7000},async t=>{
+        const {until,write,simulate,packets,calls}=await run(t,'private');
+        const phone='+12025550101',other='+12025550102',lid='38@lid';
+        const grant=async known=>{
+            write({action:'sync-settings',followCustomers:true,known});write(readBook);await until('desktop-book');
+        };
+        const send=async event=>{simulate(event);await until('flushed');};
+        await grant([phone]);
+        const {key}=direction==='lid'?privateRow('early',lid,directPeer):privateRow('early',directPeer,lid);
+        await send({ack:[{key,update:{status:4}}]});
+        assert(!packets.some(p=>p.state==='desktop-self-read'));
+        if(outcome==='reenrolled')await grant([other]);
+        await grant([phone,other]);
+        await send({alias:{lid,pn:outcome==='conflict'?'12025550102@s.whatsapp.net':directPeer}});
+        await send({alias:{lid,pn:directPeer}});
+        const reads=packets.filter(p=>p.state==='desktop-self-read');
+        assert.deepEqual(reads.map(p=>[p.id,p.phone]),outcome==='expanded'?[['early',phone]]:[]);
+        assert(!calls.some(s=>s.startsWith('read ') || s.startsWith('sync-chat ')));
+    });
+}
+
 test('group read requires our receipt identity and never discloses the reader or changes the author',{timeout:10000},async t=>{
     const {until,packets,watch,simulate,identity,directory}=await run(t,true);
     watch([{jid,token}]);await directory();
@@ -1688,6 +1824,26 @@ test('group read requires our receipt identity and never discloses the reader or
         sourceIdentity:identity.sourceIdentity,connectionId:identity.connectionId});
     assert.equal(packets.find(p=>p.state==='group-text' && p.id==='ours').author,other);
     assert(!packets.some(p=>p.state==='desktop-ack'));
+});
+
+test('suppressing a submitted group echo preserves its independently proven member read',{timeout:7000},async t=>{
+    const {until,packets,watch,simulate,send,directory,calls}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    const id='B'.repeat(32),participant=directPeer,stamp=1730000002;
+    send('B','submitted');await until('group-text');
+    const echo={key:{remoteJid:jid,id,fromMe:true,participant:'4242:3@lid'},message:{conversation:'submitted'},
+        messageTimestamp:1730000001,status:4,userReceipt:[{userJid:participant,readTimestamp:stamp}]};
+    const raw={id,from:jid,participant,t:String(stamp)};
+    for(const type of ['played','read','read']){
+        simulate({rawReceipts:[{...raw,type}],upsert:[echo]});await until('flushed');
+        assert.equal(packets.filter(p=>p.state==='desktop-ack').length,type==='played'?0:1);
+    }
+    const ack=packets.find(p=>p.state==='desktop-ack');
+    assert.deepEqual([ack.jid,ack.token,ack.id,ack.outgoing,ack.ack],[jid,token,id,true,3]);
+    assert(!JSON.stringify(ack).includes(participant));
+    assert.equal(packets.filter(p=>p.state==='group-text').length,1);
+    assert(!packets.some(p=>p.state==='desktop-self-read'));
+    assert(!calls.some(s=>s.startsWith('read ') || s.startsWith('sync-chat ')));
 });
 
 test('a pending archive snapshot does not block an approved all-private history request or live messages',{timeout:5000},async t=>{
@@ -3593,6 +3749,7 @@ test('manual history cannot reuse a disputed cached alias',{timeout:8000},async 
     const reply=await until('desktop-history');
     assert.equal(reply.result,'returned');
     assert.deepEqual(reply.texts.map(m=>m.id),['C','E']);
+    assert.equal(reply.partial,true);
 });
 
 test('unrelated final page cannot hide an unresolved alias on a retry',{timeout:6000},async t=>{
