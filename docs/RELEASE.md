@@ -8,6 +8,14 @@ GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修�
 
 使用 Windows 11 x64 发布机，准备 PowerShell 7.4+、Python 3.11+、Windows SDK SignTool、7-Zip 和 WebView2。当前用户的个人证书库必须有与 `Assets/ReleaseSigner.cer` 配对的有效证书和私钥。通过 Git Credential Manager 登录，或在当前进程提供具有仓库内容和 Actions 写入权限的 `GH_TOKEN`。密钥保留在发布机上，不要上传私钥或提交凭据。
 
+### v0.4.1 Windows 本机构建与签名
+
+仅 v0.4.1 沿用本机完整回归、构建和原项目证书签名流程。确认远端 `main` 的合并提交、源码树和本地回归结果一致，核对 Latest 和版本标签。使用干净的 `main` 工作副本执行 `scripts/windows-package.ps1`，保存原始 ZIP 摘要。核对四个程序文件的版本及提交，使用原项目证书逐一签名，更新文件清单并重新打包，再用同一份目录封装并签名安装器。每份签名都必须带 DigiCert RFC 3161 时间戳。
+
+复核发布者、时间戳、包内清单、安装器与 ZIP 的文件一致性，执行隔离安装、启动、同版切换和回退检查。仅在本机保存成品与摘要。公开发布需单独授权，沿用 main 的正式发布流程。
+
+首次解锁旧库会先保留加密副本，再升级至 v15。v0.4.0 及更早版本无法打开 v15。安装包回退不会降级资料库，回看旧版须使用升级前的备份。
+
 ### v0.4.0 Windows 签名与验收
 
 本次原项目证书例外仅适用 0.4.0。PR 的核心、界面和桌面四个分片须全部通过。合入 main 后，从最新提交派发 Windows 内部构建，关闭 `signpath`。核实成功运行的 ID、提交和 `Build-Windows-X64` 归档 ID 及 SHA-256。在干净的 main 签名工作区执行 `./scripts/release-windows.ps1 -ArtifactId <归档ID> -BuildRunId <运行ID> -ArtifactDigest <sha256:摘要>`，省略 `-Publish`。检查四个程序文件及安装器的项目签名和 DigiCert 时间戳，复核安装器和 ZIP、临时安装、启动和回退。公开发布另需授权。
@@ -88,7 +96,7 @@ pwsh -NoProfile -File ./scripts/publish-and-upgrade.ps1 -ArtifactId <数字归�
 
 如果发布已成功但本机尚未升级，请从托盘完全退出，使用 `pwsh -NoProfile -File ./scripts/upgrade-0.2.32.ps1 -Commit <正式版40位提交号>`。可附加 `-PreviousCheckout <原签名目录>`，复用已通过公开摘要核对的附件。脚本只安装指向指定提交的最新正式版，不发起签名或发布。它核对旧版的项目签名、时间戳、文件清单与程序版本，在本机保存加密库副本后启动安装器。
 
-### 除 v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38、v0.2.39、v0.2.40、v0.3.1、v0.3.2、v0.3.3、v0.3.4 和 v0.4.0 外，v0.2.30 以后的版本使用 SignPath
+### 除 v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38、v0.2.39、v0.2.40、v0.3.1、v0.3.2、v0.3.3、v0.3.4、v0.4.0 和 v0.4.1 外，v0.2.30 以后的版本使用 SignPath
 
 免费签名申请须经 SignPath Foundation 审核。未获批或无法验证签名时停止发布，不回退到项目自签名。保留已发布的历史附件。[Code signing policy](CODE_SIGNING.md) · [隐私政策](PRIVACY.md)
 
