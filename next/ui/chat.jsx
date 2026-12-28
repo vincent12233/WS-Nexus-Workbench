@@ -35,7 +35,7 @@ import DocumentIcon from '~icons/tabler/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { SyncCenter } from './sync-center.jsx'
-import {readPayload,showUnread} from './reading-coverage.mjs'
+import {atReadingEnd,readPayload,roomPageRead,showUnread,watchReading} from './reading-coverage.mjs'
 import {useChatWindow} from './chat-window.jsx'
 import { DeviceContact } from './device-contact.jsx'
 import { useDeviceHistory } from './device-history.jsx'
@@ -1095,50 +1095,6 @@ function ReplyHandoff({item,request,save,saving,saveError,close}) {
   </Modal>
 }
 
-// A dialog can be unmounted before its native close event reaches the
-// document. Listen on that dialog itself and recheck visibility after close.
-function watchReading(read,pane){
-  const dialogs=new Set()
-  const blocked=new MutationObserver(check)
-  function check(){
-    blocked.disconnect()
-    if(!pane?.isConnected||document.hidden||!document.hasFocus()||!pane.clientHeight)return
-    const dialog=document.querySelector('dialog[open]')
-    if(dialog){
-      dialogs.add(dialog)
-      dialog.addEventListener('close',check)
-      return
-    }
-    // A navigation drawer or floating customer card can hide the conversation
-    // without blurring the window. Observe only while blocked and retry on close.
-    const inert=pane.closest('[inert]')
-    if(inert)return blocked.observe(inert,{attributeFilter:['inert']})
-    const dock=document.querySelector('.desk-dock')
-    if(dock){
-      const a=pane.getBoundingClientRect(),b=dock.getBoundingClientRect()
-      if(a.right>b.left&&b.right>a.left&&a.bottom>b.top&&b.bottom>a.top){
-        blocked.observe(dock,{attributeFilter:['class','style']})
-        blocked.observe(dock.parentElement,{childList:true})
-        return
-      }
-    }
-    read()
-  }
-  window.addEventListener('focus',check)
-  window.addEventListener('resize',check)
-  document.addEventListener('visibilitychange',check)
-  pane?.addEventListener('scroll',check)
-  check()
-  return ()=>{
-    blocked.disconnect()
-    for(const dialog of dialogs)dialog.removeEventListener('close',check)
-    window.removeEventListener('focus',check)
-    window.removeEventListener('resize',check)
-    document.removeEventListener('visibilitychange',check)
-    pane?.removeEventListener('scroll',check)
-  }
-}
-
 function ReadingGuide({pane}){
   return <button class="link read-guide" onClick={()=>showUnread(pane.current)}>定位未读消息 · 读完并回到底部后同步</button>
 }
@@ -1483,7 +1439,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     if(!last||busy||updated||!unread||tool||backfill.active||drawer||panel||excerpt||history.anchor||
         reading.current===history.latestInsert) return
     const payload=readPayload(device,pane,contact.phone)
-    if(unreadAcrossPages||!payload||pane.scrollTop+pane.clientHeight+4<pane.scrollHeight)return
+    if(unreadAcrossPages||!payload||!atReadingEnd(pane))return
     reading.current=history.latestInsert
     request('read',{lastId:last,latestInsert:history.latestInsert,...payload}).then(refresh).catch(e=>{reading.current=null;notify(e.message)})
   }
@@ -1517,7 +1473,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     if(!unread){reading.current=null;return}
     if(newer||busy)return
     return watchReading(markRead,scroller.current)
-  },[unread,unreadAcrossPages,history,excerpt,newer,busy,tool,backfill.active,panel,drawer,device?.approval,device?.ticket,device?.autoRead])
+  },[unread,unreadAcrossPages,history,excerpt,newer,busy,tool,backfill.active,panel,drawer,device?.approval,device?.ticket,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
 
   const acting=useRef(false)
   async function run(action) {
@@ -2147,18 +2103,20 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   useEffect(()=>{
     const pane=scroller.current
     if(!active||text||direction||page?.loading||!page?.unread||!compose||preview||!pane)return
+    // Keep a pinned page eligible until the operator sees the newer arrivals.
+    if(!offset&&page.newer&&device?.autoRead)return
     const visible=page.rows.filter(row=>row.unread).map(row=>row.id)
     if(!visible.length)return
     let reading=false
     function read(){
       const payload=latest?readPayload(device,pane,phone):{}
-      if(reading||!payload||pane.scrollTop+pane.clientHeight+4<pane.scrollHeight)return
+      if(reading||!payload||!atReadingEnd(pane))return
       reading=true
       call('assistant.waitingRead',{account,role,phone,visible,generation:page.composer.generation,latestPendingId:page.latestPendingId,...payload})
         .then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
     return watchReading(read,pane)
-  },[active,latest,page,preview,compose,text,direction,device?.approval,device?.ticket,device?.autoRead])
+  },[active,latest,page,preview,compose,text,direction,offset,device?.approval,device?.ticket,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
   useEffect(()=>{
     if(quoted&&page?.rows?.some(m=>m.id===quoted.id&&(!m.canQuote||m.body!==quoted.body))){
       setQuoted(null);notify('原消息已变化，引用已取消。')
@@ -3531,18 +3489,34 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
     let reading=false
     const read=()=>{
       const payload=watching&&!deferred?readPayload(row,el):{}
-      if(reading||!payload||el.scrollTop+el.clientHeight+4<el.scrollHeight)return
+      if(reading||!payload||!atReadingEnd(el))return
       reading=true
       if(deferred)return show()
       const last=Math.max(...pending.map(m=>m.id))
       request({op:'read',last,...payload}).then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
     return watchReading(read,el)
-  },[page,current,enabled,backfill.active,deferred,active,preview,watching,row?.autoRead,row?.approval,row?.ticket])
+  },[page,current,enabled,backfill.active,deferred,active,preview,watching,row?.autoRead,row?.approval,row?.ticket,row?.phase,row?.send])
+  // Reading an arrival-ordered page is explicit. Track coverage here,
+  // but only the confirmation button can advance its cursor.
+  const readingPage=active&&current&&unreadOnly&&enabled&&page.enabled&&pending.length>0
+  const syncPage=readingPage&&watching&&row.autoRead
+  useLayoutEffect(()=>{
+    if(!syncPage||preview||backfill.active)return
+    const pane=box.current
+    return watchReading(()=>readPayload(row,pane),pane)
+  },[syncPage,page,preview,backfill.active,row?.ticket,row?.approval,row?.phase,row?.send])
   async function readPending() {
+    if(!readingPage||busy||preview||backfill.active)return
+    const mark=roomPageRead(watching?row:null,box.current,pending.map(m=>m.id))
+    if(!mark){
+      if(syncPage&&row.phase!=='online')return notify('连接恢复后再确认本页，未读已保留。')
+      showUnread(box.current)
+      return notify('本页还有未读位置，请读完后到页底确认。')
+    }
     setBusy(true)
     try {
-      await request({op:'read',last:pending.at(-1).id})
+      await request(mark)
       show('',0,page.more);refresh()
     } catch(e){notify(e.message)} finally{setBusy(false)}
   }
@@ -3658,6 +3632,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
     {backfill.link}
     {hiddenUnread&&enabled&&page.enabled&&<button type="button" class="link seat-unread" onClick={()=>show('',0,true)}>按接收顺序查看 {page.unread} 条未读</button>}
     {!!pending.length&&!hiddenUnread&&latest&&watching&&row?.autoRead&&<ReadingGuide pane={box}/>}
+    {syncPage&&<button class="link read-guide" onClick={()=>showUnread(box.current)}>定位本页未读 · 读完后到页底确认</button>}
     {(offset>0||query||unreadOnly||view.pinned)&&<div class="room-history">
       {query&&<small role="status">{current&&(offset||page.more?'本页 ':'')+page.messages.length+' 条结果'}</small>}
       {results&&<button class="link" onClick={()=>setView(results)}><Undo/>返回搜索结果</button>}
@@ -3692,8 +3667,8 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
           refresh={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
       </div>)}
       {submitting&&latest&&<SendingBubble account={account} body={attachment?caption:text} file={attachment?.filename}/>}
-      {current&&unreadOnly&&enabled&&page.enabled&&pending.length>0&&<button class="link older" disabled={busy} onClick={readPending}>
-        标记本页 {pending.length} 条已读{page.more?'，继续阅读':''}
+      {readingPage&&<button class="link older" disabled={busy||!!preview||backfill.active} onClick={readPending}>
+        标记本页 {pending.length} 条已读{syncPage?'并同步到手机':'（仅本机）'}{page.more?'，继续阅读':''}
       </button>}
       {page&&!page.messages.length&&<p class="empty">{page.view.unreadOnly?'暂无未读':page.view.query?'没有匹配记录':'暂无消息'}</p>}
     </div>

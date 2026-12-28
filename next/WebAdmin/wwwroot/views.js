@@ -63,14 +63,15 @@ function assess(d, now) {
   return {kind:reasons.length ? 'review' : 'clear', fresh:true, reasons}
 }
 
-export function deviceSummary(devices, now = Date.now()) {
+export function deviceSummary(devices, now = Date.now(), historical = false) {
   const totals = {all:devices.length, review:0, stale:0, missing:0}
   const rows = devices.map(device => {
+    if (historical) return {device, check:{kind:'history', label:'历史快照'}}
     const check = assess(device, now)
     if (check.kind !== 'clear') totals[check.kind]++
     return {device, check}
   })
-  return {totals, rows}
+  return {totals, rows, historical}
 }
 
 function filterDevices(totals, go, active) {
@@ -112,23 +113,39 @@ function accountsTable(accounts) {
 
 export const staffRoles = {owner:'企业管理员',operator:'操作员',viewer:'只读人员'}
 
-export function enterprise(data, edit, remove) {
+// A second tab can replace the session cookie. Check identity and access
+// before deciding whether an editor is safe to keep on screen.
+export function dashboardTransition(user, snapshot, editor) {
+  const actor = snapshot.user
+  if (!actor?.name || !Object.hasOwn(staffRoles, actor.role) ||
+      (user && (actor.name !== user.name || actor.role !== user.role))) return 'sign-in'
+  if (!Array.isArray(snapshot.devices) || !Array.isArray(snapshot.invites) || !snapshot.license ||
+      typeof snapshot.expired !== 'boolean') throw new Error('未收到完整的设备状态，请刷新。')
+  if (!editor) return 'replace'
+  if (snapshot.expired || actor.role === 'viewer') return 'locked'
+  const device = snapshot.devices.find(row => row.id === editor.id)
+  if (!device) return 'revoked'
+  if (device.revision !== editor.revision) return editor.dirty ? 'conflict' : 'replace'
+  return editor.dirty || editor.focused ? 'preserve' : 'replace'
+}
+
+export function enterprise(data, edit, remove, unavailable) {
   const plan = data.license
   const pendingCount = pending(data.invites).length
   const usage = data.devices.length + pendingCount
-  const active = badge(data.expired ? '已到期' : '生效中',data.expired?'amber':'green')
+  const active = unavailable ? badge('上次快照') : badge(data.expired ? '已到期' : '生效中',data.expired?'amber':'green')
   const nodes = [el('section','panel',heading(plan.company,active),el('dl','',
     item('套餐',plan.plan), item('授权到期',plan.expiresAt?time(plan.expiresAt):'长期有效'),
     item('设备占用',usage+' / '+(plan.maxDevices??'不限')+' 台'),
     item('其中待配对',pendingCount+' 台'),item('到期后本地偏好宽限',plan.graceHours+' 小时')),
     el('small','','配对码同时作为一次性设备激活码，10 分钟内预留名额。换机时，先撤销旧设备，再为新设备生成配对码。授权到期后本机数据和备份仍可使用。'))]
-  if (data.staff) nodes.push(el('section','panel',
-    heading('员工账号',button('添加员工',()=>edit(null),'primary','plus')),
+  if (data.user.role === 'owner' && data.staff) nodes.push(el('section','panel',
+    heading('员工账号',unavailable ? null : button('添加员工',()=>edit(null),'primary','plus')),
     el('p','','只读人员可查看设备状态和下载客户端。操作员还可调整通知、关闭行为、外观和密度。自动锁定、员工权限、设备配对、撤销和操作记录仅限企业管理员。'),
     !data.staff.length ? el('p','blank','暂无员工账号。请为每位员工单独创建登录名。') : null,
     ...data.staff.map(row=>el('div','line',
       el('div','expand',el('strong','',row.name),el('small','',staffRoles[row.role])),
-      el('div','buttons',button('修改权限',()=>edit(row)),button('移除',()=>remove(row),'risk'))))))
+      unavailable ? null : el('div','buttons',button('修改权限',()=>edit(row)),button('移除',()=>remove(row),'risk'))))))
   return nodes
 }
 
@@ -153,7 +170,7 @@ function channels(rows, check) {
 export function overview(d, go, canEdit, summary) {
   const status = d.status
   const check = summary.rows.find(row => row.device === d).check
-  const filters = filterDevices(summary.totals, go)
+  const filters = summary.historical ? null : filterDevices(summary.totals, go)
   const head = el('section', 'panel device', icon('monitor'),
     el('div', 'expand', heading(d.name, state(check)),
       el('p', '', '最近上报 · ' + time(d.lastSeen))),
@@ -163,7 +180,7 @@ export function overview(d, go, canEdit, summary) {
   const frequency = status.backupMinutes
   return [
     filters, head,
-    !check.fresh ? el('p', 'warning', check.kind === 'stale'
+    !check.fresh && !summary.historical ? el('p', 'warning', check.kind === 'stale'
       ? '超过 150 秒未上报。设备可能已锁定、退出或断网。以下为最后一次快照。'
       : '上报时间无法核实。以下只显示历史快照，请检查时间并刷新。') : null,
     el('section', 'panel metrics',
@@ -176,7 +193,7 @@ export function overview(d, go, canEdit, summary) {
       el('section', 'panel', heading('账号状态'),
         accountsTable(status.accounts),
         el('small', '', '可接收指账号在线且有有效的接收授权。群聊账号需已载入接收群。收发统计按设备当地日期计算，包含导入记录。')),
-      el('section', 'panel', heading('运行信息', synced(d)),
+      el('section', 'panel', heading('运行信息', summary.historical ? null : synced(d)),
         el('dl', '',
           item('系统', platforms[status.platform] || status.platform),
           item('应用版本', status.version),
@@ -189,11 +206,12 @@ export function overview(d, go, canEdit, summary) {
 
 export function devices(data, go, revoke, canEdit, summary, scope) {
   const invites = pending(data.invites)
-  const rows = summary.rows.filter(row => scope === 'all' || row.check.kind === scope)
+  const rows = summary.rows.filter(row => summary.historical || scope === 'all' || row.check.kind === scope)
   return [
     el('section', 'panel', heading('已配对设备', el('small', '', data.devices.length + ' 台')),
-      filterDevices(summary.totals, go, scope),
-      el('small','filter-hint','仅按最近 150 秒内上报的渠道汇总判断消息待核对项。未上报与没有新消息均不能说明漏信。'),
+      summary.historical ? el('p','filter-hint','以下为上次读取的全部设备，已暂停按状态筛选。') :
+        filterDevices(summary.totals, go, scope),
+      summary.historical ? null : el('small','filter-hint','仅按最近 150 秒内上报的渠道汇总判断消息待核对项。未上报与没有新消息均不能说明漏信。'),
       !rows.length ? el('p', 'blank', data.devices.length ? '没有符合筛选条件的设备。' : '还没有设备完成配对。') : null,
       ...rows.map(({device:d,check}) => el('div', 'line',
         el('div', 'expand', heading(d.name, state(check)), el('small', '', '配对于 ' + time(d.pairedAt)),
@@ -234,11 +252,11 @@ function setting(label, hint, field, value, choices) {
   return el('label', 'field', el('div', '', el('strong', '', label), el('small', '', hint)), control)
 }
 
-export function preferences(d, save, dirty, owner) {
+export function preferences(d, save, dirty, owner, discard) {
   if (!d.settings) return empty('等待设备上传初始设置', '请在这台设备上解锁工作区。')
   const s = d.settings
   const saveButton = el('button', 'primary', '保存设置')
-  const cancel = button('放弃更改', () => { form.reset(); changed() })
+  const cancel = button('放弃更改', discard)
   const reset = button('恢复默认值', () => {
     const fields = form.elements
     if(owner)fields.idle.value = 0
@@ -266,8 +284,8 @@ export function preferences(d, save, dirty, owner) {
   function changed() {
     const update = values()
     const hasChanges = Object.keys(update).some(key => update[key] !== s[key])
-    dirty(hasChanges)
-    saveButton.disabled = cancel.disabled = !hasChanges
+    cancel.disabled = !hasChanges
+    saveButton.disabled = !dirty(hasChanges)
   }
   form.elements.idle.disabled = !owner
   if (!owner) form.elements.idle.title='仅企业管理员可修改'

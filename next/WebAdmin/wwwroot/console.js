@@ -1,4 +1,4 @@
-import {el, button, time, overview, devices, deviceSummary, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
+import {el, button, time, overview, devices, deviceSummary, dashboardTransition, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
 
 const byId = id => document.getElementById(id)
 const workspace = byId('workspace'), modal = byId('modal'), entry = byId('entry')
@@ -7,8 +7,10 @@ const tabs = document.querySelectorAll('[data-tab]')
 let data, tab = 'home', selected = '', dirty = false, busy = false, generation = 0
 let deviceScope = 'all'
 let flashTimer, codeTimer
+let unavailable = false, editorRevision, dialogValid
 
 async function api(path, body) {
+  if (unavailable && body && path !== 'logout' && path !== 'login') throw new Error('请等待重新连接后再提交。')
   const options = {cache:'no-store', mode:'same-origin', credentials:'same-origin', referrerPolicy:'same-origin',
     redirect:'error', signal:AbortSignal.timeout(15000)}
   if (body) Object.assign(options, {
@@ -23,7 +25,7 @@ async function api(path, body) {
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) {
     const fallback = response.status === 429 ? '尝试次数过多，请稍后再试。' : '操作未完成，请刷新后重试。'
-    throw Object.assign(new Error(result?.error || fallback), {status:response.status})
+    throw Object.assign(new Error(result?.error || fallback), {status:response.ok ? 0 : response.status})
   }
   return result
 }
@@ -39,6 +41,31 @@ function alertUser(message) {
   byId('alert').textContent = message
 }
 
+function canSave() {
+  return dirty && !unavailable && !data.expired && ['owner','operator'].includes(data.user.role) &&
+    data.devices.some(row => row.id === selected && row.revision === editorRevision)
+}
+
+function connection(message = '') {
+  unavailable = !!message
+  byId('connection').hidden = !unavailable
+  byId('connection-text').textContent = message
+    ? message + (data ? ' 当前显示上次快照，已暂停提交。' : '') + ' 将自动重试。' : ''
+  workspace.classList.toggle('historical', unavailable || !!data?.expired)
+  byId('add').hidden = unavailable || data?.user.role !== 'owner' || data.expired
+  const saveButton = content.querySelector('.options .primary')
+  if (saveButton) saveButton.disabled = !canSave()
+  if (modal.open) {
+    byId('modal-connection').textContent = message ? '暂时无法刷新，已暂停提交。将自动重试。' : ''
+    const submit = modal.querySelector('form .primary, .danger')
+    if (submit) submit.disabled = unavailable || (modal.dataset.pairing && !modal.querySelector('input').value.trim())
+  }
+}
+
+function refreshPending(value) {
+  byId('retry').disabled = byId('reload').disabled = value
+}
+
 function loginPage(message = '') {
   ++generation
   modal.close()
@@ -48,6 +75,8 @@ function loginPage(message = '') {
   entry.hidden = false
   data = null
   dirty = false
+  connection()
+  refreshPending(false)
   selected = ''
   tab = 'home'
   deviceScope = 'all'
@@ -62,12 +91,17 @@ function loginPage(message = '') {
   login.reset()
 }
 
+function updatePicker() {
+  picker.replaceChildren(...data.devices.map(row => new Option(row.name, row.id, false, selected === row.id)))
+}
+
 function show() {
   const focusedScope = document.activeElement?.dataset?.scope
   const owner = data?.user.role === 'owner'
-  const canEdit = !!data && data.user.role !== 'viewer' && !data.expired
-  const canAdd = owner && !data.expired
+  const canEdit = !!data && (owner || data.user.role === 'operator') && !data.expired
+  const canAdd = owner && !data.expired && !unavailable
   byId('add').hidden = !canAdd
+  byId('downloads').hidden = !!data?.expired
   if (data) byId('identity').textContent = data.license.company + ' · ' + staffRoles[data.user.role] + ' / ' + data.user.name
   if ((tab === 'audit' && !owner) || (tab === 'preferences' && !canEdit)) {
     tab = 'home'
@@ -84,18 +118,26 @@ function show() {
   if (!data) return
   const d = data.devices.find(row => row.id === selected) || data.devices[0]
   selected = d?.id || ''
-  picker.replaceChildren(...data.devices.map(row => new Option(row.name, row.id, false, selected === row.id)))
+  updatePicker()
   let nodes
-  if (tab === 'devices') nodes = devices(data, navigate, owner ? revoke : null, canEdit, deviceSummary(data.devices), deviceScope)
-  else if (tab === 'enterprise') nodes = enterprise(data, editStaff, removeStaff)
+  const summary = () => deviceSummary(data.devices, Date.now(), unavailable || data.expired)
+  if (tab === 'devices') nodes = devices(data, navigate, owner && !unavailable ? revoke : null, canEdit, summary(), deviceScope)
+  else if (tab === 'enterprise') nodes = enterprise(data, editStaff, removeStaff, unavailable)
   else if (tab === 'audit') nodes = [audit(data.audit)]
   else if (!d) nodes = [canAdd ? welcome(addDevice, navigate, data.invites) :
     el('p','panel', '暂无已配对设备，请联系企业管理员。')]
-  else if (tab === 'home') nodes = overview(d, navigate, canEdit, deviceSummary(data.devices))
-  else nodes = preferences(d, save, value => { dirty = value }, owner)
+  else if (tab === 'home') nodes = overview(d, navigate, canEdit, summary())
+  else {
+    editorRevision = d.revision
+    nodes = preferences(d, save, value => { dirty = value; return canSave() }, owner, () => {
+      dirty = false
+      alertUser('')
+      show()
+    })
+  }
   const expiry = data.license.expiresAt
-  if (expiry && (data.expired || Date.parse(expiry) - Date.now() <= 14*86400000)) {
-    const alert = el('p', 'warning', data.expired ? '授权已到期。配对、设置同步与下载已暂停。设备仍可在本机工作、备份和导出。' :
+  if (data.expired || (expiry && Date.parse(expiry) - Date.now() <= 14*86400000)) {
+    const alert = el('p', 'warning', data.expired ? '授权已到期。配对、状态上报、设置同步与下载已暂停。以下为历史快照。设备仍可在本机工作、备份和导出。' :
       '企业授权将于 ' + time(expiry) + ' 到期，请及时联系服务商续期。')
     alert.setAttribute('role','status')
     nodes.unshift(alert)
@@ -117,38 +159,62 @@ function navigate(page, id = selected, scope = 'all') {
   selected = id
   deviceScope = scope
   dirty = false
+  alertUser('')
   show()
   const target = content.querySelector('.device-filters [aria-pressed="true"]') || byId('main')
   target.focus({preventScroll:true})
   window.scrollTo(0, 0)
 }
 
-async function refresh(auto = false) {
+function disconnected(message) {
+  connection(message)
+  // Keep the original version and inputs, even when manual refresh fails.
+  if (!data) content.replaceChildren()
+  else if (tab !== 'preferences' || !content.querySelector('.options')) show()
+}
+
+async function refresh() {
   const ticket = ++generation
-  byId('reload').disabled = true
+  const previous = data
+  refreshPending(true)
   try {
     const snapshot = await api('dashboard')
     if (ticket !== generation) return
-    if (auto && (dirty || modal.open || (tab === 'preferences' && content.contains(document.activeElement)))) return
-    // Never silently replace a revoked device under a pending edit.
-    if (selected && tab === 'preferences' && !snapshot.devices.some(row => row.id === selected)) {
-      tab = 'devices'
-      flash('原设备已解除配对，请重新选择。')
+    const editor = selected && tab === 'preferences' ? {
+      id:selected, revision:editorRevision, dirty, focused:content.contains(document.activeElement)
+    } : null
+    const transition = dashboardTransition(data?.user, snapshot, editor)
+    if (transition === 'sign-in') return loginPage('登录账号或权限已变化，请重新登录。')
+    if (modal.open && dialogValid && !dialogValid(snapshot)) {
+      modal.close()
+      flash(modal.dataset.pairing ? '配对码已使用或失效，请核对设备列表。' : '操作对象已变更，请重新核对。')
     }
     data = snapshot
+    connection()
+    if (transition === 'conflict' || transition === 'preserve') {
+      updatePicker()
+      if (transition === 'conflict') {
+        alertUser('这台设备的设置已有新版本。已保留本页草稿并暂停保存，请记下改动，点击「放弃更改」加载新版本。')
+      }
+    } else {
+      alertUser('')
+      if (transition === 'revoked' || transition === 'locked') {
+        dirty = false
+        tab = 'devices'
+        if (transition === 'revoked') alertUser('原设备已解除配对，未提交草稿。请重新选择设备。')
+      }
+      show()
+    }
     byId('updated').textContent = '刷新于 ' + new Date().toLocaleTimeString('zh-CN', {hour12:false})
-    alertUser('')
-    show()
   } catch (error) {
     if (ticket !== generation) return
-    if (error.status === 401) loginPage('登录已过期，请重新登录。')
+    if (error.status === 401 || error.status === 403) loginPage('登录或访问权限已失效，请重新登录。')
     else {
-      alertUser(error.message + (data ? ' 当前保留上一次读取的数据。' : ''))
-      // Age the cached snapshots even while the management API is unreachable.
-      if (data && (tab === 'home' || tab === 'devices')) show()
+      data = previous
+      disconnected(error instanceof TypeError ? '未收到完整的设备状态。' : error.message)
     }
   } finally {
-    if (ticket === generation) byId('reload').disabled = false
+    if (ticket === generation) refreshPending(false)
   }
 }
 
@@ -165,7 +231,7 @@ async function action(run) {
   if (busy) return
   busy = true
   ++generation
-  byId('reload').disabled = false
+  refreshPending(false)
   login.inert = workspace.inert = modal.inert = true
   try {
     await run()
@@ -174,10 +240,15 @@ async function action(run) {
     else if (!entry.hidden) {
       byId('password').value = ''
       byId('login-error').textContent = error.message
-    } else if (modal.open) byId('modal-error').textContent = error.message
-    else {
-      alertUser(error.message)
-      byId('alert').scrollIntoView({block:'nearest'})
+    } else {
+      if (error.status === 403 || error.status === 409) await refresh()
+      else if (!error.status || error.status >= 500) disconnected('未确认操作结果，请恢复连接后核对。')
+      if (!entry.hidden) return
+      if (modal.open) byId('modal-error').textContent = error.message
+      else {
+        if (byId('alert').hidden || error.status !== 409) alertUser(error.message)
+        byId('alert').scrollIntoView({block:'nearest'})
+      }
     }
   } finally {
     busy = false
@@ -188,6 +259,7 @@ async function action(run) {
 }
 
 function save(change) {
+  if (!canSave()) return
   action(async () => {
     await api('settings', change)
     dirty = false
@@ -197,13 +269,21 @@ function save(change) {
 }
 
 function dialog(title, ...children) {
+  dialogValid = null
   const h = el('h2', '', title)
   h.id = 'dialog-title'
   const error = el('p')
   error.id = 'modal-error'
   error.setAttribute('role', 'alert')
-  modal.replaceChildren(h, ...children, error)
+  const status = el('p')
+  status.id = 'modal-connection'
+  status.setAttribute('role', 'status')
+  modal.replaceChildren(h, ...children, status, error)
   if (!modal.open) modal.showModal()
+}
+
+function staffUnchanged(row) {
+  return snapshot => snapshot.staff?.some(current => current.name === row.name && current.revision === row.revision)
 }
 
 function editStaff(existing) {
@@ -238,6 +318,7 @@ function editStaff(existing) {
     })
   }
   dialog(existing?'修改员工权限':'添加员工',form)
+  if (existing) dialogValid = staffUnchanged(existing)
 }
 
 function removeStaff(row) {
@@ -249,6 +330,7 @@ function removeStaff(row) {
   }),'danger')
   dialog('移除员工',el('p','','确定移除 '+row.name+' 的访问权限？操作记录将保留。'),
     el('div','buttons',button('取消',()=>modal.close()),submit))
+  dialogValid = staffUnchanged(row)
 }
 
 function revoke(row, invite) {
@@ -262,6 +344,7 @@ function revoke(row, invite) {
   dialog(label, el('strong', '', row.name),
     el('p', '', invite ? '该配对码会立即失效。' : '设备将无法继续同步设置和状态。重新连接需要新的配对码。桌面资料仍会保留。'),
     el('div', 'buttons', button('返回', () => modal.close()), submit))
+  dialogValid = snapshot => (invite ? snapshot.invites : snapshot.devices).some(current => current.id === row.id)
 }
 
 function copyField(label, value) {
@@ -290,6 +373,8 @@ function showCode(name, result) {
     copyField('管理中心地址', location.origin), copyField('一次性配对码', result.code),
     el('p', 'warning', '仅显示一次，有效期至 ' + time(result.expiresAt) + '。请勿分享给他人。'),
     el('div', 'buttons', button('完成', () => modal.close(), 'primary')))
+  dialogValid = snapshot => !snapshot.expired && snapshot.invites.some(row =>
+    row.name === name.normalize() && Date.parse(row.expiresAt) === Date.parse(result.expiresAt))
   codeTimer = setTimeout(() => {
     modal.close()
     flash('配对码显示时间已结束。')
@@ -304,7 +389,7 @@ function addDevice() {
   field.autocomplete = 'off'
   const submit = el('button', 'primary', '生成配对码')
   submit.disabled = true
-  field.oninput = () => { submit.disabled = !field.value.trim() }
+  field.oninput = () => { submit.disabled = unavailable || !field.value.trim() }
   const form = el('form', '', el('label', '', '设备别名', field),
     el('small', '', '别名会写入操作记录，请避免使用姓名和手机号码。'),
     el('div', 'buttons', button('取消', () => modal.close()), submit))
@@ -318,7 +403,9 @@ function addDevice() {
       showCode(name, result)
     })
   }
+  modal.dataset.pairing = 'true'
   dialog('添加设备', el('p', '', '生成仅供一台桌面设备使用的配对码，10 分钟内有效。'), form)
+  dialogValid = snapshot => !snapshot.expired
 }
 
 for (const control of tabs) control.onclick = () => navigate(control.dataset.tab)
@@ -328,15 +415,13 @@ modal.onclose = () => {
   const paired = codeTimer != null
   clearTimeout(codeTimer)
   codeTimer = null
+  dialogValid = null
+  delete modal.dataset.pairing
   modal.replaceChildren()
   // The desktop may already have consumed the one-time code while the dialog was open.
   if (paired && !workspace.hidden) poll()
 }
-byId('reload').onclick = () => {
-  if (!leave()) return
-  dirty = false
-  action(refresh)
-}
+byId('reload').onclick = byId('retry').onclick = () => refresh()
 byId('add').onclick = () => {
   if (!leave()) return
   if (dirty) { dirty = false; show() }
@@ -360,10 +445,17 @@ window.addEventListener('beforeunload', event => {
 })
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload() })
 function poll() {
-  if (!document.hidden && !workspace.hidden && !busy && !modal.open && !byId('reload').disabled) refresh(true)
+  if (!document.hidden && !workspace.hidden && !busy && !byId('reload').disabled) refresh()
 }
 setInterval(poll, 30000)
 document.addEventListener('visibilitychange', poll)
+window.addEventListener('online', poll)
+window.addEventListener('offline', () => {
+  if (workspace.hidden || busy) return
+  ++generation
+  refreshPending(false)
+  disconnected('网络连接已中断。')
+})
 try {
   if ((await api('session')).authenticated) await dashboard()
   else loginPage()

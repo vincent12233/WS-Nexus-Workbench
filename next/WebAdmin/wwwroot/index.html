@@ -99,6 +99,10 @@
           <select id="picker" aria-label="选择设备" hidden></select>
           <button class="primary" id="add"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#plus"/></svg>添加设备</button>
         </div>
+        <div id="connection" class="row warning" hidden>
+          <span role="status" class="expand" id="connection-text"></span>
+          <button id="retry">重新连接</button>
+        </div>
         <p id="alert" role="alert" hidden></p>
         <div id="content"></div>
       </main>

@@ -9,12 +9,12 @@ import {archiveGate,archiveSnapshot} from './archive.mjs';
 import {openAuth,inboxIdentity} from './auth.mjs';
 import {findTargetGroup,joinedDirectory} from './directory.mjs';
 
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
-import {privateChannel,privateText,privateReaction} from './private-chat.mjs';
+import {privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
 import {readRoster,membershipNotice,liveGroupSpeech} from './members.mjs';
@@ -102,7 +102,7 @@ function connect(restore){
     if(desktopGroups || desktopPrivate)desktopConnection=connectionId;
     const chats=new Map();
     // Only an explicit customer-center grant permits list changes on this socket.
-    let known,followCustomers=false;
+    let known,rosterVersion=0,followCustomers=false;
     const inbox=privateMode || groupChat,roomInbox=desktopGroups && groupChat;
     // Desktop room traffic is authorized by a fresh directory and a per-room
     // watch. A phone's archive preference is never part of that grant.
@@ -356,8 +356,13 @@ function connect(restore){
     // Only update the range ending at an actual verified inbound key, never wall-clock time.
     async function syncRead(keys,entries,granted,mark,canceled){
         if(!granted())throw Error('conversation changed');
-        await current.readMessages(keys);
-        if(!granted())throw Error('conversation changed');
+        // Baileys sends one stanza per participant. Keep that grouping, but
+        // regain control between stanzas so a lock or changed watch can stop
+        // the remaining senders. Never replay a partially dispatched batch.
+        for(const batch of Map.groupBy(keys,key=>key.participant).values()){
+            await current.readMessages(batch);
+            if(!granted())throw Error('conversation changed');
+        }
         if(mark){
             // On first pairing the SDK may already deliver texts while the app
             // state key for chatModify is still arriving. Wait once, without
@@ -416,7 +421,7 @@ function connect(restore){
             if(alias && privateNumber(await checked(lookup(alias)))!==phone.slice(1))throw Error('conversation changed');
             if(!granted())throw Error('conversation changed');
             cmd.dispatched=true;
-            await syncRead(keys,entries,granted,cmd.syncChat===true,canceled.promise);
+            await Promise.race([syncRead(keys,entries,granted,cmd.syncChat===true,canceled.promise),canceled.promise]);
             if(!granted())throw Error('conversation changed');
             emit('private-read',{id,phone,originalId});
         }finally{
@@ -507,9 +512,9 @@ function connect(restore){
         // phone's identity is known. Only the explicit first-pairing grant
         // negotiates it. Neither SDK filter below is opened by this flag.
         fireInitQueries:false,markOnlineOnConnect:false,syncFullHistory:requestHistory || canSync(),
-        // Desktop private sends already record the returned message. A synthetic append
-        // would apply edits before the server ACK and lose the control ID in messages.update.
-        emitOwnEvents:desktopPrivate?false:DEFAULT_CONNECTION_CONFIG.emitOwnEvents,
+        // Desktop sends already record the returned message. A synthetic append
+        // could apply a private edit before its ACK or impersonate a phone echo.
+        emitOwnEvents:desktopPrivate || roomInbox?false:DEFAULT_CONNECTION_CONFIG.emitOwnEvents,
         shouldSyncHistoryMessage:msg=>history?.owns(msg)?history.allow(msg):!!(canSync() && (directoryType(msg.syncType) || currentRequest(msg)) ||
             Array.from(chats.values()).some(c=>c.allowHistory(msg,ht.ON_DEMAND))),
         shouldIgnoreJid:ignoreJid,connectTimeoutMs:25000,keepAliveIntervalMs:15000});
@@ -528,8 +533,9 @@ function connect(restore){
     // its payload, sender or message key. Use the same limit as a watch.
     const joining=[],missedJoins=new Map();
     const discoveryPending=()=>joining.length>0 || missedJoins.size>0;
-    const unseenGroup=jid=>discoverRooms && typeof jid==='string' &&
-        /^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/.test(jid) && !watchSelection.has(jid) && active();
+    const unseenGroup=(jid,renewing=false)=>(discoverRooms || renewing) && typeof jid==='string' &&
+        /^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/.test(jid) && !watchSelection.has(jid) &&
+        (renewing?transportLive():active());
     function clearDiscovery(){
         clearTimeout(discoveryTimer);
         discoveryTimer=undefined;
@@ -564,22 +570,29 @@ function connect(restore){
             else clearDiscovery();
         },Math.ceil(wake-now)).unref();
     }
-    function awaitGroup(jid,node,deliver){
-        if(!unseenGroup(jid) || node.attrs.recipient || node.attrs.category==='peer' ||
+    function awaitGroup(jid,node,deliver,arrived){
+        // A group joined while offline is absent from the old watch. On the
+        // verified replacement socket keep only its encrypted envelope until
+        // both the new directory and an explicit all-room watch arrive. Old
+        // rooms still go through the separate offline renewal queue below.
+        const renewing=restore?.allRooms && !restore.rooms.has(jid);
+        if(!unseenGroup(jid,renewing) || node.attrs.recipient || node.attrs.category==='peer' ||
             !Array.isArray(node.content) || !node.content.some(p=>p?.tag==='enc' &&
                 ArrayBuffer.isView(p.content) && p.content.byteLength))return false;
-        const now=performance.now(),expires=now+discoveryWindow;
+        const now=performance.now(),expires=(arrived??now)+discoveryWindow;
+        if(expires<=now)return true;
+        const epoch=renewing?0:catalogEpoch;
         expireDiscovery(now);
         const size=node.content.reduce((n,p)=>n+(ArrayBuffer.isView(p?.content)?p.content.byteLength:0),0);
         // Never feed an overflow or an expired, unconfirmed frame to the SDK.
         if(joining.length<128 && joinBytes+size<=8*1024*1024){
-            joining.push({jid,deliver,epoch:catalogEpoch,size,expires});
+            joining.push({jid,deliver,epoch,size,expires});
             joinBytes+=size;
         }else{
             missedJoins.delete(jid);
-            if(missedJoins.size<maxWatchGroups)missedJoins.set(jid,{epoch:catalogEpoch,expires});
+            if(missedJoins.size<maxWatchGroups)missedJoins.set(jid,{epoch,expires});
         }
-        discoverGroup();
+        if(!renewing && arrived===undefined)discoverGroup();
         return true;
     }
     function confirmDiscovery(enabled){
@@ -640,9 +653,19 @@ function connect(restore){
             awaitingGrant=false;
         }else if(!restore && !pending.length)return;
         if(restore)clearTimeout(offlineTimer);
+        const renewingAll=restore?.allRooms && discoverRooms;
         restore=undefined;
         for(const deliver of pending.splice(0))deliver();
         renewedRooms=undefined;
+        if(renewingAll && discoveryPending()){
+            // The old-watch backlog and new joins can interleave. Restore
+            // arrival order once, preserving each envelope's original expiry.
+            joining.sort((a,b)=>a.expires-b.expires);
+            const misses=[...missedJoins].sort((a,b)=>a[1].expires-b[1].expires);
+            missedJoins.clear();
+            for(const [jid,miss] of misses)missedJoins.set(jid,miss);
+            discoverGroup();
+        }
     }
     // The server can push individual frames without waiting for the preview.
     // Hold them before SDK decode/ack, including on private reconnects (a burst
@@ -713,6 +736,7 @@ function connect(restore){
                     return;
                 }
                 const queue=control?heldPhone:pending;
+                const arrival=restore?.allRooms && event==='CB:message'?performance.now():undefined;
                 queue.push(()=>{
                     bytes-=size;
                     if(control)return passRoomControl(listener,node);
@@ -720,6 +744,11 @@ function connect(restore){
                     // Pre-directory frames belong to the first renewal only.
                     if(roomInbox && event!==preview){
                         const grant=renewedRooms?.get(room);
+                        // A stale catalog can temporarily omit an old room.
+                        // Only a continuing all-room selection may wait for a
+                        // corrected catalog. Never revive a deselected room.
+                        if(!grant && arrival!==undefined && discoverRooms && !joined.has(room))
+                            return awaitGroup(room,node,deliver,arrival);
                         if(!grant || watchSelection.get(room)!==grant)return;
                     }
                     deliver();
@@ -998,10 +1027,32 @@ function connect(restore){
             const id=lid.replace(/:\d+(?=@)/,'');
             for(const job of waiting)if(job.lid===id)job.retry(pn);
         }
+        // A customer-only or single-chat grant cannot use the all-chat
+        // history queue. Share only the local lookup, never the message.
+        const scopedLookups=new Map();
+        function scopedLookup(lid){
+            if(scopedLookups.has(lid))return scopedLookups.get(lid);
+            const pending=lookup(lid);
+            // A separate batch may already be using every slow lookup slot.
+            // Accept a cache hit without retaining another stalled row.
+            if(scopedLookups.size>=128)return Promise.race([pending,
+                new Promise((_,reject)=>setImmediate(()=>reject(Error('lookup busy'))))]);
+            let timer;
+            const limit=new Promise((_,reject)=>{
+                timer=setTimeout(()=>reject(Error('lookup expired')),15000);
+                timer.unref();
+            });
+            const result=Promise.race([pending,limit]).finally(()=>{
+                clearTimeout(timer);
+                scopedLookups.delete(lid);
+            });
+            scopedLookups.set(lid,result);
+            return result;
+        }
         current.ev.on('lid-mapping.update',mapped);
         for(const scope of scopes)add(scope);
         current.ev.on('messages.upsert',receive);
-        async function receive({messages,type},retry){
+        async function receive({messages,type},retry,partition){
             const received=type==='notify' || type==='append';
             if(renewed && restore && received && !await checkPrivate())return;
             if(stopped || socket!==current)return;
@@ -1010,11 +1061,35 @@ function connect(restore){
                 archived===archiveGrant && version===scopeVersion;
             // Check the entire upsert before linking the first row. An alias may
             // be identified by a later row, or contradicted by another device.
-            const rows=desktopPrivate ? messages.map(privateEcho) : messages;
-            const numbers=desktopPrivate && received ? batchNumbers({messages:rows}) : null;
+            const rows=desktopPrivate && !partition ? messages.map(privateEcho) : messages;
+            const numbers=partition?.numbers??(desktopPrivate && received ? batchNumbers({messages:rows}) : null);
             if(numbers && canSync() && numbers.values().some(phone=>phone===null)){
                 reportConflict(archived,numbers);
             }
+            const roster=partition?.roster??rosterVersion;
+            const scopedLive=desktopPrivate && received && (known || !discover && chats.size);
+            if(scopedLive && !partition && rows.length>1){
+                // Check contradictions across the entire upsert first. One
+                // stalled LID must not hide other senders or phone echoes.
+                const groups=Map.groupBy(rows,row=>{
+                    const address=row.key?.remoteJid;
+                    return isLid(address)?aliasId(address):'';
+                });
+                if(groups.size>1){
+                    const processRows=messages=>receive({messages,type},retry,{numbers,roster});
+                    let tasks=groups.has('')?[processRows(groups.get(''))]:[];
+                    groups.delete('');
+                    for(const part of groups.values()){
+                        if(!granted())return;
+                        tasks.push(processRows(part));
+                        if(tasks.length>=128){await Promise.all(tasks);tasks=[];}
+                    }
+                    await Promise.all(tasks);
+                    return;
+                }
+            }
+            let resolution;
+            const withdrawn=phone=>known && roster!==rosterVersion && !(known.get(phone)<=roster);
             for(let item of rows){
                 if(!granted())return;
                 const alias=[item.key?.remoteJid,item.key?.remoteJidAlt].find(isLid);
@@ -1045,6 +1120,7 @@ function connect(restore){
                 if(!/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(address))continue;
                 const base=address.replace(/:\d+(?=@)/,'');
                 const lid=base.endsWith('@lid')?base:'';
+                if(scopedLive && lid && !isLid(address))continue;
                 let pn=address;
                 if(lid){
                     pn=item.key.remoteJidAlt??retry??(resolved && canSync()?resolved+'@s.whatsapp.net':'');
@@ -1065,7 +1141,8 @@ function connect(restore){
                     const scoped=known || desktopPrivate && !discover && chats.size;
                     if(scoped || !pn && (discover || chats.size)){
                         try{
-                            const mapped=await lookup(lid);
+                            const mapped=await (scopedLive?(resolution??=scopedLookup(lid)):lookup(lid));
+                            if(!granted())return;
                             if(scoped && pn && mapped && privateNumber(pn)!==privateNumber(mapped))continue;
                             pn=mapped??pn;
                         }catch{if(scoped)continue;pn='';}
@@ -1083,7 +1160,7 @@ function connect(restore){
                 const number=privateNumber(pn),phone='+'+number,peer=number+'@s.whatsapp.net';
                 const alt=item.key.remoteJidAlt;
                 if(!number || alt && !isLid(alt) && privateNumber(alt)!==number)continue;
-                if(known && !active())continue;
+                if(known && (!active() || withdrawn(phone)))continue;
                 if(known && !includes(phone)){
                     if(followCustomers && received && !selfAddress(address))checkPrivate(phone).then(ok=>{
                         if(ok)void receive({messages:[item],type},pn);
@@ -1095,7 +1172,7 @@ function connect(restore){
                 // While either lookup was pending, this alias may have been
                 // disputed or its scope revoked, even after leaving waiting.
                 if(!granted())return;
-                if(alias && disputed.has(aliasId(alias)))continue;
+                if(withdrawn(phone) || alias && disputed.has(aliasId(alias)))continue;
                 if(regular ? !includes(phone) || !archive.permits(address,pn,item.messageTimestamp) : !archived?.(phone,item.key))continue;
                 // The SDK may supply the pair on a later message without a
                 // mapping event. Only a permitted, unambiguous pair can wake
@@ -1334,7 +1411,11 @@ function connect(restore){
                         cmd.known.some(p=>typeof p!=='string' || !/^\+[1-9]\d{6,14}$/.test(p)))return fail('session-error');
                     const updating=!!known;
                     followCustomers=cmd.followCustomers===true;
-                    known=new Set(cmd.known);
+                    // Preserve the start of each uninterrupted membership.
+                    // Adding a customer must not discard unrelated arrivals,
+                    // while removal and re-enrollment invalidate older rows.
+                    rosterVersion++;
+                    known=new Map(cmd.known.map(phone=>[phone,known?.get(phone)??rosterVersion]));
                     if(updating){
                         // A roster refresh can narrow the grant but cannot add archive consent.
                         if(cmd.includeArchived===false)grantArchived(cmd);
@@ -1390,7 +1471,9 @@ function connect(restore){
     socket=current;
     let syncing=false,refreshQueued=false,directoryTimer,joined=new Set(),pumping=false;
     const slots=new Map(),early=[],notices=new Map();
-    function pruneNotices(){
+    function pruneWatchState(){
+        for(const [id,attempt] of recentSends)
+            if(attempt && watchSelection.get(attempt.jid)!==attempt.token)recentSends.set(id,null);
         if(!watchEvents)return notices.clear();
         for(const [key,event] of notices)if(watchSelection.get(event.jid)!==event.token)notices.delete(key);
     }
@@ -1399,11 +1482,29 @@ function connect(restore){
     let haveDirectory=false;
 
     let identity,lastDirectoryRequest,readMembers=!desktopGroups,watchEvents=!desktopGroups;
-    const recentSends=new Set();
+    // Retain command IDs even when a grant ends. Only an attempted plain
+    // text can admit an independent echo, without retaining its body.
+    const recentSends=new Map();
     function firstAttempt(id){
         if(recentSends.has(id))return false;
-        recentSends.add(id);
-        if(recentSends.size>256)recentSends.delete(recentSends.values().next().value);
+        recentSends.set(id,null);
+        if(recentSends.size>256)recentSends.delete(recentSends.keys().next().value);
+        return true;
+    }
+    const textDigest=text=>createHash('sha256').update(text,'utf16le').digest('hex');
+    function takeRoomEcho(item,row,jid,token){
+        const {key}=item,attempt=recentSends.get(key.id);
+        if(!attempt || attempt.jid!==jid || attempt.token!==token || !row ||
+            row.at<1230768000 || row.at>Math.floor(Date.now()/1000)+86400 ||
+            key.remoteJidAlt && key.remoteJidAlt!==jid ||
+            [key.participant,key.participantAlt,item.participant].some(address=>address && !selfAddress(address)) ||
+            textDigest(row.body)!==attempt.digest)return false;
+        const ref=privateContent(item,jid,'')?.extendedTextMessage?.contextInfo;
+        if(ref?.stanzaId || ref?.quotedMessage)return false;
+        // The desktop joins the body with a separate, same-room ACK. An
+        // upsert's own status must never turn an uncertain send into success.
+        if(row.ack>0)delete row.ack;
+        recentSends.set(key.id,null);
         return true;
     }
     function live(){
@@ -1482,7 +1583,7 @@ function connect(restore){
                         slots.delete(jid);
                     }
                     profiles?.prune(watchSelection,profiles.enabled);
-                    pruneNotices();
+                    pruneWatchState();
                     history?.recheck();
                     return;
                 }
@@ -1551,22 +1652,25 @@ function connect(restore){
     }
     let mediaRooms=new Set();
     const files=desktopGroups && groupChat?mediaInbox(emit,downloadContentFromMessage,active,
-        row=>mediaRooms.has(row.jid) && selected(row.jid,row.token),undefined,onRead,
+        row=>mediaRooms.has(row.jid) && selected(row.jid,row.token),rememberRoom,onRead,
         (item,context)=>groupSignals(item,context,ownMember)):null;
     async function groupFile(item,jid,token,fresh){
         const {participantAlt:alt,id,fromMe}=item.key;
         const sender=groupSender(item);
         if(!sender || fromMe!==false || typeof id!=='string' || /[\s@\p{Cc}]/u.test(id))return;
-        let number=privateNumber(sender);
+        let number=privateNumber(sender),linked;
         if(isLid(sender)){
             const lid=sender.replace(/:\d+(?=@)/,'');
             let mapped;
             try{mapped=await current.signalRepository.lidMapping.getPNForLID(lid);}catch{return;}
             number=privateNumber(mapped??alt);
+            if(mapped && number)linked=number+'@s.whatsapp.net';
         }
         if(!number || alt && !isLid(alt) && privateNumber(alt)!==number || ownMember({identity:sender,phone:'+'+number}))return;
-        rememberRoom(jid,token,id,sender.replace(/:\d+(?=@)/,''),Number(item.messageTimestamp));
-        files.group(item,{jid,token,author:number+'@s.whatsapp.net',fresh:fresh||undefined});
+        // A claimed alternate can help display a file. Only a verified local
+        // mapping can establish that two sender keys describe the same file.
+        const readKey=linked || !isLid(sender)?{sender,linked}:undefined;
+        files.group(item,{jid,token,author:number+'@s.whatsapp.net',fresh:fresh||undefined},readKey);
     }
     const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
@@ -1578,9 +1682,13 @@ function connect(restore){
         for(const item of messages){
             const {remoteJid:jid,id,fromMe}=item.key??{};
             const token=watchSelection.get(jid);
-            if(!token || (desktopGroups && fromMe && recentSends.has(id)) || !await allowed(jid,null,item.messageTimestamp))continue;
+            // An SDK can dispatch an upsert inline with a successful send.
+            // Let that result consume the echo before we forward its text.
+            if(roomInbox && fromMe && recentSends.get(id))await Promise.resolve();
+            if(!token || !await allowed(jid,null,item.messageTimestamp))continue;
             if(!live() || watchSelection.get(jid)!==token || (haveDirectory && !joined.has(jid)))continue;
             const row=groupText(item,desktopGroups,ownMember);
+            if(roomInbox && fromMe && recentSends.has(id) && !takeRoomEcho(item,row,jid,token))continue;
             if(row){
                 if(desktopGroups && !fromMe)rememberRoom(jid,token,id,row.author,row.at);
                 // Offline appends can be unread too, but only a live delivery can
@@ -1654,6 +1762,8 @@ function connect(restore){
                 emit('group-text',{jid,token,id,author:'我',body:'[附件] '+file.name+(text?'\n'+text:''),at,outgoing:true,submitted:true});
                 return;
             }
+            const attempt=roomInbox && !quote && {jid,token,digest:textDigest(text),start:performance.now()};
+            if(attempt)recentSends.set(id,attempt);
             const sent=await current.sendMessage(jid,{text},options);
             if(!selected(jid,token) || !roomInbox && !archive.permits(jid,null,sent?.messageTimestamp) || sent?.key?.id!==id || sent.key.remoteJid!==jid || sent.key.fromMe!==true)throw Error('unconfirmed group send');
             if(quote){
@@ -1661,6 +1771,9 @@ function connect(restore){
                 if(ref?.stanzaId!==quote.id || ref.participant!==options.quoted.key.participant ||
                     ref.remoteJid && ref.remoteJid!==jid || ref.quotedMessage?.conversation!==quote.text)throw Error('unconfirmed group quote');
             }
+            // The desktop stops awaiting a submission after 45 seconds.
+            // Keep late echoes eligible when the result may arrive too late.
+            if(attempt && recentSends.get(id)===attempt && performance.now()-attempt.start<45000)recentSends.set(id,null);
             emit('group-text',{jid,token,id,author:'我',body:text,at:Number(sent.messageTimestamp),outgoing:true,submitted:desktopGroups||undefined});
             return;
         }
@@ -1689,7 +1802,7 @@ function connect(restore){
             watchSelection=next;
             if(roomInbox)confirmDiscovery(cmd.allRooms===true && haveDirectory);
             if(restore?.rooms && !renewedRooms)renewedRooms=new Map(next);
-            pruneNotices();
+            pruneWatchState();
             profiles?.prune(next,cmd.profiles===true && (readMembers || watchEvents));
             pictures?.watch(cmd.pictures===true?next:[]);
             files?.recheck();
@@ -1780,7 +1893,11 @@ function connect(restore){
                     // A busy desktop can be late in renewing the private scope. The held
                     // batch was never acknowledged, so WhatsApp sends it again next time.
                     if(desktopPrivate || restore.rooms?.size)void current.end(new Error('scope was not renewed in time'));
-                    else resumeOffline();
+                    else {
+                        clearDiscovery();
+                        resumeOffline();
+                        finishMonitorPreview?.(true);
+                    }
                 },45000).unref();
             }
             ++revision;openedAt=Date.now();
@@ -1819,7 +1936,8 @@ function connect(restore){
             profiles?.close();
             clearTimeout(offlineTimer);
             pending.length=heldPhone.length=0;
-            if(desktopGroups && groupChat && watchSelection.size)restore={identity,rooms:new Set(watchSelection.keys())};
+            if(roomInbox && (watchSelection.size || discoverRooms))
+                restore={identity,rooms:new Set(watchSelection.keys()),allRooms:discoverRooms};
             if(desktopPrivate && (known || discover || chats.size))restore??={identity,known,followCustomers,discover,disputed};
             if(desktopGroups)watchSelection.clear();
             if(!privateMode) current.ws.off('CB:notification,type:w:gp2',onNotice);

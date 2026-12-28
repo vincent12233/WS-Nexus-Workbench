@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {deviceSummary} from '../WebAdmin/wwwroot/views.js'
+import {deviceSummary, dashboardTransition} from '../WebAdmin/wwwroot/views.js'
 
 const now = Date.parse('2026-11-01T10:00:00Z')
 const channel = {role:'assistant', pendingSend:0, pendingRead:0, unconfirmedRead:0, reviewWindows:0}
@@ -40,4 +40,46 @@ test('queued reads, imports and silence do not imply a lost message', () => {
     assert.equal(result.kind,'clear')
     assert.deepEqual(result.reasons,[])
   }
+})
+
+test('offline or expired dashboards never diagnose cached snapshots as live', () => {
+  const devices = [device([{...channel,pendingSend:1}]),device([channel]),device([channel],150000),{}]
+  const cached = deviceSummary(devices, now, true)
+  assert.deepEqual(cached.totals,{all:4,review:0,stale:0,missing:0})
+  assert.ok(cached.rows.every(({check}) => check.kind === 'history' && !check.fresh && !check.reasons))
+  assert.deepEqual(deviceSummary(devices, now).totals,{all:4,review:1,stale:1,missing:1})
+})
+
+const user = {name:'operator01',role:'operator'}
+const editor = {id:'device-B',revision:1,dirty:true}
+const snapshot = {user,license:{},expired:false,invites:[],devices:[{id:'device-A',revision:1},{id:'device-B',revision:1}]}
+const next = (patch, draft=editor) => dashboardTransition(user,{...snapshot,...patch},draft)
+
+test('same-revision updates preserve drafts or focus and match devices by id', () => {
+  assert.equal(next({}),'preserve')
+  assert.equal(next({},{...editor,dirty:false,focused:true}),'preserve')
+  assert.equal(next({},{...editor,dirty:false}),'replace')
+  assert.equal(next({devices:snapshot.devices.slice(0,1)}),'revoked')
+  assert.equal(next({expired:true}),'locked')
+})
+
+test('a newer revision cannot silently replace or accept a pending draft', () => {
+  const newer = {devices:[{id:'device-B',revision:2}]}
+  assert.equal(next(newer),'conflict')
+  assert.equal(next(newer,{...editor,dirty:false}),'replace')
+  assert.equal(next(newer,{...editor,revision:2}),'preserve')
+})
+
+test('changed sessions and unexpected roles take priority over open editors', () => {
+  for (const actor of [null,{...user,name:'operator02'},{...user,role:'viewer'},{...user,role:'owner'}]) {
+    assert.equal(next({user:actor}),'sign-in')
+    assert.equal(next({user:actor},null),'sign-in')
+  }
+  for (const role of ['superuser','toString','__proto__']) {
+    assert.equal(dashboardTransition(null,{...snapshot,user:{...user,role}}),'sign-in')
+  }
+  const viewer = {...user,role:'viewer'}
+  assert.equal(dashboardTransition(viewer,{...snapshot,user:viewer},editor),'locked')
+  assert.throws(() => next({devices:null}),/完整/)
+  assert.throws(() => next({expired:null}),/完整/)
 })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -299,6 +300,7 @@ export default function makeSocket(config){
             return;
         }
         if(event==='reconnect'){
+            if(process.env.MOCK_PREVIEW==='new-room-early')process.env.MOCK_FIRST_FRAME='yes';
             process.off('message',trigger);
             ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:515}}}});
             return;
@@ -332,7 +334,10 @@ export default function makeSocket(config){
             for(const [from,id] of [['12025550199:1@s.whatsapp.net','inline'],[peer,'foreign']])
                 ws.emit('CB:message',{attrs:{from,id,category:'peer'},content:[{tag:'enc',content:Buffer.from('opaque')}]});
         }
-        if(process.env.MOCK_PREVIEW==='room-key-inline')roomKey('12025550199:1@s.whatsapp.net','app-key');
+        if(process.env.MOCK_PREVIEW==='new-room-early'){
+            if(process.env.MOCK_FIRST_FRAME)trigger({frameMiB:1,id:'before-open'});
+        }
+        else if(process.env.MOCK_PREVIEW==='room-key-inline')roomKey('12025550199:1@s.whatsapp.net','app-key');
         else if(process.env.MOCK_PREVIEW)ws.emit('CB:ib,,offline_preview',{bootstrap:true});
         ev.emit('connection.update',{connection:'open'});
     });
@@ -379,9 +384,12 @@ export default function makeSocket(config){
         if(mod.lastMessages[0].key.id==='unknown-sync')throw Error('lost reply');
     },
     async readMessages(keys){
-        mark('read '+JSON.stringify(keys));
-        if(keys[0].id==='reject')throw Error('read failed');
-        if(keys[0].id==='delayed')await new Promise(r=>{release=r});
+        // Baileys sends one stanza per sender, even for a single SDK call.
+        for(const batch of Map.groupBy(keys,key=>key.participant).values()){
+            mark('read '+JSON.stringify(batch));
+            if(batch[0].id==='reject')throw Error('read failed');
+            if(batch[0].id==='delayed')await new Promise(r=>{release=r});
+        }
     },
     async sendPeerDataOperationMessage({peerDataOperationRequestType,fullHistorySyncOnDemandRequest}){
         const metadata=fullHistorySyncOnDemandRequest?.requestMetadata;
@@ -466,8 +474,9 @@ export default function makeSocket(config){
             return {key:{id:messageId,remoteJid,fromMe:true},messageTimestamp:1730000000,message:{documentMessage:{caption}}};
         }
         mark('send');
-        if(text==='delayed-send')await new Promise(r=>{release=r;mark('pending-send');});
-        if(text==='drop')throw Error('uncertain');
+        if(remoteJid===jid && !config.shouldIgnoreJid(jid) && config.emitOwnEvents!==false)mark('synthetic-echo-enabled');
+        if(text==='delayed-send' || text==='delayed-drop')await new Promise(r=>{release=r;mark('pending-send');});
+        if(text==='drop' || text==='delayed-drop')throw Error('uncertain');
         if(quoted && remoteJid===jid){
             const {key,message}=quoted;
             const participant=key.fromMe?'12025550199@s.whatsapp.net':peer;
@@ -824,16 +833,38 @@ test('room reads use exact current participant keys and reject stale watches',{t
 test('room reads recover a single privacy failure and preserve each sender in a mixed batch',{timeout:10000},async t=>{
     const {until,watch,simulate,calls,write,directory}=await run(t,true);
     watch([{jid,token}]);await directory();
-    const keys=['12025550101@s.whatsapp.net','12025550102@s.whatsapp.net'].map((participant,i)=>({
+    const keys=['12025550101@s.whatsapp.net','12025550102@s.whatsapp.net','12025550101@s.whatsapp.net'].map((participant,i)=>({
         remoteJid:jid,id:'inbound'+i,fromMe:false,participant}));
     simulate({upsert:keys.map((key,i)=>({key,messageTimestamp:1730000001-i,message:{conversation:key.id}}))});
     await until('group-text');await until('group-text');
     simulate({privacy:'transient'});await until('privacy-set');
-    write({action:'group-read',id:'D'.repeat(32),jid,token,originalId:keys[0].id,additionalIds:[keys[1].id]});
+    write({action:'group-read',id:'D'.repeat(32),jid,token,originalId:keys[0].id,additionalIds:[keys[1].id,keys[2].id]});
     assert.equal((await until('group-read','group-read-error')).state,'group-read');
-    assert.deepEqual(calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5))),[keys]);
+    assert.deepEqual(calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5))),[[keys[0],keys[2]],[keys[1]]]);
     assert.deepEqual(calls.filter(s=>s.startsWith('sync-chat ')),['sync-chat '+jid+' inbound0']);
 });
+
+for(const stop of ['cancel','reselect','reject']){
+    test('a partial room read stops before the next sender and never marks or replays the batch: '+stop,{timeout:7000},async t=>{
+        const {until,watch,simulate,calls,write,directory,packets}=await run(t,true);
+        watch([{jid,token}]);await directory();
+        const keys=['first',stop==='reject'?'reject':'delayed','last'].map((id,i)=>({
+            remoteJid:jid,id,fromMe:false,participant:'1202555010'+(i+1)+'@s.whatsapp.net'}));
+        simulate({upsert:keys.map((key,i)=>({key,messageTimestamp:1730000000+i,message:{conversation:key.id}}))});
+        await until('flushed');
+        const id='E'.repeat(32);
+        write({action:'group-read',id,jid,token,originalId:keys[0].id,additionalIds:[keys[1].id,keys[2].id]});
+        await until('read '+JSON.stringify([keys[1]]));
+        if(stop==='cancel')write({action:'desktop-cancel-read',id});
+        if(stop==='reselect'){watch([{jid,token:'c'.repeat(32)}]);await directory();simulate('proceed');}
+        assert.equal((await until('group-read-error','group-read')).state,'group-read-error');
+        if(stop==='cancel')simulate('proceed');
+        simulate({upsert:[]});await until('flushed');
+        assert.deepEqual(calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5))),[[keys[0]],[keys[1]]]);
+        assert(!calls.some(s=>s.startsWith('sync-chat ')));
+        assert.equal(packets.filter(p=>p.id===id).length,1);
+    });
+}
 
 test('room attention uses only current participant and message context, never visible text or a nested quote',{timeout:10000},async t=>{
     const {until,watch,simulate,packets,directory}=await run(t,true);
@@ -899,6 +930,112 @@ test('group media requires a current watch, mapped sender and per-file approval'
     assert(!JSON.stringify(result).includes('do not export this quote'));
     assert.equal(Buffer.from(result.data,'base64').toString(),'test attachment');
     assert.equal(calls.filter(c=>c==='group-download').length,1);
+});
+
+test('only verified room attachments can join a visible text read, preserving their original sender',{timeout:10000},async t=>{
+    const {until,calls,packets,watch,write,simulate,directory}=await run(t,true);
+    watch([{jid,token,media:true}]);await directory();
+    const peer='12025550101@s.whatsapp.net',sample=[42],fileSha256=[...createHash('sha256').update(Buffer.from(sample)).digest()];
+    const file=(id,participant=peer,extra={},hash=fileSha256)=>({
+        key:{remoteJid:jid,id,participant,fromMe:false,...extra},messageTimestamp:1730000000,
+        message:{imageMessage:{sample,fileLength:1,fileSha256:hash}}
+    });
+    const text={remoteJid:jid,id:'text',fromMe:false,participant:'12025550103@s.whatsapp.net'};
+    simulate('group-files');await until('group-files-end');
+    simulate({upsert:[
+        {key:text,messageTimestamp:1730000001,message:{conversation:'text'}},
+        file('pending'),file('rejected'),file('bad',peer,{},[0]),
+        file('conflict'),file('conflict','12025550102@s.whatsapp.net'),
+        file('changed'),file('changed',peer,{},Array(32).fill(2)),
+        file('unverified'),file('unverified','38@lid',{participantAlt:peer})
+    ]});await until('flushed');
+    const approve=async(id,allow=true)=>{
+        const offer=packets.find(p=>p.state==='group-media-offer' && p.id===id);
+        write({action:'group-media-fetch',allow,request:offer.request});
+        if(allow)assert.equal((await until('group-media','group-media-error')).state,id==='bad'?'group-media-error':'group-media');
+    };
+    await approve('rejected',false);
+    for(const id of ['bad','conflict','changed','unverified'])await approve(id);
+    let seq=0;
+    const read=async(originalId,additionalIds=[])=>{
+        write({action:'group-read',id:String(++seq).padStart(32,'0'),jid,token,originalId,additionalIds});
+        return (await until('group-read-error','group-read')).state;
+    };
+    for(const id of ['pending','rejected','bad','once','conflict','changed','unverified','A'])
+        assert.equal(await read(id),'group-read-error',id);
+    assert(!calls.includes('privacy-refresh'));
+    await approve('A');
+    assert.equal(await read('A',['text']),'group-read');
+    const sent=calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5)));
+    assert.deepEqual(sent,[[{remoteJid:jid,id:'A',fromMe:false,participant:'33@lid'}],[text]]);
+    assert.deepEqual(calls.filter(s=>s.startsWith('sync-chat ')),['sync-chat '+jid+' text']);
+});
+
+test('uncertain room sends forward one matching echo independently of the delivery receipt',{timeout:10000},async t=>{
+    const {until,calls,packets,watch,send,directory,simulate}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    const id='C'.repeat(32),key={remoteJid:jid,id,fromMe:true,participant:'4242:3@lid'};
+    const echo={key,message:{conversation:'drop'},messageTimestamp:1730000001,status:2};
+    const texts=()=>packets.filter(p=>p.state==='group-text');
+    const flush=async event=>{simulate(event);await until('flushed');};
+    send('C','drop');assert.equal((await until('group-send-error')).dispatched,true);
+    await flush({ack:[{key,update:{status:2}}]});
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-ack').map(p=>[p.id,p.ack]),[[id,1]]);
+    await flush({upsert:[
+        {...echo,message:{conversation:'other'}},
+        {...echo,messageTimestamp:1},
+        {...echo,key:{...key,participantAlt:'12025550101@s.whatsapp.net'}},
+        {...echo,key:{...key,remoteJidAlt:'987654321@g.us'}},
+        {...echo,message:{extendedTextMessage:{text:'drop',contextInfo:{stanzaId:'other',quotedMessage:{conversation:'private quote'}}}}}
+    ]});
+    assert.deepEqual(texts(),[]);
+    send('C','drop');
+    await flush({type:'append',upsert:[echo,echo]});
+    await flush({upsert:[echo,{...echo,key:{...key,id:'other-phone'}}]});
+    await directory();
+    assert.deepEqual(texts().map(p=>[p.id,p.body,p.outgoing,p.submitted,p.ack]),
+        [[id,'drop',true,undefined,undefined],['other-phone','drop',true,undefined,1]]);
+    assert.equal(texts()[0].token,token);
+    assert(!JSON.stringify(packets).includes('@lid'));
+    assert(!calls.includes('synthetic-echo-enabled'));
+    assert.equal(calls.filter(c=>c==='send').length,1);
+});
+
+test('an early room echo never confirms its own send and cannot cross a revoked grant',{timeout:10000},async t=>{
+    const {until,calls,packets,watch,send,directory,simulate,write}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    const echo=(id,text)=>({key:{remoteJid:jid,id:id.repeat(32),fromMe:true},
+        message:{extendedTextMessage:{text}},messageTimestamp:1730000001,status:4});
+    const flush=async(...upsert)=>{simulate({upsert});await until('flushed');};
+    const texts=()=>packets.filter(p=>p.state==='group-text');
+    send('A','delayed-drop');await until('pending-send');
+    await flush(echo('A','delayed-drop'));
+    assert.deepEqual(texts().map(p=>[p.id,p.submitted,p.ack]),[['A'.repeat(32),undefined,undefined]]);
+    assert(!packets.some(p=>p.state==='desktop-ack'));
+    simulate('proceed');assert.equal((await until('group-send-error')).dispatched,true);
+    send('B','drop');assert.equal((await until('group-send-error')).dispatched,true);
+    write({action:'group-send',id:'C'.repeat(32),jid,token,text:'drop',
+        quote:{id:'IN',outgoing:false,sender:'+12025550101',text:'original'}});
+    assert.equal((await until('group-send-error')).dispatched,true);
+    await flush(echo('C','drop'));
+    watch([]);await directory();watch([{jid,token}]);await directory();
+    await flush(echo('B','drop'));
+    send('B','drop');await directory();
+    assert.equal(texts().length,1);
+    assert.equal(calls.filter(c=>c==='send').length,3);
+});
+
+test('room submission timeout preserves late echo evidence without a second send',{timeout:10000},async t=>{
+    const {until,calls,packets,watch,send,directory,simulate}=await run(t,true,false,{clock:true});
+    watch([{jid,token}]);await directory();
+    send('A','delayed-send');await until('pending-send');
+    simulate({advance:45001});await until('advanced');
+    simulate('proceed');await until('group-text');
+    send('A','delayed-send');await directory();
+    const rows=packets.filter(p=>p.state==='group-text');
+    assert.deepEqual(rows.map(p=>[p.id,p.submitted,p.ack]),
+        [['A'.repeat(32),true,undefined],['A'.repeat(32),undefined,undefined]]);
+    assert.equal(calls.filter(c=>c==='send').length,1);
 });
 
 test('desktop seat waits for selection, rejects a revoked pending send, emits no member data and resets on reconnect',{timeout:15000},async t=>{
@@ -2512,9 +2649,10 @@ test('locking during receipt dispatch prevents subsequent phone chat updates',{t
     write({action:'desktop-read',phone,id,originalId:'delayed',syncChat:true});
     await until('read '+JSON.stringify([{remoteJid:directPeer,id:'delayed',fromMe:false}]));
     write({action:'desktop-cancel-read',id});write(readBook);await until('desktop-book');
-    simulate('proceed');
     const result=await until('private-read','private-command-error');
     assert.deepEqual([result.state,result.id,result.dispatched],['private-command-error',id,true]);
+    simulate('proceed');
+    simulate({upsert:[]});await until('flushed');
     assert(!calls.some(s=>s.startsWith('sync-chat ')));
 });
 
@@ -3218,6 +3356,49 @@ test('same identity reconnect keeps alias conflicts through renewed consent',{ti
     assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).numberConflict,true);
 });
 
+test('a full batch of stalled scoped lookups leaves direct numbers and cached aliases usable',{timeout:6000},async t=>{
+    const {until,simulate,write,packets}=await run(t,'private',false,{clock:true});
+    write({action:'sync-settings',known:['+12025550101']});
+    write(readBook);await until('desktop-book');
+    const items=Array.from({length:128},(_,i)=>privateRow('pending-'+i,(500+i)+'@lid'));
+    simulate({upsert:[...items,privateRow('cached','33@lid'),privateRow('direct')]});
+    await until('flushed');
+    const seen=()=>archiveRows(packets).map(r=>r.key);
+    assert.ok(seen().includes('direct'));
+    simulate({advance:15000});await until('advanced');
+    simulate({upsert:[]});await until('flushed');
+    assert.deepEqual(seen(),['direct','cached']);
+});
+
+for(const scenario of ['resolved','revoked','expired','conflict','expanded','burst'])
+test('a scoped private lookup cannot block a direct message or phone echo: '+scenario,{timeout:6000},async t=>{
+    const {until,simulate,write,packets}=await run(t,'private',false,{clock:true});
+    const grant=async known=>{
+        write({action:'sync-settings',known,followCustomers:true});
+        write(readBook);await until('desktop-book');
+    };
+    await grant(['+12025550101','+12025550102']);
+    const delayed=privateRow('delayed','67@lid',scenario==='conflict'?'12025550102@s.whatsapp.net':undefined);
+    const echo=privateRow('echo');echo.key.fromMe=true;
+    const items=scenario==='burst'?Array.from({length:129},(_,i)=>privateRow('slow-'+i,'67@lid')):[delayed];
+    simulate({type:'append',upsert:[...items,privateRow('unblocked'),echo]});
+    await until('waiting-lid');await until('flushed');
+    const seen=()=>archiveRows(packets).map(r=>[r.key,r.phone,r.outgoing]);
+    const expected=[['unblocked','+12025550101',false],['echo','+12025550101',true]];
+    assert.deepEqual(seen(),expected);
+    if(scenario==='revoked'){
+        await grant(['+12025550102']);
+        await grant(['+12025550101','+12025550102']);
+    }
+    if(scenario==='expired'){simulate({advance:15000});await until('advanced');}
+    if(scenario==='expanded')await grant(['+12025550101','+12025550102','+12025550103']);
+    simulate('proceed');simulate({upsert:[]});await until('flushed');
+    if(['resolved','expanded','burst'].includes(scenario))for(const item of items)
+        expected.push([item.key.id,'+12025550101',false]);
+    assert.deepEqual(seen(),expected);
+    assert(!packets.some(p=>p.state==='private-sync' && p.gap));
+});
+
 for(const scenario of ['mapping','expired','withdrawn'])
 test('a stalled live Signal lookup does not block the batch or lose its pending alias: '+scenario,{timeout:6000},async t=>{
     const {until,simulate,write,packets}=await run(t,'private',false,{clock:true});
@@ -3488,4 +3669,47 @@ test('all-room discovery coalesces join notices and cannot carry pending frames 
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['new-socket']);
     assert(!packets.some(p=>p.state==='group-discovery-gap'));
     assert(!calls.includes('member-query'));
+});
+
+for(const mode of ['retain','expired','manual','omitted'])
+test('an old room missing from the first renewed catalog respects the original deadline and selection: '+mode,{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets}=await run(t,true,false,{clock:true});
+    const watch=(allRooms,groups)=>write({action:'watch-groups',allRooms,groups});
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    watch(true,[{jid,token}]);await directory();
+    simulate('reconnect');await until('online');
+    simulate({frameMiB:1,id:'early-old'});await until('frame-end');
+    await advance(30000);
+    if(mode==='omitted')await directory();
+    else {simulate('omit-group-once');await until('omit-group-once');await directory([]);}
+    watch(mode!=='manual',[]);await directory();
+    assert(!packets.some(p=>p.state==='group-text'));
+    if(mode==='expired')await advance(15000);
+    watch(true,[{jid,token}]);await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),mode==='retain'?['early-old']:[]);
+});
+
+for(const mode of ['renew','manual','stale','opening'])
+test('all-room reconnect holds a newly joined room across directory renewal: '+mode,{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets,calls}=await run(t,true,false,{preview:mode==='opening'?'new-room-early':false});
+    const watch=(allRooms,groups)=>write({action:'watch-groups',allRooms,groups});
+    const frame=async id=>{simulate({frameMiB:1,id});await until('frame-end');};
+    watch(true,[]);await directory();
+    simulate('reconnect');await until('online');
+    await frame('before-catalog');
+    if(mode==='stale'){
+        simulate('omit-group-once');await until('omit-group-once');await directory([]);
+        watch(true,[]);await directory();
+    }else await directory();
+    await frame('before-watch');
+    assert(!packets.some(p=>p.state==='group-text'));
+    watch(mode!=='manual',[{jid,token}]);await directory();
+    watch(true,[{jid,token}]);await directory();
+    await frame('live');await directory();
+    const ids=packets.filter(p=>p.state==='group-text').map(p=>p.id);
+    // After the stale selection, an unlisted frame needs a subsequent catalog.
+    const expected=mode==='manual'?['live']:['before-catalog','before-watch','live'];
+    if(mode==='opening')expected.unshift('before-open');
+    assert.deepEqual(ids,expected);
+    assert(!calls.includes('member-query') && !calls.includes('archive-query'));
 });
