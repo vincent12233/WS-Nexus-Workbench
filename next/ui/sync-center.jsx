@@ -3,7 +3,7 @@ import {call} from './api.js'
 import {boxNames} from './data.js'
 import {ActiveConnections} from './device.jsx'
 import {Modal} from './modules.jsx'
-import {canRetryArchive,syncAccounts,waitingForArchive} from './reception-state.mjs'
+import {readGuidance,recoveryStatus,syncAccounts} from './reception-state.mjs'
 import {CircleAlert,RotateCcw,Radio,Send,Search,X} from './icons.js'
 import {SearchInput} from './search-input.jsx'
 import './sync-center.css'
@@ -55,9 +55,48 @@ function PendingSends({item,go,openThread,failures=false}){
   </div>
 }
 
+const gapStates={waiting:'等待新来信',queued:'待核对',checking:'核对中',checked:'文字边界已核对',review:'需对照手机'}
+const gapReasons={timeout:'手机未及时响应',unavailable:'手机暂未提供记录',interrupted:'请求中断',
+  expired:'超过 30 分钟',partial:'仅核实部分记录',limit:'已达请求上限',boundary:'未找到开始边界',unverified:'未能核实范围或记录'}
+
+function GapDetails({item,notify}){
+  const {account,role,generation,device:{ticket,approval,gap}}=item
+  const [rows,update]=useState(null)
+  const [error,warn]=useState('')
+  const [busy,wait]=useState(false)
+  const [refresh,reload]=useState(0)
+  const scope={account,role,generation,ticket,approval,gapId:gap.marker}
+  useEffect(()=>{
+    let live=true
+    call('device.gapDetails',scope).then(data=>{
+      if(live){update(data.rows);warn('')}
+    }).catch(e=>{if(live){update(null);warn(e.message)}})
+    return ()=>{live=false}
+  },[account,role,generation,ticket,approval,gap.marker,gap.waiting,gap.checking,gap.review,gap.checked,gap.added,refresh])
+  async function retry(key){
+    wait(true)
+    try{
+      await call('device.gapRetry',{...scope,key,confirm:true})
+      notify('已请求重新核对本次断线文字',true)
+    }catch(e){notify(e.message)}
+    finally{wait(false);reload(n=>n+1)}
+  }
+  if(error)return <small role="alert">{error} <button class="link" onClick={()=>reload(n=>n+1)}>刷新明细</button></small>
+  if(!rows)return <small role="status">正在读取核对进度…</small>
+  return <div class="sync-issues">
+    {rows.map(row=><div class="sync-issue-row" key={row.key}>
+      <div><strong>{row.label}</strong><small>{gapStates[row.state]}{row.reason?' · '+gapReasons[row.reason]:''}
+        {row.requests>0?' · 已请求 '+row.requests+'/4 次 · 新增 '+row.added+' 条':''}</small></div>
+      {row.retryable&&<button type="button" class="link" disabled={busy} onClick={()=>retry(row.key)}>重新请求本页文字</button>}
+    </div>)}
+    {rows.some(row=>row.retryable)&&<small>重试计入原有的 4 次请求上限，不会发送聊天消息或标记已读。</small>}
+  </div>
+}
+
 function GapControl({item,notify}){
   const {device:r,role,account,generation,room}=item
   const [asking,ask]=useState(false)
+  const [details,expand]=useState(false)
   const [busy,wait]=useState(false)
   const gap=r?.gap
   if(!gap?.supported)return null
@@ -81,10 +120,14 @@ function GapControl({item,notify}){
       <small>允许本次接收任务在重连后 30 分钟内，向手机请求{room?'已选群':'已关联且在接收范围内的私聊'}断线前后两条新来信之间的文字。最多核对 32 个会话，每个会话最多 4 页。仅限开启后收到的消息，锁定、停收或重启即终止授权。</small>
       <button class="btn" disabled={!eligible||busy} onClick={()=>change(true)}>同意并开启核对</button>
     </div>}
-    {gap.started&&<div class="sync-window">
+    {gap.enabled&&gap.started&&<div class="sync-window">
       <small>最近断线 {gap.started} 至 {gap.ended||'尚未重连'}</small>
       {gap.enabled&&<small>已核对边界 {gap.checked} 个会话 · 核对中 {gap.checking} · 待新来信 {gap.waiting} · 需人工核对 {gap.review} · 新增 {gap.added} 条</small>}
       <small>仅核对手机返回的文字。{gap.limited?'已达会话上限。':''}缺少前后来信、附件及未返回的消息请对照手机。</small>
+      {!gap.reviewed&&gap.waiting+gap.checking+gap.review+gap.checked>0&&<>
+        <button type="button" class="link" aria-expanded={details} onClick={()=>expand(!details)}>{details?'收起核对明细':'查看逐会话进度'}</button>
+        {details&&<GapDetails key={gap.marker+'-'+r.approval} {...{item,notify}}/>}
+      </>}
     </div>}
   </div>
 }
@@ -128,14 +171,8 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
   const receiving=!r?'未接收':room?(r.allRooms?'全部群聊 · ':'已选 ')+(r.watching?.length||0)+' 个群':
     r.peer?'指定私聊':r.knownOnly?'指定范围':r.includeArchived?'含归档私聊':'当前授权范围'
   const readMode=!item.connected?'未连接':r.autoRead?'回传已开启':'仅本地阅读'
-  const recovery=item.gapCount&&item.gapId!==gap?.marker?'断线记录待核对':
-    !r?'—':!item.connected?'等待重连':r.recovering?'正在补收':
-    gap?.reviewed?'已人工核对断线记录':
-    gap?.checking?'正在核对断线文字':gap?.review||gap?.limited?'断线记录待核对':gap?.waiting?'等待新来信':
-    gap?.started&&(!gap.enabled||!gap.checked)?'断线范围未核实':
-    r.historySync==='scheduled'?'已安排补收':r.historyQueued>0?'待入库 '+r.historyQueued:
-    r.groupGap||r.historyGap||r.historyMissingNumbers||r.historyNumberConflict?'存在缺口':
-    canRetryArchive(r)||r.notice?'请核对记录':waitingForArchive(r)?'等待归档核对':'未报告缺口'
+  const recovery=recoveryStatus(item)
+  const readHint=readGuidance(r)
   const actions=r||item.stopped
   return <article data-sync-account={account} data-role={role} class="sync-account" data-alert={item.alert}>
     <div class="sync-title">
@@ -156,6 +193,8 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
         {r?.readSynced>0&&<small>其他设备读过 {r.readSynced} 条</small>}</div>
     </dl>
     {health.description&&<p class={health.alert?'sync-warn':''}>{health.description}</p>}
+    {readHint&&!details&&<p class="sync-warn">{readHint}{item.connected&&!r.autoRead&&<button type="button"
+      class="link" onClick={()=>expand(true)}>查看已读设置</button>}</p>}
     {r?.unresolvedLids>0&&<p class="sync-warn">{r.unresolvedLids} 个会话的号码待核实。</p>}
     {item.unconfirmed>0&&<><p class="sync-warn">最近一次待处理发送 {item.lastAttempt}。请对照发件手机，在原会话核对后再决定是否重发。
       <button type="button" class="link" aria-expanded={review} onClick={()=>show(!review)}>{review?'收起明细':'查看待核对明细'}</button></p>
@@ -192,10 +231,7 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
     load()
     return ()=>{live=false;clearTimeout(timer)}
   },[refresh,withFailures])
-  const all=syncAccounts(accounts||[],connections).map(item=>{
-    const gap=item.device?.gap
-    return item.gapCount||gap?.started&&!gap.marker&&(!gap.enabled||gap.review||gap.limited||gap.waiting||!gap.checked&&!gap.checking)?{...item,alert:true}:item
-  })
+  const all=syncAccounts(accounts||[],connections)
   const attention=all.filter(a=>a.alert).length
   const term=query.trim().toLowerCase()
   const rows=all.filter(a=>(filter==='all'||(filter==='sends'?a.unconfirmed>0||a.failed>0:filter==='alert'?a.alert:a.role===filter))&&

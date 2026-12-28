@@ -83,7 +83,11 @@ internal sealed partial class DeviceImport
         void CancelHistory()
         {
             if(history==null)return;
-            if(history.Recovery is {} gap && gap.State=="checking")gap.State="review";
+            if(history.Recovery is {} gap && gap.State=="checking")
+            {
+                gap.State="review";
+                gap.Reason=history.Deadline<=Environment.TickCount64?"timeout":"interrupted";
+            }
             direct!.EndHistory(history.Request);
             history=null;
         }
@@ -262,8 +266,8 @@ internal sealed partial class DeviceImport
             {
                 gap.Inserted+=inserted;
                 gap.Partial|=ignored>0;
-                historyReceived+=inserted;
             }
+            historyReceived+=inserted;
             readSynced+=updatedReads;
             if(deferred!=null)receipts.RemoveAll(deferred.Contains);
             linked+=inserted;

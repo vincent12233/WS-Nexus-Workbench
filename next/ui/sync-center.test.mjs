@@ -10,6 +10,37 @@ const desk=[
 ]
 const online={phase:'online',generation:1,transport:'device',send:true,autoRead:true}
 
+test('a real gap outranks scheduled recovery and a manually closed window on each route',()=>{
+  for(const account of desk){
+    for(const fact of ['groupGap','historyGap','historyMissingNumbers','historyNumberConflict']){
+      const device={...online,...account,[fact]:true,gap:{enabled:true,started:'now',reviewed:true},
+        historySync:'scheduled',historyQueued:8,recovering:true}
+      const [row]=state.syncAccounts([account],{rows:[device],errors:[]})
+      assert.equal(state.recoveryStatus(row),'存在缺口')
+      assert.equal(row.alert,true)
+    }
+  }
+})
+test('unapproved disconnects do not fabricate a reminder or conceal an earlier authorized one',()=>{
+  const account=desk[3]
+  const device={...online,...account,gap:{started:'now',enabled:false,marker:0,waiting:1}}
+  const [idle,prior]=state.syncAccounts([account,{...account,gapCount:1,gapId:99}],{rows:[device],errors:[]})
+  assert.equal(idle.alert,false)
+  assert.equal(state.recoveryStatus(idle),'未报告缺口')
+  assert.equal(prior.alert,true)
+  assert.equal(state.recoveryStatus(prior),'断线记录待核对')
+})
+test('read guidance differentiates paused permissions and an interrupted submission',()=>{
+  const account=desk[3]
+  for(const readPause of ['locked','reconnect']){
+    const device={...online,...account,autoRead:false,readPause,readFailure:'cancelled'}
+    const [row]=state.syncAccounts([account],{rows:[device],errors:[]})
+    assert.equal(row.alert,true)
+    assert.match(state.readGuidance(device),/重新授权.*取消.*不会自动重试/)
+  }
+  assert.equal(state.readGuidance({readPause:'local'}),'')
+})
+
 test('sync center highlights unresolved sends even offline and never credits a prior binding or monitor',()=>{
   const rows=state.syncAccounts(desk,{rows:[
     {...online,account:'V',role:'vip',watching:[8]},

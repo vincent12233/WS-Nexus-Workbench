@@ -53,7 +53,7 @@ export function webAdminClient({call,update,apply,after=setTimeout,cancel=clearT
       if(!stopped){
         update({state,busy,error})
         if(state?.pending||state?.connected){
-          const delay=error?60000:state.pending?1000:action==='state'||action==='pair'?0:60000
+          const delay=error?60000:state.pending?1000:action==='state'||action==='pair'||action==='reporting'?0:60000
           timer=after(()=>run('sync'),delay)
         }else if(!state)timer=after(()=>run('state'),60000)
       }
@@ -62,6 +62,7 @@ export function webAdminClient({call,update,apply,after=setTimeout,cancel=clearT
   return {
     start:()=>run('state'),
     retry:()=>run(state?.connected||state?.pending?'sync':'state'),
+    reporting:enabled=>state?.connected&&!state.pending&&run('reporting',{enabled,confirm:true}),
     pair:args=>state&&!state.connected&&!state.pending&&run('pair',args),
     disconnect:()=>state?.connected&&run('disconnect',{confirm:true}),
     stop(){stopped=true;cancel(timer)}

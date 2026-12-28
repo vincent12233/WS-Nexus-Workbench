@@ -158,6 +158,11 @@ try {
         $approval = [Convert]::ToBase64String($key.SignData($proof, 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pss))
     } finally { $key.Dispose() }
     Assert-ReleaseSignature $pin $proof $approval
+    # Private workstation evidence for provision-customer-downloads.ps1. These
+    # two files are never added to the GitHub release or to the signed ZIP.
+    $evidence = (New-Item -ItemType Directory (Join-Path $work 'publish')).FullName
+    [IO.File]::WriteAllBytes((Join-Path $evidence 'release-proof.bin'), $proof)
+    [IO.File]::WriteAllBytes((Join-Path $evidence 'release-proof.sig'), [Convert]::FromBase64String($approval))
     $request = @{ ref = 'main'; inputs = @{ draft = "$($draft.id)"; approval = $approval } }
     Invoke-RestMethod "$api/actions/workflows/publish-stable.yml/dispatches" -Headers $headers -Method Post -ContentType 'application/json' -Body ($request | ConvertTo-Json)
     if ($null -ne $Result) {

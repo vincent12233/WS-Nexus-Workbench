@@ -197,7 +197,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     saving.current=refresh.catch(()=>false)
     return refresh
   })
-  const managed=webAdmin.state?.connected===true
+  const managed=webAdmin.state?.connected===true&&!webAdmin.state.graceEnded
   const change=async patch=>{
     const followSystem=patch.followSystem??(patch.dark==null&&appearance.followSystem===true)
     const next={...appearance,...patch,followSystem}

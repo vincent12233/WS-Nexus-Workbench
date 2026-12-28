@@ -68,7 +68,7 @@ export function WaitingTotal({replies,show}){
   if(!replies?.total)return replies?.error?<button class="live-waiting" data-late="true" title={replies.error} onClick={show}>待回复读取异常</button>:null
   const wait=waitLabel(replies.oldest)
   const reminder=replies.groupLate?'群聊超时 '+replies.groupLate:replies.groupTotal&&!replies.oldest?'群聊 '+replies.groupTotal:'最久 '+wait
-  return <button class="live-waiting" data-late={overdue(replies.oldest)} title={replies.error||'私聊统计近 24 小时，群聊保留至处理完成'}
+  return <button class="live-waiting" data-late={overdue(replies.oldest)} title={replies.error||'私聊跨天保留，群聊保留至处理完成'}
     aria-label={'查看待回复 '+replies.total+' 项，最久 '+wait} onClick={show}>
     待回复 <b>{replies.total}</b><span>· {reminder}</span>{replies.error&&'（部分）'}</button>
 }

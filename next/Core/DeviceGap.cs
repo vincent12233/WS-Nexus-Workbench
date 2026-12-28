@@ -40,13 +40,14 @@ internal sealed partial class DeviceImport
         sealed record GapEdge(string Peer,string External,DirectClient.HistoryPoint Point,int Room,string Queue);
         sealed class GapCheck(GapEdge start)
         {
+            internal readonly string Id=Guid.NewGuid().ToString("N");
             internal readonly GapEdge Start=start;
             internal GapEdge? End;
             internal DirectClient.HistoryPoint? Cursor;
             internal HistoryScope? Scope;
             internal readonly HashSet<(string Key,bool Outgoing)> Visited=[];
-            internal string State="waiting";
-            internal int Inserted;
+            internal string State="waiting",Reason="";
+            internal int Inserted,Requests;
             internal bool Partial;
         }
         readonly Dictionary<string,GapEdge> gapEdges=[];
@@ -55,7 +56,7 @@ internal sealed partial class DeviceImport
         string gapConnection="",gapStart="",gapEnd="";
         long gapDeadline,gapMarker;
         bool GapCapable=>Background && direct?.Engine==DirectClient.Primary;
-        internal bool CheckingGap(long marker)=>marker==gapMarker && gapEnabled &&
+        internal bool CheckingGap(long marker)=>marker!=0 && marker==gapMarker && gapEnabled && !gapReviewed &&
             (gapEnd=="" || gapChecks.Values.Any(c=>c.State is "checking" or "queued" or "waiting"));
         internal void NoteGapReviewed(long marker)
         {
@@ -71,6 +72,45 @@ internal sealed partial class DeviceImport
             added=gapChecks.Values.Sum(x=>x.Inserted)
         };
 
+        // Details are fetched on demand, never in the global device poll.
+        // An opaque, per-window handle cannot be used to specify another peer,
+        // a history cursor or a group not covered by the original grant.
+        internal object GapDetails(SqliteConnection db,JsonElement args,bool retry)
+        {
+            if(!GapCapable || !gapEnabled || gapReviewed || gapStart=="" ||
+                args.Text("account",30)!=Account || args.Text("role",20)!=Role ||
+                args.Int("generation",-1)!=access.Generation || args.Int("approval",-1)!=ApprovalVersion ||
+                args.Int("gapId",-1)!=gapMarker)throw Changed();
+            var sql=new ModuleDb(db);
+            Validate(sql);
+            bool CurrentWindow()=>gapMarker!=0 && gapEnd!="" && phase=="online" &&
+                direct!.Connection==gapConnection && gapConnection!="" && Environment.TickCount64<gapDeadline;
+            bool Retryable(GapCheck c)=>CurrentWindow() && c.State=="review" && c.Requests<GapPages &&
+                c.Reason is "timeout" or "unavailable" or "interrupted";
+            if(retry)
+            {
+                var key=args.Text("key",32);
+                var c=gapChecks.Values.SingleOrDefault(c=>c.Id==key);
+                if(!args.Flag("confirm") || c==null || !Retryable(c) || c.Cursor is not {} point ||
+                    c.Scope==null || GapTarget(sql,c)!=c.Scope)throw Changed();
+                VerifyCursor(sql,c.Scope,point);
+                if(!c.Visited.Remove((point.key,point.outgoing)))throw Changed();
+                c.State="queued";
+                c.Reason="";
+                return new {queued=true};
+            }
+            string Label(GapEdge edge)
+            {
+                if(rooms!=null)return rooms.Watching.GetValueOrDefault(edge.Room) is {} grant &&
+                    grant.QueueId==edge.Queue && grant.Group.group==edge.Peer ? grant.Group.title : "已停收的群聊";
+                return ValidPhone(edge.Peer) && Allowed(sql,edge.Peer) ? "私聊 · 尾号 "+edge.Peer[^4..] : "不在接收范围";
+            }
+            return new {rows=gapChecks.Values.Select(c=>new {
+                key=c.Id,label=Label(c.Start),state=c.State,reason=c.Reason,
+                requests=c.Requests,added=c.Inserted,retryable=Retryable(c)
+            }).ToArray()};
+        }
+
         internal void GapControl(SqliteConnection db,JsonElement args)
         {
             if(!GapCapable || !args.Flag("confirm") || args.Text("account",30)!=Account ||
@@ -83,6 +123,7 @@ internal sealed partial class DeviceImport
             {
                 if(phase!="online" || direct!.Connection=="" || args.Int("approval",-1)!=ApprovalVersion ||
                     rooms!=null && (!Ready(rooms) || rooms.Watching.Count==0))throw Changed();
+                if(!gapEnabled)gapConnection=direct.Connection;
                 gapEnabled=true;
             }
             else StopGap();
@@ -96,18 +137,24 @@ internal sealed partial class DeviceImport
             gapEdges.Clear();
             gapChecks.Clear();
             gapLimited=gapOverflow=false;
+            // Existing authorized reminders remain in the encrypted activity
+            // log. An inactive job must not present a new, unverified window.
+            gapStart=gapEnd="";
+            gapDeadline=gapMarker=0;
+            gapReviewed=false;
         }
 
         void ObserveConnection(ModuleDb sql)
         {
             var current=direct!.Connection;
             if(current==gapConnection)return;
+            if(!gapEnabled){gapConnection=current;return;}
             if(gapConnection!="")
             {
                 // A brief reconnection with no new text has not supplied a
                 // replacement boundary. Keep waiting on the original window,
                 // without extending its deadline or reusing a page request.
-                bool stillWaiting=gapEnabled && gapMarker!=0 && !gapReviewed && gapEdges.Count==0 &&
+                bool stillWaiting=gapMarker!=0 && !gapReviewed && gapEdges.Count==0 &&
                     gapChecks.Count>0 && gapChecks.Values.All(c=>c.State=="waiting") &&
                     Environment.TickCount64<gapDeadline;
                 if(!stillWaiting)
@@ -115,10 +162,10 @@ internal sealed partial class DeviceImport
                     if(history?.Recovery!=null)CancelHistory();
                     gapStart=Now;
                     gapReviewed=false;
-                    gapMarker=gapEnabled ? sql.Id("""
+                    gapMarker=sql.Id("""
                         INSERT INTO ws_activity(stamp,verb,detail,category)
                         VALUES($p0,'断线文字待核对',$p1,'sync-gap') RETURNING id
-                        """,gapStart,GapOwner(access)) : 0;
+                        """,gapStart,GapOwner(access));
                     gapDeadline=0;
                     gapLimited=gapOverflow;
                     gapChecks.Clear();
@@ -217,10 +264,14 @@ internal sealed partial class DeviceImport
             if(Environment.TickCount64>=gapDeadline)
             {
                 if(history?.Recovery!=null)CancelHistory();
-                foreach(var c in gapChecks.Values)if(c.State!="checked")c.State="review";
+                foreach(var c in gapChecks.Values)if(c.State!="checked" && c.Reason!="expired")
+                {
+                    c.State="review";
+                    c.Reason="expired";
+                }
                 return;
             }
-            if(history!=null && history.Recovery==null || direct.ArchiveWaiting || rooms!=null && !Ready(rooms))return;
+            if(history!=null && history.Recovery==null || (rooms==null ? direct.ArchiveWaiting : !Ready(rooms)))return;
             var check=history?.Recovery??gapChecks.Values.FirstOrDefault(c=>c.State=="queued");
             if(check==null)return;
             try
@@ -231,6 +282,13 @@ internal sealed partial class DeviceImport
                     if(!page.Request.Reply.Task.IsCompleted)return;
                     VerifyCursor(sql,page.Scope,page.Point);
                     var data=page.Request.Reply.Task.GetAwaiter().GetResult();
+                    if(data.ValueKind==JsonValueKind.Object && data.Text("result") is "timeout" or "unavailable")
+                    {
+                        check.Reason=data.Text("result");
+                        check.State="review";
+                        CancelHistory();
+                        return;
+                    }
                     if(data.ValueKind!=JsonValueKind.Object || data.Text("result")!="returned" ||
                         !data.TryGetProperty("texts",out var texts) || texts.ValueKind!=JsonValueKind.Array ||
                         texts.GetArrayLength() is <1 or >50)throw Changed();
@@ -267,17 +325,19 @@ internal sealed partial class DeviceImport
                     var filtered=JsonSerializer.SerializeToElement(new {texts=rows,archived=data.Flag("archived")});
                     SaveHistory(db,GapArgs(sql,check),page,filtered,reached);
                     check.State=reached ? check.Partial?"review":"checked" :
-                        next!=null && check.Visited.Count<GapPages?"queued":"review";
+                        next!=null && check.Requests<GapPages?"queued":"review";
+                    if(check.State=="review")check.Reason=reached?"partial":check.Requests>=GapPages?"limit":"boundary";
                     check.Cursor=next;
                     CancelHistory();
                     return;
                 }
-                if(check.Cursor is not {} point || !check.Visited.Add((point.key,point.outgoing)))throw Changed();
+                if(check.Requests>=GapPages || check.Cursor is not {} point || !check.Visited.Add((point.key,point.outgoing)))throw Changed();
                 var scope=GapTarget(sql,check);
                 if(check.Scope!=null && check.Scope!=scope)throw Changed();
                 VerifyCursor(sql,scope,point);
                 check.Scope=scope;
                 var request=direct.RequestHistory(scope.Connection,scope.Target,scope.Grant,point);
+                check.Requests++;
                 history=new(scope,point,request,Environment.TickCount64+55_000){Recovery=check};
                 check.State="checking";
             }
@@ -285,6 +345,7 @@ internal sealed partial class DeviceImport
             {
                 // A stale or unsupported history request must not stop live messages.
                 check.State="review";
+                check.Reason="unverified";
                 CancelHistory();
             }
         }

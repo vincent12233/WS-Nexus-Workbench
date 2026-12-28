@@ -100,7 +100,7 @@ export function useReplyQueue({rows,webSessions,receiver,revision,open,show,clos
     finally{if(opening.current===token){opening.current=null;wait(false)}}
   }
   const button=total?<button class="wa-reminder" data-late={overdue(oldest)}
-    aria-label={'查看待回复 '+total+' 个会话'} title={'近 24 小时 · 最久等待 '+waitLabel(oldest)}
+    aria-label={'查看待回复 '+total+' 个会话'} title={'跨天保留 · 最久等待 '+waitLabel(oldest)}
     onClick={()=>{reset();show()}}>
     <Bell/><span aria-live="polite">待回复 <b>{total}</b></span>
     {overdue(oldest)&&<small>最久 {waitLabel(oldest)}</small>}
@@ -115,7 +115,7 @@ export function useReplyQueue({rows,webSessions,receiver,revision,open,show,clos
         </select>
         <button class="link" disabled={busy} onClick={()=>reload(n=>n+1)}>刷新</button>
       </div>
-      <p>近 24 小时采集的私聊，按等待时间从长到短排列。点选可打开会话记录。</p>
+      <p>未回复的私聊跨天保留，等待最久的排在前面。点选可打开会话记录。</p>
       {message&&<p role="status">{message}</p>}
       {!page?<p>正在核对…</p>:page.error?<p role="alert">{page.error}</p>:!page.total?<p role="status">暂无待回复私聊</p>:
         <div class="wa-reply-list" key={account+'/'+start}>

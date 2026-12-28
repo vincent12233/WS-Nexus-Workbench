@@ -330,7 +330,7 @@ export function LayoutSuggestions({options,pages,onReview}) {
 const preferenceTabs=['工作区','外观与布局','自定义首页','布局预设','版本检查']
 const managedKeys=['notifications','idle','windowsCloseToTray','tray','density']
 export function Preferences({options,configure,go,close,lock,demo,change,appearance,notify,refresh,pages,layoutTask,webAvailable,webAdmin,initialTab}) {
-  const managed=webAdmin.state?.connected===true
+  const managed=webAdmin.state?.connected===true&&!webAdmin.state.graceEnded
   const locked=key=>managed&&managedKeys.includes(key)
   const task=workLayouts.find(item=>item.key===layoutTask)
   const original=useRef(options).current

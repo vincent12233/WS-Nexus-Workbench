@@ -39,11 +39,13 @@ public static partial class Groups
         NOT EXISTS(SELECT 1 FROM ws_group_filing f WHERE f.generation=g.generation AND f.phone=m.phone
             AND (f.group_id IS NOT g.id OR f.customer<>m.customer))
         """;
-    static readonly string ReviewScope=$"""
+    static readonly string FilingScope=$"""
         FROM ws_group_filing f LEFT JOIN ws_customer c ON c.id=f.customer AND c.archived=0 AND c.phone=f.phone
-        WHERE f.generation=$p0 AND f.group_id IS NULL AND (f.customer=0 OR c.id IS NOT NULL)
+        WHERE f.generation=$p0 AND (f.customer=0 OR c.id IS NOT NULL)
         AND NOT {Maintenance.FilingExcluded("f.phone","f.generation")}
         """;
+    static readonly string ReviewScope=FilingScope+" AND f.group_id IS NULL";
+    static readonly string CorrectionScope=FilingScope+" AND c.id IS NOT NULL AND f.manual=1 AND f.group_id IS NOT NULL";
     internal static long ConflictCount(ModuleDb sql) =>
         sql.Id("SELECT count(*) "+ReviewScope,Maintenance.Generation(sql,""));
 
@@ -55,6 +57,7 @@ public static partial class Groups
         """;
     internal const string FilingColumns="""
         ,(filing.phone IS NOT NULL AND filing.group_id IS NULL) AS group_paused,
+         coalesce(filing.manual,0) AS group_designated,
          coalesce(effective.id,0) AS effective_group_id,coalesce(effective.name,'') AS effective_group,
          coalesce(effective.external_id,'') AS effective_group_code
         """;
@@ -143,13 +146,13 @@ public static partial class Groups
         sealed record Candidate(int groupId,string name,string externalId,string previous,string status,string stamp,
             bool eligible,int version,int eventId,string kind,long latest);
 
-        Candidate[] Candidates(string phone,int customer) => sql.Rows($"""
+        Candidate[] Candidates(string phone,int customer,int currentGroup) => sql.Rows($"""
             WITH observed AS (
                 SELECT e.group_id,e.id,e.kind,e.stamp,
                     max(e.id) OVER (PARTITION BY e.group_id) AS latest,
                     row_number() OVER (PARTITION BY e.group_id ORDER BY e.stamp DESC,e.kind='baseline',e.id DESC) AS pos
                 FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
-                WHERE e.status='held' AND e.resolved=$p1 AND g.generation=$p0 AND {EventNumbersAllowed}
+                WHERE e.status={(currentGroup==0?"'held'":"'rejected'")} AND e.resolved=$p1 AND g.generation=$p0 AND {EventNumbersAllowed}
             ), targets AS (
                 SELECT group_id FROM observed UNION SELECT group_id FROM ws_member WHERE customer=$p2 AND phone=$p1
             )
@@ -162,19 +165,22 @@ public static partial class Groups
             """,r=>{
                 string kind=r.GetString(4);
                 return new Candidate(r.GetInt32(0),r.GetString(1),r.GetString(2),Status(r.GetString(3)),Status(kind),
-                    r.GetString(5),r.GetBoolean(6) && r.GetString(2)!="" && (customer!=0 || kind is "join" or "baseline"),
+                    r.GetString(5),r.GetInt32(0)!=currentGroup && r.GetBoolean(6) && r.GetString(2)!="" && (customer!=0 || kind is "join" or "baseline"),
                     r.GetInt32(7),r.GetInt32(8),kind,r.GetInt64(9));
             },generation,phone,customer).ToArray();
 
         public object ConflictsPage(JsonElement args)
         {
             int offset=Math.Max(0,args.Int("offset")),limit=Math.Clamp(args.Int("limit",50),1,100),id=args.Int("customerId");
-            string scope=ReviewScope+" AND ($p1=0 OR f.customer=$p1)";
+            bool correct=args.Flag("reassign");
+            if(correct && id<1)throw new ArgumentException("请从指定客户的有效群进入。");
+            string scope=(correct?CorrectionScope:ReviewScope)+" AND ($p1=0 OR f.customer=$p1)";
             var total=sql.Id("SELECT count(*) "+scope,generation,id);
-            var rows=sql.Rows("SELECT f.phone,f.customer,coalesce(c.name,'') "+scope+" ORDER BY f.phone LIMIT $p2 OFFSET $p3",
-                r=>(phone:r.GetString(0),customerId:r.GetInt32(1),name:r.GetString(2)),generation,id,limit,offset).Select(x=>{
-                    var groups=Candidates(x.phone,x.customerId);
-                    return new {x.phone,x.name,x.customerId,groups,revision=Digest(new {x.phone,x.customerId,groups})};
+            var rows=sql.Rows("SELECT f.phone,f.customer,coalesce(c.name,''),coalesce(f.group_id,0),coalesce(c.version,0) "+scope+" ORDER BY f.phone LIMIT $p2 OFFSET $p3",
+                r=>(phone:r.GetString(0),customerId:r.GetInt32(1),name:r.GetString(2),currentGroup:r.GetInt32(3),version:r.GetInt32(4)),generation,id,limit,offset).Select(x=>{
+                    var groups=Candidates(x.phone,x.customerId,x.currentGroup);
+                    return new {x.phone,x.name,x.customerId,x.currentGroup,groups,
+                        revision=Digest(new {x.phone,x.customerId,x.currentGroup,x.version,groups})};
                 }).ToArray();
             return new {generation,total,rows};
         }
@@ -184,13 +190,20 @@ public static partial class Groups
             if(args.Int("generation",-1)!=generation)throw new InvalidOperationException("请刷新监控号。");
             var group=Monitor(args);
             var phone=Required(args,"phone","号码",48);
-            var owner=sql.Scalar("SELECT f.customer "+ReviewScope+" AND f.phone=$p1",generation,phone);
+            bool correct=args.Flag("reassign");
+            var owner=sql.Rows("SELECT f.customer,coalesce(f.group_id,0),coalesce(c.version,0) "+
+                (correct?CorrectionScope:ReviewScope)+" AND f.phone=$p1",
+                r=>new {customerId=r.GetInt32(0),currentGroup=r.GetInt32(1),version=r.GetInt32(2)},generation,phone).SingleOrDefault();
             if(owner==null)throw new InvalidOperationException("登记归属已变化，请刷新后重试。");
-            int customerId=Convert.ToInt32(owner);
-            var groups=Candidates(phone,customerId);
+            int customerId=owner.customerId;
+            var groups=Candidates(phone,customerId,owner.currentGroup);
             var selected=groups.SingleOrDefault(g=>g.groupId==group.Id && g.eligible);
-            if(selected==null || Digest(new {phone,customerId,groups})!=args.Text("revision"))
+            if(selected==null || Digest(new {phone,customerId,owner.currentGroup,owner.version,groups})!=args.Text("revision"))
                 throw new InvalidOperationException("群成员状态已变化，请刷新后重新核对。");
+            var previous=groups.SingleOrDefault(g=>g.groupId==owner.currentGroup);
+            if(correct && (previous==null || args.Int("customerId")!=customerId || !args.Flag("confirm")))
+                throw new InvalidOperationException("请核对原有效群并确认更改。");
+            var reason=correct?Required(args,"reason","更改原因",160):"";
             if(customerId!=sql.Id("SELECT id FROM ws_customer WHERE archived=0 AND phone=$p0",phone))
                 throw new InvalidOperationException("客户档案已变化，请重新核对。");
             sql.Exec("UPDATE ws_group_filing SET group_id=$p2,manual=1 WHERE generation=$p0 AND phone=$p1",generation,phone,group.Id);
@@ -206,15 +219,23 @@ public static partial class Groups
                 bool corrected=e.Phone!=phone && (e.Phone!="" || KnownPhone(e.Identity)!=phone);
                 if(corrected && KnownPhone(e.Identity) is {Length:>0} known && known!=phone)
                     throw new InvalidOperationException("成员标识对应其他号码，请重新核对。");
-                Apply(group,e,total,verified:corrected?phone:null,designated:true);
+                Apply(group,e,total,verified:corrected?phone:null,designated:true,preserveSource:correct);
                 if(total.pending+total.excluded>0)
                     throw new InvalidOperationException("成员身份或状态已变化，无法登记，请重新核对。");
             }
             customerId=(int)sql.Id("SELECT customer FROM ws_group_filing WHERE generation=$p0 AND phone=$p1",generation,phone);
             var kind=sql.Scalar("SELECT kind FROM ws_member WHERE customer=$p0 AND group_id=$p1 AND phone=$p2",customerId,group.Id,phone) as string;
-            if(kind==null)throw new InvalidOperationException("没有可确认的成员记录，请重新核对。");
+            if(kind==null || correct && Status(kind)!=selected.status)
+                throw new InvalidOperationException("没有与核对结果一致的成员记录，请重新核对。");
             UpdateGroupStatus(sql,customerId,kind);
-            sql.Log("指定唯一有效群",group.Name+" · 客户 #"+customerId);
+            if(correct)
+            {
+                var detail=$"{previous!.name} · {previous.externalId} → {group.Name} · {group.Key} · {reason}";
+                sql.Exec("UPDATE ws_customer SET version=version+1 WHERE id=$p0",customerId);
+                sql.Exec("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'重新指定有效群',$p1)",customerId,detail);
+                sql.Log("重新指定有效群","客户 #"+customerId+" · "+detail);
+            }
+            else sql.Log("指定唯一有效群",group.Name+" · 客户 #"+customerId);
             return new {count=1,customerId};
         }
     }

@@ -6,6 +6,7 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 from roster_ui import group_chat_ui
 
+from capture import PASSWORD as SEED_PASSWORD, workspace
 from desktop import connect, more_action, shots
 
 
@@ -180,6 +181,44 @@ def run(context, directory, restart=False):
         process.wait(timeout=15)
 
 
+def check_schedule_pages(context, directory):
+    with workspace(directory, create=True) as call:
+        customer = call("customers.save", name="跟进分页", phone=PHONES[0])["id"]
+        for i in range(31):
+            call("business.task", customer=customer, title=f"同日客户回访 {i}", due=TODAY.isoformat())
+        call("business.task", customer=customer, title="联系时间未定")
+    page, proc, errors = connect(context, directory)
+    page.set_default_timeout(15000)
+    tasks = page.locator('[data-screen="tasks"]')
+    try:
+        page.locator("input[name=password]").fill(SEED_PASSWORD)
+        page.get_by_role("button", name="解锁并进入").click()
+        page.locator('nav [data-page="tasks"]').click()
+        tasks.get_by_role("button", name="全部任务", exact=True).click()
+        tasks.get_by_role("button", name="看板", exact=True).click()
+        today = tasks.locator('.bz-task-board [data-group="1"]')
+        undated = tasks.locator('.bz-task-board [data-group="3"]')
+        expect(today.locator(":scope > header span")).to_have_text("31")
+        expect(today.locator(".bz-task-card")).to_have_count(30)
+        expect(undated).to_contain_text("联系时间未定")
+        today.get_by_role("button", name="下一页").click()
+        expect(today.locator(".bz-task-card")).to_have_count(1)
+        expect(undated).to_contain_text("联系时间未定")
+        tasks.get_by_role("button", name="日历", exact=True).click()
+        calendar = tasks.locator(".bz-calendar")
+        calendar.get_by_role("button", name=TODAY.isoformat()+" · 31 项跟进").click()
+        expect(calendar.locator("section:last-child > header strong")).to_have_text(TODAY.isoformat())
+        calendar.get_by_role("button", name="下一页").click()
+        expect(calendar.locator(".bz-task-card")).to_have_count(1)
+        calendar.get_by_role("button", name="未安排 1").click()
+        expect(calendar.locator(".bz-task-card")).to_contain_text("联系时间未定")
+        assert not errors, errors
+    finally:
+        page.close()
+        proc.stdin.close()
+        proc.wait(timeout=15)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
@@ -187,6 +226,8 @@ if __name__ == "__main__":
             context = browser.new_context(offline=True, viewport={"width": 1440, "height": 900})
             run(context, temporary)
             run(context, temporary, restart=True)
+            with tempfile.TemporaryDirectory() as seeded:
+                check_schedule_pages(context, seeded)
         finally:
             browser.close()
     print("Follow-up planning, replay, rescheduling, visits and encrypted restart passed")

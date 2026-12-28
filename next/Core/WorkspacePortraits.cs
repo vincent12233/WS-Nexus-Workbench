@@ -16,9 +16,9 @@ public static partial class Workspace
             AND CASE WHEN json_valid(h.detail) THEN h.detail->>'$.name[0]' END<>'')
         """;
 
-    const string AutomaticPortrait = """
+    const string AutomaticPortrait = $"""
         c.avatar IS NULL AND ($p4 OR coalesce(p.avatar_data,'')='') AND coalesce(p.locked,0)=0
-        AND NOT EXISTS(SELECT 1 FROM crm_history h WHERE h.customer=c.id AND h.verb='更换头像')
+        AND NOT {Customers.ManualPortrait}
         """;
 
     static PortraitTarget? LinkedPortraitTarget(ModuleDb sql,string account,string peer,bool photo=true,bool name=false,bool refresh=false) =>

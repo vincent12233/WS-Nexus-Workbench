@@ -23,7 +23,56 @@ internal sealed partial class DeviceImport
         public bool SelectedRooms=>rooms!=null && Ready(rooms) && rooms.Watching.Count>0;
     }
 
-    internal Snapshot WebSnapshot(SqliteConnection db,GroupSync groups)
+    // Keep the minute-by-minute report to aggregate counters. Account IDs,
+    // peer IDs, text, message keys, timestamps and transport traces stay here.
+    sealed partial class Job
+    {
+        public long WebGeneration=>access.Generation;
+        public (int Live,int Recovered,long Pending,long Unconfirmed,int? Last) WebCounters()
+        {
+            int? minutes=DateTime.TryParseExact(lastLive,"yyyy-MM-dd HH:mm:ss",
+                System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var when)
+                ? Math.Max(0,(int)(DateTime.Now-when).TotalMinutes) : null;
+            return (liveReceived,historyReceived,Volatile.Read(ref readPending),
+                Interlocked.Read(ref readUnconfirmed),minutes);
+        }
+    }
+
+    ChannelStats[] WebChannels(ModuleDb sql,RoleStats[] counts)
+    {
+        var summaries=JsonSerializer.SerializeToElement(SyncOverview(sql,false))
+            .GetProperty("rows").EnumerateArray().ToArray();
+        // Count imported records by their original local message date. Joining
+        // through the unique pending ledger avoids double counting linked chats.
+        var imported=sql.Rows("""
+            WITH imported AS (
+                SELECT t.account FROM ws_recency x INDEXED BY ws_chronology
+                JOIN ws_thread t ON t.id=x.thread JOIN ws_message m ON m.thread=t.id
+                JOIN as_pending p ON p.message=m.id
+                WHERE x.stamp>=date('now','localtime') AND m.stamp>=date('now','localtime')
+                    AND m.stamp<date('now','localtime','+1 day') AND p.external GLOB 'txt:*'
+                    AND NOT EXISTS(SELECT 1 FROM maintenance_cleared z WHERE z.message=m.id)
+                UNION ALL
+                SELECT account FROM as_pending INDEXED BY as_waiting WHERE message IS NULL
+                    AND stamp>=date('now','localtime') AND stamp<date('now','localtime','+1 day')
+                    AND external GLOB 'txt:*'
+            )
+            SELECT a.role,count(*) FROM imported i JOIN maintenance_account a ON a.code=i.account
+            WHERE a.transport<>'deleted' GROUP BY a.role
+            """,r=>(role:r.GetString(0),n:r.GetInt64(1))).ToDictionary(x=>x.role,x=>x.n);
+        return counts.Where(x=>x.Role!="monitor").Select(row=>{
+            var summary=summaries.Where(s=>s.Text("role")==row.Role).ToArray();
+            var sessions=jobs.Values.Where(j=>j.Role==row.Role && j.Background && summary.Any(s=>
+                s.Text("account")==j.Account && s.GetProperty("generation").GetInt64()==j.WebGeneration))
+                .Select(j=>j.WebCounters()).ToArray();
+            return new ChannelStats(row.Role,sessions.Sum(s=>(long)s.Live),sessions.Sum(s=>(long)s.Recovered),
+                imported.GetValueOrDefault(row.Role),summary.Sum(s=>(long)s.Int("unconfirmed")),
+                sessions.Sum(s=>s.Pending),sessions.Sum(s=>s.Unconfirmed),summary.Sum(s=>(long)s.Int("gapCount")),
+                sessions.Min(s=>s.Last));
+        }).ToArray();
+    }
+
+    internal Snapshot WebSnapshot(SqliteConnection db,GroupSync groups,bool detailed=false)
     {
         // Project local rows to counts here. Do not pass the original rows, usage
         // object, or connection progress to HTTP serialization.
@@ -50,7 +99,7 @@ internal sealed partial class DeviceImport
             OperatingSystem.IsWindows()?"windows":OperatingSystem.IsMacOS()?"mac":"linux",
             channels.Sum(c=>c.GetProperty("received").GetInt64()),channels.Sum(c=>c.GetProperty("sent").GetInt64()),
             usage.GetProperty("managedBytes").GetInt64(),usage.GetProperty("databaseBytes").GetInt64(),
-            counts,policy.Int("minutes"),policy.Flag("automation"));
+            counts,policy.Int("minutes"),policy.Flag("automation"),detailed ? WebChannels(new ModuleDb(db),counts) : null);
     }
 }
 

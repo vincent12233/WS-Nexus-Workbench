@@ -43,6 +43,9 @@ def check(call, runtime):
     a.private("previous reply", key="PAST", at=now-2000, outgoing=True)
     b.private("first B", key="SAME", at=now-400)
     a.private("old", at=now-25*3600, phone="+12025550987")
+    overdue = wait(queue, lambda q: q["total"] == 3)["rows"][0]
+    assert overdue["minutes"] >= 25*60 and overdue["phone"] == "+12025550987"
+    a.private("answered", phone=overdue["phone"], key="OLD-ANSWER", at=now-10, outgoing=True, ack=2)
     a.emit("private-directory", chats=[dict(phone="+12025550988", at=now)])
     rows = wait(queue, lambda q: q["total"] == 2 and q["rows"][0]["messages"] == 2)["rows"]
     assert [r["account"] for r in rows] == ["A", "B"]
@@ -110,10 +113,23 @@ def check(call, runtime):
     a.private("out", phone=other, key="OUT2", outgoing=True, at=now-10)
     count(0)
     assert call("assistant.coverage", kind="inbox", account="A", query=other, replyOnly=True)["total"] == 0
-    # The transcript filter still finds the 25-hour-old conversation.
+    # The 25-hour-old conversation was answered.
     old_only = call("assistant.coverage", kind="inbox", account="A", replyOnly=True)
-    assert [row["phone"] for row in old_only["rows"]] == ["+12025550987"]
+    assert not old_only["rows"]
     assert call("workspace.snapshot")["customerCount"] == 1
+
+    # A later outgoing on the old number cannot settle the unanswered
+    # conversation of a corrected number, even when CRM reuses the thread.
+    corrected = "+12025550914"
+    a.private("before correction", phone=corrected, key="FIX", at=now-26*3600)
+    pending, = count(1)
+    assert not pending["threadId"] and pending["phone"] == corrected
+    customer, = call("customers.list", q=CONTACT)["rows"]
+    call("customers.save", id=customer["id"], version=customer["version"], phone=corrected)
+    migrated, = queue()["rows"]
+    assert migrated["threadId"] == left["threadId"] and migrated["phone"] == corrected and migrated["messages"] == 1
+    a.private("after correction", phone=corrected, key="FIX-OUT", at=now-1, outgoing=True, ack=2)
+    count(0)
 
     # Bulk history must paginate by conversation, not by packet or account.
     texts = [dict(phone=f"+120255506{i:02}", body="test", key=f"K{i}", at=now-3600+i,

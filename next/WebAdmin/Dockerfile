@@ -4,8 +4,8 @@ WORKDIR /src
 COPY Directory.Build.props .
 COPY WebAdmin/Nexus.WebAdmin.csproj WebAdmin/
 RUN dotnet restore WebAdmin/Nexus.WebAdmin.csproj
-COPY Core/WebAdminProtocol.cs Core/
-COPY WebAdmin/Program.cs WebAdmin/Store.cs WebAdmin/
+COPY Core/WebAdminProtocol.cs Core/WindowsReleaseProof.cs Core/
+COPY WebAdmin/Program.cs WebAdmin/Store.cs WebAdmin/Enterprise.cs WebAdmin/CustomerDownloads.cs WebAdmin/
 COPY WebAdmin/wwwroot/ WebAdmin/wwwroot/
 RUN dotnet publish WebAdmin/Nexus.WebAdmin.csproj -c Release --no-restore -p:UseAppHost=false -o /out
 

@@ -254,6 +254,8 @@ internal sealed partial class DeviceImport(object serial)
                     break;
                 case "device.enableMessaging": job.EnableMessaging(db,args); revision++; break;
                 case "device.gapControl": job.GapControl(db,args); revision++; break;
+                case "device.gapDetails": return job.GapDetails(db,args,false);
+                case "device.gapRetry": job.GapDetails(db,args,true); revision++; break;
                 case "device.enableSend": job.EnableSend(db,args); revision++; break;
                 case "device.now": job.Wake(db); break;
                 case "device.retryArchive": job.RetryArchive(db,args); break;

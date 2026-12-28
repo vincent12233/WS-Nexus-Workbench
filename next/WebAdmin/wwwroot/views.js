@@ -30,7 +30,7 @@ const count = value => value.toLocaleString('zh-CN')
 const roles = {assistant:'普通助理', support:'客服', vip:'VIP', third:'三方', monitor:'监控号'}
 const platforms = {windows:'Windows', mac:'macOS', linux:'Linux'}
 const actions = {
-  login:'管理员登录', logout:'管理员退出', invite:'生成配对码', cancel:'取消配对码',
+  login:'登录', logout:'退出', 'staff-add':'添加员工','staff-change':'更新员工','staff-remove':'移除员工', recovery:'恢复保护', invite:'生成配对码', cancel:'取消配对码',
   pair:'设备已配对', revoke:'撤销设备访问', settings:'保存设备设置', disconnect:'设备解除配对', applied:'设备确认设置'
 }
 const recent = d => d.lastSeen && Date.now() - Date.parse(d.lastSeen) < 150000
@@ -66,12 +66,47 @@ function accountsTable(accounts) {
   return el('div', 'table-wrap', table)
 }
 
-export function overview(d, go) {
+export const staffRoles = {owner:'企业管理员',operator:'操作员',viewer:'只读人员'}
+
+export function enterprise(data, edit, remove) {
+  const plan = data.license
+  const pendingCount = pending(data.invites).length
+  const usage = data.devices.length + pendingCount
+  const active = badge(data.expired ? '已到期' : '生效中',data.expired?'amber':'green')
+  const nodes = [el('section','panel',heading(plan.company,active),el('dl','',
+    item('套餐',plan.plan), item('授权到期',plan.expiresAt?time(plan.expiresAt):'长期有效'),
+    item('设备占用',usage+' / '+(plan.maxDevices??'不限')+' 台'),
+    item('其中待配对',pendingCount+' 台'),item('到期后本地偏好宽限',plan.graceHours+' 小时')),
+    el('small','','配对码同时作为一次性设备激活码，10 分钟内预留名额。换机时，先撤销旧设备，再为新设备生成配对码。授权到期后本机数据和备份仍可使用。'))]
+  if (data.staff) nodes.push(el('section','panel',
+    heading('员工账号',button('添加员工',()=>edit(null),'primary','plus')),
+    el('p','','只读人员可查看设备状态和下载客户端。操作员还可调整通知、关闭行为、外观和密度。自动锁定、员工权限、设备配对、撤销和操作记录仅限企业管理员。'),
+    !data.staff.length ? el('p','blank','暂无员工账号。请为每位员工单独创建登录名。') : null,
+    ...data.staff.map(row=>el('div','line',
+      el('div','expand',el('strong','',row.name),el('small','',staffRoles[row.role])),
+      el('div','buttons',button('修改权限',()=>edit(row)),button('移除',()=>remove(row),'risk'))))))
+  return nodes
+}
+
+function channels(rows) {
+  if (!rows) return el('section','panel',heading('渠道汇总'),el('p','blank','请在新版桌面端的 Web 管理中开启渠道汇总。'))
+  if (!rows.length) return null
+  const table = el('table','',el('thead','',el('tr','',...['渠道','实时新增','历史补收','今日导入','上次实时新增','发送待核对','已读排队','已读未确认','待核对断线'].map(label=>el('th','',label)))),
+    el('tbody','',...rows.map(row=>el('tr','',el('th','',roles[row.role]),
+      ...[row.live,row.recovered,row.imported].map(value=>el('td','',count(value))),
+      el('td','',row.lastLiveMinutes==null?'暂无':row.lastLiveMinutes===0?'刚刚':row.lastLiveMinutes+' 分钟前'),
+      ...[row.pendingSend,row.pendingRead,row.unconfirmedRead,row.reviewWindows].map(value=>el('td','',value?badge(count(value),'amber'):'0'))))))
+  table.setAttribute('aria-label','渠道汇总')
+  return el('section','panel',heading('渠道汇总'),el('div','table-wrap',table),
+    el('small','','以上次上报为准。实时、补收和已读按当前后台接收任务累计，任务重启会重置。今日导入按设备当地消息日期统计旧记录。发送和断线待核对来自本地记录。未确认数量不代表手机未读条数。'))
+}
+
+export function overview(d, go, canEdit) {
   const status = d.status
   const head = el('section', 'panel device', icon('monitor'),
     el('div', 'expand', heading(d.name, state(d)),
       el('p', '', '最近上报 · ' + time(d.lastSeen))),
-    button('设备设置', () => go('preferences'), '', 'sliders'))
+    canEdit ? button('设备设置', () => go('preferences'), '', 'sliders') : null)
   if (!status) return [head, empty('等待设备上报', '请在已配对的桌面端解锁工作区，稍后刷新本页。')]
   const totals = key => status.accounts.reduce((sum, a) => sum + a[key], 0)
   const frequency = status.backupMinutes
@@ -83,10 +118,11 @@ export function overview(d, go) {
       metric('可接收账号', totals('authorized'), totals('total'), 'shield'),
       metric('当日接收', status.received, null, 'receive'),
       metric('当日发送', status.sent, null, 'send')),
+    channels(status.channels),
     el('div', 'split',
       el('section', 'panel', heading('账号状态'),
         accountsTable(status.accounts),
-        el('small', '', '可接收指账号在线且有有效的接收授权。群聊账号需先选群。收发统计按设备当地日期计算，包含导入记录。')),
+        el('small', '', '可接收指账号在线且有有效的接收授权。群聊账号需已载入接收群。收发统计按设备当地日期计算，包含导入记录。')),
       el('section', 'panel', heading('运行信息', synced(d)),
         el('dl', '',
           item('系统', platforms[status.platform] || status.platform),
@@ -98,7 +134,7 @@ export function overview(d, go) {
   ]
 }
 
-export function devices(data, go, revoke) {
+export function devices(data, go, revoke, canEdit) {
   const invites = pending(data.invites)
   return [
     el('section', 'panel', heading('已配对设备', el('small', '', data.devices.length + ' 台')),
@@ -106,12 +142,12 @@ export function devices(data, go, revoke) {
       ...data.devices.map(d => el('div', 'line',
         el('div', 'expand', heading(d.name, state(d)), el('small', '', '配对于 ' + time(d.pairedAt)),
           el('small', '', '最近上报 ' + time(d.lastSeen))),
-        el('div', 'buttons', button('查看', () => go('home', d.id)), button('设置', () => go('preferences', d.id)),
-          button('撤销访问', () => revoke(d, false), 'risk'))))),
+        el('div', 'buttons', button('查看', () => go('home', d.id)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
+          revoke ? button('撤销访问', () => revoke(d, false), 'risk') : null)))),
     el('section', 'panel', heading('待配对', el('small', '', invites.length + ' 个')),
       !invites.length ? el('p', 'blank', '当前没有有效的配对码。') : null,
       ...invites.map(i => el('div', 'line', el('div', 'expand', el('strong', '', i.name), el('small', '', '有效期至 ' + time(i.expiresAt))),
-        button('取消配对码', () => revoke(i, true), 'risk'))),
+        revoke ? button('取消配对码', () => revoke(i, true), 'risk') : null)),
       el('small', '', '配对码只显示一次。丢失后请先取消，再生成新的配对码。'))
   ]
 }
@@ -120,7 +156,7 @@ export function audit(events) {
   return el('section', 'panel', heading('最近操作', el('small', '', '浏览器当地时间')),
     !events.length ? el('p', 'blank', '暂无操作记录。') : null,
     ...events.map(e => el('div', 'event', icon('history'), el('strong', '', actions[e.action] || e.action),
-      el('span', '', e.name || '管理中心'), el('time', '', time(e.at)))))
+      el('span', '', (e.actor || '旧版本')+' · '+(e.name || '管理中心')), el('time', '', time(e.at)))))
 }
 
 export function welcome(add, go, invites) {
@@ -140,14 +176,14 @@ function setting(label, hint, field, value, choices) {
   return el('label', 'field', el('div', '', el('strong', '', label), el('small', '', hint)), control)
 }
 
-export function preferences(d, save, dirty) {
+export function preferences(d, save, dirty, owner) {
   if (!d.settings) return empty('等待设备上传初始设置', '请在这台设备上解锁工作区。')
   const s = d.settings
   const saveButton = el('button', 'primary', '保存设置')
   const cancel = button('放弃更改', () => { form.reset(); changed() })
   const reset = button('恢复默认值', () => {
     const fields = form.elements
-    fields.idle.value = 0
+    if(owner)fields.idle.value = 0
     fields.theme.value = 'system'
     fields.notifications.checked = fields.compact.checked = false
     fields.closeToTray.checked = d.status?.platform === 'windows'
@@ -175,6 +211,8 @@ export function preferences(d, save, dirty) {
     dirty(hasChanges)
     saveButton.disabled = cancel.disabled = !hasChanges
   }
+  form.elements.idle.disabled = !owner
+  if (!owner) form.elements.idle.title='仅企业管理员可修改'
   form.onchange = changed
   form.onsubmit = event => {
     event.preventDefault()

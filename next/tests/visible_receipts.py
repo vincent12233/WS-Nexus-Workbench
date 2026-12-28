@@ -171,6 +171,7 @@ def check(call, runtime, role, enable):
         call("workspace.read", **args)
         badge(call, role, 0)
         failure = wait(info, lambda d: d["readIssue"])
+        assert failure["readFailure"] == "unconfirmed"
         assert failure["readUnconfirmed"] == 1 and failure["readSubmitted"] == drained["readSubmitted"]
         call("workspace.read", **args)
         assert [cmd["originalId"] for cmd in commands()].count("UNCERTAIN") == 1
@@ -179,6 +180,7 @@ def check(call, runtime, role, enable):
     device.emit("online")
     wait(info, lambda d: d["approval"] != row["approval"])
     assert not info()["autoRead"]
+    assert info()["readPause"] == ("reconnect" if enable else "local")
     device.private("reconnected", key="NEW")
     badge(call, role, 1)
     call("workspace.read", **(selection() | dict(readApproval=info()["approval"])))
@@ -270,8 +272,49 @@ def long_read(call, runtime):
     call("device.stop", **scope, ticket=ticket)
 
 
+def lock_during_read(runtime):
+    from contextlib import closing
+    from unittest.mock import patch
+    import capture
+    import rotation
+
+    with patch.object(rotation, "bridge", capture.bridge), TemporaryDirectory() as home, \
+            closing(rotation.Window(home, True, capture.PASSWORD)) as window:
+        call = window.call
+        bind(call, "A", "assistant")
+        call("assistant.authorize", account="A", archive=True)
+        device = HistoryDevice(runtime).profile(SELF)
+        ticket = call("device.probe", **grant(call), scope="all", me=SELF, consent=True)["ticket"]
+        assert poll(call, ticket)["phase"] == "ready"
+        call("device.start", ticket=ticket, scope="all", background=True, confirm=True, send=True, autoRead=True)
+        until(lambda: device.commands("sync-settings"))
+        device.emit("archive-ready")
+        info = lambda: call("device.list")["rows"][0]
+        row = wait(info, lambda state: state["autoRead"] and not state["archiveWaiting"])
+        peer = dict(account="A", role="assistant", phone=CONTACT)
+        device.private("read on desktop", key="BLOCK")
+        badge(call, "assistant", 1)
+        page = call("assistant.pending", **peer)
+        ids = [m["id"] for m in page["rows"]]
+        call("assistant.waitingRead", **peer, readTicket=ticket, readApproval=row["approval"],
+             generation=row["generation"], latestPendingId=page["latestPendingId"], visible=ids, readIds=ids)
+        until(lambda: device.commands("desktop-read"))
+        assert info()["readPending"] == 1
+        assert call("session.lock")["background"]
+        window.token = call("session.unlock", password=capture.PASSWORD)["session"]
+        paused = wait(info, lambda state: state["readPending"] == 0)
+        assert not paused["autoRead"] and paused["readPause"] == "locked"
+        assert paused["readFailure"] == "cancelled" and paused["readUnconfirmed"] == 1
+        permission = {k: paused[k] for k in ("ticket", "role", "account", "approval", "generation")}
+        call("device.enableMessaging", **permission, confirm=True)
+        assert info()["autoRead"] and not info()["readPause"]
+        assert len(device.commands("desktop-read")) == 1 and not device.commands("send")
+        call("device.stop", ticket=paused["ticket"])
+
+
 if __name__ == "__main__":
     with temporary_device(SCRIPT) as runtime:
+        lock_during_read(runtime)
         for role, enable in [("assistant", False), ("assistant", True), ("third", True)]:
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 check(call, runtime, role, enable)

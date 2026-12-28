@@ -140,6 +140,21 @@ def check(context, home, call):
         expect(groups.locator(".grp-side .grp-registration dd")).to_have_text([TITLE+" · "+A, TITLE+" · "+B])
         existing, = [r for r in export() if r["客户姓名"] == "登记甲"]
         assert (existing["来源群编号"], existing["有效群编号"], existing["在群状态"]) == (A, B, "在群")
+        click(groups.locator(".grp-side"), "重新指定有效群")
+        correction = page.get_by_role("dialog", name="重新指定有效群", exact=True)
+        save = correction.get_by_role("button", name="保存更正")
+        expect(correction.locator(".grp-candidates label").filter(has_text=B).locator("input")).to_be_disabled()
+        correction.locator(".grp-candidates label").filter(has_text=A).click()
+        expect(save).to_be_disabled()
+        correction.get_by_label("更改原因").fill("核对两群编号后更正")
+        expect(save).to_be_disabled()
+        correction.get_by_role("checkbox").check()
+        save.click()
+        expect(correction.locator(".grp-conflict>p[role=status]").first).to_contain_text("指定为唯一有效群")
+        click(correction, "关闭窗口")
+        expect(groups.locator(".grp-side .grp-registration dd")).to_have_text([TITLE+" · "+A, TITLE+" · "+A])
+        person = call("customers.detail", id=customer)["row"]
+        assert (person["group_code"], person["effective_group_code"]) == (A, A), person
         assert not errors, errors
     finally:
         page.close()

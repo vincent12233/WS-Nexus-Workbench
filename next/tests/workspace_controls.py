@@ -144,7 +144,7 @@ def remote_management(page):
             result={}
             break
           case 'webAdmin.pair':
-            if(!args.confirm||args.origin!=='https://admin.example.com'||args.code!=='A'.repeat(32))
+            if(!args.confirm||args.detailed!==false||args.origin!=='https://admin.example.com'||args.code!=='A'.repeat(32))
               throw Error("invalid pairing payload")
             result={...state,pending:true}
             break
@@ -174,25 +174,32 @@ def remote_management(page):
     pair = admin.get_by_role("button", name="配对并连接", exact=True)
     address = admin.get_by_label("服务器地址")
     code = admin.get_by_label("一次性配对码")
-    consent = admin.get_by_role("checkbox")
+    consent = admin.get_by_role("checkbox", name="我信任此服务器")
+    detailed = admin.get_by_role("checkbox", name="允许另行上报渠道汇总")
+    expect(detailed).not_to_be_checked()
     default = "https://nexus-admin-production-25c847e2.up.railway.app"
     expect(address).to_have_value(default)
     launch = admin.get_by_role("button", name="在浏览器打开管理后台")
     launch.click()
     page.wait_for_function("() => webCalls.includes('webAdmin.openDefault')")
     code.fill("B" * 32)
+    detailed.check()
+    expect(pair).to_be_disabled()
     consent.check()
     address.fill("https://custom.example.org")
     expect(launch).to_have_count(0)
     expect(code).to_have_value("")
     expect(consent).not_to_be_checked()
+    expect(detailed).not_to_be_checked()
     code.fill("C" * 32)
+    detailed.check()
     consent.check()
     admin.get_by_role("button", name="恢复默认地址").click()
     expect(address).to_have_value(default)
     expect(launch).to_be_visible()
     expect(code).to_have_value("")
     expect(consent).not_to_be_checked()
+    expect(detailed).not_to_be_checked()
     address.fill("https://localhost")
     code.fill("A" * 32)
     expect(pair).to_be_disabled()

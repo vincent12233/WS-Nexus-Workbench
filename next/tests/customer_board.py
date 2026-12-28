@@ -139,6 +139,15 @@ def check_portraits(page, call, owner, rows, side):
     expect(image).to_have_count(0)
     expect(viewer.locator("input[type=file]")).to_have_count(0)
     click(viewer, "关闭")
+    # The original removal was saved in another window. Reload the list first.
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(empty.locator(".crm-face img")).to_have_count(0)
+    empty.locator(".crm-face").click()
+    click(viewer, "恢复头像自动更新")
+    click(viewer, "确认恢复")
+    expect(dialogs).to_have_count(0)
+    latest = call("customers.list", q="Arjun Kumar")["rows"][0]
+    assert latest["version"] == previous["version"] + 2
     side.locator(".crm-big-face").click()
     expect(dialogs).to_have_count(1)
     expect(image).to_have_attribute("src", photo)

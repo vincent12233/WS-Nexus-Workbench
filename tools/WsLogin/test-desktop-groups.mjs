@@ -112,7 +112,7 @@ export default function makeSocket(config){
         ev.emit('messages.upsert',{type:offline?'append':'notify',messages:[{
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
-    let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false;
+    let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false,omitGroup=false;
     let privacy='all',mappedPeer=peer;
     if(!process.env.MOCK_PREVIEW || process.env.MOCK_PREVIEW==='room-key-rotate')config.auth.creds.myAppStateKeyId='available';
     globalThis.fetch=async(url,options)=>{
@@ -162,6 +162,7 @@ export default function makeSocket(config){
             setImmediate(()=>mark('flushed'));
             return;
         }
+        if(event==='omit-group-once'){omitGroup=true;mark(event);return;}
         if(event==='fail-directory'){failDirectory=true;mark(event);return;}
         if(event==='initial-preview'){ws.emit('CB:ib,,offline_preview',{});mark('preview-end');return;}
         if(event==='backlog'){
@@ -420,6 +421,7 @@ export default function makeSocket(config){
         }
         if(node.attrs.to==='@g.us'){
             mark('directory-query');
+            if(omitGroup){omitGroup=false;return {content:[{tag:'groups',content:[]}]};}
             return {content:[{tag:'groups',content:[{tag:'group',attrs:{id:jid,subject:'fixture'}}]}]};
         }
         mark('member-query');
@@ -547,12 +549,12 @@ async function run(t,groupChat,monitorActions=false,{preview=false,archive='read
             if(item.state===state || alternatives.includes(item.state))return item;
         }
     }
-    async function directory(){
+    async function directory(expected=[{id:jid,title:'fixture'}]){
         const request=(++sequence).toString(16).padStart(32,'0');
         write({action:'groups-refresh',request});
         const result=await until('directory');
         assert.equal(result.request,request);
-        assert.deepEqual(result.groups,[{id:jid,title:'fixture'}]);
+        assert.deepEqual(result.groups,expected);
     }
     const watch=(groups,members=false,events=false)=>write({action:'watch-groups',groups,members,events});
     const send=(id,text='hello')=>write({action:'group-send',token,id:id.repeat(32),jid,text});
@@ -3328,6 +3330,81 @@ test('all-room discovery holds the first frame until a fresh catalog and watch c
     assert(!calls.includes('member-query') && !calls.includes('archive-query'));
 });
 
+test('all-room discovery survives one stale catalog without decoding unverified frames',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets,calls}=await run(t,true,false,{clock:true});
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    simulate({frameMiB:1,id:'new-join'});await until('frame-end');
+    simulate('omit-group-once');await until('omit-group-once');await directory([]);
+    write({action:'watch-groups',allRooms:true,groups:[]});
+    simulate({advance:16000});await until('advanced');
+    assert.equal(packets.filter(p=>p.state==='group-discovery').length,2);
+    assert(!packets.some(p=>p.state==='group-text'));
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]),[['new-join',token]]);
+    assert(!calls.includes('member-query') && !calls.includes('archive-query'));
+});
+
+for(const [count,frameMiB] of [[8,1],[128,1/1024]])test('new-room overflow reports only after a current grant at '+count+' frames',{timeout:30000},async t=>{
+    const {until,write,simulate,directory,packets,calls}=await run(t,true,false,{clock:true});
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    const gaps=()=>packets.filter(p=>p.state==='group-discovery-gap');
+    for(let i=0;i<count+2;i++){
+        simulate({frameMiB,id:'queued-'+i});
+        await until('frame-end');
+    }
+    assert.equal(gaps().length,0);
+    simulate('omit-group-once');await until('omit-group-once');await directory([]);
+    write({action:'watch-groups',allRooms:true,groups:[]});
+    simulate({advance:16000});await until('advanced');
+    assert.equal(gaps().length,0);
+    await directory();
+    assert.equal(gaps().length,0);
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),
+        Array.from({length:count},(_,i)=>'queued-'+i));
+    assert.equal(gaps().length,1);
+    assert.equal(gaps()[0].jid,jid);
+    assert.equal(gaps()[0].token,token);
+    assert(!JSON.stringify(gaps()).includes('queued-'));
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.equal(gaps().length,1);
+    assert(!calls.includes('member-query') && !calls.includes('archive-query'));
+});
+
+test('oversized first frame retains only a bounded warning pending renewed group membership',{timeout:20000},async t=>{
+    const {until,write,simulate,directory,packets,watch}=await run(t,true,false,{clock:true});
+    const offer=async id=>{
+        write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+        simulate({frameMiB:9,id});await until('frame-end');
+    };
+    await offer('unwatched');
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert(!packets.some(p=>p.state==='group-discovery-gap'));
+    await offer('revoked');
+    watch([]);await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert(!packets.some(p=>p.state==='group-discovery-gap'));
+    await offer('expired');
+    simulate({advance:61000});await until('advanced');
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert(!packets.some(p=>p.state==='group-discovery-gap' || p.state==='group-text'));
+    await offer('too-large');
+    simulate('omit-group-once');await until('omit-group-once');await directory([]);
+    write({action:'watch-groups',allRooms:true,groups:[]});
+    const hints=()=>packets.filter(p=>p.state==='group-discovery').length;
+    const before=hints();
+    simulate({advance:16000});await until('advanced');
+    assert.equal(hints(),before+1);
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.equal(packets.filter(p=>p.state==='group-discovery-gap').length,1);
+    assert(!packets.some(p=>p.state==='group-text'));
+});
+
 test('all-room discovery cannot replay after revocation, expiry or under a manual watch',{timeout:10000},async t=>{
     const {until,write,simulate,directory,packets,watch}=await run(t,true,false,{clock:true});
     const frame=async id=>{simulate({frameMiB:1,id});await until('frame-end');};
@@ -3352,9 +3429,11 @@ test('all-room discovery coalesces join notices and cannot carry pending frames 
     await notice('one');await notice('two');
     assert.equal(packets.filter(p=>p.state==='group-discovery').length,1);
     simulate({frameMiB:1,id:'old-socket'});await until('frame-end');
+    simulate({frameMiB:9,id:'old-overflow'});await until('frame-end');
     simulate('reconnect');await until('online');await directory();
     write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
     simulate({frameMiB:1,id:'new-socket'});await until('frame-end');await directory();
     assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['new-socket']);
+    assert(!packets.some(p=>p.state==='group-discovery-gap'));
     assert(!calls.includes('member-query'));
 });

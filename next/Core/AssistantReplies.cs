@@ -33,41 +33,64 @@ public static partial class Assistant
             : """
                 SELECT m.code account,m.role,m.generation,i.phone owner,'' peer,0 knownOnly
                 FROM maintenance_account m JOIN wa_identity i ON i.account=m.code AND i.generation=m.generation
-                    AND m.role IN ('assistant','third') AND $p6 IN ('all',m.role)
+                    AND m.role IN ('assistant','third') AND $p5 IN ('all',m.role)
                 """;
         var account=args.Text("account",30);
         var phone=args.Text("phone",24);
         int anchor=args.Int("lastPendingId");
         if(anchor!=0 && (account=="" || phone==""))throw new ArgumentException("请重新选择待回复会话。");
 
-        // Use the recency and message order indexes for linked chats, and only
-        // the waiting index for unlinked chats. No message bodies cross the pipe.
+        // Seek to the most recent confirmed reply in each chat. A global time
+        // cutoff silently loses unresolved customers. Keep same-second events
+        // for the id tie-breaker below. No message bodies cross the pipe.
         var items=sql.Rows($"""
             WITH allowed AS MATERIALIZED (
                 {source}
                 JOIN as_auth h ON h.account=m.code AND h.archive=1
                 WHERE m.enabled=1 AND m.scope='all' AND m.binding<>'' AND m.transport<>'deleted'
-                    AND ($p3='' OR m.code=$p3)
+                    AND ($p2='' OR m.code=$p2)
                     AND NOT EXISTS(SELECT 1 FROM auto_feed f WHERE f.account=m.code AND f.generation=m.generation AND f.paused=1)
+            ), linked AS MATERIALIZED (
+                -- A corrected customer number can reuse an existing thread.
+                -- An old peer's outgoing message must not hide the new peer's backlog.
+                SELECT t.id,t.account,c.phone,coalesce((
+                    SELECT m.stamp FROM ws_message m INDEXED BY as_order
+                    JOIN as_pending p ON p.message=m.id AND p.account=t.account
+                    LEFT JOIN wa_delivery d ON d.message=m.id
+                    WHERE m.thread=t.id AND p.phone=c.phone AND p.outgoing=1 AND p.external GLOB 'wa:*'
+                      AND p.stamp<=$p1 AND coalesce(d.ack,1)>0
+                      AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
+                      AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND kind='revoke')
+                    ORDER BY m.stamp DESC,m.id DESC LIMIT 1),'') boundary
+                FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
+                WHERE t.account IN (SELECT account FROM allowed) AND c.archived=0 AND c.phone<>''
+                  AND ($p3='' OR c.phone=$p3)
+            ), unlinked AS MATERIALIZED (
+                SELECT p.phone,p.account,coalesce(max(CASE WHEN p.outgoing=1 AND coalesce(d.ack,1)>0
+                    AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND kind='revoke')
+                    THEN p.stamp END),'') boundary
+                FROM as_pending p INDEXED BY as_waiting LEFT JOIN wa_pending_ack d ON d.pending=p.id
+                WHERE p.message IS NULL AND p.stamp<=$p1 AND p.account IN (SELECT account FROM allowed)
+                    AND p.external GLOB 'wa:*' AND ($p3='' OR p.phone=$p3)
+                GROUP BY p.phone,p.account
             ), events AS (
                 SELECT p.id,p.account,p.phone,p.stamp,p.outgoing,t.id thread,d.ack
-                FROM ws_recency x INDEXED BY ws_chronology
-                CROSS JOIN ws_thread t ON t.id=x.thread
-                CROSS JOIN ws_message m INDEXED BY as_order ON m.thread=t.id AND m.stamp>=$p1
-                CROSS JOIN as_pending p ON p.message=m.id AND p.account=t.account
+                FROM linked t
+                CROSS JOIN ws_message m INDEXED BY as_order ON m.thread=t.id AND m.stamp>=t.boundary
+                CROSS JOIN as_pending p ON p.message=m.id AND p.account=t.account AND p.phone=t.phone
                 LEFT JOIN wa_delivery d ON d.message=m.id
-                WHERE x.stamp>=$p1 AND t.account IN (SELECT account FROM allowed)
-                    AND p.external GLOB 'wa:*' AND ($p4='' OR p.phone=$p4)
+                WHERE p.external GLOB 'wa:*'
                     AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
                 UNION ALL
                 SELECT p.id,p.account,p.phone,p.stamp,p.outgoing,0,d.ack
-                FROM as_pending p INDEXED BY as_waiting LEFT JOIN wa_pending_ack d ON d.pending=p.id
-                WHERE p.message IS NULL AND p.stamp>=$p1 AND p.account IN (SELECT account FROM allowed)
-                    AND p.external GLOB 'wa:*' AND ($p4='' OR p.phone=$p4)
+                FROM unlinked u CROSS JOIN as_pending p INDEXED BY as_waiting
+                    ON p.phone=u.phone AND p.account=u.account AND p.stamp>=u.boundary
+                LEFT JOIN wa_pending_ack d ON d.pending=p.id
+                WHERE p.message IS NULL AND p.external GLOB 'wa:*'
             ), ordered AS (
                 SELECT e.*,sum(outgoing AND coalesce(ack,1)>0) OVER recent replies,
                     first_value(CASE WHEN outgoing THEN ack END) OVER recent latestAck
-                FROM events e WHERE stamp<=$p2
+                FROM events e WHERE stamp<=$p1
                   AND NOT EXISTS(SELECT 1 FROM wa_change ch WHERE ch.pending=e.id AND ch.kind='revoke')
                 WINDOW recent AS (PARTITION BY account,phone ORDER BY stamp DESC,id DESC ROWS UNBOUNDED PRECEDING)
             ), waiting AS (
@@ -91,7 +114,7 @@ public static partial class Assistant
             WHERE length(w.phone) BETWEEN 8 AND 16 AND w.phone GLOB '+[1-9]*'
                 AND substr(w.phone,2) NOT GLOB '*[^0-9]*' AND w.phone<>a.owner
                 AND (a.peer='' OR w.phone=a.peer) AND (NOT a.knownOnly OR w.thread<>0)
-                AND ($p5=0 OR w.anchor=$p5) AND (
+                AND ($p4=0 OR w.anchor=$p4) AND (
                 (w.thread<>0 AND {EligiblePhone}) OR (w.thread=0 AND
                     NOT EXISTS(SELECT 1 FROM crm_excluded WHERE phone IN (w.phone,substr(w.phone,2))) AND
                     NOT EXISTS(SELECT 1 FROM ws_customer WHERE phone IN (w.phone,substr(w.phone,2))) AND
@@ -102,7 +125,7 @@ public static partial class Assistant
                 name=r.GetString(4),lastPendingId=r.GetInt32(5),messages=r.GetInt32(6),delivery=r.GetString(8),
                 minutes=Math.Max(0,(int)(now-DateTime.Parse(r.GetString(7),CultureInfo.InvariantCulture)).TotalMinutes),
                 role=r.GetString(9),newest=r.GetString(10)
-            },JsonSerializer.Serialize(scope),StampAt(now.AddHours(-24)),StampAt(now.AddMinutes(5)),anchor!=0?account:"",phone,anchor,role);
+            },JsonSerializer.Serialize(scope),StampAt(now.AddMinutes(5)),anchor!=0?account:"",phone,anchor,role);
         // Filtering the dialog must not change the totals on other account cards.
         var query=args.Text("query",120);
         var selected=items.Where(x=>(account=="" || x.account==account) && (query=="" || x.phone.Contains(query) ||

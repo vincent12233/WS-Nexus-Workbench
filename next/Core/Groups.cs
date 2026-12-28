@@ -342,7 +342,7 @@ public static partial class Groups
                 var observed=p.missingName?WahaClient.GroupLabel(p.phone,p.observed):"";
                 var name=observed!=""?observed:p.name;
                 var image=(p.missingPhoto || refreshPhoto) && photo!="" && sql.Id(
-                    "SELECT 1 FROM crm_history WHERE customer=$p0 AND verb='更换头像' LIMIT 1",p.customer)==0
+                    $"SELECT {Customers.ManualPortrait} FROM ws_customer c WHERE c.id=$p0",p.customer)==0
                     ?InlinePhoto(photo):"";
                 // A different group or a manually corrected channel wins over later observations.
                 // A stored title without a stable ID cannot distinguish two same-named groups.
@@ -671,7 +671,7 @@ public static partial class Groups
                 r.GetString(5),r.GetString(6),r.GetString(7).StartsWith(UndatedRoster,StringComparison.Ordinal)),
                 group,id).SingleOrDefault()??throw new InvalidOperationException("事件状态已变化，请刷新后重试。");
 
-        void Apply(Group group, Observation e, Totals total,string? verified=null,string hold="",string photo="",bool designated=false)
+        void Apply(Group group, Observation e, Totals total,string? verified=null,string hold="",string photo="",bool designated=false,bool preserveSource=false)
         {
             void Hold(string reason,string status="pending")
             {
@@ -778,7 +778,7 @@ public static partial class Groups
                 {
                     var filled=e.Name!="" && e.Name!=phone &&
                         sql.Exec("UPDATE ws_member SET name=$p1 WHERE id=$p0 AND name IN ('',phone)",previous.id,e.Name)>0;
-                    if(SyncProfiles(group.Id,memberId:previous.id,photo:photo)>0 || filled)
+                    if((!preserveSource && SyncProfiles(group.Id,memberId:previous.id,photo:photo)>0) || filled)
                     {
                         sql.Exec("""
                             UPDATE ws_group_event SET member=$p0,customer=$p1,resolved=$p2,status='applied',
@@ -813,8 +813,8 @@ public static partial class Groups
                 ON CONFLICT(generation,phone) DO UPDATE SET customer=excluded.customer WHERE customer=0
                 """,generation,phone,customer,group.Id);
             UpdateGroupStatus(sql,customer,kind);
-            if(active && !create)SyncProfiles(group.Id,memberId:member,photo:photo);
-            long notice=changed && group.Notify?1:0;
+            if(active && !create && !preserveSource)SyncProfiles(group.Id,memberId:member,photo:photo);
+            long notice=changed && group.Notify && !preserveSource?1:0;
             if(clarified)
             {
                 // One physical departure has one count and retains its acknowledgement.

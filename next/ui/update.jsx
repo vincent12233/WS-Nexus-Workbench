@@ -59,8 +59,8 @@ export function VersionInfo({notify,demo}) {
     {!demo&&!trial&&window.chrome?.webview&&<OnlineUpdate/>}
     <h3>校验本机文件</h3>
     <div class="form-grid">
-      <label>更新包（ZIP）<input type="file" accept=".zip" disabled={busy} onChange={e=>select(setFile,e)}/></label>
-      <label>校验清单（SHA256.txt）<input type="file" accept=".txt" disabled={busy} onChange={e=>select(setManifest,e)}/></label>
+      <label>更新包（EXE 或 ZIP）<input type="file" accept=".exe,.zip" disabled={busy} onChange={e=>select(setFile,e)}/></label>
+      <label>校验清单（SHA256SUMS.txt）<input type="file" accept=".txt" disabled={busy} onChange={e=>select(setManifest,e)}/></label>
     </div>
     {info&&<p class={info.warning?'attention':''} role="status">
       {info.version&&<strong>所选版本 {info.version}　</strong>}
@@ -74,7 +74,7 @@ export function VersionInfo({notify,demo}) {
     {error && <p class="attention" role="alert">{error}</p>}
     {result && <div role="status">
       <strong class={result.matches?'':'attention'}>{result.matches?'摘要一致':'摘要不一致，请勿使用该文件。'}</strong>
-      {result.matches&&info?.newer&&<p>先在「数据中心」备份并退出旧版。将新包完整解压到新文件夹，查看「先读我」，按该版本的安装说明操作。</p>}
+      {result.matches&&info?.newer&&<p>先在「数据中心」备份并从托盘退出旧版。{file.name.toLowerCase().endsWith('.exe')?'核对 Windows 数字签名后再运行安装程序。':'将 ZIP 完整解压到新文件夹，按该版本的安装说明操作。'}</p>}
       <p>清单 SHA-256<code>{result.expected}</code></p>
       <p>文件 SHA-256<code>{result.actual}</code></p>
     </div>}
@@ -89,6 +89,14 @@ export function VersionInfo({notify,demo}) {
 // and starts downloading only on the second, explicit action.
 function OnlineUpdate(){
   const current=useRef(null), secret=useRef(null)
+  const [managed,selectManaged]=useState(true)
+  const [paired,showPairing]=useState(null)
+  useEffect(()=>{
+    let live=true
+    call('webAdmin.state').then(state=>{if(live)showPairing(state.connected?state.origin:'')})
+      .catch(()=>{if(live)showPairing('')})
+    return ()=>{live=false}
+  },[])
   const [result,show]=useState(null)
   const [error,fail]=useState('')
   const busy=['checking','downloading'].includes(result?.state)
@@ -108,9 +116,9 @@ function OnlineUpdate(){
     fail('')
     show(download?{...result,state:'downloading',bytes:0}:{state:'checking'})
     try {
-      const token=secret.current.value.trim()
+      const token=managed?'':secret.current.value.trim()
       const reply=await call(download?'update.download':'update.check',
-        {ticket:job.ticket,digest:result?.digest,confirmed:true,token})
+        {ticket:job.ticket,digest:result?.digest,confirmed:true,token,managed})
       if(current.current!==job){stop(reply.ticket);return}
       job.ticket=reply.ticket
       while(current.current===job){
@@ -130,11 +138,19 @@ function OnlineUpdate(){
   }
   return <section class="online-version">
     <h3>Windows x64 · 签名更新</h3>
-    <p>仅在点击后访问 GitHub 上的 vincent12233/WS-Nexus-Next。先核验发布者签名，下载后核对整个压缩包。不会安装或启动程序。</p>
+    <label class="field">更新来源
+      <select value={managed?'enterprise':'legacy'} disabled={busy||!!result?.newer}
+        onChange={e=>{release();show(null);fail('');selectManaged(e.target.value==='enterprise')}}>
+        <option value="enterprise">企业下载中心 · Windows 正式版</option>
+        <option value="legacy">旧版独立更新源 · WS-Nexus-Next</option>
+      </select>
+    </label>
+    <p>只在确认后联网，验证发布证明和文件摘要后保存 ZIP。不会自动安装。升级前请备份资料并完全退出旧版。</p>
+    {managed?<p>{paired?'已配对 · '+paired:paired===null?'正在核对本机配对…':'请先在 Web 管理中配对，或让管理员提供正式版安装包和 SHA256SUMS.txt，在下方核对。'}</p>:
     <label class="field">GitHub 仅读令牌（公开发行版留空）
       <input type="password" autoComplete="off" ref={secret} maxLength={512} disabled={busy||result?.newer}
         placeholder="仅用于本次检查和下载，离开此页即清除"/>
-    </label>
+    </label>}
     {error&&<p class="attention" role="alert">{error}</p>}
     {result&&<div role="status">
       {result.state==='checking'?<p>正在检查正式版和签名…</p>:
@@ -156,7 +172,7 @@ function OnlineUpdate(){
         {busy?'取消':'断开更新源'}</button>}
       {!busy&&(result?.newer?
         <button type="button" class="btn primary" onClick={()=>start(true)}>确认下载到本机</button>:
-        <button type="button" class="btn" onClick={()=>start(false)}>检查 GitHub 正式版</button>)}
+        <button type="button" class="btn" disabled={managed&&!paired} onClick={()=>start(false)}>{managed?'检查企业正式版':'检查 GitHub 正式版'}</button>)}
     </div>
   </section>
 }

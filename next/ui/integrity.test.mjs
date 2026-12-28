@@ -53,3 +53,12 @@ test('同名版本按数字比较，区分旧版、源码和未知包',()=>{
   assert.match(check('1.0.0-Source').warning,/源码/)
   assert.match(check('1.0.0-Windows-x64.zip.old').warning,/确定版本/)
 })
+
+test('完整安装器可按正式发布清单单独核对，不能与同版 ZIP 串用',async()=>{
+  const filename='WS-Nexus-0.4.2-Windows-x64-Setup.exe'
+  const file=new File([contents],filename)
+  const manifest=new File(['0'.repeat(64)+'  WS-Nexus-0.4.2-Windows-x64.zip\n'+digest+'  '+filename+'\n'],'SHA256SUMS.txt')
+  assert.equal((await checkPackage(file,manifest,new AbortController().signal,()=>{})).matches,true)
+  assert.deepEqual(packageInfo(filename,'0.4.1'),{version:'0.4.2',newer:true})
+  await assert.rejects(checkPackage(new File([contents],'random.exe'),manifest,new AbortController().signal,()=>{}),/请选择/)
+})

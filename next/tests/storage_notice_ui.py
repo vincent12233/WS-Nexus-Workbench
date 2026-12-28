@@ -57,6 +57,13 @@ def main():
             assert download.value.suggested_filename == "WS-Nexus-运行日志.txt"
             text = open(download.value.path(), encoding="utf8").read()
             assert "app.open version=" in text and home not in text, text
+            page.get_by_role("button", name="生成售后报告", exact=True).click()
+            expect(page.get_by_text("售后报告预览", exact=True)).to_be_visible()
+            with page.expect_download() as report:
+                page.get_by_role("button", name="保存报告", exact=True).click()
+            assert report.value.suggested_filename == "WS-Nexus-售后诊断.txt"
+            text = open(report.value.path(), encoding="utf-8-sig").read()
+            assert "主资料库" in text and "WS Nexus" in text and home not in text, text
             assert not errors, errors
         finally:
             process.stdin.close()

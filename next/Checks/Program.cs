@@ -11,6 +11,11 @@ try
         WebAdminChecks.Run(Path.Combine(root,"web-qa"));
         if(args.Length>0)return;
     }
+    if(args.FirstOrDefault()=="--updates")
+    {
+        PackageFeedChecks.Run().GetAwaiter().GetResult();
+        return;
+    }
     if(args.FirstOrDefault()=="--registry-scale")
     {
         using var large=DesktopSession.Connect(Path.Combine(root,"phones.db"),secret,true);

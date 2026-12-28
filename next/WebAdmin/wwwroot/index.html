@@ -59,8 +59,10 @@
       </div>
       <form id="login" method="post">
         <h1>登录管理中心</h1>
-        <p>请使用 Web 服务的管理员密码。</p>
-        <label for="password">管理员密码</label>
+        <p>企业管理员可留空登录名。员工请使用独立账号。</p>
+        <label for="username">登录名</label>
+        <input id="username" maxlength="40" autocomplete="username" placeholder="企业管理员可留空">
+        <label for="password">登录密码</label>
         <input id="password" type="password" minlength="16" maxlength="512" autocomplete="current-password" required>
         <p id="login-error" role="alert"></p>
         <button class="primary" type="submit">登录<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
@@ -76,7 +78,9 @@
         <button data-tab="home"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#overview"/></svg>运行总览</button>
         <button data-tab="devices"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#monitor"/></svg>设备管理</button>
         <button data-tab="preferences"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#sliders"/></svg>设备设置</button>
+        <button data-tab="enterprise"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>企业与授权</button>
         <button data-tab="audit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#history"/></svg>操作记录</button>
+        <a id="downloads" href="/downloads"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#receive"/></svg>下载中心</a>
       </nav>
       <div class="note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#shield"/></svg>隐私范围
         <p>消息正文、客户资料和 WhatsApp 登录凭据保留在桌面设备上。</p>
@@ -84,7 +88,7 @@
     </aside>
     <div class="surface">
       <header>
-        <strong>Web 管理中心</strong>
+        <strong id="identity">Web 管理中心</strong>
         <small id="updated"></small>
         <button id="reload" title="刷新" aria-label="刷新"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#refresh"/></svg></button>
         <button id="sign-out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#logout"/></svg>退出登录</button>

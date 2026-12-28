@@ -82,10 +82,20 @@ def check_all(call, runtime):
     state = wait(lambda: progress(call), lambda row: row["archiveLimited"])
     assert not state["archiveWaiting"] and state["includeArchived"] and state["canRetryArchive"]
     assert call("send.available", account="A", peer=CONTACT)["available"]
+    device.emit("private-sync", result="partial", gap=True, missingNumbers=True, numberConflict=True)
+    state = wait(lambda: progress(call), lambda row: row["historySync"] == "partial")
+    assert state["historyGap"] and state["historyMissingNumbers"] and state["historyNumberConflict"]
     call("device.book", account="A", ticket=ticket, approval=state["approval"], confirm=True, expect_error="归档")
     call("device.retryArchive", ticket=ticket, approval=state["approval"], confirm=True)
     retry, = until(lambda: device.commands("desktop-retry-sync"))
     assert retry["connectionId"] == initial["connectionId"]
+    for result in ("scheduled", "requested", "receiving", "empty"):
+        device.emit("private-sync", result=result)
+        row = wait(lambda: progress(call), lambda row: row["historySync"] == result)
+        assert row["historyGap"] and row["historyMissingNumbers"] and row["historyNumberConflict"]
+    device.emit("private-sync", result="received")
+    row = wait(lambda: progress(call), lambda row: row["historySync"] == "received")
+    assert not row["historyGap"] and not row["historyMissingNumbers"] and not row["historyNumberConflict"]
     history = dict(phone=CONTACT, key="OLD", outgoing=False, at=int(time()) - 60, body="history")
     device.emit("private-batch", texts=[history, dict(history, key="HIDDEN", archived=True, body="archived history")])
     device.private("hidden", archived=True)

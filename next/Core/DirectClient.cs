@@ -129,7 +129,13 @@ internal sealed partial class DirectClient : IDisposable
     internal volatile bool GroupGap;
     volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
     volatile string verifiedArchive="";
-    sealed record HistoryState(string Result="",int Attempt=0,int Progress=-1,bool Gap=false,long Due=0,bool MissingNumbers=false,bool NumberConflict=false);
+    sealed record HistoryState(string Result="",int Attempt=0,int Progress=-1,bool Gap=false,long Due=0,bool MissingNumbers=false,bool NumberConflict=false)
+    {
+        // Scheduling, reconnecting or receiving an empty response is not
+        // evidence that a previously incomplete transfer has been repaired.
+        // Preserve only diagnostic flags across connections, never grants.
+        internal HistoryState Restart(string result="")=>new(result,Gap:Gap,MissingNumbers:MissingNumbers,NumberConflict:NumberConflict);
+    }
     HistoryState history=new();
     // Only the reader advances this counter. A fast reconnect or archive
     // recheck must invalidate confirmations even between two desktop polls.
@@ -414,7 +420,7 @@ internal sealed partial class DirectClient : IDisposable
     {
         var id=Connection;
         var previous=History;
-        var retrying=new HistoryState("retrying");
+        var retrying=previous.Restart("retrying");
         if(!CanRetryArchive || approval!=ApprovalVersion || id!=Connection ||
             !ReferenceEquals(Interlocked.CompareExchange(ref history,retrying,previous),previous))
             throw new InvalidOperationException("当前无法重试历史接收，请重新核对连接和接收状态。");
@@ -423,7 +429,7 @@ internal sealed partial class DirectClient : IDisposable
         async Task Retry(string connection)
         {
             try { await Write(new {action="desktop-retry-sync",connectionId=connection},connection,stop.Token); }
-            catch { if(Connection==connection)Interlocked.CompareExchange(ref history,new("error"),retrying); }
+            catch { if(Connection==connection)Interlocked.CompareExchange(ref history,previous.Restart("error"),retrying); }
         }
     }
 
@@ -497,7 +503,7 @@ internal sealed partial class DirectClient : IDisposable
         TakeCustomerRequest();
         archiveWaiting=archiveLimited=false;
         verifiedArchive="";
-        Volatile.Write(ref history,new());
+        Volatile.Write(ref history,History.Restart());
         selection=null;
         state=new(status);
         sending?.Disconnected(previous);
@@ -567,7 +573,7 @@ internal sealed partial class DirectClient : IDisposable
                     if(!Guid.TryParseExact(id,"D",out _))throw new InvalidDataException();
                     archiveWaiting=archiveLimited=false;
                     verifiedArchive="";
-                    Volatile.Write(ref history,new());
+                    Volatile.Write(ref history,History.Restart());
                     approvalVersion++;
                     onlineAt=Environment.TickCount64;
                     state=new("WORKING",Connection:id);
@@ -603,6 +609,16 @@ internal sealed partial class DirectClient : IDisposable
                     }
                     continue;
                 }
+                if(kind=="group-discovery-gap")
+                {
+                    // A watch can be revoked between the fresh directory and
+                    // this packet. Only accept the still-current all-room grant.
+                    if(role is ("support" or "vip") && GroupConnection(packetConnection) &&
+                        selection is {AllRooms:true} watch && watch.Connection==packetConnection &&
+                        watch.Tokens.TryGetValue(WireText(data,"jid"),out var token) && token==WireText(data,"token"))
+                        GroupGap=true;
+                    continue;
+                }
                 if(kind=="group-gap" && role is ("support" or "vip") && packetConnection!="" && packetConnection==Connection)
                 {
                     GroupGap=true;
@@ -624,7 +640,11 @@ internal sealed partial class DirectClient : IDisposable
                         int attempt=result is "accepted" or "receiving" ? HistoryAttempt : Math.Clamp(data.Int("attempt"),0,2);
                         int progress=result=="receiving"?Math.Clamp(data.Int("progress",-1),-1,100):-1;
                         long due=result=="scheduled"?Environment.TickCount64+1000L*Math.Clamp(data.Int("delaySeconds"),0,1800):0;
-                        Volatile.Write(ref history,new(result,attempt,progress,data.Flag("gap"),due,data.Flag("missingNumbers"),data.Flag("numberConflict")));
+                        var prior=History;
+                        bool carry=result!="received";
+                        Volatile.Write(ref history,new(result,attempt,progress,data.Flag("gap") || carry && prior.Gap,due,
+                            data.Flag("missingNumbers") || carry && prior.MissingNumbers,
+                            data.Flag("numberConflict") || carry && prior.NumberConflict));
                     }
                     continue;
                 }

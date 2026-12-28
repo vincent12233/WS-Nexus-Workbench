@@ -272,6 +272,7 @@ export function Photo({id,version,src,close,update,archived,title='客户头像'
 // only reads the local image and the available private connection grants.
 function CustomerPhoto({row,src,close,update,onReload,notice,refresh}){
   const [access,setAccess]=useState(null)
+  const [action,ask]=useState('')
   const [account,select]=useState('')
   const [preview,show]=useState(null)
   const [cache,setCache]=useState(null)
@@ -365,6 +366,16 @@ function CustomerPhoto({row,src,close,update,onReload,notice,refresh}){
       if(job===request.current){request.current=null;close();await refresh()}
     }catch(e){if(job===request.current){clear();warn(e.message)}}
   }
+  async function confirmChoice(){
+    if(!action||busy||!update)return
+    const resume=action==='resume'
+    setBusy(true);warn('')
+    try{
+      await update(resume?{resumePortrait:true,confirm:true}:{photo:''})
+      close()
+    }catch(e){warn(e.message)}
+    finally{setBusy(false)}
+  }
   const sources=access?.sources||[]
   const reason=!access?.canSave?'已锁定或人工维护，自动采集不会覆盖头像':
     !sources.length?'暂无已授权读取头像的在线私聊连接':
@@ -372,10 +383,19 @@ function CustomerPhoto({row,src,close,update,onReload,notice,refresh}){
   return <Photo magnify id={!preview&&src&&!row.archived?row.id:null} version={row.version}
     src={preview?.photo||src} source={preview?'设备预览 · 未保存':access?.source||'本地头像'}
     stamp={preview?'本次读取 '+preview.readAt:'本地更新 '+(access?.updatedAt||'时间未知')}
-    close={close} notice={notice} archived={row.archived} update={preview||busy?null:update}
+    close={close} notice={notice} archived={row.archived} update={preview||busy||action?null:update}
     onReload={preview?undefined:onReload}>
     {!notice&&!preview&&access&&reason&&<small class="crm-photo-info">{reason}</small>}
-    {!notice&&sources.length>0&&<div class="crm-photo-device">
+    {!notice&&!preview&&update&&!row.archived&&!row.locked&&!row.avatar&&(src||access?.canResume)&&<div class="crm-photo-device">
+      {action?<><small role="status">{action==='resume'?
+        '保留现图。已授权的连接下次同步时可更新头像，仍会保留分辨率更高的本地图。':
+        '移除本地头像后将暂停自动更新，直至手动恢复。'}</small>
+        <button class="btn" disabled={busy} onClick={()=>ask('')}>取消</button>
+        <button class="btn primary" disabled={busy} onClick={confirmChoice}>{action==='resume'?'确认恢复':'确认移除'}</button></>:
+        <>{access?.canResume&&<button class="btn" disabled={busy} onClick={()=>ask('resume')}>恢复头像自动更新</button>}
+        {src&&<button class="link" disabled={busy} onClick={()=>ask('remove')}>移除本地头像</button>}</>}
+    </div>}
+    {!notice&&!action&&sources.length>0&&<div class="crm-photo-device">
       {preview?<><button class="btn" onClick={()=>show(null)} disabled={busy}>返回本地头像</button>
         {preview.photo===src?<small>与本地头像一致</small>:access.canSave?
           <button class="btn primary" onClick={save} disabled={busy}>{src?'确认替换本地头像':'保存到客户档案'}</button>:
@@ -652,7 +672,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
         </form>}
       </>}
       {tab==='群关系' && <>
-        <Registration row={c} review={()=>setModal('conflicts')}/>
+        <Registration row={c} review={reassign=>setModal(reassign?'reassign':'conflicts')}/>
         {d.groups.map(g=><button key={g.id} class="row crm-membership" disabled={!g.current} onClick={()=>jump('groups',{groupId:g.id})}>
           <span>{g.name}{g.externalId&&<code>{g.externalId}</code>}</span>
           <small>{g.role} · {!g.current&&'原账号历史 · '}{membershipLabel(g)}{g.current&&g.id===c.effective_group_id&&' · 唯一有效群'}</small><ChevronRight/></button>)}
@@ -698,7 +718,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
       </>}
       {manual&&<ManualCopy text={manual} summary=" 1 个号码" close={()=>setManual('')}/>}
       {modal==='edit' && <Edit data={d} close={back} done={async next=>{await refresh();back();if(next!==id)select(next)}}/>}
-      {modal==='conflicts' && <GroupConflicts customerId={id} close={back} refresh={refresh}/>}
+      {(modal==='conflicts'||modal==='reassign') && <GroupConflicts customerId={id} reassign={modal==='reassign'} close={back} refresh={refresh}/>}
       {modal==='group-fill' && <GroupFill key={c.id+'/'+c.version} customer={c} close={back} done={async count=>{setFilled(count);back();await refresh()}}/>}
       {modal==='archive' && <Archive c={c} close={back} done={leave}/>}
       {modal==='merge' && <Merge c={c} close={back} done={leave}/>}
