@@ -28,6 +28,7 @@ function setup(groupChat=false,options={}){
     state.batch=rows=>socket.ev.emit('messages.update',rows);
     state.mapping=socket.signalRepository.lidMapping;
     state.member=(userJid,times,fields)=>socket.ev.emit('message-receipt.update',[{key:{...key,...fields},receipt:{userJid,...times}}]);
+    state.upsert=(messages,type='notify')=>socket.ev.emit('messages.upsert',{messages,type});
     state.raw=(attrs,ids=[])=>socket.ws.emit('CB:receipt',{tag:'receipt',attrs:{from:group,recipient:peer,
         type:'read',id:key.id,participant:'8888:1@lid',t:'1730000001',...attrs},
         content:[{tag:'list',content:ids.map(id=>({tag:'item',attrs:{id}}))}]});
@@ -159,6 +160,42 @@ test('out-of-order frames for the same room message preserve the exact read evid
     assert.deepEqual(s.packets.map(p=>[p.event,p.id]),[
         ['desktop-self-read','from-phone'],['desktop-ack','from-member']
     ]);
+});
+
+test('the first buffered reader may use our other verified device address',async()=>{
+    const s=setup(true),participant='8888:1@lid',who='12025550121@s.whatsapp.net';
+    for(const [id,actor] of [['own',participant],['foreign',peer],['missing',undefined]]){
+        s.raw({id,participant:who});
+        s.member(who,{readTimestamp:1730000001},{id,participant:actor,fromMe:false});
+    }
+    await flush();
+    assert.deepEqual(s.packets,[{event:'desktop-self-read',id:'own',jid:group,token:'first',outgoing:false}]);
+});
+
+test('folded group receipts require raw evidence and advance anonymously once for the correct direction',async()=>{
+    const s=setup(true),stamp=1730000001;
+    const row=(id,receipt={},fields={})=>({
+        key:{remoteJid:group,id,fromMe:true,participant:'8888@lid',...fields},
+        userReceipt:[{userJid:peer,readTimestamp:stamp,...receipt}]
+    });
+    const raw=(id,type='read')=>s.raw({id,participant:peer,recipient:undefined,type:type==='delivered'?undefined:type});
+    raw('stale');s.token='next';
+    for(const id of ['read','wrong-reader','wrong-id','wrong-time','foreign','inbound','other-room','malformed','strong'])raw(id);
+    for(const type of ['played','sender','read-self','delivered'])raw(type,type);
+    raw('strong','delivered');
+    const delivered={readTimestamp:undefined,receiptTimestamp:stamp};
+    s.upsert([
+        row('stale'),row('missing'),row('played'),row('sender'),row('read-self'),row('delivered'),
+        row('wrong-reader',{userJid:'9999@lid'}),row('wrong-time',{readTimestamp:stamp+1}),
+        row('foreign',{},{participant:peer}),row('inbound',{},{fromMe:false}),row('malformed',{readTimestamp:[stamp]}),
+        row('other-room',{},{remoteJid:'987654321@g.us'}),row('missing-delivery',delivered),
+        row('read'),row('read'),row('delivered',delivered),row('strong',{receiptTimestamp:stamp})
+    ],'append');
+    s.member(peer,{readTimestamp:stamp},{participant:peer,id:'read'});
+    await flush();
+    assert.deepEqual(s.packets,[['read',3],['delivered',2],['strong',3]].map(([id,ack])=>({
+        event:'desktop-ack',id,ack,outgoing:true,jid:group,token:'next'
+    })));
 });
 
 test('member delivery and read are anonymous, exclude self, and expire when the group is reselected',async ()=>{

@@ -92,7 +92,13 @@ internal sealed partial class DeviceImport
         {
             if(state.Connection=="")return true;
             DrainRoomQueue(db,state);
-            if(!direct!.PacketsReady)return true;
+            var device=direct!;
+            // The ACK queue is independent of the text queue. An echo and its
+            // receipt can both precede the disconnect in the same reader turn.
+            if(device.CanSaveSeat)DrainReceipts(db,device);
+            bool pendingSend=Sending!=null && receipts.Any(r=>r.Connection==state.Connection &&
+                r.Expires==0 && r.Id==device.LastSubmission);
+            if(!device.PacketsReady && !device.AcknowledgementsReady && !pendingSend)return true;
             nextCheck=0;
             return false;
         }

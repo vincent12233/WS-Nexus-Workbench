@@ -149,7 +149,8 @@ internal sealed partial class DeviceImport
 
         object SaveHistory(SqliteConnection db,JsonElement args,PageRequest page,JsonElement data,bool reached=false)
         {
-            if(!data.TryGetProperty("texts",out var texts) || texts.ValueKind!=JsonValueKind.Array || texts.GetArrayLength()>50)
+            if(!DirectClient.OptionalFlag(data,"partial",out bool partial) ||
+                !data.TryGetProperty("texts",out var texts) || texts.ValueKind!=JsonValueKind.Array || texts.GetArrayLength()>50)
                 throw new InvalidOperationException("设备返回的历史记录范围不符，未保存。");
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
@@ -250,13 +251,13 @@ internal sealed partial class DeviceImport
             string nextAnchor="";
             // A burst can fill a whole page without advancing the second. Continue a
             // full group page only if the oldest verified key changed. Short ties stop.
-            if(inserted>0 && args.Flag("continueHistory") && Oldest(sql,target) is {} next &&
+            if(!partial && inserted>0 && args.Flag("continueHistory") && Oldest(sql,target) is {} next &&
                 (next.at<page.Point.at || (!group || texts.GetArrayLength()==50) &&
                     next.at==page.Point.at && next.key!=page.Point.key) && LocalStamp(next.at)==from)
                 nextAnchor=HistoryAnchor(target,next);
             // Complete the durable reminder in the same commit as the last page.
             // A crash before that commit leaves the original window actionable.
-            bool complete=gap is { Partial:false } && reached && ignored==0 && gapMarker!=0 && !gapLimited &&
+            bool complete=!partial && gap is { Partial:false } && reached && ignored==0 && gapMarker!=0 && !gapLimited &&
                 gapChecks.Values.All(c=>c==gap || c.State=="checked");
             if(complete)CloseGap(sql,gapMarker,false);
             bool changed=sql.Id("SELECT total_changes()")!=previousChanges;
@@ -277,7 +278,7 @@ internal sealed partial class DeviceImport
             if(rooms!=null)NoteRoomConflicts(rooms,conflicts);
             Committed|=changed;
             lastComplete=Now;
-            return new {phase="done",added=inserted,duplicate=repeated,skipped=ignored,from,through,nextAnchor,
+            return new {phase="done",added=inserted,duplicate=repeated,skipped=ignored,from,through,nextAnchor,partial,
                 firstId=inserted==0?0:savedRows[0].id};
         }
     }

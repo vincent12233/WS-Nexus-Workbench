@@ -8,6 +8,7 @@ internal sealed partial class DirectClient
 {
     internal sealed record Acknowledgement(string Connection,string Target,string Grant,string Id,int Status,long Expires=0);
     readonly Channel<Acknowledgement> acknowledgements=Channel.CreateBounded<Acknowledgement>(256);
+    internal bool AcknowledgementsReady=>acknowledgements.Reader.TryPeek(out _);
     internal string LastSubmission {get;private set;}="";
 
     ValueTask QueueReceipt(JsonElement data)
@@ -104,8 +105,16 @@ internal sealed partial class DeviceImport
             device.CollectReceipts(receipts);
             KeepReceipts();
             if(receipts.Count==0)return;
-            string connection=device.Connection;
-            if(rooms!=null && connection==""){receipts.Clear();return;}
+            // QueueReceipt authenticated the socket before enqueuing. Drain
+            // against that exact catalog until FinishRoomQueue retires it,
+            // even when the network has already published a new socket.
+            string connection=rooms?.Connection??"";
+            if(rooms is {} catalog)
+            {
+                if(connection=="" || !device.CanSaveSeat){receipts.Clear();return;}
+                receipts.RemoveAll(row=>row.Connection!=connection ||
+                    !catalog.ByGroup.TryGetValue(row.Target,out var grant) || grant.Token!=row.Grant);
+            }
             if(receipts.TrueForAll(row=>row.Expires>Environment.TickCount64))return;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
@@ -114,9 +123,6 @@ internal sealed partial class DeviceImport
             for(int i=0;i<receipts.Count;i++)
             {
                 var row=receipts[i];
-                // Private ACKs were authenticated on arrival. Group grants belong to one socket.
-                if(rooms!=null && (row.Connection!=connection ||
-                    !rooms.ByGroup.TryGetValue(row.Target,out var current) || current.Token!=row.Grant))continue;
                 if(row.Expires!=0)
                 {
                     if(row.Expires>Environment.TickCount64)receipts[keep++]=row;
@@ -153,8 +159,9 @@ internal sealed partial class DeviceImport
                 }
             }
             receipts.RemoveRange(keep,receipts.Count-keep);
-            if(rooms!=null && device.Connection!=connection)return;
+            if(rooms!=null && (!device.CanSaveSeat || rooms.Connection!=connection))return;
             tx.Commit();
+            unsavedReceipts=null;
             Committed|=changed>0;
         }
     }

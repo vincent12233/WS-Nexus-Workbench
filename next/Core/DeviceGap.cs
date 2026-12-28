@@ -86,7 +86,7 @@ internal sealed partial class DeviceImport
             bool CurrentWindow()=>gapMarker!=0 && gapEnd!="" && phase=="online" &&
                 direct!.Connection==gapConnection && gapConnection!="" && Environment.TickCount64<gapDeadline;
             bool Retryable(GapCheck c)=>CurrentWindow() && c.State=="review" && c.Requests<GapPages &&
-                c.Reason is "timeout" or "unavailable" or "interrupted";
+                c.Reason is "timeout" or "unavailable" or "interrupted" or "identity";
             if(retry)
             {
                 var key=args.Text("key",32);
@@ -154,10 +154,24 @@ internal sealed partial class DeviceImport
                 // A brief reconnection with no new text has not supplied a
                 // replacement boundary. Keep waiting on the original window,
                 // without extending its deadline or reusing a page request.
-                bool stillWaiting=gapMarker!=0 && !gapReviewed && gapEdges.Count==0 &&
+                bool stillWaiting=gapMarker!=0 && !gapReviewed &&
                     gapChecks.Count>0 && gapChecks.Values.All(c=>c.State=="waiting") &&
+                    !gapEdges.Keys.Any(gapChecks.ContainsKey) &&
                     Environment.TickCount64<gapDeadline;
-                if(!stillWaiting)
+                if(stillWaiting)
+                {
+                    // A message in another chat does not replace a missing
+                    // boundary. Preserve the first deadline and per-peer grant.
+                    gapLimited|=gapOverflow;
+                    foreach(var (peer,edge) in gapEdges.OrderByDescending(p=>p.Value.Point.at))
+                    {
+                        if(gapChecks.Count>=GapPeers){gapLimited=true;break;}
+                        gapChecks[peer]=new(edge);
+                    }
+                    gapEdges.Clear();
+                    gapOverflow=false;
+                }
+                else
                 {
                     if(history?.Recovery!=null)CancelHistory();
                     gapStart=Now;
@@ -191,7 +205,8 @@ internal sealed partial class DeviceImport
             if(sender.StartsWith('+'))sender=sender[1..]+"@s.whatsapp.net";
             var edge=new GapEdge(peer,external,new(key,at,false,sender),room?.Id??0,room?.QueueId??"");
             var check=gapChecks.GetValueOrDefault(peer);
-            if(check?.State=="waiting" && check.Start==edge)return; // Replayed boundary, not a new live edge.
+            if(check?.State=="waiting" && check.Start.Queue==edge.Queue &&
+                (check.Start==edge || at<check.Start.Point.at))return; // A replay cannot replace the original boundary.
             if(check!=null &&
                 (check.State=="waiting" || check.State=="queued" && check.Visited.Count==0 && at>=check.End!.Point.at) &&
                 check.Start.Queue==edge.Queue && check.Start.External!=external && at>=check.Start.Point.at)
@@ -290,8 +305,9 @@ internal sealed partial class DeviceImport
                         return;
                     }
                     if(data.ValueKind!=JsonValueKind.Object || data.Text("result")!="returned" ||
+                        !DirectClient.OptionalFlag(data,"partial",out bool partial) ||
                         !data.TryGetProperty("texts",out var texts) || texts.ValueKind!=JsonValueKind.Array ||
-                        texts.GetArrayLength() is <1 or >50)throw Changed();
+                        texts.GetArrayLength()>50)throw Changed();
                     var rows=new List<JsonElement>();
                     DirectClient.HistoryPoint? next=null;
                     bool reached=false;
@@ -321,9 +337,21 @@ internal sealed partial class DeviceImport
                             !direct.AmbiguousRead(check.Start.Peer,m.Id))
                             next=new(m.Id,m.At,m.FromMe,author);
                     }
-                    if(rows.Count==0)throw Changed();
-                    var filtered=JsonSerializer.SerializeToElement(new {texts=rows,archived=data.Flag("archived")});
-                    SaveHistory(db,GapArgs(sql,check),page,filtered,reached);
+                    if(rows.Count>0)
+                    {
+                        var filtered=JsonSerializer.SerializeToElement(new {texts=rows,archived=data.Flag("archived"),partial});
+                        SaveHistory(db,GapArgs(sql,check),page,filtered,reached);
+                    }
+                    else if(!partial)throw Changed();
+                    if(partial)
+                    {
+                        // Keep the verified rows but retry from this exact anchor.
+                        // Advancing to the next page could strand a withheld text.
+                        check.State="review";
+                        check.Reason="identity";
+                        CancelHistory();
+                        return;
+                    }
                     check.State=reached ? check.Partial?"review":"checked" :
                         next!=null && check.Requests<GapPages?"queued":"review";
                     if(check.State=="review")check.Reason=reached?"partial":check.Requests>=GapPages?"limit":"boundary";

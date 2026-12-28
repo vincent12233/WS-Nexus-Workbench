@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {deviceSummary, dashboardTransition, reviewDevices} from '../WebAdmin/wwwroot/views.js'
+import {deviceSummary, dashboardTransition, reviewDevices, compareReports, dismissChanges} from '../WebAdmin/wwwroot/views.js'
 
 const now = Date.parse('2026-11-01T10:00:00Z')
 const channel = {role:'assistant', pendingSend:0, pendingRead:0, unconfirmedRead:0, reviewWindows:0}
@@ -87,6 +87,80 @@ test('no recent reports is distinct from valid reports with no issues, including
   const cached = reviewDevices(deviceSummary([device([{...row,unconfirmedRead:5}])],now,true))
   assert.equal(cached.reported,0)
   assert.equal(cached.rows.length,0)
+})
+
+const report = (id, ms, channels) => ({id, name:'private alias', lastSeen:new Date(now+ms).toISOString(),
+  status:{channels, accounts:[{role:'assistant'}], version:'sensitive metadata'}})
+
+test('changes are scoped to paired id, channel and issue, with one entry per changed counter', () => {
+  const vip = {...channel,role:'vip',reviewWindows:3}
+  const baseline = compareReports(new Map(),[report('a',0,[channel,vip]),report('b',0,[channel])],now)
+  const current = [report('b',30000,[{...channel,pendingRead:9}]),
+    report('a',30000,[{...vip,reviewWindows:0},{...channel,pendingSend:4}])]
+  const history = compareReports(baseline,current,now+30000)
+  const summary = deviceSummary(current,now+30000,false,history)
+  assert.equal(summary.changeCount,1)
+  assert.equal(summary.totals.review,1)
+  const results = reviewDevices(summary,{},true)
+  assert.deepEqual(results.counts,{all:1,pendingSend:1,reviewWindows:1,unconfirmedRead:0})
+  assert.equal(results.rows[0].device.id,'a')
+  const changes = results.rows[0].check.changes
+  assert.deepEqual(changes.map(c=>[c.role,c.issue,c.from,c.to]),[
+    ['vip','reviewWindows',3,0],['assistant','pendingSend',0,4]
+  ])
+  assert.equal(reviewDevices(summary,{channel:'vip',issue:'pendingSend'},true).rows.length,0)
+  const vipOnly = reviewDevices(summary,{channel:'vip'},true)
+  dismissChanges(history,vipOnly.rows)
+  const repeated = compareReports(history,current,now+35000)
+  const next = deviceSummary(current,now+35000,false,repeated)
+  assert.equal(reviewDevices(next,{channel:'vip'},true).rows.length,0)
+  assert.equal(reviewDevices(next,{},true).rows[0].check.changes.length,1)
+  assert.equal(next.totals.review,1)
+})
+
+test('repeated snapshots never renew the age of a change or revive a dismissed change', () => {
+  const row = (ms,value) => report('a',ms,[{...channel,unconfirmedRead:value}])
+  let history = compareReports(new Map(),[row(0,0)],now)
+  history = compareReports(history,[row(10000,5)],now+10000)
+  const current = [row(100000,5)]
+  history = compareReports(history,current,now+100000)
+  const visible = deviceSummary(current,now+100000,false,history)
+  assert.equal(visible.changeCount,1)
+  assert.equal(visible.nextExpiry,now+160000)
+  assert.equal(deviceSummary(current,now+160000,false,history).changeCount,0)
+  assert.equal(deviceSummary(current,now+100000,true,history).changeCount,0)
+  const next = [row(110000,2)]
+  const updated = compareReports(history,next,now+110000)
+  dismissChanges(updated,visible.rows)
+  const summary = deviceSummary(next,now+110000,false,updated)
+  assert.deepEqual(summary.rows[0].check.changes.map(c=>[c.from,c.to]),[[5,2]])
+  dismissChanges(updated,summary.rows)
+  const repeat = [row(120000,2)]
+  assert.equal(deviceSummary(repeat,now+120000,false,compareReports(updated,repeat,now+120000)).changeCount,0)
+})
+
+test('missing evidence, new pairing and stale or reversed reports cannot imply a recovery', () => {
+  const before = report('a',0,[{...channel,pendingSend:7}])
+  const baseline = compareReports(new Map(),[before],now)
+  for (const [ms,devices] of [[1000,[]],[1000,[report('a',1000,null)]],[1000,[report('a',1000,[])]],
+    [1000,[report('a',1000,[{...channel,role:'third'}])]],[1000,[report('b',1000,[channel])]],
+    [1000,[report('a',-1000,[channel])]],[1000,[report('a',0,[channel])]],
+    [1000,[report('a',1001,[channel])]],[150000,[report('a',150000,[channel])]]]) {
+    const history = compareReports(baseline,devices,now+ms)
+    assert.equal(deviceSummary(devices,now+ms,false,history).changeCount,0)
+  }
+  assert.equal(compareReports(baseline,[],now+100).size,0)
+})
+
+test('consecutive out-of-order reports cannot create fresh changes, and transient data contains only counters', () => {
+  let history = new Map()
+  for (const [ms,n] of [[5000,4],[1000,1],[2000,0],[5000,4],[5000,0],[6000,4]]) {
+    const devices = [report('a',ms,[{...channel,pendingSend:n,name:'private alias',peer:'contact'}])]
+    history = compareReports(history,devices,now+7000)
+    assert.equal(deviceSummary(devices,now+7000,false,history).changeCount,0)
+  }
+  const raw = JSON.stringify(history,(_,value) => value instanceof Map ? [...value] : value)
+  assert.doesNotMatch(raw,/alias|contact|sensitive|accounts|peer/)
 })
 
 const user = {name:'operator01',role:'operator'}

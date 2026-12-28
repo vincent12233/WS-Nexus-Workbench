@@ -2,8 +2,8 @@
 from tempfile import TemporaryDirectory
 from time import time
 
-from capture import workspace
-from device import CONTACT, SELF as MOBILE, grant, poll, rejected
+from capture import group_customer, workspace
+from device import CONTACT, OTHER, SELF as MOBILE, grant, poll, rejected
 from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
 from direct_groups import bind, open_seat
@@ -169,6 +169,64 @@ def check(call, runtime, role):
         assert call("device.syncOverview")["rows"][0]["gapCount"] == 1
 
 
+def overlapping(call, runtime):
+    """A second contact arrives during a brief reconnect. The first gap still needs its original key."""
+    target = seed_private(call)
+    group_customer(call, "另一位联系人", OTHER)
+    device = HistoryDevice(runtime).profile(MOBILE)
+    ticket = call("device.probe", **grant(call), scope="customers", me=MOBILE, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", ticket=ticket, scope="customers", confirm=True, background=True)
+    assert set(until(lambda: device.commands("sync-settings"))[0]["known"]) == {CONTACT, OTHER}
+    info = lambda: call("device.poll", ticket=ticket)
+    access = {key: info()[key] for key in ("account", "generation", "role", "ticket", "approval")}
+    call("device.gapControl", **access, enabled=True, confirm=True)
+
+    def rotate():
+        device.emit("reconnecting")
+        wait(info, lambda d: d["phase"] == "reconnecting")
+        device.emit("online")
+        return wait(info, lambda d: d["phase"] == "online")["gap"]
+
+    at = int(time())
+    device.private("first", key="FIRST", at=at)
+    wait(info, lambda d: d["linked"] == 1)
+    before = rotate()
+    device.private("other", phone=OTHER, key="OTHER", at=at + 1)
+    wait(info, lambda d: d["linked"] + d["pending"] == 2)
+    resumed = rotate()
+    assert resumed["marker"] == before["marker"] and resumed["waiting"] == 2, resumed
+    device.private("last", key="LAST", at=at + 3)
+    cmd = device.request()
+    assert cmd["phone"] == CONTACT and cmd["anchor"]["key"] == "LAST"
+    first = dict(id="FIRST", body="first", outgoing=False, at=at)
+    middle = dict(id="MID", body="middle", outgoing=False, at=at + 2)
+    device.reply(cmd, [first, middle], partial=True)
+    current = wait(info, lambda d: d["gap"]["review"] == 1)
+    assert current["gap"]["checked"] == 0 and current["gap"]["added"] == 1
+    access.update(approval=current["approval"], gapId=resumed["marker"])
+    details = call("device.gapDetails", **access)["rows"]
+    row, = [r for r in details if r["reason"] == "identity"]
+    assert row["retryable"]
+    call("device.gapRetry", **access, key=row["key"], confirm=True)
+    retry = device.request(1)
+    assert retry["anchor"] == cmd["anchor"] and retry["request"] != cmd["request"]
+    # Even when every known row predates the gap the unresolved page
+    # remains retryable. Do not save a row outside the approved interval.
+    device.reply(retry, [dict(id="OLDER", body="older", outgoing=False, at=at-1)], partial=True)
+    wait(info, lambda d: d["gap"]["review"] == 1)
+    call("device.gapRetry", **access, key=row["key"], confirm=True)
+    final = device.request(2)
+    assert final["anchor"] == cmd["anchor"] and final["request"] != retry["request"]
+    device.reply(final, [first, dict(id="RECOVERED", body="recovered", outgoing=False, at=at+1), middle])
+    wait(info, lambda d: d["gap"]["checked"] == 1 and d["gap"]["added"] == 2)
+    assert [m["text"] for m in call("workspace.thread", **target)["messages"]] == [
+        "first", "recovered", "middle", "last"]
+    assert call("device.syncOverview")["rows"][0]["gapCount"] == 1
+    assert not device.commands("desktop-read") and not device.commands("send")
+    call("device.stop", ticket=ticket)
+
+
 def restart(home, runtime):
     with workspace(home, create=True) as call:
         target = seed_private(call)
@@ -320,7 +378,7 @@ if __name__ == "__main__":
     with temporary_device(CHANGE_DEVICE) as runtime:
         with TemporaryDirectory() as home:
             restart(home, runtime)
-        for run in (changed, echoed, unresolved, waiting):
+        for run in (changed, echoed, unresolved, waiting, overlapping):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 run(call, runtime)
         for channel in ("assistant", "support", "vip"):
