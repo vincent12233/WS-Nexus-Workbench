@@ -12,6 +12,7 @@ import { WaitingChip, deliveryIssues, disconnected, loadWaiting, overdue, useWai
 import {GroupPicture} from './group-picture.jsx'
 import {taskKey,reasonLabel,groupRow} from './group-replies.mjs'
 import {queueScopes,scopeKey,trendScale} from './home-cards.mjs'
+import {receiptConnection} from './account-health.mjs'
 import './overview.css'
 
 const events = {connection:Radio, group:Users, message:Message}
@@ -178,14 +179,15 @@ function LocalReceipts({go,active,revision,alerts,connections}) {
     {report?.error&&<p role="alert" class="attention">{report.error}</p>}
     {sorted.slice(0,6).map(r=>{
       const label=r.account?'助理 '+r.account:'监控号'
-      const device=connections.rows.find(row=>row.account===r.account)
-      const state=device?(device.phase==='reconnecting'?'正在重连':'后台接收'):!r.allowed||r.paused?'已暂停':!r.bound?'待绑定':!r.directory?'手动接收':report.background?'目录接收':'后台暂停'
+      const connection=receiptConnection(r,connections)
+      const state={reconnecting:'正在重连',receiving:'后台接收',connecting:'正在连接'}[connection]||
+        (!r.allowed||r.paused?'已暂停':!r.bound?'待绑定':!r.directory?'手动接收':report.background?'目录接收':'后台暂停')
       const detail=[r.missing?'缺 '+r.missing+' 条':'',r.failed?r.failed+' 批失败':'',r.pending?r.pending+' 待关联':''].filter(Boolean)
       return <button class="receipt-row" key={r.account} onClick={()=>go('automation',{tab:'sync',account:r.account})}>
         <span class="account-id" data-account={r.account}>{r.account?r.account.slice(0,1):<Monitor/>}</span>
         <span><strong>{r.nickname?r.nickname+' · ':''}{label}</strong>
           <small>{r.lastSuccess?'最近成功 '+r.lastSuccess:'暂无成功接收'}</small></span>
-        <span class={detail.length?'attention':''}>{detail.join(' · ')||state}
+        <span class={'receipt-state'+(detail.length?' attention':'')} data-running={!detail.length&&connection==='receiving'}>{detail.join(' · ')||state}
           <small>{detail.length?state:r.streams?'已声明范围无缺号':'范围待确认'}</small></span>
         <ChevronRight/>
       </button>
@@ -202,7 +204,7 @@ function LocalReceipts({go,active,revision,alerts,connections}) {
 function Connections({go,accounts}) {
   const online = accounts.filter(a=>a.online).length
   return <section class="connections">
-    <header><h2><Radio/>账号同步</h2><Badge variant="secondary">{online} 个账号在线</Badge><small>示例 · 近 1 小时</small></header>
+    <header><h2><Radio/>账号同步</h2><Badge variant="secondary" class={online?'online-count':''}>{online} 个账号在线</Badge><small>示例 · 近 1 小时</small></header>
     {accounts.filter(a=>a.gapMinutes>0).map(a=>
       <button key={a.name} class="gap-note" onClick={()=>go('account',a.name)}>
         <History/><span>{a.name} {a.online?'已恢复连接':'尚未连接'}，{a.gapStart} 至 {a.gapEnd} 的消息待补回</span><ChevronRight/>
@@ -313,7 +315,8 @@ export function Overview(props) {
             const delta = today[key]-trend.at(-2)[key]
             return <div key={key}>
               <span><Icon/>{i ? name : '今日建档'}</span>
-              <div><strong title={today[key]}><button onClick={()=>i?go('maintenance',{tab:'logs',category:'enriched',from:today.day,to:today.day}):go('analytics',{tab:'客户分布',detail:true,people:true,from:today.day,to:today.day})}>{compact.format(today[key])}</button></strong>
+              <div><strong title={today[key]}><button title={name+' · 今日 '+today[key]+'，近 7 天合计 '+trend.slice(-7).reduce((sum,r)=>sum+r[key],0)}
+                onClick={()=>i?go('maintenance',{tab:'logs',category:'enriched',from:today.day,to:today.day}):go('analytics',{tab:'客户分布',detail:true,people:true,from:today.day,to:today.day})}>{compact.format(today[key])}</button></strong>
                 <small data-delta={Math.sign(delta)}>{delta!==0?<><ArrowUpRight style={delta<0 ? {transform:'rotate(90deg)'} : null}/>{compact.format(Math.abs(delta))}<em>较昨日</em></>:'与昨日持平'}</small>
                 <Sparkline rows={trend} field={key}/>
               </div>

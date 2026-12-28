@@ -54,6 +54,10 @@ def check(context, home, fixture):
             expect(dialog.get_by_alt_text("本机会话配对码")).to_be_visible()
             fixture.emit("online")
         expect(dialog).to_contain_text(number)
+        all_rooms = dialog.get_by_label("自动接收全部群聊")
+        expect(all_rooms).to_be_checked()
+        # Manual mode still supports intentionally selecting only one room.
+        all_rooms.uncheck()
         expect(dialog).to_contain_text("逐群选择是否接收附件")
         expect(dialog).to_contain_text("手动补收仅含文字")
         expect(dialog).not_to_contain_text("未归档")

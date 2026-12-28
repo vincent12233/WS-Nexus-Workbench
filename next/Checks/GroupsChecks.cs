@@ -27,25 +27,41 @@ public static class GroupsChecks
         Reject("event",new {groupId=unknown,source="2",kind="join",phone="0980004321"});
         Assert(N(Call("directory",new{query="room-",sort="pending"}),"total")==3,"稳定群标识与搜索");
 
+        JsonElement Conflict(string number)=>Call("conflicts",new{}).GetProperty("rows").EnumerateArray().Single(x=>Text(x,"phone")==number);
+        object Choice(string number,int id)=>new {generation=Maintenance.Generation(sql,""),phone=number,groupId=id,revision=Text(Conflict(number),"revision")};
         const string phone="0980001234", second="0980005678", before="2026-02-02 10:00:00";
         object Roster(int groupId) => new {groupId,stamp=before,batch="名单-A",rows=new[]{new{name="甲",identity="A",role="admin",phone}}};
         Assert(N(Call("preview",Roster(a)),"created")==1 && sql.Id("SELECT count(*) FROM ws_customer")==0,"预览不写入");
         Assert(N(Call("roster",Roster(a)),"created")==1 && N(Call("roster",Roster(a)),"duplicates")==1,"初始名单和重放");
-        Assert(N(Call("roster",Roster(b)),"created")==0 && sql.Id("SELECT count(*) FROM ws_customer")==1,"跨群共享主档");
+        var portraitPeer=new Groups.Peer(a,"room-A","A",phone,1);
+        var inFlight=Groups.MissingProfile(sql,portraitPeer,refresh:true)!;
+        Assert(inFlight is {Photo:true},"有效群可查询头像");
+        Assert(N(Call("roster",Roster(b)),"held")==1 && sql.Id("SELECT count(*) FROM ws_customer")==1,"跨群暂停登记");
+        const string stalePhoto="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
+        Assert(Groups.MissingProfile(sql,portraitPeer,refresh:true)==null &&
+            !Groups.CompleteProfile(sql,inFlight,"",stalePhoto).Photo &&
+            sql.Id("SELECT count(*) FROM crm_profile WHERE avatar_data<>''")==0,"暂停登记时不再请求或保存迟到头像");
+        Assert(N(Call("conflicts",new{}),"total")==1 && sql.Id("SELECT count(*) FROM ws_member")==1,"同名群以稳定标识核对");
+        Call("designate",Choice(phone,a));
+        Assert(Groups.MissingProfile(sql,portraitPeer,refresh:true) is {Photo:true} &&
+            Groups.MissingProfile(sql,new Groups.Peer(b,"room-B","A",phone,1),refresh:true)==null,
+            "恢复登记后只有指定群可查询设备头像");
+        Assert(N(Call("roster",new{groupId=b,batch="同一名册",stamp=before,rows=new[]{new{phone}}}),"rejected")==1 &&
+            N(Call("conflicts",new{}),"total")==0,"只恢复指定群，重复名册不再提醒");
         Assert(sql.Id("SELECT count(*) FROM ws_group_event WHERE kind<>'baseline' OR notice>0")==0,"不推断进群日期");
         Assert((string?)sql.Scalar("SELECT channel||group_code FROM crm_profile")=="转介room-A","首次来源渠道和群标识");
         Reject("roster",new {groupId=a,batch="名单-A",rows=new[]{new{phone=second}}});
         var customer=(int)sql.Id("SELECT id FROM ws_customer");
         Call("roster",new {groupId=a,batch="补充",stamp=before,rows=new[]{new{phone=second}}});
-        Assert(sql.Id("SELECT sum(active) FROM ws_member WHERE customer=$p0",customer)==2,"缺页不退群");
+        Assert(sql.Id("SELECT sum(active) FROM ws_member WHERE customer=$p0",customer)==1,"缺页不退群");
         object Event(string source,string kind,string stamp) => new {groupId=a,phone,source,kind,stamp};
         Reject("event",Event("remove","remove",before));
         Assert(N(Call("event",Event("leave","leave","2026-02-02 10:02"))) == 1,"退群");
-        Assert(sql.Id("SELECT active FROM ws_member WHERE group_id=$p0 AND customer=$p1",b,customer)==1,"不影响别群");
+        Assert(sql.Id("SELECT count(*) FROM ws_member WHERE group_id=$p0 AND customer=$p1",b,customer)==0,"未指定群不补登记");
         Assert(N(Call("event",Event("old","join","2026-02-02 10:01")),"stale")==1,"乱序");
         Call("event",Event("new","join","2026-02-02 10:03"));
         var events=Call("list",new{groupId=a,tab="events",query=phone,status="notice",from="2026-02-02",to="2026-02-02"}).GetProperty("rows");
-        Assert(events.GetArrayLength()==2 && Text(events[0],"kind")=="rejoin" && Text(events[0],"other")=="同名群","重入和跨群提醒");
+        Assert(events.GetArrayLength()==2 && Text(events[0],"kind")=="rejoin" && Text(events[0],"other")=="","重入不误报已拒绝群");
         var ids=events.EnumerateArray().Select(x=>N(x,"id")).ToArray();
         Assert(N(Call("ack",new{groupId=a,ids}))==2 && N(Call("ack",new{groupId=a,ids}))==0,"批量确认幂等");
 
@@ -128,7 +144,10 @@ public static class GroupsChecks
         Call("event",new {groupId=b,phone=late,kind="join",source="source-1",stamp="2026-02-07 10:00"});
         Call("event",new {groupId=b,phone=late,kind="leave",source="source-2",stamp="2026-02-07 10:35"});
         Call("event",new {groupId=a,phone=late,kind="join",source="source-3",stamp="2026-02-07 10:03"});
-        Assert((string?)sql.Scalar("SELECT cross_groups FROM ws_group_event WHERE source='事件/source-3'")=="同名群","按发生时刻回查跨群关系");
+        Assert((string?)sql.Scalar("SELECT status FROM ws_group_event WHERE source='事件/source-3'")=="held","各群状态冲突时先核对");
+        Call("designate",Choice(late,a));
+        Assert(sql.Id("SELECT count(*) FROM ws_member WHERE phone=$p0",late)==2 &&
+            (string?)sql.Scalar("SELECT group_code FROM crm_profile WHERE raw_phone=$p0",late)=="room-B","指定有效群保留原来源和历史状态");
         var sameTime=new {groupId=a,phone=late,kind="leave",source="source-4",stamp="2026-02-07 10:03"};
         Assert(N(Call("event",sameTime),"pending")==1,"同一时刻相反事件等待确认");
         const string picture="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -235,6 +254,11 @@ public static class GroupsChecks
         Assert(N(Commit(waiting,Preview(waiting,a),a),"pending")==1,"未关联的名册标识先待核对");
         int waitingId=(int)sql.Id("SELECT id FROM ws_group_event WHERE group_id=$p0 AND identity=$p1",a,memberKey);
         Call("event",new {groupId=b,kind="join",source="跨群关联",phone=linked,identity=memberKey,stamp="2026-04-02 13:00"});
+        Assert(N(Conflict(linked),"customerId")>0 && sql.Id("SELECT count(*) FROM ws_group_identity WHERE identity=$p0",memberKey)==0,
+            "暂停期间不擅自绑定跨群身份");
+        Call("designate",Choice(linked,a));
+        Call("event",new {groupId=a,kind="join",source="确认重新加入",phone=linked,identity=memberKey,stamp="2026-04-02 13:30"});
+        Call("event",new {groupId=a,kind="leave",source="确认关联",phone=linked,identity=memberKey,stamp="2026-04-02 14:00"});
         object[] undated=[new {identity=memberKey,name="别名"}];
         Assert(N(Commit(undated,Preview(undated,a),a),"skipped")==1,"按跨群已知号码保护明确离群");
         Assert(N(Call("retry",new {groupId=a,ids=new[]{waitingId}}),"stale")==1 &&
@@ -244,6 +268,44 @@ public static class GroupsChecks
         Assert(N(Commit(dated,Preview(dated,a),a))==1 &&
             sql.Id("SELECT active FROM ws_member WHERE group_id=$p0 AND phone=$p1",a,linked)==1,
             "有明确新观察时间时可按跨群标识更新名册");
+        // A single transaction must not declare a winner by its iteration order.
+        foreach(var (number,x,y) in new[]{("0998881011","room-A","room-B"),("0998881012","room-B","room-A")})
+        {
+            object[] duplicate=[new {group=x,phone=number},new {group=y,phone=number}];
+            var applied=Commit(duplicate,Preview(duplicate));
+            Assert(N(applied,"created")==0 && N(applied,"held")==2 &&
+                sql.Id("SELECT count(*) FROM ws_customer WHERE phone=$p0",number)==0 &&
+                N(Conflict(number),"customerId")==0,"首次跨群观察顺序无关，不建档");
+            var oldChoice=Choice(number,b);
+            var laterJoin=new {groupId=b,phone=number,source="复核-"+number,kind="join",stamp="2026-05-03 15:00"};
+            Assert(N(Call("event",laterJoin),"held")==1 && N(Call("event",laterJoin),"duplicates")==1,"重复提醒去重");
+            Reject("designate",oldChoice);
+            var chosen=Choice(number,b);
+            Call("designate",chosen);
+            Reject("designate",chosen);
+            Assert(sql.Id("SELECT count(*) FROM ws_member WHERE phone=$p0 AND group_id=$p1",number,b)==1 &&
+                N(Call("event",new{groupId=a,phone=number,source="拒绝-"+number,kind="join"}),"rejected")==1,
+                "确认选中群后不重放其他群");
+        }
+        int absence=Create("absence");
+        const string absent="0998103210",present="0998103211";
+        string Status()=>(string)sql.Scalar("SELECT group_status FROM crm_profile WHERE raw_phone=$p0",absent)!;
+        Call("roster",new{groupId=absence,stamp=before,batch="首次",rows=new[]{new{phone=absent},new{phone=present}}});
+        Call("roster",new{groupId=absence,stamp="2026-02-02 10:02",batch="未完",rows=new[]{new{phone=present}}});
+        Call("roster",new{groupId=absence,stamp="2026-02-02 10:03",batch="待核对标识",complete=true,expected=1,rows=new[]{new{identity="missing"}}});
+        Assert(Status()=="在群","非可靠名册不可推断离群");
+        Call("roster",new{groupId=absence,stamp="2026-02-02 10:05",batch="已校验",complete=true,expected=1,rows=new[]{new{phone=present}}});
+        Assert(Status()=="已离群（原因未知）","完整名册缺员标记未知原因");
+        Call("event",new{groupId=absence,phone=absent,source="迟到的移除",kind="remove",stamp="2026-02-02 10:04",evidence="管理员移除"});
+        Assert(Status()=="已移除" && sql.Id("""
+            SELECT count(*) FROM ws_group_event WHERE group_id=$p0 AND phone=$p1 AND kind IN ('remove','unknown') AND status='applied'
+            """,absence,absent)==1,"迟到的原因只计一次离群");
+        Call("event",new{groupId=absence,phone=absent,source="重进",kind="join",stamp="2026-02-02 10:06"});
+        Call("event",new{groupId=absence,phone=absent,source="更早退群",kind="leave",stamp="2026-02-02 10:05"});
+        Assert(Status()=="在群","早期退群不能覆盖重入");
+        Call("event",new{groupId=absence,phone=absent,source="本人退出",kind="leave",stamp="2026-02-02 10:07"});
+        Assert(Status()=="已退群","本人退出与管理员移除分开记录");
+
         int review=Create("audit"), otherGroup=Create("other");
         object[] collision=[new {identity="共用",phone="0905500001"},new {identity="共用",phone="0905500002"}];
         Reject("roster",new {groupId=review,batch="冲突",rows=collision,complete=true,expected=3});

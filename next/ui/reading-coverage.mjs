@@ -14,7 +14,8 @@ export function readCoverage(){
       }
       if(row.complete)return true
       if(top>=viewport||top+height<=0)return false
-      if(height<=viewport)return row.complete=top>=-1&&top+height<=viewport+1
+      // A row shorter than the pane can still straddle two scroll positions.
+      if(top>=-1&&top+height<=viewport+1)return row.complete=true
       const parts=[...row.ranges,[Math.max(0,-top),Math.min(height,viewport-top)]].sort((a,b)=>a[0]-b[0])
       row.ranges=[]
       for(const part of parts){

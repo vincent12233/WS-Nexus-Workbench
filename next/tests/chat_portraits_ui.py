@@ -91,13 +91,13 @@ def check(context, home, device=None, mock=None):
             until(lambda: device.commands("sync-settings"))
             device.emit("archive-ready")
             device.private("原档来信", phone=CONTACT)
-            first = lookup(device, 0)
+            first = lookup(device, 0, linked=CONTACT)
             assert first["phone"] == CONTACT
             # A slow portrait request must not block a new conversation.
             device.private("待关联来信", phone=OTHER)
             expect(row(OTHER)).to_contain_text("待关联来信")
             respond(device, first)
-            second = lookup(device, 1)
+            second = lookup(device, 1, linked=None)
             assert second["phone"] == OTHER
             respond(device, second)
 
@@ -125,6 +125,14 @@ def check(context, home, device=None, mock=None):
             assert peer("workspace.snapshot")["customerCount"] == 2
             assert check_customer(peer, OTHER, "后续同号客户", PHOTO)["id"] == owner["id"]
             assert not peer("workspace.waitingPortrait", **proof)["photo"]
+        # Linking the pending thumbnail now authorizes exactly one original
+        # lookup. Reusing the same bytes must leave the current view intact.
+        if device:
+            upgraded = lookup(device, 2, linked=OTHER)
+            assert upgraded["phone"] == OTHER
+            respond(device, upgraded)
+        else:
+            until(lambda: mock.lookups.count(jid(OTHER)) >= 2)
         click("打开已关联会话", chat)
         expect(row("后续同号客户").locator("img.avatar")).to_be_visible()
         expect(chat.locator(".chat-center h2")).to_have_text("后续同号客户")
@@ -133,10 +141,10 @@ def check(context, home, device=None, mock=None):
         if shots:
             page.screenshot(path=shots / f"portrait-{mode}-matched.png")
         if mock:
-            assert sorted(mock.lookups) == sorted(mock.avatars)
+            assert sorted(mock.lookups) == sorted([*mock.avatars, jid(OTHER)])
             assert "/must-not-fetch" not in mock.requests
         else:
-            assert len([q for q in device.commands("desktop-contact") if not q.get("cancel")]) == 2
+            assert len([q for q in device.commands("desktop-contact") if not q.get("cancel")]) == 3
         assert not errors, errors
     except Exception:
         print(mode, errors, page.locator("body").inner_text()[-1200:])

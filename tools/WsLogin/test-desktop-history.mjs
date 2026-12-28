@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {desktopHistory} from './desktop-history.mjs';
+import {desktopHistory,groupText} from './desktop-history.mjs';
 
 const connectionId='initial',jid='123456789@g.us',token='f'.repeat(32);
 const command={connectionId,action:'desktop-history',jid,token,request:'1'.repeat(32),
@@ -18,6 +18,30 @@ function setup(){
     const socket={fetchMessageHistory:async()=>info.peerDataRequestSessionId};
     return {results,history,socket};
 }
+
+test('group text unwraps addressed echoes and keeps only genuine server status',()=>{
+    const sample={key:{remoteJid:jid,id:'echo',fromMe:true},messageTimestamp:1730000000,
+        message:{deviceSentMessage:{destinationJid:jid,message:{ephemeralMessage:{message:{conversation:'phone'}}}}}};
+    const read=item=>groupText(item,true);
+    assert.deepEqual(read({...sample,status:2}),{author:'我',body:'phone',outgoing:true,id:'echo',at:1730000000,ack:1});
+    assert.equal(read(Object.assign(Object.create({status:0}),sample)).ack,undefined);
+    for(const status of [0,1,2,3,4,5])assert.equal(read({...sample,status}).ack,Math.min(1,status-1));
+    assert.equal(read({...sample,message:{deviceSentMessage:{...sample.message.deviceSentMessage,destinationJid:'789@g.us'}}}),undefined);
+    for(const wrap of ['viewOnceMessageV2Extension','viewOnceMessage','protocolMessage','editedMessage']){
+        assert.equal(read({...sample,message:{[wrap]:{},conversation:'hidden'}}),undefined);
+    }
+});
+
+test('group text accepts alternate-only senders without trusting a conflicting or unverified number',()=>{
+    const peer='12025550101@s.whatsapp.net';
+    const read=key=>groupText({key:{remoteJid:jid,id:'in',fromMe:false,...key},status:4,
+        message:{ephemeralMessage:{message:{ephemeralMessage:{message:{conversation:'hi'}}}}},messageTimestamp:1730000000},true);
+    assert.equal(read({participantAlt:'12025550101:4@c.us'}).author,peer);
+    assert.equal(read({participant:'33:4@lid',participantAlt:peer}).author,'33@lid');
+    assert.equal(read({participant:peer}).ack,undefined);
+    assert.equal(read({participant:'invalid',participantAlt:peer}),undefined);
+    assert.equal(read({participant:peer,participantAlt:'12025550102@s.whatsapp.net'}).author,peer);
+});
 
 test('history returns one bounded page of authorized text even with extra, invisible or stale records',async()=>{
     const {history,results,socket}=setup();

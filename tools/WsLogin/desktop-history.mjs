@@ -1,5 +1,5 @@
 import {batchNumbers} from './chat-history.mjs';
-import {privateText} from './private-chat.mjs';
+import {privateAck,privateContent,privateText} from './private-chat.mjs';
 
 const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 const authorId=jid=>typeof jid==='string' && /^(?:[1-9]\d{6,14}@s\.whatsapp\.net|\d{1,22}@lid)$/.test(jid);
@@ -27,12 +27,19 @@ export function groupSignals(item,context,ownMember){
     return signals;
 }
 
+export function groupSender(item){
+    // The alternate must never replace a present participant, even when the
+    // alternate looks like a phone and the primary is an opaque LID.
+    const sender=plain(item.key?.participant || item.participant || item.key?.participantAlt).replace(/@c\.us$/,'@s.whatsapp.net');
+    if(authorId(sender))return sender;
+}
+
 // Keep live and historical group text under the same content and sender rules.
 export function groupText(item,desktop,ownMember){
     const {id,participant,fromMe}=item.key??{};
-    const message=item.message?.ephemeralMessage?.message??item.message;
+    const message=desktop?privateContent(item,item.key?.remoteJid,''):(item.message?.ephemeralMessage?.message??item.message);
     const body=message?.conversation??message?.extendedTextMessage?.text;
-    const author=fromMe?'我':desktop?plain(participant || item.participant):participant;
+    const author=fromMe?'我':desktop?groupSender(item):participant;
     const at=Number(item.messageTimestamp);
     if(!id || !author || typeof body!=='string' || !body.trim() || body.length>65536 || !Number.isSafeInteger(at))return;
     if(desktop && (!validId(id) || typeof fromMe!=='boolean' || at<=0 || at>253402300799 ||
@@ -40,7 +47,10 @@ export function groupText(item,desktop,ownMember){
         body.length>16000 || body.includes('\0')))return;
     const signals=desktop && message.conversation==null &&
         groupSignals(item,message.extendedTextMessage?.contextInfo,ownMember);
-    return {id,author,body,at,outgoing:!!fromMe,...signals};
+    // The SDK can merge another device's send status into its echo. Only a
+    // confirmed member receipt can advance a group beyond server acceptance.
+    const ack=desktop && fromMe?privateAck(item):undefined;
+    return {id,author,body,at,outgoing:!!fromMe,...signals,...(ack!==undefined && {ack:Math.min(ack,1)})};
 }
 
 // A request belongs to one socket and one approved conversation. The SDK returns
@@ -141,7 +151,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                 if(texts.length===50)break;
             }
             if(pending!==job || !permitted(job))return finish(job,'unavailable');
-            items.forEach((item,i)=>remember?.(job.phone,item.key,texts[i].at));
+            items.forEach((item,i)=>remember?.(job.phone,item.key,texts[i].at,true));
             finish(job,'returned',texts);
             items.forEach((item,i)=>onRead?.(item,{...job.scope,at:texts[i].at,history:true}));
         }catch{finish(job,'error');}

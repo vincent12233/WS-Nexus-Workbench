@@ -119,13 +119,13 @@ function Get-PublishLauncher([hashtable]$fields) {
 
 # Only the original 0.2.32 workflow may also upgrade the signing workstation.
 function Assert-PublishMode([string]$Version, [switch]$PublishOnly) {
-    if (!@('0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0').Contains($Version)) { throw '当前版本不支持此发布入口。' }
+    if (!@('0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0','0.4.1').Contains($Version)) { throw '当前版本不支持此发布入口。' }
     if ($Version -cne '0.2.32' -and !$PublishOnly) { throw '请指定 -PublishOnly，仅发布并校验，不覆盖安装。' }
 }
 
 # Only download the three canonical public URLs. The release token never goes to the CDN.
 function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Destination, [string[]]$Cache = @(),
-    [ValidateSet('0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0')][string]$Version = '0.2.32') {
+    [ValidateSet('0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0','0.4.1')][string]$Version = '0.2.32') {
     $stem = "WS-Nexus-$Version-Windows-x64"
     $tag = "v$Version"
     if ($Release.tag_name -cne $tag -or $Release.draft -or $Release.prerelease -or $Release.assets.Count -ne 3) {

@@ -3,7 +3,8 @@ import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Radio, ArrowRight, ArrowDown, ArrowUpRight, Copy, Clipboard, Send, Check, ChevronDown, CircleAlert, Languages, List, Sliders, Star, Pin, Contacts, Notebook,
   Message as MessageIcon, Ellipsis, FileUp, Settings, Search, Undo, User, X, MapPin, Briefcase, TrendUp, Users } from './icons.js'
-import { Badge } from './ui.jsx'
+import { Badge, Kbd } from './ui.jsx'
+import { BrandMark } from './brand.jsx'
 import { Avatar, dayLabel } from './overview.jsx'
 import { call, trial } from './api.js'
 import { avatarUrl, boxNames } from './data.js'
@@ -2305,6 +2306,32 @@ function InboxStatus({role='assistant',account,connections,go,notify,demo,login,
   </section>
 }
 
+function InboxWelcome({showList,addAccount}) {
+  const mac=/Mac/.test(navigator.platform)
+  return <section class="empty-chat unified-welcome">
+    <span class="inbox-art" aria-hidden="true">
+      <svg viewBox="0 0 144 96" fill="none">
+        <path d="M38 8h69a13 13 0 0 1 13 13v30a13 13 0 0 1-13 13H58L38 78V64a13 13 0 0 1-13-13V21A13 13 0 0 1 38 8Z"
+          fill="var(--paper)" stroke="var(--border)" stroke-width="1.5"/>
+        <rect x="37" y="21" width="29" height="29" rx="8" fill="var(--nav)"/>
+        <g transform="translate(41 25)"><BrandMark size={21}/></g>
+        <path d="M76 30h29m-29 10h18" stroke="var(--border)" stroke-linecap="round" stroke-width="4"/>
+        <path d="M84 49h37a11 11 0 0 1 11 11v12a11 11 0 0 1-11 11v9l-14-9H84a11 11 0 0 1-11-11V60a11 11 0 0 1 11-11Z"
+          fill="var(--bubble)" stroke="var(--rail)" stroke-width="3" stroke-linejoin="round"/>
+        <g fill="white"><circle cx="93" cy="66" r="2.5"/><circle cx="103" cy="66" r="2.5"/><circle cx="113" cy="66" r="2.5"/></g>
+      </svg>
+    </span>
+    <h2>选择会话开始处理</h2>
+    <p>切换渠道或账号时，消息会保留原来的未读状态。</p>
+    <div><button class="btn" onClick={showList}><Users/>浏览会话</button>
+      {addAccount&&<button class="btn primary" onClick={addAccount}>添加 WhatsApp</button>}</div>
+    <footer class="inbox-keys">
+      <span><Kbd>{mac?'⌘':'Ctrl'} F</Kbd>搜索会话</span>
+      <span><Kbd>{mac?'⌥':'Alt'} 1–4</Kbd>切换渠道</span>
+    </footer>
+  </section>
+}
+
 export function Chat(props) {
   const [web,setWeb]=useState(false)
   const lastWeb=useRef('')
@@ -2332,7 +2359,7 @@ function ChatInbox(props) {
   const preferred=props.options?.inboxView||'unified'
   const [overview,setOverview]=useState(()=>preferred==='board'&&!Object.keys(target||{}).length)
   const [unified,setUnified]=useState(()=>preferred!=='board'&&!target?.role)
-  const [feed,setFeed]=useState({role:'',account:'',query:'',filter:'all',limit:60})
+  const [filters,setFilters]=useState({account:'',query:'',filter:'all',limit:60})
   const feedScroll=useRef(0),lastPreference=useRef(preferred)
   const [boardQuery,searchBoard]=useState('')
   const [board,redraw]=useState(0)
@@ -2351,7 +2378,12 @@ function ChatInbox(props) {
   const [paused,setPaused]=useState(false)
   const {options={},configure}=props
   const [role,setRole]=useState(()=>Object.hasOwn(boxNames,options.chatInbox)?options.chatInbox:'assistant')
-  const [localThird,setLocalThird]=useState(()=>!props.thirdAccounts?.some(a=>a.authorized)&&!contacts.some(c=>c.role==='third'))
+  const feed=useMemo(()=>({...filters,role}),[filters,role])
+  const [thirdView,setLocalThird]=useState(null)
+  // A grant may arrive after the workbench mounted. Keep an explicit local
+  // history choice, but never cache the absence of an online account.
+  const localThird=thirdView??(!props.thirdAccounts?.some(a=>a.authorized)&&
+    !props.connections?.rows?.some(r=>r.role==='third')&&!contacts.some(c=>c.role==='third'))
   const privateBox=role==='assistant'||role==='third'&&!localThird
   const [seats,setSeats]=useState(()=>Object.fromEntries(Object.keys(boxNames).map(k=>[k,options['seat_'+k]||''])))
   const [choose,setChoose]=useState(false)
@@ -2395,10 +2427,15 @@ function ChatInbox(props) {
     setDrawer('')
     setJump(null)
   }
-  function switchTo(next,account,keepFeed=false) {
+  function resetFeed(){
+    feedScroll.current=0
+    setFilters({account:'',query:'',filter:'all',limit:60})
+  }
+  function switchTo(next,account,keepFeed=false,fromLogin=false) {
     // A thread outside the workspace's first page may still be loading. A
     // newer explicit channel/account selection always supersedes that link.
     clearSelection()
+    if(fromLogin||role!==next||!keepFeed)resetFeed()
     setOverview(false)
     setUnified(keepFeed)
     setChoose(false);setRole(next);setPaused(false)
@@ -2414,13 +2451,16 @@ function ChatInbox(props) {
     if(target?.threadId) {
       setOverview(false)
       // A link to a specific thread takes precedence over the saved account filter.
-      setRole(contacts.find(c=>c.threadId===target.threadId)?.role||'assistant');setChoose(false);setUnlinked(null);setPaused(false);setDrawer('')
+      const destination=contacts.find(c=>c.threadId===target.threadId)
+      if(!destination||destination.role!==role||filters.account&&filters.account!==destination.account)resetFeed()
+      if(destination)setRole(destination.role||'assistant')
+      setChoose(false);setUnlinked(null);setPaused(false);setDrawer('')
       requested.current=target.threadId
     } else if(Object.hasOwn(boxNames,target?.role)){
       if(target.role==='third'&&target.customerId){thirdLink.current=target;setLocalThird(true)}
       else if(target.role==='third'&&target.synced){thirdLink.current=null;setLocalThird(false)}
       if(target.synced||target.account)delete memory.current[target.role]
-      switchTo(target.role,target.account)
+      switchTo(target.role,target.channelInbox?'':target.account,!!target.channelInbox,!!target.channelInbox)
       if(['support','vip'].includes(target.role)&&target.account&&target.roomId&&(target.roomAnchor||target.syncAttempt))
         selectRoom(target.roomId,target.roomAnchor)
       if(['third','assistant'].includes(target.role)&&target.waitingReply&&target.waitingReply.account===target.account){
@@ -2467,11 +2507,14 @@ function ChatInbox(props) {
         return
       }
       if(!e.altKey||!['1','2','3','4'].includes(e.key)||document.querySelector('dialog[open],.drawer-on')) return
-      e.preventDefault();switchTo(Object.keys(boxNames)[Number(e.key)-1])
+      const channel=Object.keys(boxNames)[Number(e.key)-1]
+      e.preventDefault()
+      if(unified)patchFeed({role:channel})
+      else switchTo(channel)
     }
     window.addEventListener('keydown',switchBox)
     return ()=>window.removeEventListener('keydown',switchBox)
-  },[active,role])
+  },[active,role,unified])
   useLayoutEffect(()=>{
     setDrawer('');setCollapsed(false)
   },[active,person,role])
@@ -2527,18 +2570,23 @@ function ChatInbox(props) {
   </Modal>
   const privateAccounts=role==='third'?(props.thirdAccounts||[]).map(a=>({name:'三方 '+a.code})):props.accounts
   function showWaiting(){
-    if(unified){patchFeed({filter:'waiting',query:'',account:'',role:''});return}
+    // The toolbar counts all channels. Keep their queues in separate columns.
+    setUnified(false)
     searchBoard('')
     waitingFirst.current=new Set(replies.roles)
     clearSelection()
     setOverview(true);redraw(n=>n+1)
   }
   function patchFeed(change){
+    if(change.role){
+      if(change.role!==role)switchTo(change.role,'',true)
+      return
+    }
     if(!change.limit){
       clearSelection()
       feedScroll.current=0
     }
-    setFeed(old=>({...old,limit:60,...change}))
+    setFilters(old=>({...old,limit:60,...change}))
   }
   function changeMode(value){
     if(value===(unified?'unified':overview))return
@@ -2546,7 +2594,7 @@ function ChatInbox(props) {
     setOverview(value===true);setUnified(value==='unified')
   }
   const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
-    filterRole={feed.role} switchTo={unified?key=>patchFeed({role:key===feed.role?'':key,account:''}):switchTo}
+    filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
     connections={props.connections} toggle={changeMode} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
     chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>
@@ -2578,12 +2626,7 @@ function ChatInbox(props) {
     isCurrent={c=>c.role===role&&!paused&&(c.unlinked?unlinked?.account===c.account&&unlinked.phone===c.phone:
       c.threadId?current?.threadId===c.threadId:!privateBox&&roomId===c.id&&seat.account===c.account)}/>
   const workspace=unified?'chat-workspace is-unified':'chat-workspace'
-  const emptyFeed=unified&&<section class="empty-chat unified-welcome">
-    <span><MessageIcon/></span><h2>选择会话开始处理</h2>
-    <p>选择会话后才会打开消息。切换来源或账号不会标记已读。</p>
-    <div><button class="btn" onClick={showList}><Users/>浏览会话</button>
-      {!props.demo&&!trial&&<button class="btn primary" onClick={()=>connect(true)}>添加 WhatsApp</button>}</div>
-  </section>
+  const emptyFeed=unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}
     <RoomDesk {...{unifiedList,emptyFeed,positions,thirdLink,notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class={workspace} data-selected={!!(unlinked||current)&&!paused}>{inboxBar}
@@ -3293,7 +3336,7 @@ function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId
     {id&&seat?<RoomThread go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id+'-'+roomAnchor} {...{role,account,id,roomAnchor,notify,refresh,reload,setDrawer,row,directory,manage,revision,showMembers,hideInfo,collapseInfo}}
       liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled} deleted={seat.deleted}/>:
       emptyFeed||<div class="empty-chat"><MessageIcon/><h2>{boxNames[role]}</h2>
-        <p>{row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
+        <p>{row?.allRooms?'已自动接收全部群聊，选择群后查看消息。':row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
         <button class="btn" onClick={()=>go('accounts',{role,tab:'accounts'})}>管理{boxNames[role]}账号</button>
       </div>}
     {!!id&&seat&&!hideInfo&&<aside class="live-info">
@@ -3415,7 +3458,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
     }
   }
   const hiddenUnread=latest&&page.unread>pending.length
-  const canSend=active&&enabled&&page?.enabled&&latest&&!hiddenUnread&&!deferred&&watching&&row.send&&page.jid&&!seatPending(row)&&['online','syncing','waiting'].includes(row.phase)
+  const canSend=active&&enabled&&page?.enabled&&latest&&watching&&row.send&&page.jid&&!seatPending(row)&&['online','syncing','waiting'].includes(row.phase)
   useEffect(()=>{
     if(review&&!review.outcome&&!busy&&!canSend)
       setReview({...review,outcome:'本次确认已失效，草稿已保留。恢复接收后请重新核对。'})
@@ -3522,7 +3565,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
     finally{setBusy(false)}
   }
   const sending=useRef(false),sendEpoch=useRef(0)
-  useLayoutEffect(()=>{sendEpoch.current++},[ticket,canSend,page?.jid,page?.through,text,attachment,caption,quoted?.id,!!drafts.notice])
+  useLayoutEffect(()=>{sendEpoch.current++},[ticket,canSend,page?.jid,text,attachment,caption,quoted?.id,!!drafts.notice])
   async function prepare(){
     if(sending.current||busy||review||!canSend||invalidCaption||incoming!==null||(!attachment&&!text.trim()))return
     const epoch=sendEpoch.current
@@ -3530,7 +3573,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
     setBusy(true)
     try{
       if(await drafts.flush()===false||!mounted.current)return
-      const proof={role,account,ticket:row.ticket,id,jid:page.jid,expectedDraft:text,through:page.through,quoteId:quoted?.id}
+      const proof={role,account,ticket:row.ticket,id,jid:page.jid,expectedDraft:text,through:page.through,allowUnread:true,quoteId:quoted?.id}
       if(attachment)proof.file={...attachment,caption}
       const preview=await call('seat.prepare',proof)
       if(!mounted.current)return
@@ -3552,8 +3595,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
   }
   const [submitting,setSubmitting]=useState(false)
   useLayoutEffect(()=>{
-    if(submitting){
-      atBottom.current=true
+    if(submitting&&atBottom.current&&!deferred){
       box.current.scrollTop=box.current.scrollHeight
     }
   },[submitting])
@@ -3569,7 +3611,10 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
         notify(result.phase==='sent'?'已提交群消息，送达和已读以平台回执为准。':'已登记手机核对结果，未发送消息。',true)
         const data=await request({})
         if(mounted.current){
-          drafts.load(data.draft);setPage({...data,view})
+          drafts.load(data.draft)
+          // A reply while reading older messages must not jump over unseen rows.
+          if(!atBottom.current||deferred)defer(data.unread)
+          else setPage({...data,view})
           if(item.preview.unconfirmedAt)updateCopies(x=>x+1)
         }
       }else{

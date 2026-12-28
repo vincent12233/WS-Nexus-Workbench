@@ -5,6 +5,7 @@ from time import time
 from urllib.parse import parse_qs, urlsplit
 
 from capture import workspace
+from chat_cards import flat_png
 from device import jid, solid_png
 from device_direct import temporary_device, until
 from direct_groups import FAKE, Fixture, bind
@@ -21,6 +22,53 @@ def profile(call, phone):
     row, = call("customers.list", q=phone)["rows"]
     assert row["phone"] == phone
     return row, call("customers.detail", id=row["id"])["photo"]
+
+
+def monitored_portrait(call, runtime):
+    bind(call, "", "monitor")
+    person = "+12025550183"
+    rows = {FIRST: [member(person, name="专用号客户", photo=PIXEL)], SECOND: []}
+
+    def start():
+        device = Fixture(runtime).profile(SELF, rosters=rows)
+        (device.run / "hold-profile").touch()
+        ticket = call("groupSync.probe", consent=True, me=SELF, transport="device", **GRANT)["ticket"]
+        assert poll(call, ticket)["phase"] == "ready"
+        call("groupSync.start", ticket=ticket, phone=SELF, confirm=True, members=True, confirmMembers=True,
+             profiles=True, background=True, interval=15, confirmBackground=True)
+        request = until(lambda: device.commands("group-profile"))[0]
+        assert request["jid"] == FIRST and request["customerPortrait"] and request["photo"] and not request["name"]
+        return device, ticket, request
+
+    def finish(device, request, photo):
+        device.emit("group-profile", jid=FIRST, request=request["request"], token=request["token"],
+                    result="ok", name="", data=photo.split(",")[1], **member(person))
+        result = wait_background(call, lambda state: state["errors"] or state["rows"] and
+                                 state["rows"][0]["phase"] == "waiting" and not state["rows"][0]["profilePending"])
+        assert not result["errors"], result
+        return result["rows"][0]
+
+    device, ticket, request = start()
+    initial, original = profile(call, person)
+    assert original == PIXEL
+    assert finish(device, request, flat_png())["profilePhotos"] == 1
+    updated, photo = profile(call, person)
+    assert updated["version"] == initial["version"]+1 and photo == flat_png()
+    assert not call("workspace.snapshot")["contacts"]
+    # A repeat roster in the same session must not immediately redownload a large photo.
+    group = next(r for r in call("groups.directory")["rows"] if r["externalId"] == FIRST)
+    call("groupSync.refreshRoster", ticket=ticket, groupId=group["id"], externalId=FIRST,
+         generation=1, version=group["version"])
+    wait_background(call, lambda state: state["rows"] and state["rows"][0]["phase"] == "waiting"
+                    and not state["rows"][0]["profilePending"])
+    assert len(device.commands("group-profile")) == 1
+    call("groupSync.stop", ticket=ticket)
+
+    device, ticket, request = start()
+    assert finish(device, request, PIXEL)["profilePhotos"] == 0
+    current, photo = profile(call, person)
+    assert current["version"] == updated["version"] and photo == flat_png()
+    call("groupSync.stop", ticket=ticket)
 
 
 def direct(call, runtime):
@@ -308,6 +356,8 @@ if __name__ == "__main__":
         retry_profiles(call, server)
     with temporary_device(FAKE) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
         direct(call, runtime)
+        with TemporaryDirectory() as second, workspace(second, create=True) as fresh:
+            monitored_portrait(fresh, runtime)
     with peer() as server, TemporaryDirectory() as home, workspace(home, create=True) as call:
         waha(call, server)
     print("Group profiles, scoped reads, repeat scans, channel precedence, live joins and locked records passed.")

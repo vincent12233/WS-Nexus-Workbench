@@ -98,6 +98,7 @@ function Grid({data,headers,row,args,apply,empty}) {
 }
 
 const maintenanceTabs=[['backups','加密备份'],['health','健康与档案'],['logs','操作记录'],['retention','私聊保留']]
+const cacheTabs=[...maintenanceTabs,['storage','存储与性能']]
 const accountTabs=[['accounts','账号管理'],['excluded','排除范围'],['logs','日志与诊断']]
 function useTab(target,tabs) {
   const [tab,change]=useState(tabs[0][0])
@@ -107,14 +108,120 @@ function useTab(target,tabs) {
   return [tab,change]
 }
 export function Maintenance(props) {
-  const [tab,change]=useTab(props.target,maintenanceTabs)
-  return <Page navigation={<Tabs items={maintenanceTabs} value={tab} onChange={change}/>}
+  const cache=window.nexusWebCache===true&&!props.demo&&!trial
+  const tabs=cache?cacheTabs:maintenanceTabs
+  const [tab,change]=useTab(props.target,tabs)
+  return <Page navigation={<Tabs items={tabs} value={tab} onChange={change}/>}
     title="数据维护" icon={Vault} class="mt" actions={<button class="btn" onClick={()=>props.go('governance')}>资料治理</button>}>
     {tab==='backups' && <Backups {...props}/>}
     {tab==='health' && <Health {...props}/>}
     {tab==='logs' && <Logs {...props}/>}
     {tab==='retention' && <Retention {...props}/>}
+    {cache&&tab==='storage'&&props.active&&<WebStorage notify={props.notify}/>}
   </Page>
+}
+
+function SkippedCache({summary}){
+  const reasons=[summary.busy&&summary.busy+' 个账号已打开或正在同步',
+    summary.locked&&summary.locked+' 项被占用或不可访问',
+    summary.unsafeFiles&&summary.unsafeFiles+' 项归属或路径无法确认',
+    summary.changed&&summary.changed+' 项已变化'].filter(Boolean)
+  return reasons.length?<p class="mt-hint">已跳过 {reasons.join('，')}。可稍后重新估算。</p>:null
+}
+
+function MemorySample(){
+  const [now,set]=useState(null)
+  const [before,remember]=useState(null)
+  const {busy,run,problem}=useTask()
+  const sample=()=>run(async()=>{
+    const next=await call('cache.memory')
+    remember(now);set(next)
+  })
+  useEffect(sample,[])
+  const reading=key=>{
+    const delta=before?now[key]-before[key]:0
+    return <>{size(now[key])}{!!delta&&<small>（{delta>0?'+':'−'}{size(Math.abs(delta))}）</small>}</>
+  }
+  return <section class="mt-stack mt-memory">
+    <h3>运行内存</h3>
+    {now&&<>
+      <p>桌面主进程 {reading('hostBytes')}<br/>网页与界面进程 {reading('browserBytes')}</p>
+      <p class="mt-hint">{now.at} 采样 · {now.pages} 个 WhatsApp 网页，{now.reduced} 个已调低内存目标。{now.partial?'部分进程暂时无法读取。':''}</p>
+      <p class="mt-hint">显示进程工作集。共享内存可能重复统计，不含独立收信进程。{before&&'括号内为与上次采样的差值。'}</p>
+    </>}
+    {problem}
+    <button class="btn" disabled={busy} onClick={sample}>重新采样</button>
+  </section>
+}
+
+function WebStorage({notify}){
+  const [status,update]=useState()
+  const [limit,setLimit]=useState('')
+  const [automatic,setAutomatic]=useState(false)
+  const [busy,setBusy]=useState(false)
+  const [message,warn]=useState('')
+  const live=useRef(true)
+  async function request(action,args={}){
+    setBusy(true);warn('')
+    try{
+      let next=await call('cache.'+action,args)
+      if(!live.current)return
+      if(!status||action==='settings'){
+        setLimit(String(next.limit));setAutomatic(next.automatic)
+      }
+      if(action==='status'&&!next.running&&!next.estimate)next=await call('cache.estimate')
+      while(live.current&&next.running){
+        update(next)
+        await new Promise(resolve=>setTimeout(resolve,450))
+        if(!live.current)return
+        next=await call('cache.status')
+      }
+      if(!live.current)return
+      update(next)
+      if(action==='settings')notify('缓存清理设置已保存',true)
+    }catch(e){if(live.current)warn(e.message)}
+    finally{if(live.current)setBusy(false)}
+  }
+  useEffect(()=>{request('status');return ()=>{live.current=false}},[])
+  const {estimate,last}=status||{}
+  const valid=Number.isInteger(+limit)&&+limit>=16&&+limit<=8192
+  const changed=status&&(+limit!==status.limit||automatic!==status.automatic)
+  return <div class="module-split mt-storage">
+    <section class="mt-stack">
+      <div class="mt-cache-main" aria-busy={busy}>
+        <h2>WhatsApp 网页缓存</h2>
+        <div role="status" aria-live="polite">
+          <strong>{estimate?size(estimate.bytes):busy?'处理中…':'—'}</strong>
+          <span>{estimate?'预计可释放 · '+estimate.files+' 个文件':'可回收磁盘空间'}</span>
+        </div>
+        <progress aria-label="可清理缓存占上限比例" max={status?.limit||256} value={(estimate?.bytes||0)/1048576}/>
+        <p class="mt-hint">{status?.automatic?'自动清理上限 '+status.limit+' MB':'自动清理未开启'}</p>
+        {estimate&&<SkippedCache summary={estimate}/>}
+        <div class="mt-actions">
+          <button class="btn primary" disabled={busy||!estimate?.files} onClick={()=>request('clear',{preview:status.preview,confirm:true})}>清理已估算缓存</button>
+          <button class="btn" disabled={busy} onClick={()=>request(status?'estimate':'status')}><RotateCcw/>重新估算</button>
+        </div>
+      </div>
+      {(message||status?.error)&&error(message||status.error)}
+      {last&&<section class="mt-stack mt-cache-result" role="status">
+        <h3>本次登录最近一次{last.automatic?'自动':'手动'}清理</h3>
+        <p>{last.at} · 已清理 {last.files} 个文件，释放 {size(last.bytes)}</p>
+        <SkippedCache summary={last}/>
+      </section>}
+      <p class="mt-hint">只清理可重新下载或生成的网页资源和代码缓存。保留登录状态、消息、草稿、图片原件、附件和备份。已打开的网页账号会跳过，包括隐藏的网页。</p>
+      <p class="mt-hint">此处统计磁盘文件大小，清理不会直接降低运行内存占用。再次打开网页时可能需要重新加载资源。</p>
+    </section>
+    <aside class="module-side mt-stack">
+      <h2>空闲时自动清理</h2>
+      <label><input type="checkbox" checked={automatic} disabled={busy||!status} onChange={e=>setAutomatic(e.currentTarget.checked)}/> 启用自动清理</label>
+      <label class="field">可清理缓存上限（MB）
+        <input type="number" min="16" max="8192" step="1" disabled={busy||!status} value={limit} onInput={e=>setLimit(e.currentTarget.value)}/>
+      </label>
+      <p class="mt-hint">{valid?'默认 256 MB。':'请输入 16 至 8192 之间的整数。'}工作区解锁、电脑空闲满 2 分钟后定期检查。达到上限才自动清理，收发消息、补收和回传已读的账号稍后再试。</p>
+      <button class="btn" disabled={!valid||busy||!changed} onClick={()=>request('settings',{limit:+limit,automatic})}>保存清理设置</button>
+      <MemorySample/>
+    </aside>
+  </div>
 }
 
 function Backups(props) {
@@ -573,7 +680,7 @@ function Retention(props) {
   </>
 }
 
-const quickRoles=[['assistant','普通助理','客户私聊'],['support','客服群聊','选群接收'],['vip','VIP 群聊','选群接收'],['third','三方','独立私聊']]
+const quickRoles=[['assistant','普通助理','客户私聊'],['support','客服群聊','自动接收全部群'],['vip','VIP 群聊','自动接收全部群'],['third','三方','独立私聊']]
 
 export function AddWhatsApp(props){
   const {close,go,refresh,notify,demo}=props
@@ -732,7 +839,7 @@ function AccountRows(props) {
       <button class={local?'btn primary':'btn'} disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
       {!local&&<button class="btn primary" disabled={busy} onClick={()=>props.add(true)}><Radio/>添加 WhatsApp</button>}
     </div>
-    <p class="mt-hint">{local?'示例工作区不连接设备。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊，客服和 VIP 逐群授权。'}</p>
+    <p class="mt-hint">{local?'示例工作区不连接设备。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊。客服和 VIP 快捷登录默认接收全部群聊，已有连接保留原范围。'}</p>
     {!local&&<details class="wa-explain"><summary>配对、锁定与发送权限</summary>
       <p>设备直连和内置备用需分别配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收。解锁后，在线的主直连可重新授权发送和已读回传，其他连接请按提示重新授权或连接。完全退出应用后断开。</p>
       <button class="link" onClick={()=>props.go('chat',{syncCenter:true})}>查看消息同步中心</button>

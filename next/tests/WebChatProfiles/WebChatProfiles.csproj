@@ -4,5 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Windows/WebChatProfiles.cs" />
+    <Compile Include="../../Windows/WebCacheFiles.cs" />
+    <Compile Include="../../Windows/WebCacheMaintenance.cs" />
   </ItemGroup>
 </Project>

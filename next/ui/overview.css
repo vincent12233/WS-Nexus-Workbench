@@ -57,8 +57,6 @@
 /* Keep the saved card order and the two columns defined by workspace.css. */
 .overview.operations {
   --panel-pad:clamp(17px,1.45vw,24px);
-  --panel-shadow:0 2px 5px #122f5005,0 6px 18px #122f5004;
-  --kpi-blue:light-dark(#3569b0,#92baff);
   --kpi-gold:light-dark(#a7500c,#ffc482);
   gap:clamp(14px,1.25vw,21px);
 }
@@ -79,36 +77,37 @@
 .operations .headline-stats :is(.review-total,.waiting-total) {grid-template-columns:minmax(0,1fr);grid-template-rows:22px 45px auto;gap:2px}
 .operations .headline-stats .metrics>div>div {display:grid;margin:2px 0 0;gap:2px;grid-template-rows:45px auto}
 .operations .headline-stats :is(.review-total b,.waiting-total b,.metrics strong) {
-  color:inherit;font:650 clamp(30px,2.5vw,40px)/1.15 Geist,"Segoe UI",sans-serif;
-  align-self:center;letter-spacing:-.045em;
+  color:inherit;font:620 clamp(30px,2.5vw,40px)/1.15 Geist,"Segoe UI",sans-serif;
+  align-self:center;letter-spacing:-.02em;font-variant-numeric:tabular-nums;
 }
 .operations .headline-stats .metrics strong button {padding:0}
 .operations .headline-stats :is(.metrics span,.review-total>span,.waiting-total>span) {font-size:14px;line-height:22px;font-weight:550}
 .operations .headline-stats span svg {
   right:14px;top:14px;width:18px;height:18px;padding:8px;border-radius:10px;
 }
-.operations .headline-stats .metrics>div:nth-child(2) {--tone:var(--kpi-blue)}
+.operations .headline-stats .metrics>div:nth-child(2) {--tone:var(--kpi-gold)}
 .operations .headline-stats .metrics small,.operations .headline-stats .review-total small {
   display:flex;align-items:center;margin:0;color:var(--quiet);line-height:18px;gap:2px;font-size:12px;white-space:normal;
 }
-.operations .headline-stats .metrics small[data-delta="1"] {color:var(--accent)}
+.operations .headline-stats .metrics small[data-delta="1"] {color:var(--success-ink)}
 .operations .headline-stats .metrics small[data-delta="-1"] {color:var(--kpi-gold)}
 .operations .headline-stats .metrics small em {margin-left:3px}
 .operations .headline-stats .metrics small svg {height:15px}
 .operations .headline-stats .waiting-total {
   isolation:isolate;
-  background:linear-gradient(116deg,var(--nav),color-mix(in srgb,var(--nav) 39%,var(--signal))) border-box;
+  background:color-mix(in srgb,var(--nav) 78%,var(--signal)) border-box;
   color:white;
 }
+.operations .headline-stats .waiting-total:hover { background:color-mix(in srgb,var(--nav) 70%,var(--signal)) border-box }
 .operations .waiting-total::before {
-  content:"";position:absolute;z-index:-1;width:210px;aspect-ratio:1;bottom:-145px;right:-65px;
-  border-radius:50%;border:1px solid #ffffff28;box-shadow:0 0 0 14px #ffffff0b,0 0 0 30px #ffffff08,0 0 0 46px #ffffff06;
+  content:"";position:absolute;z-index:-1;width:210px;aspect-ratio:1;bottom:-148px;right:-80px;
+  border-radius:50%;border:1px solid #ffffff26;box-shadow:0 0 0 15px #ffffff0b,0 0 0 32px #ffffff08;
 }
-.operations .headline-stats .waiting-total span svg {color:var(--lilac)}
+.operations .headline-stats .waiting-total span svg {color:white}
 .operations .headline-stats .waiting-total small {display:flex;align-items:center;gap:5px;white-space:normal;line-height:18px;color:white}
 .operations .headline-stats .waiting-total small svg {width:14px;height:14px;background:none}
 .operations .headline-stats .waiting-total[data-late=true] small {color:#ffdab9}
-.operations .kpi-spark {position:absolute;pointer-events:none;right:14px;bottom:17px;width:32%;max-width:86px;height:auto;overflow:visible;color:var(--tone)}
+.operations .kpi-spark {position:absolute;pointer-events:none;right:16px;bottom:16px;width:32%;max-width:86px;height:auto;overflow:visible;color:var(--tone)}
 
 .overview.operations section>header {gap:9px;min-height:30px;margin-bottom:9px;flex-wrap:wrap}
 .overview.operations section>header h2 {display:flex;gap:8px;align-items:center;letter-spacing:-.02em;font-size:17px;font-weight:650}
@@ -144,7 +143,9 @@
 .operations .empty-trend .btn {margin-top:8px;border:1px solid var(--border)}
 .operations .connections .gap-note {margin-block:4px 7px;padding:10px 12px;gap:8px;font-size:13px}
 .operations .connections .gap-note svg {width:18px;height:18px}
-.operations .connection .ticks {height:9px;background:color-mix(in srgb,var(--signal) 43%,var(--paper));border-radius:2px;mask:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 8px)}
+.operations .connection .online:not(.disconnected) { color:var(--success-ink) }
+.operations .connections .online-count { background:var(--success-wash); color:var(--success-ink) }
+.operations .connection .ticks {height:9px;background:color-mix(in srgb,var(--success) 48%,var(--paper));border-radius:2px;mask:repeating-linear-gradient(90deg,#000 0 6px,transparent 6px 8px)}
 .operations .connection .ticks.disconnected {background:var(--border)}
 .operations .connection .ticks i {right:0}
 .operations .connections .account-id {width:30px;height:30px;border-radius:9px}
@@ -152,6 +153,9 @@
 .operations .connections .connection-summary,.operations .connections .add-account {padding:10px 12px;background:var(--rail);color:var(--accent);font-size:14px}
 .operations .connections .add-account {background:var(--selected);margin-block:14px}
 .operations .connections .receipt-row>span:first-child {align-self:center}
+.operations .receipt-row .receipt-state { font-size:13px; font-weight:550 }
+.operations .receipt-row small { font-weight:400 }
+.operations .receipt-row .receipt-state[data-running=true] { color:var(--success-ink) }
 .operations .trend .chart-legend {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .operations .chart-legend button {gap:7px;font-size:13px;color:inherit;padding:5px 7px;border:1px solid transparent}
 .operations .chart-legend button:hover {background:color-mix(in srgb,currentColor 7%,transparent)}

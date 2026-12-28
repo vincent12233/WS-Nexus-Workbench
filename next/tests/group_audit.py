@@ -111,6 +111,8 @@ def check(context, home, first):
             roster("姓名,手机号,成员标识,角色\n小林,0930010001,A,成员")
             expect(rows).to_have_count(3)
             expect(rows.filter(has_text="小钟")).to_contain_text("已退群")
+            members = download("导出筛选结果", group)
+            assert next(r for r in members if r["号码"] == "0930010002")["在群状态"] == "已退群"
             click("待认领", rows.filter(has_text="待认领"))
             expect(group.locator(".grp-side")).to_contain_text("在群")
             snap("partial")

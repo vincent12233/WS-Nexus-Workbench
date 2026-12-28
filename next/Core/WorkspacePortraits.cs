@@ -16,24 +16,25 @@ public static partial class Workspace
             AND CASE WHEN json_valid(h.detail) THEN h.detail->>'$.name[0]' END<>'')
         """;
 
-    const string MissingPortrait = """
-        c.avatar IS NULL AND coalesce(p.avatar_data,'')='' AND coalesce(p.locked,0)=0
+    const string AutomaticPortrait = """
+        c.avatar IS NULL AND ($p4 OR coalesce(p.avatar_data,'')='') AND coalesce(p.locked,0)=0
         AND NOT EXISTS(SELECT 1 FROM crm_history h WHERE h.customer=c.id AND h.verb='更换头像')
         """;
 
-    static PortraitTarget? LinkedPortraitTarget(ModuleDb sql,string account,string peer,bool photo=true,bool name=false) =>
+    static PortraitTarget? LinkedPortraitTarget(ModuleDb sql,string account,string peer,bool photo=true,bool name=false,bool refresh=false) =>
         sql.Rows($"""
-            SELECT t.id,c.id,c.version,($p3 AND {MissingName}),($p2 AND {MissingPortrait})
+            SELECT t.id,c.id,c.version,($p3 AND {MissingName}),($p2 AND {AutomaticPortrait})
             FROM ws_customer c JOIN ws_thread t ON t.customer=c.id
             LEFT JOIN crm_profile p ON p.customer=c.id
             WHERE t.account=$p0 AND c.phone=$p1 AND {Assistant.EligiblePhone}
-              AND {Assistant.UniqueProfile} AND coalesce(p.locked,0)=0
+              AND {Assistant.UniqueProfile} AND coalesce(p.locked,0)=0 AND p.merged_into IS NULL
             """,r=>new PortraitTarget(peer,r.GetInt64(0),r.GetInt64(1),r.GetInt64(2),
-                r.GetBoolean(3),r.GetBoolean(4)),account,peer,photo,name).SingleOrDefault(t=>t.Name || t.Photo);
+                r.GetBoolean(3),r.GetBoolean(4)),account,peer,photo,name,refresh).SingleOrDefault(t=>t.Name || t.Photo);
 
-    internal static PortraitTarget? MissingConversationPortrait(ModuleDb sql,string account,string peer,bool photo=true,bool name=false)
+    internal static PortraitTarget? ConversationPortraitTarget(ModuleDb sql,string account,string peer,
+        bool photo=true,bool name=false,bool refresh=false)
     {
-        var linked=LinkedPortraitTarget(sql,account,peer,photo,name);
+        var linked=LinkedPortraitTarget(sql,account,peer,photo,name,refresh);
         if(linked!=null)return linked;
         if(!photo || !Assistant.UnmatchedNumber(sql,peer) ||
             sql.Id("SELECT 1 FROM wa_waiting_portrait WHERE account=$p0 AND peer=$p1",account,peer)!=0 ||
@@ -41,7 +42,7 @@ public static partial class Workspace
         return new(peer,0,0,0);
     }
 
-    static void FillPortrait(ModuleDb sql,PortraitTarget target,string photo,bool versionAdvanced)
+    static void FillPortrait(ModuleDb sql,PortraitTarget target,string photo,bool versionAdvanced,bool original=false)
     {
         // A synchronous link or a combined name update already advanced the version.
         if(!versionAdvanced)sql.Exec("UPDATE ws_customer SET version=version+1 WHERE id=$p0",target.Customer);
@@ -49,22 +50,40 @@ public static partial class Workspace
             INSERT INTO crm_profile(customer,raw_phone,avatar_data) VALUES($p0,$p1,$p2)
             ON CONFLICT(customer) DO UPDATE SET avatar_data=excluded.avatar_data
             """,target.Customer,target.Peer,photo);
-        sql.Exec("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'私聊同步','补齐会话头像')",target.Customer);
+        sql.Exec("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'私聊同步',$p1)",
+            target.Customer,original?"自动更新设备头像":"补齐会话头像");
+    }
+
+    // Both receivers compare the actual device bytes under the same write lock.
+    internal static string KeepLocalPortrait(ModuleDb sql,long customer,string photo)
+    {
+        if(sql.Scalar("SELECT avatar_data FROM crm_profile WHERE customer=$p0",customer) is not string {Length:>0} previous)
+            return "";
+        if(previous==photo)return "设备头像与本地一致";
+        return PortraitImage.TryPixels(previous)>PortraitImage.Pixels(photo,4*1024*1024)
+            ?"设备图片尺寸较小，已保留本地头像":"";
     }
 
     // Call only with the revalidated target, inside the receiver's write transaction.
-    internal static void SaveConversationPortrait(ModuleDb sql,string account,long generation,PortraitTarget target,string photo,string name="")
+    internal static (bool Saved,string Note) SaveConversationPortrait(ModuleDb sql,string account,long generation,
+        PortraitTarget target,string photo,string name="")
     {
         if(target.Name && target.Customer!=0 && name!="")
         {
             sql.Exec("UPDATE ws_customer SET name=$p1,version=version+1 WHERE id=$p0",target.Customer,name);
             sql.Exec("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'私聊同步','补齐 WhatsApp 显示名')",target.Customer);
         }
-        if(!target.Photo || photo=="")return;
-        if(target.Customer!=0)FillPortrait(sql,target,photo,target.Name && name!="");
+        if(!target.Photo || photo=="")return (false,"设备暂未提供可用头像");
+        if(target.Customer!=0)
+        {
+            var reason=KeepLocalPortrait(sql,target.Customer,photo);
+            if(reason!="")return (false,reason);
+            FillPortrait(sql,target,photo,target.Name && name!="",original:true);
+        }
         else sql.Exec("""
             INSERT INTO wa_waiting_portrait(account,peer,generation,photo) VALUES($p0,$p1,$p2,$p3)
             """,account,target.Peer,generation,photo);
+        return (true,"");
     }
 
     static void LinkWaitingPortrait(ModuleDb sql,string account,string peer,long generation,long thread)

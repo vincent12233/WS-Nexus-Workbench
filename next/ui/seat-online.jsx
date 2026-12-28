@@ -116,6 +116,31 @@ export function SeatDirectory(props) {
   return <Directory key={JSON.stringify([role,account,generation,ticket,approval])} {...props}/>
 }
 
+export function AllRoomAccess({row,onChange,compact=false}){
+  const [working,setWorking]=useState(false)
+  const [error,warn]=useState('')
+  if(row.transport!=='device'||row.allRooms||row.phase!=='online'||!row.catalogReady)return null
+  const media=!backupDevice(row),sendFiles=media&&!!row.send
+  async function enable(){
+    if(working)return
+    setWorking(true);warn('')
+    try{
+      await call('seat.watchAll',{...connection(row),generation:row.generation,approval:row.approval,
+        confirm:true,allRooms:true,allRoomMedia:media,sendFiles})
+      changed()
+      onChange?.()
+    }catch(e){warn(e.message)}
+    finally{setWorking(false)}
+  }
+  return <div class="all-room-access">
+    <button type="button" class={compact?'link':'btn'} disabled={working} onClick={enable}>
+      {working?'正在更新接收范围…':'接收全部群聊及新加入的群'}
+    </button>
+    <small>{media?(sendFiles?'含附件收发':'含接收附件'):'仅文字'}，不拉取名册，不自动建档。</small>
+    {error&&<p role="alert">{error}</p>}
+  </div>
+}
+
 function Directory({row,initial,open,close}) {
   const [query,search]=useState(initial)
   const [offset,turn]=useState(0)
@@ -163,12 +188,13 @@ function Directory({row,initial,open,close}) {
         <button class="link" disabled={busy||!!pending||page?.ready===false&&!error} onClick={refresh}><RotateCcw/>刷新群目录</button>
       </div>
       {row.notice&&<p class="seat-warning">{row.notice}</p>}
+      <AllRoomAccess row={row} onChange={()=>{show(null);retry(n=>n+1)}}/>
       <label class="find"><Search/><SearchInput type="search" maxLength={120} aria-label="搜索在线群名或群编号" placeholder="搜索在线群名或群编号"
         value={query} onInput={e=>{turn(0);search(e.currentTarget.value)}}/></label>
       {refreshError&&<p role="alert">{refreshError}</p>}
       {error?<div class="toolbar"><p role="alert">{error}</p><button class="link" onClick={()=>retry(reload+1)}>重新读取</button></div>:
         pending||!page?.ready?<p role="status">{pending||'正在读取群目录'}…</p>:<>
-          <small>共 {page.total} 个群。请核对群编号，逐个选择要接收的群。</small>
+          <small>共 {page.total} 个群。{row.allRooms?'已开启全群接收，自动同步新加入的群。':'请核对群编号，再选择接收范围。'}</small>
           <SeatChoices current={current} offset={page.offset}>
             {!page.total&&<p class="empty">{page.query?'没有匹配的在线群聊':'当前账号暂无群聊'}</p>}
             {page.rows.map(r=><button key={r.jid} onClick={()=>current&&(r.watching?open(r.id):select(r))}>
@@ -212,6 +238,7 @@ export function SeatStatus({row,page,id,watching,directory,manage,notify,backfil
       <div class="as-form chat-handoff">
         <Destination row={row} room={page}/>
         <p>此群将暂停收发，已保存的消息和草稿保留。其他群不受影响。</p>
+        {row.allRooms&&<p>停止此群后将改为手动选群，新加入的群需要单独开启接收。</p>}
         {error&&<p role="alert">{error}</p>}
         <div class="form-actions">
           <button class="btn" disabled={busy} onClick={()=>ask(false)}>取消</button>

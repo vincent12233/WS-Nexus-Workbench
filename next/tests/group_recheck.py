@@ -9,7 +9,7 @@ from urllib.parse import unquote
 from capture import workspace
 from device import rejected
 from group_events import Peer
-from group_sync import FIRST, SECOND, SELF, MEMBER, OPAQUE, GRANT, poll, wait_background
+from group_sync import FIRST, SECOND, SELF, MEMBER, SECOND_MEMBER, OPAQUE, GRANT, poll, wait_background
 
 
 class Monitor(Peer):
@@ -31,7 +31,7 @@ def peer():
         server.repeat = server.redirect = server.busy = server.switch = server.block = False
         server.fail = ""
         server.directory = [dict(id=key, subject="同名班") for key in (FIRST, SECOND)]
-        server.rosters = {FIRST: [MEMBER], SECOND: [MEMBER]}
+        server.rosters = {FIRST: [MEMBER], SECOND: [SECOND_MEMBER]}
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             yield server
@@ -115,6 +115,7 @@ def check(call, server):
     original = groups()
     assert original[FIRST]["name"] == original[SECOND]["name"]
     assert original[FIRST]["members"] == original[SECOND]["members"] == 1
+    assert not call("groups.conflicts")["total"]
     server.requests.clear()
     rejected(lambda: refresh(FIRST, ticket=old), "结束")
     rejected(lambda: refresh(local), "群")
@@ -149,7 +150,7 @@ def check(call, server):
     server.release.set()
     server.block = False
     finish("cancelled")
-    assert groups()[FIRST]["members"] == 2 and call("workspace.snapshot")["customerCount"] == 2
+    assert groups()[FIRST]["members"] == 2 and call("workspace.snapshot")["customerCount"] == 3
 
     # A dropped event stream requires a fresh directory and only enabled rosters.
     watch(SECOND, False)

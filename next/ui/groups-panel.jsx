@@ -8,6 +8,7 @@ import Link from '~icons/tabler/link'
 import './groups-art.css'
 
 import {GroupPicture} from './group-picture.jsx'
+import { membershipLabel, Registration } from './groups-registration.jsx'
 export {GroupPicture}
 export function groupTime(value,dateOnly=false) {
   if(!value)return '—'
@@ -55,19 +56,22 @@ export function GroupPager({total,offset=0,limit,onChange,resize,t}) {
   </div>
 }
 
-export function MemberCells({row:r,t,roles,portrait,show,actions,retry,disabled}) {
+export function MemberCells({row:r,groupId,t,roles,portrait,show,actions,retry,disabled}) {
   const ready=r.hasAvatar||r.avatar!=null
   const needs=r.linked&&r.active&&!r.locked&&(!r.named||!ready)
   const nickname=!r.named&&r.nickname&&r.nickname!==r.phone&&r.nickname!==r.identity?r.nickname:''
+  const registration=r.paused?'暂停登记':r.effectiveGroupId&&r.effectiveGroupId!==groupId?'非有效群':''
   return <>
     <td><button class="grp-member" onClick={show} aria-label={r.named?r.name:mask(r.phone)}
       aria-description={nickname?t('群昵称')+' · '+nickname:undefined}>
       {portrait(r)}
       <span><strong>{r.named?r.name:mask(r.phone)}{!!r.vip&&<Crown/>}</strong>
         <small title={nickname||undefined}>{r.named?mask(r.phone):nickname?t('群昵称')+' · '+nickname:t(r.linked?'姓名待补充':'待核实')}</small>
+        {(!r.active||registration)&&<small class="grp-compact-state">{[!r.active&&t(membershipLabel(r)),registration&&t(registration)].filter(Boolean).join(' · ')}</small>}
       </span>
     </button></td>
-    <td><span class={r.role==='member'?'':'grp-role'}>{t(roles[r.role])}</span>{!r.active&&<small>{t('已退群')}</small>}</td>
+    <td><span class={r.role==='member'?'':'grp-role'}>{t(roles[r.role])}</span>{!r.active&&<small>{t(membershipLabel(r))}</small>}
+      {registration&&<small class="attention">{t(registration)}</small>}</td>
     <td>{r.linked?<span class="grp-linked"><Link/>{t('已关联')}</span>:<span class="grp-warn">{t('待核实')}</span>}</td>
     <td>{!r.linked?t('待核实'):r.named&&ready?<span class="grp-complete"><Check/>{t('已补齐')}</span>:
       <span class={needs?'grp-warn':''}>{t(r.locked?'已锁定':!r.named?'姓名待补充':'头像待补充')}</span>}</td>
@@ -76,7 +80,7 @@ export function MemberCells({row:r,t,roles,portrait,show,actions,retry,disabled}
       <button class="link" aria-label={t('成员操作')} onClick={actions}>•••</button>}</td></>
 }
 
-export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go,notify,close,select,openChat,startChat,retry,busy,actions,steps}) {
+export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go,notify,close,select,openChat,startChat,retry,busy,actions,steps,review}) {
   const [data,setData]=useState()
   const [choosing,choose]=useState(false)
   const [error,warn]=useState('')
@@ -142,16 +146,17 @@ export function MemberPanel({row,groupId,generation,revision,portrait,roles,t,go
     <section>
       <h3>{t('本群信息')}<button class="link" onClick={actions}>{t('成员操作')}</button></h3>
       <dl>
-        {value('成员角色',t(roles[row.role])+' · '+t(row.active?'在群':'已退群'))}
+        {value('成员角色',t(roles[row.role])+' · '+t(membershipLabel(row)))}
         {value('加入时间',groupTime(row.joined))}
         {value('最近发言',groupTime(info?.lastSpeech))}
         {value('建档渠道',row.channel,'grp-channel')}
       </dl>
+      {verified&&<Registration row={info} {...{review,t}}/>}
     </section>
     {verified&&<section class="grp-memberships">
-      <h3>{t('所在群组')} <span>{data.memberships.length}</span></h3>
+      <h3>{t('群关系')} <span>{data.memberships.length}</span></h3>
       {data.memberships.map(g=><button key={g.id} disabled={g.id===groupId} onClick={()=>select(g.id,row.customer,g)} title={g.externalId}>
-        <GroupPicture group={g}/><span>{g.alias||g.name}{g.externalId&&<code>{g.externalId}</code>}</span>
+        <GroupPicture group={g}/><span>{g.alias||g.name} · {t(membershipLabel(g))}{g.externalId&&<code>{g.externalId}</code>}</span>
         {g.id===groupId?<small>{t('当前群')}</small>:<ChevronRight/>}
       </button>)}
     </section>}

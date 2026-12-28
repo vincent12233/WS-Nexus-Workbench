@@ -193,6 +193,7 @@ public static class Desk
             hot=sql.Id("SELECT count(*) FROM crm_profile p INDEXED BY ws_hot CROSS JOIN ws_customer c ON c.id=p.customer WHERE p.hot=1 AND c.archived=0"),
             memberships=sql.Id($"SELECT count(*) FROM ws_member m CROSS JOIN ws_customer c ON c.id=m.customer JOIN ws_group g ON g.id=m.group_id WHERE m.active=1 AND c.archived=0 AND g.watched=1 AND {Groups.MemberVisible} AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)"),
             waiting=sql.Id("SELECT count(*) FROM as_pending WHERE message IS NULL"),
+            conflictCount=Groups.ConflictCount(sql),
             notices=sql.Id("SELECT count(*) "+NoticeSource),
             saved=sql.Id("SELECT count(*) FROM as_pending"),
             analyzed=sql.Id("SELECT count(*) FROM as_request WHERE status IN ('待核对','已核对','已拒绝')"),

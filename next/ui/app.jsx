@@ -51,7 +51,7 @@ const pages = {
   tasks:[CalendarCheck,'跟进中心',Tasks,'跟进任务 阶段看板 到期队列 回访记录'],
   business:[Notebook,'业务管理',Business,'业务流水 入金 台账 跟票 报名 开户 业务自述'],
   analytics:[ChartBars,'数据分析',Analytics,'业务走势 转化分析 统计 首次来源 运营日报 进度 群组入金'],
-  notices:[Bell,'群组提醒',GroupNotices,'提醒 未确认 监控'],
+  notices:[Bell,'群组提醒',GroupNotices,'提醒 未确认 监控 跨群登记核对 登记暂停 唯一有效群'],
   review:[Review,'资料核对',ReviewQueue,'待核对 审核历史 人工核对 证据'],
   enrich:[Files,'智能补档',Enrich,'补档建议 待关联 建议审核 身份待关联 采集 导入私聊'],
   assistant:[Languages,'助手与翻译',Assistant,'AI问答 会话翻译 AI GPT 语言 草稿'],
@@ -600,7 +600,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           <Palette/>
         </button>
         <button class="icon" onClick={toggleTheme} aria-label={themeLabel} title={themeLabel}>{dark?<Sun/>:<Moon/>}</button>
-        <button class={'icon '+(pendingCount+factCount+alerts.due+alerts.notices+alerts.failed?'badge':'')}
+        <button class={'icon '+(pendingCount+factCount+alerts.due+alerts.notices+alerts.failed||alerts.conflictCount?'badge':'')}
           onClick={()=>go('alerts')} aria-label="提醒中心" title="提醒中心"><Bell/></button>
       </header>
       {storage&&<p role="status" aria-label="本机存储状态" class="storage-note">{storage}</p>}

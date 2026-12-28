@@ -17,6 +17,7 @@ FIRST, SECOND = "12345601@g.us", "12345602@g.us"
 GRANT = dict(generation=1, monitorRevision=1, feedVersion=0)
 PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 MEMBER = dict(id="12025550126@c.us", role="admin", pushname="测试昵称", profilePictureURL=PIXEL)
+SECOND_MEMBER = dict(id="12025550136@c.us", role="participant", pushname="另一群成员", profilePictureURL=PIXEL)
 OPAQUE = dict(id="123456789001@lid", role="participant")
 
 
@@ -159,8 +160,11 @@ def check(home, server):
             assert device.sync(call, chat, device.grant(call))["pending"] == 2
         assert call("workspace.snapshot")["customerCount"] == 0
         result = sync()
-        assert result["created"] == 1 and result["pending"] == 1 and result["received"] == 2, result
+        assert result["created"] == 2 and result["pending"] == 1 and result["received"] == 2, result
         assert groups()[FIRST]["members"] == groups()[SECOND]["members"] == 1
+        assert not call("groups.conflicts")["total"]
+        assert {(r["phone"], r["effective_group_code"]) for r in call("customers.list")["rows"]} == {
+            (phone, FIRST), ("+12025550136", SECOND)}
         assert groups()[FIRST]["pending"] == 1 and batches() == 3
         contact, = call("customers.list", q=phone)["rows"]
         assert contact["name"] == MEMBER["pushname"] and call("customers.detail", id=contact["id"])["photo"] == PIXEL
@@ -330,7 +334,7 @@ if __name__ == "__main__":
         server.started, server.release = Event(), Event()
         server.directory = [dict(id=FIRST, subject="同名班"), dict(id=SECOND, subject="同名班")]
         server.rosters = {FIRST: [MEMBER, OPAQUE, dict(id=SELF[1:]+"@c.us", role="participant"),
-                                  dict(id="12025550127@c.us", role="left")], SECOND: [MEMBER]}
+                                  dict(id="12025550127@c.us", role="left")], SECOND: [SECOND_MEMBER]}
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             check(home, server)

@@ -148,6 +148,31 @@ func TestGroupRoster(t *testing.T) {
 	}
 }
 
+func TestGroupRosterSelfAndRawCount(t *testing.T) {
+	h := groupTest(t, false)
+	info := &types.GroupInfo{JID: groupJID(groupA), ParticipantCount: 2, Participants: []types.GroupParticipant{
+		{JID: phoneJID(groupSelf)}, {JID: phoneJID(groupMember)},
+	}}
+	if rows, complete := h.roster(info); !complete || len(rows) != 1 || rows[0]["phone"] != groupMember {
+		t.Fatal("own row must count toward the verified size but not reach CRM", rows)
+	}
+	for _, count := range []int{0, 1, 3} {
+		info.ParticipantCount = count
+		if _, complete := h.roster(info); complete {
+			t.Fatal("size mismatch was treated as a complete roster", count)
+		}
+	}
+	info.ParticipantCount = 2
+	info.Participants[1].JID = types.NewJID("9911223344", types.HiddenUserServer)
+	if _, complete := h.roster(info); complete {
+		t.Fatal("unresolved participant must not prove an absence")
+	}
+	info.Participants[1].JID = phoneJID(groupSelf)
+	if _, complete := h.roster(info); complete {
+		t.Fatal("duplicate own participant must not prove an absence")
+	}
+}
+
 func TestGroupChangesAndProfiles(t *testing.T) {
 	h := groupTest(t, false)
 	h.selectGroup(groupA, groupGrantA, false, true, true)
@@ -189,6 +214,36 @@ func TestGroupChangesAndProfiles(t *testing.T) {
 	h.event(&events.GroupInfo{JID: event.JID, Timestamp: event.Timestamp, Leave: []types.JID{phoneJID(groupSelf)}})
 	if h.watches[groupA] != nil || h.catalog[groupA] != "" || h.profileCount != 0 {
 		t.Fatal("membership not revoked")
+	}
+}
+
+func TestGroupDepartureCause(t *testing.T) {
+	member, other := phoneJID(groupMember), phoneJID("+12025550123")
+	lid := types.NewJID("9988123456", types.HiddenUserServer)
+	otherLID := types.NewJID("9988123457", types.HiddenUserServer)
+	for i, sample := range []struct {
+		sender, pn       *types.JID
+		target           types.JID
+		removed, unknown bool
+	}{
+		{nil, nil, member, false, true},
+		{&other, &member, member, false, true},
+		{&other, nil, lid, false, true},
+		{&member, nil, member, false, false},
+		{nil, &member, member, false, false},
+		{&lid, nil, lid, false, false},
+		{&lid, &member, member, false, false},
+		{&other, nil, member, true, false},
+		{&otherLID, nil, lid, true, false},
+	} {
+		h := groupTest(t, false)
+		h.selectGroup(groupA, groupGrantA, false, true, false)
+		h.event(&events.GroupInfo{JID: groupJID(groupA), Timestamp: time.Now(), Sender: sample.sender,
+			SenderPN: sample.pn, Leave: []types.JID{sample.target}})
+		if len(h.out) != 1 || h.out[0]["kind"] != "退群" || flag(h.out[0], "removed") != sample.removed ||
+			flag(h.out[0], "unknown") != sample.unknown {
+			t.Fatalf("departure %d: %v", i, h.out)
+		}
 	}
 }
 

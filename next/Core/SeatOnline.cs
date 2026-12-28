@@ -225,7 +225,10 @@ internal static class SeatOnline
                 continue;
             }
             string sender=row.FromMe?seat.Account:row.Sender;
-            bool needsReply=!row.FromMe && !backfill && liveAfter!=0 && row.At>=liveAfter &&
+            // The device stamps incoming notifications on a different clock from the
+            // local grant. Bound skew to two minutes without widening history access.
+            bool quiet=liveAfter==0 || row.At<liveAfter && (!row.Fresh || row.At<liveAfter-120);
+            bool needsReply=!row.FromMe && !backfill && !quiet &&
                 (row.MentionsMe || row.QuotedOwnId!="");
             var known=sql.Scalar("""
                 SELECT CASE WHEN m.room<>$p0 OR m.outgoing<>$p2 THEN -1
@@ -263,7 +266,6 @@ internal static class SeatOnline
             latest=sql.Id("""
                 INSERT INTO as_room_message(room,outgoing,sender,body,stamp) VALUES($p0,$p1,$p2,$p3,$p4) RETURNING id
                 """,link.Id,row.FromMe,sender,row.Body,stamp);
-            bool quiet=liveAfter==0 || row.At<liveAfter;
             int mode=backfill?Backfill:quiet?1:0;
             if(row.At==gapEnd)mode=quiet || row.FromMe?Backfill:RecoveredTie;
             sql.Exec("INSERT INTO seat_seen(room,external,message,ack,quiet) VALUES($p0,$p1,$p2,$p3,$p4)",
@@ -352,11 +354,17 @@ internal static class SeatOnline
         var replyTo=quoteId==0?null:Original(sql,link,quoteId);
         string text=attached?"":draft.Trim();
         int through=args.Int("through",-1);
+        bool allowUnread=args.Flag("allowUnread");
         if(!attached && text=="" || draft.Length>16000 || draft.Contains('\0'))throw new ArgumentException("请填写群消息，最多 16,000 字。");
+        // An explicit reply can refer to an older page, including an initially empty
+        // room. Keep its anchor bound to the room and approval, never to last_read.
+        string boundary=allowUnread
+            ? "($p2=0 OR EXISTS(SELECT 1 FROM as_room_message WHERE room=r.id AND id=$p2))"
+            : $"{Unread}=0 AND coalesce((SELECT max(id) FROM as_room_message WHERE room=r.id),0)=$p2";
         if(link.Jid!=args.Text("jid") || sql.Id($"""
-            SELECT 1 FROM as_room r WHERE r.id=$p0 AND r.draft=$p1 AND {Unread}=0 AND
-                coalesce((SELECT max(id) FROM as_room_message WHERE room=r.id),0)=$p2
-            """,link.Id,draft,through)!=1)throw new InvalidOperationException("请读完最新消息并重新核对群聊和草稿。");
+            SELECT 1 FROM as_room r WHERE r.id=$p0 AND r.draft=$p1 AND {boundary}
+            """,link.Id,draft,through)!=1)throw new InvalidOperationException(allowUnread
+                ? "请重新核对群聊和草稿。" : "请读完最新消息并重新核对群聊和草稿。");
         string filename="";
         byte[]? bytes=null;
         if(attached)
@@ -375,7 +383,7 @@ internal static class SeatOnline
             SELECT operation,stamp,substr(operation,34) FROM seat_delivery
             WHERE room=$p0 AND digest=$p1 AND phase IN ('sending','unknown')
             """,r=>new {key=r.GetString(0),stamp=r.GetString(1),name=r.GetString(2)},link.Id,digest).SingleOrDefault();
-        string fingerprint=Hash(new {seat,link.Id,link.Jid,link.Title,draft,through,filename,digest,text,quoteId,replyTo,prior=prior?.key});
+        string fingerprint=Hash(new {seat,link.Id,link.Jid,link.Title,draft,through,allowUnread,filename,digest,text,quoteId,replyTo,prior=prior?.key});
         var original=attached?prior?.name.Split(':',2):null;
         if(attached && original!=null)
         {

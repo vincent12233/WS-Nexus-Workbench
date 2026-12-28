@@ -43,3 +43,23 @@ test('opening at the bottom cannot consume an unseen incoming device message',()
   top=0
   assert.deepEqual(readPayload(device,pane).readIds,[1,2])
 })
+
+test('scrolling across a split message completes coverage only after every line was visible under the same grant',()=>{
+  // A message can fit in the pane and still straddle two scroll positions.
+  let top=60
+  const row={dataset:{liveId:'7',unreadLive:'true'},getBoundingClientRect:()=>({top,bottom:top+80,height:80})}
+  const pane={getBoundingClientRect:()=>({top:0,bottom:100}),querySelectorAll:()=>[row]}
+  for(const role of ['assistant','support','vip']){
+    const device={role,ticket:role,approval:1,autoRead:true,send:true,phase:'online'}
+    top=60
+    assert.equal(readPayload(device,pane),null)
+    top=-50
+    assert.equal(readPayload(device,pane),null) // skipped 10 px
+    top=-30
+    assert.equal(readPayload({...device,approval:2},pane),null)
+    top=60
+    assert.equal(readPayload(device,pane),null) // earlier grant cannot be reused
+    top=-30
+    assert.deepEqual(readPayload(device,pane)?.readIds,[7])
+  }
+})

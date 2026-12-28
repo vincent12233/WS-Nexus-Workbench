@@ -383,6 +383,20 @@ internal sealed partial class GroupSync
 
         object PollGroups(SqliteConnection db)
         {
+            if(roundDuplicates!=null)
+            {
+                // One transaction per pump. A busy database leaves the head queued for retry.
+                if(direct!=null && direct.Connection!=connection)ResetRound();
+                else
+                {
+                    var next=roundRosters.Peek();
+                    stamp=next.time;
+                    SaveRoster(db,next.item,next.roster,next.complete);
+                    roundRosters.Dequeue();
+                    if(roundRosters.Count==0){ResetRound();EndRound();}
+                    return Progress();
+                }
+            }
             if(direct!=null)
             {
                 unsavedName=null;
@@ -424,6 +438,7 @@ internal sealed partial class GroupSync
             if(stream is {Status:"live"})recoveredInterruptions=stream.Interruptions;
             offset=changed=received=created=pending=skipped=unchanged=checkedGroups=0;
             if(rosterIssues.Count>0){rosterIssues.Clear();failedRosters=0;issueRevision++;}
+            ResetRound();
             queue.Clear();
             rosterRetries.Clear();
             stamp=Now;
@@ -521,7 +536,7 @@ internal sealed partial class GroupSync
                         SaveRoster(db,target,roster);
                         return Progress();
                     }
-                    SaveRoster(db,queue.Dequeue(),roster);
+                    StageRoster(queue.Dequeue(),roster,false);
                     break;
             }
             var sql=new ModuleDb(db);
@@ -549,8 +564,42 @@ internal sealed partial class GroupSync
             return Progress();
         }
 
+        // Delay filing until the round has seen all groups. Keep this in memory only,
+        // bound the image payload independently and never commit a truncated group.
+        readonly Queue<(Target item,WahaClient.Roster roster,bool complete,string time)> roundRosters=new();
+        HashSet<string>? roundDuplicates;
+        int roundRows,roundImages;
+        void ResetRound()
+        {
+            roundRosters.Clear();
+            roundRows=roundImages=0;
+            roundDuplicates=null;
+        }
+        void StageRoster(Target item,WahaClient.Roster roster,bool complete)
+        {
+            if((roundRows+=roster.Rows.Length)>250000)
+            {
+                ResetRound();
+                throw new InvalidOperationException("本轮名册超过 25 万行，请缩小监测范围后重试。");
+            }
+            for(int i=0;i<roster.Rows.Length;i++)
+            {
+                var row=roster.Rows[i];
+                if(row.photo is not {Length:>0} image)continue;
+                if(roundImages+image.Length<=16*1024*1024)roundImages+=image.Length;
+                else roster.Rows[i]=row with {photo=null};
+            }
+            roundRosters.Enqueue((item,roster,complete,stamp));
+        }
+
         void EndRound()
         {
+            if(roundRosters.Count!=0)
+            {
+                roundDuplicates=Groups.MultipleGroups(roundRosters.SelectMany(x=>x.roster.Rows.Select(m=>(m.phone,x.item.Key))));
+                phase="roster";
+                return;
+            }
             retrySeconds=5;
             nextCheck=Environment.TickCount64+30000;
             lastComplete=Now;rounds++;
@@ -615,12 +664,14 @@ internal sealed partial class GroupSync
             Validate(sql);
             int applied=0,review=0,createdNow=0,ignored=0,duplicates=0,conflicts=0;
             var joined=new List<(Target Target,WahaClient.GroupMember Member)>();
-            foreach(var change in changes)
-            {
-                var target=directory.ContainsKey(change.Group)?sql.Rows("""
+            Target EventTarget(WahaClient.GroupChange change)=>directory.ContainsKey(change.Group)?sql.Rows("""
                     SELECT id,version FROM ws_group WHERE account='' AND generation=$p0 AND external_id=$p1 AND watched=1
                     """,r=>new Target(r.GetInt32(0),change.Group,r.GetInt32(1)),generation,change.Group).SingleOrDefault():default;
-                if(!EventWatched(target,change)){ignored++;continue;}
+            var ready=changes.Select(change=>(change,target:EventTarget(change))).Where(x=>EventWatched(x.target,x.change)).ToArray();
+            ignored+=changes.Count-ready.Length;
+            var simultaneous=Groups.MultipleGroups(ready.Select(x=>(x.change.Member.phone,x.change.Group)));
+            foreach(var (change,target) in ready)
+            {
                 var member=change.Member;
                 // A replay can list several participants in a different order.
                 var key=SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {change.Id,member.identity}));
@@ -631,7 +682,7 @@ internal sealed partial class GroupSync
                         generation,groupId=target.Id,stamp=change.Stamp,kind=change.Kind,source=SourcePrefix+Convert.ToHexString(key),
                         member.identity,member.phone,member.role,member.name,member.photo,
                         evidence=(direct==null?"WAHA · group.v2.participants · ":"设备直连 · 群成员变动 · ")+change.Kind
-                    }));
+                    }),simultaneous);
                 }
                 // Only a rejected duplicate has made no writes. Never suppress
                 // storage, identity or permission failures for the rest of the batch.
@@ -812,7 +863,7 @@ internal sealed partial class GroupSync
                     if(single!=null)approvedPeers.RemoveWhere(x=>x.Peer.GroupId==item.Id);
                     foreach(var row in rows)EnqueueProfile(item,row,single!=null);
                 }
-                int ignored=roster.Skipped+(same?0:rows.Length-count-issues);
+                int ignored=roster.Skipped+(same?0:Math.Max(0,rows.Length-count-issues));
                 NoteRoster(item,complete?"done":"partial");
                 if(single!=null)
                 {
@@ -823,7 +874,7 @@ internal sealed partial class GroupSync
                 if(same)unchanged++;
                 received+=count;pending+=issues;created+=added;skipped+=ignored;
             }
-            if(rows.Length==0){Recorded();return;}
+            if(rows.Length==0 && !complete){Recorded();return;}
             // Repeated content still proves presence at the new observation time.
             // Advance only members actually applied by that exact batch; an absent
             // or unresolved member is never evidence of a departure or a return.
@@ -849,10 +900,12 @@ internal sealed partial class GroupSync
                 {
                     int advanced=sql.Exec($"""
                         UPDATE ws_member SET stamp=$p2 WHERE group_id=$p0 AND active=1 AND stamp<$p2
+                          AND NOT EXISTS(SELECT 1 FROM ws_group_filing f WHERE f.generation=$p3 AND f.phone=ws_member.phone
+                            AND f.group_id IS NOT ws_member.group_id)
                           AND id IN (SELECT e.member FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
                             WHERE e.group_id=$p0 AND e.source GLOB $p1 AND e.kind='baseline'
                               AND e.status='applied' AND {Groups.EventNumbersAllowed})
-                        """,item.Id,pattern,stamp);
+                        """,item.Id,pattern,stamp,generation);
                     if(Groups.ReconcileRoster(sql,item.Id,item.Key,rows,stamp)>0 || advanced>0)
                     {
                         if(direct!=null && direct.Connection!=connection)return;
@@ -865,10 +918,10 @@ internal sealed partial class GroupSync
             }
             var batch=prefix+previous.id;
             var result=Groups.InTransaction(db,tx,"groups.roster",
-                JsonSerializer.SerializeToElement(new {generation,groupId=item.Id,stamp,batch,rows,complete,expected=rows.Length}));
+                JsonSerializer.SerializeToElement(new {generation,groupId=item.Id,stamp,batch,rows,complete,expected=rows.Length}),roundDuplicates);
             var totals=JsonSerializer.SerializeToElement(result);
             int count=totals.Int("count"),issues=totals.Int("pending");
-            LogBatch(sql,"群名册 · "+item.Key,rows.Length+roster.Skipped,count,issues);
+            LogBatch(sql,"群名册 · "+item.Key,rows.Length+roster.Skipped+totals.Int("absent"),count,issues);
             if(direct!=null && direct.Connection!=connection)return;
             tx.Commit();
             Committed=true;

@@ -9,6 +9,7 @@ import { reports } from './analytics.jsx'
 import { call } from './api.js'
 import { homeCards } from './home-cards.mjs'
 import { Page, Tabs, Empty, Pager, Status, CustomerPicker } from './modules.jsx'
+import { GroupConflicts } from './groups-registration.jsx'
 
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'left',pins:[],tone:'studio',
@@ -218,7 +219,7 @@ const jumps=[
   ['待关联私聊','enrich','pending',Contacts,'waiting'],['接收失败','automation','batches',Radio,'failed'],
   ['备份与恢复','maintenance','backups',Vault]
 ]
-const eventLabels={join:'加入',rejoin:'重新加入',remove:'被移出',leave:'退出'}
+const eventLabels={join:'加入',rejoin:'重新加入',remove:'已移除',leave:'已退群',unknown:'已离群（原因未知）'}
 export function Alerts({go,alerts,pendingCount,factCount,demo,options,configure,refresh,notify}) {
   const defer=async minutes=>{
     if(await configure({deferDue:minutes?Date.now()+minutes*60000:0}))
@@ -237,12 +238,14 @@ export function Alerts({go,alerts,pendingCount,factCount,demo,options,configure,
     </div>}
     {jumps.map(([label,key,tab,Icon,count])=><button class="row" onClick={()=>go(key,{tab,...(count==='failed'?{state:'失败',current:true}:{})})}>
       <Icon/>{label}<small>{count?counts[count]:key==='maintenance'&&!demo&&!alerts.backup?'尚未自动备份':''}</small><ChevronRight/></button>)}
-    <button class="row" onClick={()=>go('notices')}><Users/>群组提醒<small>{alerts.notices}</small><ChevronRight/></button>
+    <button class="row" onClick={()=>go('notices')}><Users/>群组提醒<small>{alerts.notices}
+      {!!alerts.conflictCount&&' · 跨群登记暂停 '+alerts.conflictCount+' 人'}</small><ChevronRight/></button>
 
   </>
 }
 
-export function GroupNotices({go,alerts,active,revision}) {
+export function GroupNotices({go,alerts,active,revision,refresh}) {
+  const [review,setReview]=useState(false)
   const [offset,setOffset]=useState(0)
   const [rows,setRows]=useState(alerts.events)
   const [error,setError]=useState('')
@@ -254,13 +257,16 @@ export function GroupNotices({go,alerts,active,revision}) {
     else call('desk.notices',{offset}).then(d=>{if(live)setRows(d.rows)}).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
   },[offset,active,revision])
-  return <Page title="群组提醒" icon={Bell} subtitle={alerts.notices+' 条待确认'}>
+  return <Page title="群组提醒" icon={Bell} subtitle={alerts.notices+' 条待确认'}
+    actions={<button class={'btn'+(alerts.conflictCount?' attention':'')} onClick={()=>setReview(true)}>
+      跨群登记核对{!!alerts.conflictCount&&' · 暂停 '+alerts.conflictCount+' 人'}</button>}>
     {error&&<p role="alert">{error}</p>}
     {rows.map(e=><button class="row desk-message" key={e.eventId} onClick={()=>go('groups',{...e,tab:'events'})}>
       <Users/>{e.name||'待核对成员'} {eventLabels[e.kind]||'变更'} {e.group}<small>{e.stamp}</small><ChevronRight/>
     </button>)}
-    {!rows.length&&<Empty>没有待确认的群组提醒</Empty>}
+    {!rows.length&&<Empty>{alerts.conflictCount?'没有其他待确认的群组提醒':'没有待确认的群组提醒'}</Empty>}
     <Pager offset={offset} total={alerts.notices} limit={30} onChange={setOffset}/>
+    {active&&review&&<GroupConflicts close={()=>setReview(false)} refresh={refresh}/>}
   </Page>
 }
 

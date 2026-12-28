@@ -125,7 +125,7 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
   const [failed,showFailures]=useState(false)
   const gap=r?.gap
   const recent=r?.lastLive||r?.lastComplete
-  const receiving=!r?'未接收':room?'已选 '+(r.watching?.length||0)+' 个群':
+  const receiving=!r?'未接收':room?(r.allRooms?'全部群聊 · ':'已选 ')+(r.watching?.length||0)+' 个群':
     r.peer?'指定私聊':r.knownOnly?'指定范围':r.includeArchived?'含归档私聊':'当前授权范围'
   const readMode=!item.connected?'未连接':r.autoRead?'回传已开启':'仅本地阅读'
   const recovery=item.gapCount&&item.gapId!==gap?.marker?'断线记录待核对':
@@ -166,7 +166,7 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
     <GapControl {...{item,notify}}/>
     {item.gapCount>0&&<GapReminder key={item.gapId} {...{item,notify,reload}}/>}
     {r&&!gap?.supported&&<small>当前连接不支持按断线区间请求文字，请对照手机核对。</small>}
-    {room&&r?.catalogReady&&!r.watching?.length&&<p>请进入会话列表，在「在线群目录」选择要接收的群。</p>}
+    {room&&r?.catalogReady&&!r.allRooms&&!r.watching?.length&&<p>请进入会话列表，在「在线群目录」选择要接收的群。</p>}
     {details&&actions&&<ActiveConnections inChat connections={{rows:r?[r]:[],errors:item.stopped?[item.stopped]:[]}} go={go} notify={notify}/>}
   </article>
 }

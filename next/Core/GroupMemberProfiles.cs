@@ -11,7 +11,7 @@ public static partial class Groups
     internal static int SetChannel(ModuleDb sql,int groupId,string channel)=>new Store(sql).SetChannel(groupId,channel);
     internal static int ReconcileRoster(ModuleDb sql,int groupId,string group,WahaClient.GroupMember[] rows,string stamp) =>
         new Store(sql).ReconcileRoster(groupId,group,rows,stamp);
-    internal static ProfileTarget? MissingProfile(ModuleDb sql,Peer row)=>new Store(sql).MissingProfile(row);
+    internal static ProfileTarget? MissingProfile(ModuleDb sql,Peer row,bool refresh=false)=>new Store(sql).MissingProfile(row,refresh);
     internal static (bool Name,bool Photo) CompleteProfile(ModuleDb sql,ProfileTarget expected,string name,string photo)=>
         new Store(sql).CompleteProfile(expected,name,photo);
 
@@ -58,14 +58,15 @@ public static partial class Groups
         static string ProfileRows=>$"""
             SELECT m.id,c.id,c.version,m.stamp,
                 {Workspace.MissingName},
-                c.avatar IS NULL AND coalesce(p.avatar_data,'')='' AND NOT EXISTS(
+                c.avatar IS NULL AND NOT EXISTS(
                     SELECT 1 FROM crm_history h WHERE h.customer=c.id AND h.verb='更换头像'),
-                m.identity,m.phone
+                m.identity,m.phone,coalesce(p.avatar_data,'')=''
             FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
             JOIN ws_group_identity i ON i.generation=g.generation AND i.identity=m.identity AND i.phone=m.phone
             LEFT JOIN crm_profile p ON p.customer=c.id
             WHERE g.generation=$p0 AND g.account='' AND g.id=$p1 AND g.external_id=$p2 AND g.watched=1
-              AND m.active=1 AND coalesce(p.locked,0)=0 AND {ProfileReadable}
+              AND m.active=1 AND coalesce(p.locked,0)=0 AND p.merged_into IS NULL
+              AND {FilingAllowed} AND {ProfileReadable} AND {PortraitGrant}
             """;
 
         // A repeated roster may have arrived while a customer was locked. Reapply
@@ -88,22 +89,24 @@ public static partial class Groups
 
         // Use the same current member, owner and permissions before each remote read
         // and again before saving its response. Never treat a LID as a phone number.
-        public ProfileTarget? MissingProfile(Peer row) =>
+        public ProfileTarget? MissingProfile(Peer row,bool refresh=false) =>
             sql.Rows(ProfileRows+" AND m.identity=$p3 AND m.phone=$p4 AND g.version=$p5",
                 r=>new ProfileTarget(row,r.GetInt32(0),r.GetInt32(1),r.GetInt32(2),r.GetString(3),
-                    r.GetBoolean(4),r.GetBoolean(5)),generation,row.GroupId,row.Group,row.Identity,row.Phone,row.GroupVersion)
+                    r.GetBoolean(4),r.GetBoolean(5) && (refresh || r.GetBoolean(8))),
+                    generation,row.GroupId,row.Group,row.Identity,row.Phone,row.GroupVersion)
                 .SingleOrDefault(t=>t.Name || t.Photo);
 
         public (bool Name,bool Photo) CompleteProfile(ProfileTarget expected,string name,string photo)
         {
-            if(MissingProfile(expected.Peer)!=expected)return (false,false);
+            if(MissingProfile(expected.Peer,expected.Photo)!=expected)return (false,false);
             name=expected.Name?WahaClient.GroupLabel(expected.Peer.Phone,name):"";
             photo=expected.Photo?InlinePhoto(photo):"";
+            if(photo!="" && Workspace.KeepLocalPortrait(sql,expected.Customer,photo)!="")photo="";
             if(name=="" && photo=="")return (false,false);
             if(name!="")sql.Exec("""
                 UPDATE ws_member SET name=$p1 WHERE id=$p0 AND name IN ('',phone)
                 """,expected.Member,name);
-            if(SyncProfiles(expected.Peer.GroupId,memberId:expected.Member,photo:photo)==0)return (false,false);
+            if(SyncProfiles(expected.Peer.GroupId,memberId:expected.Member,photo:photo,refreshPhoto:photo!="")==0)return (false,false);
             return (name!="",photo!="");
         }
 
@@ -117,7 +120,7 @@ public static partial class Groups
                  AND ($p3 OR (m.id=$p4 AND m.customer=$p5 AND c.version=$p6 AND m.stamp=$p7))
                  ORDER BY m.id
                 """,r=>new ProfileTarget(new Peer(groupId,key,r.GetString(6),r.GetString(7),args.Int("version")),r.GetInt32(0),
-                    r.GetInt32(1),r.GetInt32(2),r.GetString(3),r.GetBoolean(4),r.GetBoolean(5)),
+                    r.GetInt32(1),r.GetInt32(2),r.GetString(3),r.GetBoolean(4),r.GetBoolean(5) && r.GetBoolean(8)),
                 generation,groupId,key,all,args.Int("id"),args.Int("customer"),args.Int("customerVersion"),args.Text("stamp"))
                 .Where(t=>t.Name||t.Photo).ToList();
         }
@@ -127,7 +130,7 @@ public static partial class Groups
             if(args.Int("generation",-1)!=generation)return new {available=false};
             int groupId=args.Int("groupId"),customer=args.Int("customer");
             var detail=sql.Rows($"""
-                SELECT coalesce(p.assistant,'') AS assistant,
+                SELECT coalesce(p.assistant,'') AS assistant,c.group_name,coalesce(p.group_code,'') AS group_code {FilingColumns},
                   (SELECT max(stamp) FROM ws_group_speech s WHERE s.customer=c.id AND s.phone=m.phone AND s.group_id=g.id) AS lastSpeech,
                   (SELECT verb FROM crm_history h WHERE h.customer=c.id AND
                      (CASE WHEN json_valid(detail) THEN detail->>'$.name[1]' END=c.name OR
@@ -137,15 +140,15 @@ public static partial class Groups
                      (verb='更换头像' OR (verb='私聊同步' AND detail LIKE '%头像%') OR
                        (verb='群组同步' AND detail LIKE '% · 补齐头像')) ORDER BY h.id DESC LIMIT 1) AS photoSource
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
-                LEFT JOIN crm_profile p ON p.customer=m.customer
+                LEFT JOIN crm_profile p ON p.customer=m.customer {FilingJoin}
                 WHERE g.account='' AND g.generation=$p0 AND g.id=$p1 AND m.id=$p2 AND c.id=$p3 AND c.version=$p4
                   AND m.stamp=$p5 AND {PortraitAllowed}
                 """,Row,generation,groupId,args.Int("id"),customer,args.Int("version"),args.Text("stamp")).SingleOrDefault();
             if(detail==null)return new {available=false};
             var memberships=sql.Rows($"""
-                SELECT g.id,g.name,g.alias,g.external_id AS externalId,{GroupPictures.MonitorKey} AS picture
+                SELECT g.id,g.name,g.alias,g.external_id AS externalId,m.kind,m.active,{GroupPictures.MonitorKey} AS picture
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
-                WHERE g.account='' AND g.generation=$p0 AND m.customer=$p1 AND m.active=1 AND {PortraitAllowed}
+                WHERE g.account='' AND g.generation=$p0 AND m.customer=$p1 AND {PortraitAllowed}
                 ORDER BY g.id=$p2 DESC,g.name,g.id
                 """,Row,generation,customer,groupId);
             var accounts=sql.Rows("""

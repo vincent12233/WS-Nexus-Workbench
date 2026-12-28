@@ -159,7 +159,7 @@ test('image and preview requests are independent and recheck consent before load
 
 const preview={...portrait,request:'2'.repeat(32),thumbnail:true};
 const capture={...preview,request:'3'.repeat(32),capture:true};
-test('background portraits have an independent preview-only slot with scoped cancellation',async t=>{
+test('background portraits have an independent slot with scoped cancellation',async t=>{
     const {helper,packets,socket,ev,mode}=fixture();
     mode.all=false;
     ev.emit('contacts.upsert',[{id:peer,name:'saved',notify:'nickname'}]);
@@ -226,6 +226,45 @@ test('portrait capture respects permission changes, archive checks, identity, re
     await helper.lookup(capture);
     assert.equal(packets.length,0);
     assert.equal(downloads,1);
+});
+
+test('linked private portraits use the original, enforce media and size, and never expose a private contact name',async t=>{
+    const {helper,packets,socket,ev,mode,blocked}=fixture();
+    const query={...capture,thumbnail:false,customerPortrait:true};
+    ev.emit('contacts.upsert',[{id:peer,name:'private note',notify:'public name'}]);
+    let size=512*1024+1,requests=0;
+    socket.profilePictureUrl=async(jid,type)=>{
+        requests++;
+        assert.equal(jid,peer);
+        assert.equal(type,'image');
+        return 'https://pps.whatsapp.net/original';
+    };
+    t.mock.method(globalThis,'fetch',async()=>new Response(Buffer.alloc(size)));
+    await helper.lookup(query);
+    const row=packets.pop();
+    assert.equal(row.customerPortrait,true);
+    assert.equal(row.thumbnail,false);
+    assert.equal(row.name,undefined);
+    assert.equal(row.pushname,undefined);
+    assert.equal(Buffer.from(row.data,'base64').length,size);
+    size=4*1024*1024+1;
+    await helper.lookup({...query,publicName:true});
+    const large=packets.pop();
+    assert.equal(large.data,'');
+    assert.equal(large.pushname,'public name');
+    const deny=async fields=>{
+        await helper.lookup({...query,...fields});
+        assert.equal(packets.pop().result,'unavailable');
+    };
+    await deny({capture:false});
+    await deny({thumbnail:true});
+    await deny({customerPortrait:false});
+    mode.media=false;await deny();
+    mode.media=true;blocked.add(peer);await deny();
+    assert.equal(requests,2);
+    blocked.clear();
+    socket.profilePictureUrl=async()=>{mode.media=false;return 'https://pps.whatsapp.net/original';};
+    await deny();
 });
 
 test('private name capture returns only the public label and needs no media access',async()=>{

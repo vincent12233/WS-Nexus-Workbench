@@ -51,31 +51,33 @@ def check_customer(call, phone, name, photo):
     return customer
 
 
-def lookup(device, index):
+def lookup(device, index, linked=CONTACT):
     def requests():
         return [r for r in device.commands("desktop-contact") if r.get("capture") and not r.get("cancel")]
 
     q = wait(requests, lambda rows: len(rows) > index)[index]
-    assert q["thumbnail"] is True and q["capture"] is True and q["photo"] is True
+    assert q["thumbnail"] == (q["phone"] != linked) and q["capture"] is True and q["photo"] is True
+    assert q["customerPortrait"] == (q["phone"] == linked)
     return q
 
 
 def respond(device, command, **changes):
     reply = dict(request=command["request"], connectionId=command["connectionId"], phone=command["phone"],
-                 capture=True, thumbnail=True, result="ok", data=solid_png())
+                 capture=True, thumbnail=command["thumbnail"], customerPortrait=command.get("customerPortrait", False),
+                 result="ok", data=solid_png())
     device.emit("desktop-contact", **(reply | changes))
 
 
-def connect(call, runtime, portraits, ready=True, profile_names=False, media=True):
-    device = HistoryDevice(runtime).profile(SELF)
+def connect(call, runtime, portraits, ready=True, profile_names=False, media=True, account_code="A", me=SELF):
+    device = HistoryDevice(runtime).profile(me)
     args = dict(scope="all", media=media)
-    ticket = call("device.probe", **grant(call), **args, me=SELF, consent=True)["ticket"]
+    ticket = call("device.probe", **grant(call, account_code), **args, me=me, consent=True)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
     call("device.start", ticket=ticket, **args, background=True, confirm=True, portraits=portraits, profileNames=profile_names)
     until(lambda: device.commands("sync-settings"))
     if ready:
         device.emit("archive-ready")
-    assert progress(call)["portraits"] == portraits
+    assert next(r for r in call("device.list")["rows"] if r["account"] == account_code)["portraits"] == portraits
     return device, ticket
 
 
@@ -111,7 +113,7 @@ def private_names(call, runtime):
     device, ticket = connect(call, runtime, True, profile_names=True)
     device.private("保持锁定", phone=locked)
     device.private("有头像和姓名", phone=OTHER)
-    command = lookup(device, 0)
+    command = lookup(device, 0, linked=OTHER)
     assert command["phone"] == OTHER and command["publicName"]
     respond(device, command, publicName=True, pushname="会话昵称")
     wait(lambda: progress(call), lambda r: r["namesSaved"] == r["portraitsSaved"] == 1)
@@ -216,7 +218,7 @@ def isolation(call, runtime):
     assert until(lambda: call("device.contactPoll", **preview).get("photo")) == PHOTO
     check_customer(call, CONTACT, "原姓名", "")
 
-    # Protect a customer manually updated while the remote thumbnail was in flight.
+    # Protect a customer manually updated while the remote original was in flight.
     call("customers.save", id=card["id"], version=card["version"], photo=flat_png())
     respond(device, first)
     wrong = [dict(capture=False), dict(thumbnail=False), dict(phone=OTHER), dict(data="bm90YW5pbWFnZQ==")]
@@ -241,12 +243,65 @@ def isolation(call, runtime):
     call("device.stop", ticket=ticket)
 
 
+def upgrade(call, runtime):
+    bind(call, "A", "assistant")
+    call("assistant.authorize", account="A", archive=True, media=True)
+    card = group_chat(call, "已关联客户", CONTACT)
+    version = card["version"]
+    for image in (PHOTO, flat_png()):
+        device, ticket = connect(call, runtime, True)
+        respond(device, lookup(device, 0), data=image.split(",")[1])
+        wait(lambda: progress(call), lambda row: row["portraitsSaved"] == 1)
+        version += 1
+        assert check_customer(call, CONTACT, "已关联客户", image)["version"] == version
+        call("device.stop", ticket=ticket)
+
+    for fields, reason in [
+        (dict(data=flat_png().split(",")[1]), "一致"),
+        (dict(data=solid_png()), "尺寸较小"),
+        (dict(data="!broken!"), "未提供"),
+        (dict(customerPortrait=False), "核实"),
+        (dict(data="", retryPhoto="limited"), "受限"),
+    ]:
+        device, ticket = connect(call, runtime, True)
+        respond(device, lookup(device, 0), **fields)
+        status = wait(lambda: call("device.contactSources", id=card["id"], version=version),
+                      lambda result: reason in result["sources"][0]["portraitStatus"])
+        assert status["source"] == "设备自动同步"
+        assert progress(call)["portraitsSaved"] == 0
+        assert check_customer(call, CONTACT, "已关联客户", flat_png())["version"] == version
+        device.private("头像失败仍可收信")
+        wait(lambda: progress(call), lambda row: row["liveReceived"] == 1)
+        call("device.stop", ticket=ticket)
+
+
+def concurrent(call, runtime):
+    for code in ("A", "B"):
+        bind(call, code, "assistant")
+        call("assistant.authorize", account=code, archive=True, media=True)
+    card = group_chat(call, "两路私聊", CONTACT)
+    call("workspace.start", customerId=card["id"], account="B")
+    first, ticket = connect(call, runtime, True)
+    late = lookup(first, 0)
+    second, other = connect(call, runtime, True, account_code="B", me="+12025550191")
+    respond(second, lookup(second, 0))
+    wait(lambda: call("device.list"), lambda status: sum(r["portraitsSaved"] for r in status["rows"]) == 1)
+    # The earlier request returns a *larger* file, but was approved for an old version.
+    respond(first, late, data=flat_png().split(",")[1])
+    first.private("继续收信", phone=OTHER)
+    assert lookup(first, 1)["phone"] == OTHER
+    assert check_customer(call, CONTACT, "两路私聊", PHOTO)["version"] == card["version"]+1
+    call("device.stop", ticket=ticket)
+    call("device.stop", ticket=other)
+
+
 def waha(call, mock):
     mock.RequestHandlerClass = Portraits
     mock.lookups, mock.busy, mock.avatar = [], False, PHOTO
     account(call)
     call("assistant.authorize", account="A", archive=True, media=True)
-    mock.profile = dict(name="通讯录私有备注", pushname="公开显示名")
+    mock.profile = dict(name="通讯录私有备注", pushname="公开显示名", photo=PHOTO)
+    mock.avatars = {jid(CONTACT): flat_png()}
     group_customer(call, CONTACT, CONTACT)
     mock.chats[0]["archived"] = False
 
@@ -264,7 +319,7 @@ def waha(call, mock):
     row = wait(lambda: progress(call), lambda row: row["portraitsSaved"] == 2)
     assert row["portraits"] and sorted(mock.lookups) == [jid(CONTACT), jid(OTHER)]
     assert row["namesSaved"] == 1
-    check_customer(call, CONTACT, "公开显示名", PHOTO)
+    check_customer(call, CONTACT, "公开显示名", flat_png())
     check_pending(call, OTHER)
     assert call("workspace.snapshot")["customerCount"] == 1
     call("device.stop", ticket=ticket)
@@ -277,6 +332,9 @@ if __name__ == "__main__":
         direct(home, runtime)
         with TemporaryDirectory() as other, workspace(other, create=True) as call:
             isolation(call, runtime)
+        for check in (upgrade, concurrent):
+            with TemporaryDirectory() as test, workspace(test, create=True) as call:
+                check(call, runtime)
     with TemporaryDirectory() as home, workspace(home, create=True) as call, server() as mock:
         waha(call, mock)
     print("Automatic private portraits, live receipt, grants, CRM safeguards and delayed linkage passed.")

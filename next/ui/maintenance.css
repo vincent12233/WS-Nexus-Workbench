@@ -1,4 +1,13 @@
 .mt-stack { display: grid; gap: 14px; min-width: 0; font-size: 13px; color: var(--body) }
+.mt-storage .mt-stack { align-content:start }
+.mt-cache-main,.mt-cache-result { padding:20px; border:1px solid var(--rule); border-radius:var(--radius-lg); background:var(--paper); min-width:0 }
+.mt-cache-main { display:grid; gap:12px; background:linear-gradient(115deg,var(--paper),color-mix(in srgb,var(--selected) 46%,var(--paper))) }
+.mt-cache-main [role=status] { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 15px }
+.mt-cache-main strong { color:var(--accent); font-size:28px; line-height:1.3; font-variant-numeric:tabular-nums }
+.mt-cache-main progress { width:100%; height:9px; accent-color:var(--accent) }
+.mt-storage .field input { width:100%; min-width:0 }
+.mt-cache-result { gap:6px }
+.mt-memory { border-top:1px solid var(--rule); padding-top:16px; gap:8px; font-variant-numeric:tabular-nums }
 .mt-stack .form-actions { margin-top: 4px }
 .mt-stack label { overflow-wrap: anywhere }
 .mt-stack input[type=file] { width: 100%; margin-block: 6px }
@@ -80,6 +89,7 @@
   --tone:var(--accent); --wash:var(--selected); gap:10px; font-size:13px; color:var(--body); min-height:62px;
   padding:10px 14px; background:var(--rail); border:1px solid var(--rule); border-radius:12px;
 }
+.account-scopes button[data-scope=connected] { --tone:var(--success-ink); --wash:var(--success-wash) }
 .account-scopes button[data-scope=attention] { --tone:var(--alert); --wash:var(--tint) }
 .account-scopes button[aria-pressed=true],.account-scopes button:hover {
   color:var(--tone); border-color:color-mix(in srgb,var(--tone) 38%,var(--rule)); background:var(--wash);
@@ -88,7 +98,7 @@
 .account-scopes button svg { color:var(--tone); width:18px; height:18px }
 .account-scopes button strong { margin-left:auto; font-size:22px; font-weight:620 }
 .account-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,300px),1fr)); gap: 14px; margin-top: 14px }
-.account-cards .account-card { box-shadow:var(--panel-shadow); background:linear-gradient(142deg,color-mix(in srgb,var(--wash) 48%,transparent),transparent 40%),var(--surface) }
+.account-cards .account-card { box-shadow:var(--panel-shadow); background:var(--surface) }
 .account-cards .account-card:focus-within { border-color:var(--signal) }
 .account-card .account-issue { display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; font-size:13px; color:var(--alert); background:var(--tint) }
 .account-card .account-issue svg { flex:none }
@@ -109,10 +119,10 @@
 .account-card header small { display: block; margin-top: 2px; color: var(--quiet); font-size: 12px; overflow-wrap: anywhere }
 .account-card header .ant-tag { margin: 0; align-self: start }
 .account-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--tone); background: var(--wash) }
-.account-card dl { display: grid; gap: 7px; margin: 0; font-size: 13px }
+.account-card dl { display: grid; gap: 8px; margin: 0; font-size: 13px }
 .account-card dl>div { display: flex; gap: 12px }
 .account-card dt { flex: none; width: 60px; color: var(--quiet) }
-.account-card dd { margin: 0; min-width: 0; color: var(--body); overflow-wrap: anywhere }
+.account-card dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
 .account-card footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--rule) }
 .account-card footer .btn { height: 32px; padding-inline: 11px; font-size: 13px }
 .account-card footer .more-actions { margin-left: auto }

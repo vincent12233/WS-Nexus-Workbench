@@ -556,7 +556,7 @@ def check(context, home, runtime):
         live(reopened,other)
         # B alone granted portrait access. The pending portrait must stay in
         # that inbox until a matching CRM record is independently created.
-        request = lookup(second_device, 0)
+        request = lookup(second_device, 0, linked=None)
         assert request["phone"] == unlinked
         respond(second_device, request)
         with workspace(home) as peer:

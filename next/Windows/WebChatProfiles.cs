@@ -4,7 +4,7 @@ namespace Nexus.Windows;
 
 // WebView2 locks files after a view closes. Only a marker in "active" can
 // reopen a profile. Retire that marker synchronously, then reclaim the cache.
-internal sealed class WebChatProfiles
+internal sealed partial class WebChatProfiles
 {
     static readonly object Gate = new();
     readonly string root, active;

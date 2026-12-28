@@ -19,6 +19,23 @@ test('partial roster and wrong group',async()=>{
     assert.equal((await readRoster(async()=>({content:[{...response.content[0],attrs:{id:jid,size:'5'}}]}),jid)).complete,false);
     await assert.rejects(readRoster(async()=>response,'999999999@g.us'));
 });
+
+test('desktop roster keeps completeness only after a single verified self exclusion and an exact raw count',async()=>{
+    const self=person=>person.identity===lid.attrs.jid;
+    const read=(content,size,opts={})=>readRoster(async()=>({content:[{tag:'group',attrs:{id:jid,size},content}]}),
+        jid,{withRoles:true,exclude:self,confirmedSelf:self,...opts});
+    const full=await read([lid,linked],'2');
+    assert.equal(full.complete,true);
+    assert.deepEqual(full.people.map(p=>p.phone),['+12025550101']);
+    for(const size of ['1','3',undefined])assert.equal((await read([lid,linked],size)).complete,false);
+    assert.equal((await read([lid,linked],'2',{confirmedSelf:undefined})).complete,false);
+    assert.equal((await read([lid,linked],'2',{exclude:()=>true,confirmedSelf:()=>true})).complete,false);
+    assert.equal((await read([lid,linked],'2',{confirmedSelf:()=>false})).complete,false);
+    const unresolved=participant({jid:'888@lid'});
+    assert.equal((await read([lid,linked,unresolved],'3')).complete,false);
+    const duplicate=participant({jid:'889@lid',phone_number:linked.attrs.phone_number});
+    assert.equal((await read([lid,linked,duplicate],'3')).complete,false);
+});
 test('scoped participant metadata uses inline portraits only',async()=>{
     const people=[participant({...linked.attrs,notify:' 昵称 ',photo:'data:image/png;base64,AA=='}),
         participant({...lid.attrs,photo:'https://external.invalid/picture'})];
@@ -49,6 +66,32 @@ test('a removal requires a distinct actor on a verified address, including the L
     assert.equal(removed({participant:actor,participant_lid:'999@lid'},lid),true);
     assert.equal(removed({participant:'999@lid',participant_pn:linked.attrs.phone_number}),undefined);
     assert.equal(removed({participant:actor}),true);
+});
+
+test('unattributed or incomparable remove events stay distinct from voluntary departures',()=>{
+    const event=(attrs={},target=linked,tag='remove')=>membershipNotice({...notice,attrs:{...notice.attrs,...attrs},
+        content:[{tag,content:[target]}]},jid)[0];
+    const actor='12025550102@s.whatsapp.net';
+    for(const row of [event(),event({participant:'invalid'}),event({participant:actor},lid),
+        event({participant:actor,participant_pn:linked.attrs.phone_number})]){
+        assert.equal(row.kind,'退群');
+        assert.equal(row.unknown,true);
+        assert.equal(row.removed,undefined);
+    }
+    for(const row of [event({},linked,'leave'),event({participant:linked.attrs.jid}),
+        event({participant:linked.attrs.phone_number}),event({participant:lid.attrs.jid},lid)]){
+        assert.equal(row.kind,'退群');
+        assert.equal(row.unknown,undefined);
+        assert.equal(row.removed,undefined);
+    }
+    assert.equal(event({participant:actor}).removed,true);
+    assert.equal(event({participant:actor}).unknown,undefined);
+    assert.equal(event({},linked,'add').unknown,undefined);
+    // The same participant cannot have both unknown and confirmed reasons in one notification.
+    let issue=false;
+    assert.deepEqual(membershipNotice({...notice,content:['remove','leave'].map(tag=>({tag,content:[linked]}))},
+        jid,()=>{issue=true}),[]);
+    assert.equal(issue,true);
 });
 
 test('malformed roster cannot authorize mass departures; partial counts remain non-authoritative',async()=>{
@@ -95,6 +138,38 @@ test('rosters and notices reject contradictory member addresses before using inl
         assert.deepEqual(person,{identity:'218@lid',phone:'+12025550101',name:'昵称',photo:'data:image/png;base64,AA=='});
         assert.deepEqual(join(attrs)[0],{jid,at:1000,source:'test',kind:'进群',...person});
     }
+});
+
+test('monitor originals require a current watched member and never survive a departure',async t=>{
+    const socket={ev:new EventEmitter(),ws:new EventEmitter()},packets=[];
+    const profiles=monitorProfiles(socket,{selected:()=>true,own:()=>false,emit:(state,data)=>packets.push({state,...data})});
+    const token='a'.repeat(32),identity=linked.attrs.jid,phone='+12025550101';
+    const command={request:'d'.repeat(32),jid,token,identity,phone,name:false,photo:true,customerPortrait:true};
+    const sizes=[];
+    socket.profilePictureUrl=async(id,size)=>{sizes.push([id,size]);return 'https://pps.whatsapp.net/picture';};
+    const payload=Buffer.alloc(512*1024+1);
+    let throttled=false;
+    t.mock.method(globalThis,'fetch',async()=>new Response(payload,{status:throttled?429:200}));
+    profiles.prune(new Map([[jid,token]]),true);
+    await profiles.lookup(command);
+    assert.equal(packets.pop().result,'unavailable');
+    profiles.observe(jid,token,{identity,phone},true);
+    await profiles.lookup({...command,customerPortrait:false});
+    assert.equal(packets.pop().data,'');
+    await profiles.lookup(command);
+    assert.equal(packets.pop().data,payload.toString('base64'));
+    assert.deepEqual(sizes,[[linked.attrs.phone_number,'preview'],[linked.attrs.phone_number,'image']]);
+    throttled=true;
+    await profiles.lookup(command);
+    assert.equal(packets.pop().retryPhoto,'limited');
+    const gate=Promise.withResolvers();
+    socket.profilePictureUrl=()=>gate.promise;
+    const read=profiles.lookup(command);
+    profiles.observe(jid,token,{identity,phone,kind:'退群',at:200});
+    gate.resolve('https://pps.whatsapp.net/picture');
+    await read;
+    assert.deepEqual(packets,[]);
+    profiles.close();
 });
 
 test('a late sender name requires consistent participant, phone and LID for the current member',async()=>{

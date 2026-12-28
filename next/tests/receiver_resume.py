@@ -1,6 +1,8 @@
 """Reopen an encrypted workspace with synthetic paired devices and no network."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time
 from capture import workspace, group_chat
 from device_known import seed, authorize_threads, CONTACT, SECOND as OTHER, SELF as PERSONAL
 from device_history import HistoryDevice
@@ -9,7 +11,69 @@ from device_direct import temporary_device, until
 from direct_groups import bind, Fixture, FAKE, MONITOR
 from embedded_engine_ui import NATIVE
 from group_sync import GRANT, wait_background
-from seat_online import FIRST, SECOND, SELF, VIP, wait, watch, directory
+from seat_online import FIRST, SECOND, SELF, VIP, wait, watch, directory, draft, review
+
+
+# Keep the existing socket and directory grant while simulating a new join.
+JOINING = FAKE.replace("emit('directory',{result:'catalog'", """
+        if(existsSync(path('joined')) && groups.length===2)
+            groups.push(JSON.parse(readFileSync(path('joined'))))
+        if(existsSync(path('hold-directory')))continue
+        emit('directory',{result:'catalog'""")
+
+
+def expand_existing(call, dev, row):
+    job = {key: row[key] for key in ("ticket", "account", "role", "generation", "approval")}
+    scope = dict(job, allRooms=True, allRoomMedia=True)
+    original = dev.watch()[FIRST]
+    call("seat.watchAll", **scope, expect_error="授权")
+    call("seat.watchAll", **dict(scope, approval=-1), confirm=True, expect_error="授权")
+    call("seat.watchAll", **scope, confirm=True, sendFiles=True, expect_error="授权")
+    assert dev.watch() == {FIRST: original}
+    call("device.enableMessaging", **job, confirm=True)
+    enabled = call("seat.watchAll", **scope, confirm=True, sendFiles=True)
+    assert enabled["allRooms"] and enabled["sendFiles"] and len(enabled["mediaRooms"]) == 2
+    until(lambda: set(dev.watch()) == {FIRST, SECOND})
+    retained = dev.watch()
+    last = dev.commands("watch-groups")[-1]
+    assert retained[FIRST] == original and last["sendFiles"] and last["allRooms"]
+    third = "99661104@g.us"
+    joined = dict(id=third, title="同一连接中新加入的群")
+    (dev.run / "joined").write_text(json.dumps(joined))
+    hold = dev.run / "hold-directory"
+    hold.touch()
+    # The first room deliberately has unread messages. Preview a reply in the other.
+    other = next(r for r in directory(call, job)["rows"] if r["jid"] == SECOND)
+    room = dict(job, id=other["id"], jid=SECOND)
+    before = len(dev.commands("groups-refresh"))
+    for _ in range(3):
+        dev.emit("group-discovery")
+    request = wait(lambda: dev.commands("groups-refresh"), lambda rows: len(rows) > before, timeout=10)[-1]
+    # A refresh hint has no authority to admit a JID. Existing verified rooms
+    # remain usable while the actual directory response is in flight.
+    assert call("device.poll", **job)["catalogReady"] and dev.watch() == retained
+    assert review(call, draft(call, room, "核对发送预览"))["operation"]
+    hold.unlink()
+    groups = json.loads((dev.runtime / "profile").read_text())["groups"]
+    dev.emit("directory", result="catalog", request=request["request"], groups=[*groups, joined])
+    until(lambda: third in dev.watch())
+    assert len(dev.commands("groups-refresh")) == before+1
+    added, = [r for r in directory(call, job)["rows"] if r["jid"] == third]
+    assert added["watching"] and added["media"]
+    assert retained.items() <= dev.watch().items()
+    dev.incoming(third, "新群首条消息", id="joined", fresh=True)
+    wait(lambda: call("assistant.room", **job, id=added["id"]), lambda room: room["unread"] == 1)
+    # A failed directory cannot authorize sends, but the current room grant
+    # continues to admit messages while waiting for a verified replacement.
+    hold.touch()
+    dev.emit("group-discovery")
+    retry = wait(lambda: dev.commands("groups-refresh"), lambda rows: len(rows) > before+1, timeout=10)[-1]
+    dev.emit("directory", result="query-error", request=retry["request"])
+    wait(lambda: call("device.poll", **job), lambda state: not state["catalogReady"])
+    call("seat.prepare", **draft(call, room, "失效时禁止发送"), expect_error="授权")
+    dev.incoming(third, "刷新失败仍接收", id="pending", fresh=True)
+    wait(lambda: call("assistant.room", **job, id=added["id"]), lambda room: room["unread"] == 2)
+    assert call("customers.list")["total"] == 0 and not dev.commands("group-send")
 
 
 def seat(runtime, engine, role, phone):
@@ -36,18 +100,72 @@ def seat(runtime, engine, role, phone):
             dev = Fixture(runtime).profile(phone, qr=True)
             assert not call("device.resume", **dict(access, generation=2))["started"]
             assert not call("device.resume", **access, engine="whatsmeow" if engine=="baileys" else "baileys")["started"]
-            assert call("device.resume", **access, send=True, sendFiles=True, scope="all")["started"]
+            assert call("device.resume", **access, send=True, sendFiles=True, scope="all",
+                        allRooms=True, allRoomMedia=True)["started"]
             assert not call("device.resume", **access)["started"]
             row, = wait(lambda: call("device.list")["rows"], lambda rows: rows and rows[0]["catalogReady"])
             assert row["watching"] == [room["id"]] and not row["send"] and not row["sendFiles"]
+            assert not row["allRooms"] and not row["mediaRooms"]
             until(lambda: set(dev.watch()) == {FIRST})
             assert dev.watch()[FIRST] != old
             dev.emit("archive-ready")
             dev.incoming(FIRST, "重连后收到", id="new")
             wait(lambda:call("chat.unread"), lambda counts:counts[role]==1)
+            if engine == "baileys":
+                expand_existing(call, dev, row)
             call("device.stop", ticket=row["ticket"])
             assert not plan.exists()
             assert not call("device.resume", **access)["started"]
+
+
+def all_rooms(runtime, engine, role, phone):
+    code = "S" if role == "support" else "V"
+    access = dict(account=code, role=role, generation=1)
+    media = engine == "baileys"
+    with TemporaryDirectory() as home:
+        with workspace(home, create=True) as call:
+            bind(call, code, role)
+            Fixture(runtime).profile(phone)
+            # Only the first group exists when this receiver is authorized.
+            profile = runtime / "profile"
+            data = json.loads(profile.read_text())
+            data["groups"] = data["groups"][:1]
+            profile.write_text(json.dumps(data))
+            ticket = call("device.probe", **dict(grant(call, code), role=role, transport="device", engine=engine),
+                          me=phone, consent=True, manage=True, scope="rooms")["ticket"]
+            assert poll(call, ticket)["phase"] == "ready"
+            call("device.start", ticket=ticket, **access, scope="rooms", background=True, confirm=True, resume=True,
+                 allRooms=True, allRoomMedia=media, send=True)
+            page = directory(call, dict(access, ticket=ticket))
+            assert len(page["rows"]) == 1 and page["rows"][0]["watching"]
+        joined_at = int(time())
+        with workspace(home) as call:
+            dev = Fixture(runtime).profile(phone, qr=True)
+            until(lambda: int(time()) > joined_at)
+            # The saved grant, never the resume caller, determines both scopes.
+            assert call("device.resume", **access, allRooms=False, allRoomMedia=not media)["started"]
+            row, = wait(lambda: call("device.list")["rows"], lambda rows: rows and rows[0]["catalogReady"])
+            assert len(row["watching"]) == 2 and row["allRooms"], row
+            assert set(row["mediaRooms"]) == (set(row["watching"]) if media else set())
+            assert not row["send"] and not row["autoRead"]
+            until(lambda: set(dev.watch()) == {FIRST, SECOND})
+            # A delayed notification that arrived while offline is still
+            # live, but a pre-grant message must not increase unread counts.
+            dev.incoming(SECOND, "授权前", id="earlier", at=joined_at-3600)
+            dev.incoming(SECOND, "离线时已加入", id="joined", at=joined_at)
+            wait(lambda: call("device.list")["rows"][0], lambda state: state["linked"] == 2)
+            assert call("chat.unread")[role] == 1
+            job = dict(access, ticket=row["ticket"])
+            second, = [r for r in directory(call, job)["rows"] if r["jid"] == SECOND]
+            call("seat.unwatch", **job, id=second["id"], jid=SECOND)
+            until(lambda: set(dev.watch()) == {FIRST})
+        with workspace(home) as call:
+            dev = Fixture(runtime).profile(phone, qr=True)
+            assert call("device.resume", **access, allRooms=True)["started"]
+            row, = wait(lambda: call("device.list")["rows"], lambda rows: rows and rows[0]["catalogReady"])
+            assert not row["allRooms"] and len(row["watching"]) == 1
+            until(lambda: set(dev.watch()) == {FIRST})
+            call("device.stop", ticket=row["ticket"])
 
 
 def frozen(runtime):
@@ -112,11 +230,13 @@ def monitor(runtime, engine):
 
 
 if __name__=="__main__":
-    with temporary_device(FAKE,native=NATIVE) as runtime:
+    with temporary_device(JOINING,native=NATIVE) as runtime:
         frozen(runtime)
         print("PASS private scope intersection")
         for engine,role,phone in (("baileys","support",SELF),("whatsmeow","vip",VIP)):
             seat(runtime,engine,role,phone)
             print("PASS",role,engine)
+            all_rooms(runtime,engine,role,phone)
+            print("PASS all rooms",role,engine)
             monitor(runtime,engine)
             print("PASS monitor",engine)

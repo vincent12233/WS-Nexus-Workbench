@@ -43,6 +43,11 @@ def exercise(context, home, runtime):
             dialog.get_by_label("指定联系人号码").fill(CONTACT)
         dialog.get_by_label("我允许检查").check()
         click("核对身份")
+        if number != MOBILE:
+            # This scenario exercises voluntary single-room history access.
+            all_rooms = dialog.get_by_label("自动接收全部群聊")
+            expect(all_rooms).to_be_checked()
+            all_rooms.uncheck()
         dialog.get_by_label("我确认这是").check()
         click("开始接收" if number == MOBILE else "读取群目录")
         expect(dialog).to_have_count(0)

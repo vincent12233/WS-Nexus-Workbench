@@ -95,6 +95,8 @@ func (g *groupReceiver) roster(info *types.GroupInfo) ([]Object, bool) {
 		return nil, false
 	}
 	known := map[string]bool{}
+	complete := info.ParticipantCount > 0 && info.ParticipantCount == len(info.Participants)
+	skippedSelf := false
 	rows := make([]Object, 0, len(info.Participants))
 	for _, p := range info.Participants {
 		identity, number, own, ok := g.person(p.JID, p.PhoneNumber, p.LID)
@@ -106,7 +108,17 @@ func (g *groupReceiver) roster(info *types.GroupInfo) ([]Object, bool) {
 			known[number] = true
 		}
 		if own {
+			// The participant count on the wire includes the monitor. A
+			// second apparent self or a conflicting alias is not conclusive.
+			if skippedSelf || !g.s.self(p.JID) || !p.LID.IsEmpty() && !g.s.self(p.LID) ||
+				!p.PhoneNumber.IsEmpty() && !g.s.self(p.PhoneNumber) {
+				complete = false
+			}
+			skippedSelf = true
 			continue
+		}
+		if number == "" {
+			complete = false
 		}
 		role := "member"
 		if p.IsSuperAdmin {
@@ -116,7 +128,7 @@ func (g *groupReceiver) roster(info *types.GroupInfo) ([]Object, bool) {
 		}
 		rows = append(rows, Object{"identity": identity, "phone": number, "role": role})
 	}
-	return rows, info.ParticipantCount > 0 && info.ParticipantCount == len(rows) && len(rows) == len(info.Participants)
+	return rows, complete
 }
 
 func (g *groupReceiver) snapshot(e groupSnapshot) {
@@ -181,12 +193,16 @@ func (g *groupReceiver) change(e *events.GroupInfo) {
 		return
 	}
 	var actor, actorPhone string
-	if e.Sender != nil {
-		var pn types.JID
+	if e.Sender != nil || e.SenderPN != nil {
+		var primary, pn types.JID
 		if e.SenderPN != nil {
 			pn = *e.SenderPN
+			primary = pn
 		}
-		if sender, num, _, ok := g.person(*e.Sender, pn, types.EmptyJID); ok {
+		if e.Sender != nil {
+			primary = *e.Sender
+		}
+		if sender, num, _, ok := g.person(primary, pn, types.EmptyJID); ok {
 			actor, actorPhone = sender, num
 		}
 	}
@@ -220,10 +236,13 @@ func (g *groupReceiver) change(e *events.GroupInfo) {
 			if !g.changes {
 				continue
 			}
-			removed := left && actor != identity && (actorPhone != "" && phone != "" && actorPhone != phone ||
-				(actorPhone == "" || phone == "") && groupLID.MatchString(actor) && groupLID.MatchString(identity))
+			// The SDK's Leave list also covers removals. Only a verified
+			// sender matching the participant proves a voluntary departure.
+			same := actor == identity || actorPhone != "" && actorPhone == phone
+			comparable := actorPhone != "" && phone != "" || groupLID.MatchString(actor) && groupLID.MatchString(identity)
 			g.s.emit("member-event", Object{"jid": id, "token": w.token, "source": source, "kind": part.kind,
-				"at": at, "identity": identity, "phone": phone, "removed": removed})
+				"at": at, "identity": identity, "phone": phone, "removed": left && !same && comparable,
+				"unknown": left && !same && !comparable})
 		}
 	}
 }

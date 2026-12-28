@@ -81,7 +81,7 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
             row.archived=true;
         }
         const key=item.key;
-        if(remember)remember(phone,key,row.at);
+        if(remember)remember(phone,key,row.at,!notify);
         else{
             if(keys.size>=512)keys.delete(keys.keys().next().value);
             keys.set(row.key,{remoteJid:base(key.remoteJid)||peer,id:key.id,...(key.participant?{participant:key.participant}:{})});

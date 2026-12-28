@@ -12,32 +12,36 @@ import ClockAlert from '~icons/tabler/clock-exclamation'
 import Verified from '~icons/tabler/rosette-discount-check'
 import EditIcon from '~icons/tabler/edit'
 import { portraitThumbnail } from './device-portraits.jsx'
+import { observeThumbnail } from './portrait-pool.mjs'
 import { Plus, Users, CalendarCheck, Clipboard, Ellipsis, ChevronDown, ArrowsOut, Search, FileUp, Files, Copy, Calendar, Messages, ArrowUpRight, Shield, Undo, X, Vault, RotateCcw, ChevronRight, Sliders, SortDirection, ArrowUp, ArrowDown } from './icons.js'
 import { Avatar } from './overview.jsx'
 import { avatarUrl } from './data.js'
 import { fileData, Page, Tabs, Modal, Pager, Empty, collectPages, exportCsv, exportWorkbook, downloadWorkbook } from './modules.jsx'
 import { call, trial } from './api.js'
+import { GroupConflicts, Registration, groupLabel, membershipLabel } from './groups-registration.jsx'
 import { LegacyDatabase, useLegacyDatabase } from './legacy-database.jsx'
 import { headers as businessFields, mapTable } from './business.jsx'
 import { legacyProfile, legacyTable, profileTables, transferPhone, mergeLegacy } from './legacy.js'
 import './customers.css'
 
 const fields = {name:'姓名', phone:'手机号', city:'城市', job:'职业', age:'年龄', investor:'是否股民', years:'投资年限',
-  channel:'来源渠道', page:'来源页面', fan_type:'群粉类型', group_name:'来源群组', group_code:'群编号', group_status:'登记群状态', owner:'负责人', assistant:'助理',
+  channel:'来源渠道', page:'来源页面', fan_type:'群粉类型', group_name:'来源群组', group_code:'来源群编号', group_status:'登记群状态', owner:'负责人', assistant:'助理',
   phase:'运营阶段', rating:'评级', tags:'自定义标签', hot:'热聊', vip:'VIP', vip_code:'VIP 编号', vip_group:'VIP 群组',
   created_day:'建档日期', note:'备注', color:'标记颜色', locked:'锁定资料'}
 const keys=Object.keys(fields)
+const registrationFields={effective_group:'唯一有效群',effective_group_code:'有效群编号',group_paused:'跨群暂停登记'}
+const registrationKeys=Object.keys(registrationFields)
 const extra = {contacted:'最近联系',nextDue:'下次跟进',nextTitle:'跟进内容',business:'业务登记',due:'待跟进',member:'当前在群',fresh:'本周新增',weekly:'本周核实入金',silent:'近 7 天未跟进',archive_reason:'封存原因',issue:'需核对'}
 const ledgers=['跟票','报名','开户','入金']
 const governanceTabs=['异常','封存','待复核','批次','记录']
 const bools=['hot','vip','locked','member','fresh','silent','due',...ledgers]
-const display = (r,k) => k==='phone' ? r.raw_phone || r.phone : bools.includes(k) ? (Number(r[k])?'是':'否') : r[k]
-const title = k=>fields[k] || extra[k] || importFields[k] || k
+const display = (r,k) => k==='phone' ? r.raw_phone || r.phone : bools.includes(k)||k==='group_paused' ? (Number(r[k])?'是':'否') : r[k]
+const title = k=>fields[k] || registrationFields[k] || extra[k] || importFields[k] || k
 const receiptState=r=>({read:'已读',delivered:'已送达',unread:'未读'})[r.state]||'未知'
 const dictionaryKeys=['channel','fan_type','page','assistant','owner','group_code','group_status','phase','rating']
 const Options=createContext({})
 const choices={investor:['是','否','不确定'],color:['靛蓝','珊瑚','紫色']}
-const rpc=(action,args={})=>call(action.startsWith('mixed.')?action:'customers.'+action,args)
+const rpc=(action,args={})=>call(action.startsWith('mixed.')||action==='assistant.groupFill'?action:'customers.'+action,args)
 const identity=c=>({id:c.id,version:c.version})
 async function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text)
@@ -165,6 +169,8 @@ function Edit({data,close,done}) {
   const [duplicate,setDuplicate]=useState(0)
   // Keep the version that supplied the editable controls, even after another window refreshes the card.
   const [row]=useState(data?.row)
+  const monitored=!!row?.effective_group_id
+  const paused=!!row?.group_paused
   return <Modal wide title={row?'编辑客户资料':'新建客户'} close={close}>
     <form class="crm-form" onInput={()=>setDuplicate(0)} onSubmit={e=>{
       e.preventDefault()
@@ -177,9 +183,12 @@ function Edit({data,close,done}) {
     }}>
       <div class="form-grid">{keys.map(k=>
         <Input key={k} k={k} current={k==='phone'?row?.raw_phone:row?.[k]} required={k==='name'}
+          disabled={paused&&['phone','group_name','group_code','group_status','channel'].includes(k)||monitored&&k==='group_status'}
           options={k==='vip_group'?[...new Set([row?.group_name,...data?.groups.map(g=>g.name)||[]].filter(Boolean))]:undefined}
           placeholder={k==='name'?'请填写姓名':k==='phone'?'建议带国际区号':undefined}/>)}
       </div>
+      {paused&&<p class="attention">跨群登记暂停。请先在客户档案核对跨群记录，再修改手机号、来源群、渠道或登记群状态。其他资料仍可编辑。</p>}
+      {monitored&&<p>登记群状态由群组监控更新。来源群与唯一有效群分别记录，可在群关系中查看。</p>}
       <p>锁定后，导入和自动补档不会填入资料。手动修改仍可保存。</p>
       {!!duplicate && <button type="button" class="btn" onClick={()=>done(duplicate)}>已有同号客户，查看档案 #{duplicate}</button>}
       <ErrorMessage error={error}/>
@@ -233,8 +242,8 @@ export function Photo({id,version,src,close,update,archived,title='客户头像'
           onLoad={source?e=>setSize([e.currentTarget.naturalWidth,e.currentTarget.naturalHeight]):undefined}/>:<Empty>暂无头像</Empty>)}
     </div>
     {source && size && !broken && <div class="crm-photo-info" role="status">
-      <strong>{source}</strong><span>{size.join(' × ')} px</span>{stamp&&<span>{stamp}</span>}
-      {Math.min(...size)<256&&<span>图片较小，放大后可能模糊</span>}
+      <strong>{source}</strong><span class="photo-resolution">{size.join(' × ')} px</span>{stamp&&<span>{stamp}</span>}
+      {Math.min(...size)<256&&<span class="photo-caution">图片较小，放大后可能模糊</span>}
     </div>}
     {children}
     <div class="toolbar">
@@ -259,8 +268,8 @@ export function Photo({id,version,src,close,update,archived,title='客户头像'
   </Modal>
 }
 
-// The local portrait stays available without a device. Only an explicit click
-// starts a full-size lookup, tied to the selected thread and connection grant.
+// Manual previews are independent of background sync. Opening the photo
+// only reads the local image and the available private connection grants.
 function CustomerPhoto({row,src,close,update,onReload,notice,refresh}){
   const [access,setAccess]=useState(null)
   const [account,select]=useState('')
@@ -357,11 +366,15 @@ function CustomerPhoto({row,src,close,update,onReload,notice,refresh}){
     }catch(e){if(job===request.current){clear();warn(e.message)}}
   }
   const sources=access?.sources||[]
+  const reason=!access?.canSave?'已锁定或人工维护，自动采集不会覆盖头像':
+    !sources.length?'暂无已授权读取头像的在线私聊连接':
+    sources.find(item=>item.account===account)?.portraitStatus
   return <Photo magnify id={!preview&&src&&!row.archived?row.id:null} version={row.version}
     src={preview?.photo||src} source={preview?'设备预览 · 未保存':access?.source||'本地头像'}
     stamp={preview?'本次读取 '+preview.readAt:'本地更新 '+(access?.updatedAt||'时间未知')}
     close={close} notice={notice} archived={row.archived} update={preview||busy?null:update}
     onReload={preview?undefined:onReload}>
+    {!notice&&!preview&&access&&reason&&<small class="crm-photo-info">{reason}</small>}
     {!notice&&sources.length>0&&<div class="crm-photo-device">
       {preview?<><button class="btn" onClick={()=>show(null)} disabled={busy}>返回本地头像</button>
         {preview.photo===src?<small>与本地头像一致</small>:access.canSave?
@@ -491,6 +504,42 @@ function CustomerFollowUp({tasks,active,show,pendingOnly}){
   </section>
 }
 
+function GroupFill({customer,close,done}) {
+  const target={customerId:customer.id,version:customer.version}
+  const result=useData('assistant.groupFill',{...target,op:'preview'},true)
+  const [checked,setChecked]=useState({})
+  const {busy,run,error,clearError}=useAction()
+  const data=!result.loading&&result.data
+  const rows=(data?.rows||[]).filter(row=>checked[row.token]).map(({field,token})=>({field,token}))
+  const retry=()=>{setChecked({});clearError();result.retry()}
+  const apply=()=>run(async()=>{
+    const saved=await call('assistant.groupFill',{...target,op:'apply',confirm:true,rows})
+    await done(saved.count)
+  })
+  return <Modal title="从群聊补齐资料" close={()=>{if(!busy)close()}}>
+    <p>仅在本机分析客服群和 VIP 群中与 {customer.name} 号码唯一匹配的本人发言。请核对原话，只勾选要补齐的空白项。</p>
+    {result.loading&&<p role="status">正在核对本机消息…</p>}
+    <ErrorMessage error={result.error||error} retry={retry}/>
+    {data&&<>
+      <p class="muted">已核对 {data.groups} 个群的 {data.messages} 条消息</p>
+      {data.conflicts>0&&<p class="attention">有 {data.conflicts} 项说法不一致，已跳过。</p>}
+      {!data.rows.length&&<p role="status">暂无可补齐的资料。</p>}
+      {data.rows.map(row=><label key={row.token} class="group-fill-row">
+        <input type="checkbox" checked={!!checked[row.token]} disabled={busy}
+          onChange={e=>setChecked({...checked,[row.token]:e.currentTarget.checked})}/>
+        <span><strong>{fields[row.field]} · {row.value}</strong>
+          <span>“{row.body}”</span>
+          <small>{row.role==='vip'?'VIP 群':'客服群'} · {row.account} · {row.room} · {row.stamp}</small>
+        </span>
+      </label>)}
+    </>}
+    <div class="form-actions">
+      <button class="btn" disabled={busy} onClick={close}>取消</button>
+      <button class="btn primary" disabled={busy||!!error||!rows.length} onClick={apply}>确认补齐</button>
+    </div>
+  </Modal>
+}
+
 function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,quality,initialTab,initialModal,resume,returnToSource,fromLink}) {
   const [tab,setTab]=useState(initialTab)
   const [pendingOnly,setPendingOnly]=useState(false)
@@ -498,6 +547,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
   const [offset,setOffset]=useState(0)
   const [source,setSource]=useState('')
   const [modal,setModal]=useState(initialModal||'')
+  const [filled,setFilled]=useState(0)
   const [copied,setCopied]=useState(false)
   const [manual,setManual]=useState('')
   useEffect(()=>{setCopied(false)},[revision])
@@ -534,8 +584,11 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
           })}>{c.raw_phone||'未登记号码'} {!!c.phone&&<Copy/>}{copied?'已复制':''}</button></div>
         <div class="crm-spacer"/>
         {active && <><button class="btn" onClick={()=>setModal('edit')}>编辑资料</button>
+          {!trial&&!!c.phone&&!c.locked&&completeness<6&&<button class="btn" onClick={()=>{setFilled(0);setModal('group-fill')}}>从群聊补齐资料</button>}
           <button class="btn primary" onClick={()=>jump('tasks')}><Calendar/>安排跟进</button></>}
       </div>
+      {filled>0&&<p role="status">已从群聊补齐 {filled} 项资料。</p>}
+      {!!c.group_paused&&tab!=='群关系'&&<button class="btn attention" onClick={()=>setModal('conflicts')}>登记已暂停，核对跨群记录</button>}
       <ErrorMessage error={error}/>
       {!active && <p class="attention">已封存 · {c.archive_reason}</p>}
       {d.request && <p>永久删除申请{d.request.status} · 执行冻结 · {d.request.reason}</p>}
@@ -560,7 +613,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
         </div>}
         <label class="crm-field-mode"><input type="checkbox" checked={filledOnly} onChange={e=>setFilledOnly(e.currentTarget.checked)}/>仅显示已填写的资料</label>
         <dl class="crm-grid">
-          {keys.filter(k=>!['name','phone','hot','vip'].includes(k)&&(!filledOnly||display(c,k))).map(k=>
+          {[...keys,'effective_group','effective_group_code'].filter(k=>!['name','phone','hot','vip'].includes(k)&&(!filledOnly||display(c,k))).map(k=>
             <div key={k}><dt>{title(k)}</dt><dd>{display(c,k)||'—'}</dd></div>)}
           {(!filledOnly||d.lists.length>0)&&<div><dt>自定义名单</dt><dd>{d.lists.map(l=>l.name).join('、')||'—'}</dd></div>}
         </dl>
@@ -599,8 +652,10 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
         </form>}
       </>}
       {tab==='群关系' && <>
-        {d.groups.map(g=><button class="row" disabled={!g.current} onClick={()=>jump('groups',{groupId:g.id})}>{g.name}
-          <small>{g.role} · {g.current?(g.active?'在群':'已退群'):'原账号历史'}</small><ChevronRight/></button>)}
+        <Registration row={c} review={()=>setModal('conflicts')}/>
+        {d.groups.map(g=><button key={g.id} class="row crm-membership" disabled={!g.current} onClick={()=>jump('groups',{groupId:g.id})}>
+          <span>{g.name}{g.externalId&&<code>{g.externalId}</code>}</span>
+          <small>{g.role} · {!g.current&&'原账号历史 · '}{membershipLabel(g)}{g.current&&g.id===c.effective_group_id&&' · 唯一有效群'}</small><ChevronRight/></button>)}
         {!d.groups.length && <Empty>没有已采集的群关系</Empty>}
         <h3>指定消息的阅读回执</h3>
         {d.receipts.map(r=><p>{r.name} · {r.message}　{receiptState(r)} {r.read_at}</p>)}
@@ -643,6 +698,8 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
       </>}
       {manual&&<ManualCopy text={manual} summary=" 1 个号码" close={()=>setManual('')}/>}
       {modal==='edit' && <Edit data={d} close={back} done={async next=>{await refresh();back();if(next!==id)select(next)}}/>}
+      {modal==='conflicts' && <GroupConflicts customerId={id} close={back} refresh={refresh}/>}
+      {modal==='group-fill' && <GroupFill key={c.id+'/'+c.version} customer={c} close={back} done={async count=>{setFilled(count);back();await refresh()}}/>}
       {modal==='archive' && <Archive c={c} close={back} done={leave}/>}
       {modal==='merge' && <Merge c={c} close={back} done={leave}/>}
       {modal==='vip' && <VipConflict c={c} close={back} refresh={refresh}/>}
@@ -652,7 +709,7 @@ function CustomerCard({id,close,revision,go,startChat,openChat,refresh,select,qu
   </Modal>
 }
 
-const filterKeys=[...dictionaryKeys,'city','job','investor','tags','group_name','vip_group',...bools.filter(k=>k!=='locked')]
+const filterKeys=[...dictionaryKeys,'city','job','investor','tags','group_name','effective_group','vip_group',...bools.filter(k=>k!=='locked')]
 function Filters({filters,change,close}) {
   const views=useData('views',{kind:'filters'},true,0)
   const {run,error}=useAction()
@@ -670,7 +727,8 @@ function Filters({filters,change,close}) {
         change(updated);close()
       })
     }}>
-      <div class="form-grid crm-filter">{filterKeys.map(k=><Input k={k} key={k} current={filters[k]} filter/>)}</div>
+      <div class="form-grid crm-filter">{filterKeys.map(k=><Input k={k} key={k} current={filters[k]} filter
+        placeholder={k==='effective_group'?'输入完整群名':undefined}/>)}</div>
       <div class="form-actions">
         <input aria-label="视图名称" value={name} placeholder="填写名称同时保存视图" onInput={e=>setName(e.target.value)}/>
         <button type="button" class="btn" onClick={()=>{change({});close()}}>重置筛选</button>
@@ -715,7 +773,7 @@ function Columns({current,done,kind,close,defaults}) {
   const [cols,set]=useState(current)
   const {error,run}=useAction()
   return <Modal wide title="显示列和宽度" close={close}>
-    <div class="form-grid crm-filter">{[...keys,'business','due','member',...(defaults===boardColumns?activityFields:[])].map(k=>
+    <div class="form-grid crm-filter">{[...keys,...registrationKeys,'business','due','member',...(defaults===boardColumns?activityFields:[])].map(k=>
       <div class="crm-col">
         <label><input type="checkbox" checked={!!cols[k]} disabled={k==='name'} onChange={e=>set({...cols,[k]:e.target.checked?120:0})}/>{title(k)}</label>
         {!!cols[k] && <input type="number" min={60} max={600} value={cols[k]} aria-label={title(k)+'宽度'} onChange={e=>set({...cols,[k]:Math.max(60,Math.min(600,Number(e.target.value)))})}/>}
@@ -736,7 +794,7 @@ const mappingFields={...importFields,rawPhone:'原始号码',standardPhone:'标�
   legacyFollow:'最后跟进（存入备注）',legacySource:'数据归属（存入备注）'}
 const aliases=Object.fromEntries(Object.entries(mappingFields).flatMap(([k,v])=>[[v,k],[k.toLowerCase(),k]]))
 Object.assign(aliases,{手机:'phone',电话:'phone',客户手机号:'phone',客户姓名:'name',客户:'name',号码:'phone',手机号码:'phone',
-  页面:'page',页面分类:'page',跟进助理:'assistant',进群状态:'group_status',客户阶段:'phase',资质评级:'rating',
+  页面:'page',页面分类:'page',跟进助理:'assistant',进群状态:'group_status',群编号:'group_code',客户阶段:'phase',资质评级:'rating',
   登记时间:'created_day',下次跟进日期:'due','vip 编号':'vip_code',
   mobile:'phone',tel:'phone',手机号:'phone',渠道:'channel',阶段:'phase',助理号:'assistant',群组:'group_name',群名:'group_name',
   职业名称:'job',所在城市:'city',标签:'tags',分类:'kind',记录类型:'kind',跟进日期:'due',vip:'vip',vip编号:'vip_code',
@@ -1382,22 +1440,14 @@ const vipBadge=<span class="crm-chip crm-gold"><Crown/>VIP</span>
 function ClientPhoto({row}){
   const host=useRef()
   const [photo,setPhoto]=useState('')
-  useEffect(()=>{
+  useLayoutEffect(()=>{
+    setPhoto('')
     if(!row.hasPhoto)return
-    let live=true
-    const observer=new IntersectionObserver(async items=>{
-      if(!items.some(item=>item.isIntersecting))return
-      observer.disconnect()
-      try{
-        const data=await rpc('portrait',identity(row))
-        if(live&&data.photo){
-          const thumb=await portraitThumbnail(data.photo,host.current?.clientWidth)
-          if(live)setPhoto(thumb)
-        }
-      }catch{ /* An invalidated or unreadable portrait falls back to initials. */ }
-    })
-    observer.observe(host.current)
-    return ()=>{live=false;observer.disconnect()}
+    const width=host.current.clientWidth
+    return observeThumbnail(host.current,['crm',row.id,row.version,width].join('/'),async()=>{
+      const data=await rpc('portrait',identity(row))
+      return data.photo?portraitThumbnail(data.photo,width):''
+    },setPhoto)
   },[row.id,row.version,row.hasPhoto])
   const src=photo||(!row.hasPhoto&&avatarUrl(row.avatar))
   const initials=numberOnly(row)?'':row.name.trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase()
@@ -1507,7 +1557,8 @@ function ClientPanel({row,active,revision,select,portrait,copy,blocked,close,cha
         </dd></div>
         <div><dt>负责助理</dt><dd><button onClick={()=>more(row)} title="分配助理">{row.assistant||'未分配'}</button></dd></div>
         <div><dt>来源渠道</dt><dd title={row.channel}>{row.channel||'—'}</dd></div>
-        <div><dt>所在群组</dt><dd><button onClick={()=>show('群关系')}>{data?data.groupCount+' 个群组':'查看群关系'}<ChevronRight/></button></dd></div>
+        <div><dt>所在群组</dt><dd><button class={row.group_paused?'attention':''} onClick={()=>show('群关系')}>{row.group_paused?'跨群登记暂停':data?data.groupCount+' 个群组':'查看群关系'}<ChevronRight/></button></dd></div>
+        {!!row.effective_group&&<div><dt>唯一有效群</dt><dd title={groupLabel(row.effective_group,row.effective_group_code)}>{row.effective_group}</dd></div>}
       </dl>
     </div>
     <div class="crm-activity">
@@ -1607,7 +1658,8 @@ function ClientTable({rows,cols,visible,sort,sortBy,table,tableKey,current,peek,
       <PortraitButton row={c} open={portrait}/>
       <button class="crm-name" data-color={c.color} title={'完整档案 · C-'+c.id} onClick={()=>select(c.id)}>
         <span>
-          <span class="crm-id-line"><strong>{personName(c)}</strong>{standard&&!!c.vip&&vipBadge}</span>
+          <span class="crm-id-line"><strong>{personName(c)}</strong>{standard&&!!c.vip&&vipBadge}
+            {!!c.group_paused&&<span class="crm-pause">登记暂停</span>}</span>
           {standard&&<small>{numberOnly(c)?'姓名待补充':maskedPhone(c.raw_phone)||'未登记号码'}</small>}
         </span>
       </button>
@@ -1680,6 +1732,11 @@ function Directory({quality=false,...props}) {
   const [checked,setChecked]=useState({})
   const board=useRef(null)
   const [peek,setPeek]=useState(quality?0:null)
+  // The compact drawer may be closed while a specific desktop row remains
+  // selected. Treat drawer visibility and the selected identity separately.
+  const [drawer,setDrawer]=useState('wide')
+  const showPreview=id=>{setPeek(id);if(drawer==='closed')setDrawer('open')}
+  const hidePreview=()=>{if(drawer==='wide')setPeek(0);else setDrawer('closed')}
   useEffect(()=>{
     if(quality||!active||!board.current)return
     // The side panel becomes an overlay on smaller windows. Hide it until a
@@ -1688,7 +1745,7 @@ function Directory({quality=false,...props}) {
     const observer=new ResizeObserver(([entry])=>{
       if(!entry.contentRect.width)return // Navigating away temporarily hides the entire screen.
       const narrow=entry.contentRect.width<1090
-      if(narrow!==compact&&(narrow||compact!=null))setPeek(narrow?0:null)
+      if(narrow!==compact)setDrawer(narrow?'closed':'wide')
       compact=narrow
     })
     observer.observe(board.current.parentElement)
@@ -1725,7 +1782,7 @@ function Directory({quality=false,...props}) {
   const blocked=busy||result.loading||layouts.loading||!!result.error
   const partial=onPage>0&&onPage<rows.length
   const total=range==='selected'?selected.length:range==='all'?counts.主档:data?.total
-  const scope=JSON.stringify([active,revision,offset,limit,modal,card?.id,peek,args,visible,header,range,format,visibleOnly])
+  const scope=JSON.stringify([active,revision,offset,limit,modal,card?.id,peek,drawer,args,visible,header,range,format,visibleOnly])
   const live=useRef(null)
   live.current={checked,scope}
   useEffect(()=>()=>{live.current=null},[])
@@ -1743,11 +1800,11 @@ function Directory({quality=false,...props}) {
   const preview=useRef(null)
   const next=peek==null?rows[0]:rows.find(c=>c.id===peek)
   if(!result.loading)preview.current=next
-  const current=result.loading&&result.section===section?preview.current:next
+  const current=drawer==='closed'?null:result.loading&&result.section===section?preview.current:next
   useEffect(()=>{
     if(!quality&&peek==null&&current&&!result.loading)setPeek(current.id)
     if(!result.loading&&offset&&data&&offset>=data.total)setOffset(Math.max(0,Math.floor((data.total-1)/limit)*limit))
-  },[data,peek,result.loading])
+  },[data,peek,result.loading,current?.id])
   const list=filters.list||0
   const filtered=Object.values(filters).filter(Boolean).length
   const criteria=[...filterKeys,'weekly'].filter(k=>filters[k])
@@ -1808,7 +1865,7 @@ function Directory({quality=false,...props}) {
   }
   const saveFile=()=>run(async()=>{
     const chosen=range==='selected'
-    const columns=chosen&&visibleOnly?visible:keys
+    const columns=chosen&&visibleOnly?visible:[...keys,...registrationKeys]
     const allRows=await collect(chosen?{selection:selected,section,...sort}:range==='all'?sort:args,total)
     const headers=columns.map(title)
     const body=allRows.map(r=>columns.map(k=>display(r,k)??''))
@@ -1936,7 +1993,7 @@ function Directory({quality=false,...props}) {
       {!modal && <ErrorMessage error={error||layouts.error}/>}
       {!quality&&!result.error&&data&&<>
         <div class="crm-scroll" inert={result.loading} aria-busy={result.loading}>
-          <ClientTable {...{rows,cols,visible,sort,sortBy,table,tableKey,current,checked,check,blocked,partial,onPage,select,portrait,chat,follow,more,section}} peek={setPeek}/>
+          <ClientTable {...{rows,cols,visible,sort,sortBy,table,tableKey,current,checked,check,blocked,partial,onPage,select,portrait,chat,follow,more,section}} peek={showPreview}/>
           {!rows.length&&<Empty>{!counts.主档?'还没有客户，可新建客户或在「更多」中快速录入。':filtered?'没有匹配项，请清除或调整筛选。':'这一分类暂时没有记录。'}</Empty>}
         </div>
         <ListPages offset={result.offset??offset} limit={limit} total={data.total} loading={result.loading} change={(n,size)=>{
@@ -1988,9 +2045,9 @@ function Directory({quality=false,...props}) {
         </aside>}
       </div>}
       </div>
-      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,portrait,copy,blocked,chat,follow,more}} close={()=>setPeek(0)}
+      {!quality&&!result.error&&current&&<ClientPanel key={current.id} row={current} {...{active,revision,select,portrait,copy,blocked,chat,follow,more}} close={hidePreview}
         steps={<RecordSteps rows={rows} current={current} open={setPeek} previous="上一位客户" next="下一位客户"/>}/>}
-      {!quality&&!result.error&&!current&&peek!==0&&data?.total===0&&!!counts.主档&&(filters.q||result.loading)&&
+      {!quality&&!result.error&&drawer==='wide'&&!current&&peek!==0&&data?.total===0&&!!counts.主档&&(filters.q||result.loading)&&
         <aside class="crm-side crm-side-empty" aria-label="客户档案预览">
           <div class="crm-side-head">客户档案<button class="icon" aria-label="关闭客户预览" onClick={()=>setPeek(0)}><X/></button></div>
           <Empty>选择客户后可查看资料和最近动态。</Empty>

@@ -8,18 +8,18 @@ namespace Nexus;
 // A monitor binding has its own directory. A group name or a missing observation is never an identity or a departure.
 public static partial class Groups
 {
-    // A missing roster entry is not proof of departure. Only retire an existing
+    // An excluded roster cannot establish a departure. Only retire an existing
     // membership on a newer explicit, identity-consistent departure. No filing,
     // relinking, alerts or replay of excluded messages on restoration.
     internal static void RestoreMemberships(ModuleDb sql,string phone,long? generation=null)
     {
-        var departures=sql.Rows("""
-            SELECT m.id,e.stamp,e.kind FROM ws_member m JOIN ws_group g ON g.id=m.group_id
+        var departures=sql.Rows($"""
+            SELECT m.id,e.stamp,e.kind,m.customer,g.generation FROM ws_member m JOIN ws_group g ON g.id=m.group_id
             JOIN ws_customer c ON c.id=m.customer AND c.phone=m.phone AND c.archived=0
             JOIN ws_group_event e ON e.group_id=m.group_id AND e.status='excluded'
             WHERE m.phone IN ($p0,'+'||$p0) AND m.active=1 AND g.account=''
               AND ($p1 IS NULL OR g.generation=$p1)
-              AND e.kind IN ('leave','remove') AND e.stamp>m.stamp
+              AND e.kind IN ('leave','remove','unknown') AND e.stamp>m.stamp AND {FilingAllowed}
               AND (e.phone=m.phone OR (e.phone='' AND e.identity<>'' AND e.identity=m.identity))
               AND (e.identity='' OR (e.identity=m.identity AND NOT EXISTS(
                 SELECT 1 FROM ws_group_identity i WHERE i.generation=g.generation
@@ -28,10 +28,11 @@ public static partial class Groups
                 AND later.status='excluded' AND later.stamp>=e.stamp AND later.kind IN ('join','baseline')
                 AND (later.phone=m.phone OR (later.identity<>'' AND later.identity=m.identity)))
             ORDER BY e.stamp DESC,e.id DESC
-            """,r=>(id:r.GetInt64(0),stamp:r.GetString(1),kind:r.GetString(2)),phone.TrimStart('+'),generation);
+            """,r=>(id:r.GetInt64(0),stamp:r.GetString(1),kind:r.GetString(2),customer:r.GetInt64(3),scope:r.GetInt64(4)),phone.TrimStart('+'),generation);
         foreach(var row in departures)
-            sql.Exec("UPDATE ws_member SET active=0,stamp=$p1,kind=$p2 WHERE id=$p0 AND active=1",
-                row.id,row.stamp,row.kind);
+            if(sql.Exec("UPDATE ws_member SET active=0,stamp=$p1,kind=$p2 WHERE id=$p0 AND active=1",
+                row.id,row.stamp,row.kind)>0 && row.scope==Maintenance.Generation(sql,""))
+                UpdateGroupStatus(sql,row.customer,row.kind);
     }
 
     internal sealed class SourceConflict() : ArgumentException("同一来源编号对应的成员或事件不一致，请核对原记录。");
@@ -84,7 +85,7 @@ public static partial class Groups
             id INTEGER PRIMARY KEY,group_id INTEGER REFERENCES ws_group(id),source TEXT NOT NULL,
             customer INTEGER REFERENCES ws_customer(id),phone TEXT NOT NULL,stamp TEXT NOT NULL,body TEXT NOT NULL,
             UNIQUE(group_id,source));
-        """;
+        """ + "\n" + RegistrationSchema;
 
     public static void Seed(SqliteConnection db)
     {
@@ -108,30 +109,33 @@ public static partial class Groups
             SELECT g.id,c.id,c.name,c.phone,'','member',1,c.created_day||' 00:00:00','baseline'
             FROM ws_customer c JOIN ws_group g ON g.external_id='demo-'||c.group_name
             """);
+        sql.Exec(RegistrationSchema);
         tx.Commit();
     }
 
     public static object Run(SqliteConnection db, string action, JsonElement args)
     {
-        using var tx = db.BeginTransaction(deferred: action is "groups.directory" or "groups.list" or "groups.portrait" or "groups.member" or "groups.coverage");
+        using var tx = db.BeginTransaction(deferred: action is "groups.directory" or "groups.list" or "groups.portrait" or "groups.member" or "groups.coverage" or "groups.conflicts");
         var result = InTransaction(db,tx,action,args);
         if (action is "groups.preview" or "groups.trackPreview" or "groups.previewExclusions" or "groups.importPreview") tx.Rollback();
         else tx.Commit();
         return result;
     }
 
-    public static object InTransaction(SqliteConnection db, SqliteTransaction tx, string action, JsonElement args)
+    public static object InTransaction(SqliteConnection db, SqliteTransaction tx, string action, JsonElement args,HashSet<string>? simultaneous=null)
     {
         var sql = new ModuleDb(db,tx);
         using var batch = action is "groups.importPreview" or "groups.import" or "groups.roster" or "groups.preview" or "groups.save"
             ? sql.ReuseCommands() : null;
-        var store = new Store(sql);
+        var store = new Store(sql){simultaneous=simultaneous};
         if (action!="groups.remember" && args.TryGetProperty("generation",out _) && args.Int("generation")!=store.Generation)
             throw new InvalidOperationException("监控号绑定已变化，请刷新后重试。");
         return action switch
         {
             "groups.view" or "groups.remember" => store.View(args,action=="groups.remember"),
             "groups.directory" => store.Directory(args),
+            "groups.conflicts" => store.ConflictsPage(args),
+            "groups.designate" => store.Designate(args),
             "groups.batchTargets" => store.BatchTargets(),
             "groups.watch" => store.Watch(args),
             "groups.coverage" => store.Coverage(),
@@ -212,6 +216,9 @@ public static partial class Groups
         public int excluded {get;set;}
         public int duplicates {get;set;}
         public int stale {get;set;}
+        public int absent {get;set;}
+        public int held {get;set;}
+        public int rejected {get;set;}
     }
 
     sealed partial class Store(ModuleDb sql)
@@ -317,7 +324,7 @@ public static partial class Groups
 
         // A new observation targets one validated membership. A channel edit revisits
         // the whole group, including customers filed before a channel was configured.
-        int SyncProfiles(int groupId,string previousChannel="",long memberId=0,string photo="")
+        int SyncProfiles(int groupId,string previousChannel="",long memberId=0,string photo="",bool refreshPhoto=false)
         {
             var scope=memberId==0?"m.group_id=$p0 AND "+ProfileReadable:"m.id=$p0 AND "+Assistant.UniqueProfile;
             var profiles=sql.Rows($"""
@@ -325,7 +332,7 @@ public static partial class Groups
                     coalesce(p.group_code,''),coalesce(p.channel,''),c.avatar IS NULL AND coalesce(p.avatar_data,'')='',
                     {Workspace.MissingName}
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
-                LEFT JOIN crm_profile p ON p.customer=c.id WHERE coalesce(p.locked,0)=0 AND {scope}
+                LEFT JOIN crm_profile p ON p.customer=c.id WHERE coalesce(p.locked,0)=0 AND {FilingAllowed} AND {scope}
                 """,r=>new {customer=r.GetInt32(0),phone=r.GetString(1),name=r.GetString(2),source=r.GetString(3),
                     observed=r.GetString(4),group=r.GetString(5),key=r.GetString(6),channel=r.GetString(7),
                     code=r.GetString(8),current=r.GetString(9),missingPhoto=r.GetBoolean(10),missingName=r.GetBoolean(11)},memberId==0?groupId:memberId);
@@ -334,7 +341,7 @@ public static partial class Groups
             {
                 var observed=p.missingName?WahaClient.GroupLabel(p.phone,p.observed):"";
                 var name=observed!=""?observed:p.name;
-                var image=p.missingPhoto && photo!="" && sql.Id(
+                var image=(p.missingPhoto || refreshPhoto) && photo!="" && sql.Id(
                     "SELECT 1 FROM crm_history WHERE customer=$p0 AND verb='更换头像' LIMIT 1",p.customer)==0
                     ?InlinePhoto(photo):"";
                 // A different group or a manually corrected channel wins over later observations.
@@ -420,8 +427,9 @@ public static partial class Groups
             if (!roster) Observe(group,args,source,stamp,roster,total);
             else
             {
-                var rows=Items(args,"rows").ToArray();
                 bool complete=args.Flag("complete"),undated=args.Text("stamp")=="";
+                var rows=complete && !undated && args.TryGetProperty("rows",out var empty) &&
+                    empty.ValueKind==JsonValueKind.Array && empty.GetArrayLength()==0 ? [] : Items(args,"rows").ToArray();
                 if (complete && args.Int("expected",-1)!=rows.Length)
                     throw new ArgumentException("来源声明人数与实际名册行数不符。");
                 bool Recorded(int line) => sql.Id("SELECT id FROM ws_group_event WHERE group_id=$p0 AND source=$p1",
@@ -440,6 +448,8 @@ public static partial class Groups
                     bool conflict=ambiguous.Contains(row.Text("identity",180)) || shared.Contains(Phone(row.Text("phone",48)));
                     Observe(group,row,source+"/"+(++index),stamp,true,total,conflict?Ambiguous:"",undated,extent);
                 }
+                if(complete && !undated && total.pending==total.held && total.excluded+total.duplicates==0)
+                    RecordAbsences(group,source,stamp,rows,total);
             }
             if (total.duplicates==0 || total.count>0) sql.Log(roster?"录入成员名册":"登记进退群",group.Name);
             return total;
@@ -462,8 +472,9 @@ public static partial class Groups
             if (extent!="") evidence=evidence==""?extent:extent+" · "+evidence;
             // Keep the distinction between import and observation time when a missing identity is retried.
             if(undated) evidence=evidence==""?UndatedRoster:UndatedRoster+" · "+evidence;
-            if (!roster && kind is not ("leave" or "join" or "remove")) throw new ArgumentException("请选择明确的进退群事件。");
+            if (!roster && kind is not ("leave" or "join" or "remove" or "unknown")) throw new ArgumentException("请选择明确的进退群事件。");
             if (kind=="remove" && evidence=="") throw new ArgumentException("被移除必须填写明确依据。");
+            if (kind=="unknown" && evidence=="") throw new ArgumentException("请提供可确认已离群的依据。");
             if (role is not ("" or "member" or "admin" or "owner")) throw new ArgumentException("请检查成员角色。");
             if (phone=="" && identity=="" && name=="") throw new ArgumentException("请填写来源号码、成员标识或姓名。");
             var id = (int)sql.Id("""
@@ -517,6 +528,22 @@ public static partial class Groups
             var (ambiguous,shared)=Conflicts(eligible.Where(r=>!r.Flag("directory")));
             var titles=(catalog?rows:eligible).Where(r=>r.Text("title")!="").GroupBy(r=>r.Text("group",180))
                 .ToDictionary(g=>g.Key,g=>g.Select(r=>r.Text("title",120)).Distinct().ToArray());
+            if(!verify && selected==null)
+            {
+                var byGroup=eligible.Where(r=>!r.Flag("directory") && r.Text("role",20) is "" or "member" or "admin" or "owner")
+                    .GroupBy(r=>r.Text("group",180)).Where(set=>set.Key!="").ToArray();
+                if(byGroup.Length>1)
+                {
+                    var accepted=byGroup.Where(set=>{
+                        var target=Find(set.Key);
+                        var names=titles.GetValueOrDefault(set.Key,[]);
+                        return names.Length<=1 && (target==null ? names.Length==1 :
+                            target.Watched && (names.Length==0 || names[0]==target.Name || names[0]==target.Alias));
+                    });
+                    simultaneous=MultipleGroups(accepted.SelectMany(set=>set.Select(r=>
+                        (Phone(r.Text("phone",48)) is {Length:>0} value?value:KnownPhone(r.Text("identity",180)),set.Key))));
+                }
+            }
             for(int i=0;i<rows.Length;i++)
             {
                 var row=rows[i];
@@ -625,7 +652,7 @@ public static partial class Groups
                     FROM ws_group_event e LEFT JOIN ws_customer c ON c.id=e.customer WHERE e.id=$p0
                     """,r=>new {status=r.GetString(0),reason=r.GetString(1),owner=r.GetInt32(2),name=r.GetString(3)},eventId).Single();
                 if(state.status=="pending" && focus==0) focus=target.Id;
-                Report(state.status switch {"pending"=>"待核对","excluded"=>"已排除","stale"=>"保留历史",
+                Report(state.status switch {"pending"=>"待核对","held"=>"暂停登记","rejected"=>"拒绝登记","excluded"=>"已排除","stale"=>"保留历史",
                     _=>total.created>before?"新建客户":verify?"核实关联":"关联已有客户"},
                     string.Join(" · ",new[]{action,state.reason}.Where(v=>v!="")),state.owner,state.name);
             }
@@ -635,7 +662,7 @@ public static partial class Groups
             if(commit && (catalog || monitor!=null) && !args.Flag("confirmed"))
                 throw new InvalidOperationException("请确认原始资料来自当前专用监控号。");
             if(commit && skipped<rows.Length)sql.Log(catalog?"核验"+origin:verify?"批量核实群成员":"导入群目录与名册",$"群组变更 {changed}，处理 {rows.Length-skipped} 行");
-            return new {revision,stamp,origin,confirmMonitor=catalog || monitor!=null,groupId=focus>0?focus:first,results,changed,skipped,total.created,total.count,total.pending,total.excluded,total.stale,total.duplicates};
+            return new {revision,stamp,origin,confirmMonitor=catalog || monitor!=null,groupId=focus>0?focus:first,results,changed,skipped,total.created,total.count,total.pending,total.held,total.rejected,total.excluded,total.stale,total.duplicates};
         }
 
         Observation Pending(int group,int id)=>sql.Rows("""
@@ -644,7 +671,7 @@ public static partial class Groups
                 r.GetString(5),r.GetString(6),r.GetString(7).StartsWith(UndatedRoster,StringComparison.Ordinal)),
                 group,id).SingleOrDefault()??throw new InvalidOperationException("事件状态已变化，请刷新后重试。");
 
-        void Apply(Group group, Observation e, Totals total,string? verified=null,string hold="",string photo="")
+        void Apply(Group group, Observation e, Totals total,string? verified=null,string hold="",string photo="",bool designated=false)
         {
             void Hold(string reason,string status="pending")
             {
@@ -680,7 +707,7 @@ public static partial class Groups
             // waiting conversations while the later departure needs review.
             if(active && verified==null && sql.Id("""
                 SELECT 1 FROM ws_group_event
-                WHERE group_id=$p0 AND status='pending' AND kind IN ('leave','remove')
+                WHERE group_id=$p0 AND status='pending' AND kind IN ('leave','remove','unknown')
                   AND (stamp>=$p1 OR $p4)
                   AND ((phone=$p2 AND (identity='' OR $p3='' OR identity=$p3))
                     OR (phone='' AND identity<>'' AND identity=$p3)) LIMIT 1
@@ -707,6 +734,7 @@ public static partial class Groups
                 WHERE m.phone=$p0 AND g.generation=$p1 AND m.customer<>$p2
                 """,phone,generation,customer)>0)
             { Hold("原成员档案号码已变更，请核对号码归属"); return; }
+            if(DeferRegistration(group,e,phone,customer,total))return;
             bool create=customer==0;
             if(create)
             {
@@ -726,12 +754,24 @@ public static partial class Groups
                 SELECT active,stamp,kind,phone,role,id FROM ws_member WHERE group_id=$p0 AND customer=$p1
                 """,r=>new { active=r.GetBoolean(0),stamp=r.GetString(1),kind=r.GetString(2),phone=r.GetString(3),role=r.GetString(4),id=r.GetInt64(5) },
                 group.Id,customer).SingleOrDefault();
-            if (previous==null && !active && verified==null) { Hold("本群没有在群记录，请核对离群依据"); return; }
+            if (previous==null && !active && verified==null && !designated) { Hold("本群没有在群记录，请核对离群依据"); return; }
+            bool clarified=false;
             if (previous!=null)
             {
                 if (!previous.active && e.Kind=="baseline" && e.Undated) { Hold(RequireTime,"stale"); return; }
                 if (previous.phone!=phone && verified==null) { Hold("原成员号码与客户档案不一致"); return; }
                 int order=string.CompareOrdinal(e.Stamp,previous.stamp);
+                // An explicit cause may arrive after the roster that first confirmed absence.
+                // Never carry an earlier departure across a subsequent confirmed presence.
+                if(!active && !previous.active)
+                {
+                    if(previous.kind!="unknown" || e.Kind=="unknown" || (order<0 && sql.Id("""
+                        SELECT 1 FROM ws_group_event WHERE member=$p0 AND status='applied'
+                            AND kind IN ('join','rejoin','baseline') AND stamp>=$p1 LIMIT 1
+                        """,previous.id,e.Stamp)>0))
+                    { Hold("已保留确定的离群状态","stale"); return; }
+                    clarified=true;
+                }
                 // A roster may arrive in the same second as a join. Supplement the
                 // existing identity without replacing the join or emitting a second alert.
                 if(order==0 && e.Kind=="baseline" && previous.active && previous.phone==phone && (e.Name!="" || photo!=""))
@@ -748,9 +788,9 @@ public static partial class Groups
                         return;
                     }
                 }
-                if (order<0 || (order==0 && (e.Kind=="baseline" || previous.active==active)))
+                if (!clarified && (order<0 || (order==0 && (e.Kind=="baseline" || previous.active==active))))
                 { Hold("早于或重复现有成员记录","stale"); return; }
-                if (order==0 && previous.kind!="baseline" && verified==null)
+                if (!clarified && order==0 && previous.kind!="baseline" && verified==null)
                 { Hold("同一时间出现不同的进退群记录"); return; }
             }
             if (e.Identity!="")
@@ -760,29 +800,36 @@ public static partial class Groups
                     """,generation,e.Identity,phone,Now());
             string kind=e.Kind=="join" && previous?.active==false?"rejoin":e.Kind;
             bool changed=e.Kind!="baseline" && previous?.active!=active;
+            bool applied=changed || clarified || e.Kind=="baseline";
             long member=sql.Id("""
                 INSERT INTO ws_member(group_id,identity,name,phone,role,customer,active,stamp,kind)
                 VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8)
                 ON CONFLICT(group_id,customer) DO UPDATE SET active=excluded.active,
                 identity=coalesce(nullif(excluded.identity,''),identity),name=coalesce(nullif(excluded.name,''),name),
-                role=excluded.role,stamp=excluded.stamp,kind=excluded.kind,phone=excluded.phone RETURNING id
+                role=excluded.role,stamp=max(stamp,excluded.stamp),kind=excluded.kind,phone=excluded.phone RETURNING id
                 """,group.Id,e.Identity,e.Name,phone,e.Role==""?previous?.role??"member":e.Role,customer,active,e.Stamp,kind);
+            sql.Exec("""
+                INSERT INTO ws_group_filing(generation,phone,customer,group_id) VALUES($p0,$p1,$p2,$p3)
+                ON CONFLICT(generation,phone) DO UPDATE SET customer=excluded.customer WHERE customer=0
+                """,generation,phone,customer,group.Id);
+            UpdateGroupStatus(sql,customer,kind);
             if(active && !create)SyncProfiles(group.Id,memberId:member,photo:photo);
-            var other = changed && active ? sql.Scalar("""
-                SELECT group_concat(coalesce(nullif(g.alias,''),g.name),'、') FROM ws_member m
-                JOIN ws_group g ON g.id=m.group_id
-                WHERE g.generation=$p0 AND g.id<>$p1 AND g.watched=1 AND m.customer=$p2
-                  AND CASE WHEN m.stamp<=$p3 THEN m.active ELSE (
-                    SELECT kind IN ('baseline','join','rejoin') FROM ws_group_event
-                    WHERE group_id=g.id AND customer=m.customer AND stamp<=$p3 AND status='applied'
-                    ORDER BY stamp DESC,id DESC LIMIT 1) END
-                """,generation,group.Id,customer,e.Stamp) : null;
+            long notice=changed && group.Notify?1:0;
+            if(clarified)
+            {
+                // One physical departure has one count and retains its acknowledgement.
+                notice=sql.Id("""
+                    UPDATE ws_group_event SET status='clarified',reason='已由明确离群事件补充原因'
+                    WHERE member=$p0 AND stamp=$p1 AND kind='unknown' AND status='applied' RETURNING notice
+                    """,member,previous!.stamp);
+                sql.Exec("UPDATE ws_group_event SET notice=0 WHERE member=$p0 AND status='clarified' AND notice<>0",member);
+            }
             sql.Exec("""
                 UPDATE ws_group_event SET member=$p0,customer=$p1,resolved=$p2,kind=$p3,status=$p4,
-                notice=$p5,cross_groups=$p6,reason=$p7 WHERE id=$p8
-                """,member,customer,phone,kind,changed || e.Kind=="baseline"?"applied":"stale",changed && group.Notify,
-                other ?? "",changed || e.Kind=="baseline"?"":"成员状态无变化",e.Id);
-            if (changed || e.Kind=="baseline") total.count++; else total.stale++;
+                notice=$p5,reason=$p6 WHERE id=$p7
+                """,member,customer,phone,kind,applied?"applied":"stale",notice,
+                applied?"":"成员状态无变化",e.Id);
+            if (applied) total.count++; else total.stale++;
         }
 
         public object Handle(string action,JsonElement args)
@@ -1014,7 +1061,7 @@ public static partial class Groups
                     Row,selected["id"]);
                 var totals=sql.Rows($"""
                     SELECT count(*) FILTER(WHERE e.kind IN ('join','rejoin')) AS joined,
-                           count(*) FILTER(WHERE e.kind IN ('leave','remove')) AS departed
+                           count(*) FILTER(WHERE e.kind IN ('leave','remove','unknown')) AS departed
                     FROM ws_group_event e JOIN ws_group g ON g.id=e.group_id
                     WHERE e.group_id=$p0 AND e.status='applied' AND e.stamp>=date('now','localtime')
                         AND e.stamp<date('now','localtime','+1 day') AND {EventVisible}
@@ -1034,7 +1081,7 @@ public static partial class Groups
             var monitor=GroupsCatalog.Current(sql);
             long failed=sql.Id("SELECT count(*) FROM auto_batch WHERE account='' AND generation=$p0 AND state='失败'",generation);
             var issues=sql.Id("SELECT count(*)"+scope+" AND "+DirectoryIssue,generation);
-            return new {rows,total,selected,generation,monitor,failed,issues,offset};
+            return new {rows,total,selected,generation,monitor,failed,issues,offset,conflictCount=ConflictCount(sql)};
         }
 
         public object List(JsonElement a)
@@ -1067,6 +1114,11 @@ public static partial class Groups
                         g.external_id AS groupKey,g.name AS title,m.phone,m.identity,m.active,m.role,m.kind,m.stamp AS stamp,
                         coalesce(p.vip,0) AS vip,coalesce(p.hot,0) AS hot,c.archived,c.version,c.avatar,
                         coalesce(p.channel,'') AS channel,m.name AS nickname,
+                        (filing.phone IS NOT NULL AND filing.group_id IS NULL) AS paused,
+                        coalesce(effective.id,0) AS effectiveGroupId,coalesce(effective.name,'') AS effectiveGroup,
+                        coalesce(effective.external_id,'') AS effectiveGroupCode,
+                        CASE WHEN {ProfileReadable} THEN c.group_name ELSE '' END AS sourceGroup,
+                        CASE WHEN {ProfileReadable} THEN coalesce(p.group_code,'') ELSE '' END AS sourceGroupCode,
                         ({ProfileReadable}) AS linked,({HasName}) AS named,coalesce(p.locked,0) AS locked,
                         (SELECT max(e.stamp) FROM ws_group_event e WHERE e.customer=m.customer AND e.group_id=m.group_id
                              AND e.member=m.id AND e.resolved=m.phone AND e.status='applied' AND e.kind IN ('join','rejoin')) AS joined,
@@ -1075,7 +1127,7 @@ public static partial class Groups
                     from="""
                         ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
                         LEFT JOIN crm_profile p ON p.customer=m.customer
-                        """;
+                        """+" "+FilingJoin;
                     search=$"m.name||' '||m.phone||' '||m.identity||CASE WHEN ({ProfileReadable}) THEN ' '||c.name||' '||coalesce(p.channel,'') ELSE '' END";
                     switch(a.Text("profile"))
                     {
@@ -1086,6 +1138,7 @@ public static partial class Groups
                     }
                     if (status=="active") filters.Add("m.active=1");
                     if (status=="left") filters.Add("m.active=0");
+                    if(status is "leave" or "remove" or "unknown") Filter("m.active=0 AND m.kind=?",status);
                     if (status=="earlier")
                     {
                         compareAt=sql.Scalar($"""

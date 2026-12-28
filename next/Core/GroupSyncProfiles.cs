@@ -20,6 +20,9 @@ internal sealed partial class GroupSync
         readonly SortedSet<Candidate> candidates=new(Comparer<Candidate>.Create((a,b)=>
             (a.Attempt,a.Order).CompareTo((b.Attempt,b.Order))));
         readonly Dictionary<string,long> lastAttempt=new(StringComparer.Ordinal);
+        // Roster refreshes clear candidates every round. Keep this per-phone
+        // cooldown across rounds, never a grant or any image bytes.
+        readonly Dictionary<string,long> nextPortraitReview=new(StringComparer.Ordinal);
         readonly Dictionary<(string Token,string Identity,string Phone),Groups.ProfileTarget> missingNames=new();
         readonly HashSet<string> checkedPhones=new(StringComparer.Ordinal);
         sealed record Lookup(Groups.ProfileTarget Target,string Connection,string Token,
@@ -101,7 +104,7 @@ internal sealed partial class GroupSync
             (string Name,string Photo) card;
             try { card=pending.Response.GetAwaiter().GetResult(); }
             catch(WahaClient.IdentityMismatch){throw;}
-            catch(Exception ex) when(ex is WahaClient.Transient or OperationCanceledException or IOException)
+            catch(Exception ex) when(ex is WahaClient.Transient or OperationCanceledException or IOException or HttpRequestException)
             {
                 // Pause only profile traffic. Never discard the remaining roster on a 429.
                 // Keep the original customer proof so a retry cannot cross a reassignment.
@@ -114,7 +117,8 @@ internal sealed partial class GroupSync
                 else profileSkipped++;
                 return;
             }
-            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or FormatException)
+            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or FormatException or
+                JsonException or InvalidDataException or OverflowException)
             {
                 profileSkipped++;
                 return;
@@ -181,7 +185,7 @@ internal sealed partial class GroupSync
                 else if(pending.Response.IsCompleted)ReceiveProfile(db,pending);
                 else return;
             }
-            if(nextProfile>Environment.TickCount64 || candidates.Count==0)return;
+            if(nextProfile>Environment.TickCount64 || candidates.Count==0 || EventsReady || NeedsRecovery)return;
             var sql=new ModuleDb(db);
             using var batch=sql.ReuseCommands();
             long until=Environment.TickCount64+15;
@@ -193,17 +197,27 @@ internal sealed partial class GroupSync
                 if(lastAttempt.Count>=20000)lastAttempt.Clear();
                 lastAttempt[peer.Phone]=Environment.TickCount64;
                 string token=watches.GetValueOrDefault(peer.Group)??"";
+                // Only the approved recurring roster can revisit an existing
+                // photo. Event-only and ad hoc scans still fill missing fields.
+                bool refresh=candidate.Expected?.Photo ?? (Background && members &&
+                    Environment.TickCount64>=nextPortraitReview.GetValueOrDefault(peer.Phone));
                 if(directory.ContainsKey(peer.Group) && (candidate.Expected!=null || !checkedPhones.Contains(peer.Phone)) &&
                    (direct==null || token!="" && connection==direct.Connection) &&
-                   Groups.MissingProfile(sql,peer) is {} target &&
-                   (candidate.Expected==null || candidate.Expected==target && approvedPeers.Contains((peer,token))))
+                   approvedPeers.Contains((peer,token)) && Groups.MissingProfile(sql,peer,refresh) is {} target &&
+                   (candidate.Expected==null || candidate.Expected==target))
                 {
                     checkedPhones.Add(peer.Phone);
+                    if(target.Photo)
+                    {
+                        if(nextPortraitReview.Count>=20000)nextPortraitReview.Clear();
+                        nextPortraitReview[peer.Phone]=Environment.TickCount64+24*60*60*1000;
+                    }
                     var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                     stop.CancelAfter(TimeSpan.FromSeconds(25));
                     var task=direct!=null ?
                         direct.GroupProfile(connection,peer.Group,token,peer.Identity,peer.Phone,target.Name,target.Photo,stop.Token) :
-                        client!.VerifiedProfile(phone,peer.Phone,target.Photo,stop.Token,retryPhoto:candidate.Retry<2);
+                        client!.VerifiedProfile(phone,peer.Phone,target.Photo,stop.Token,retryPhoto:candidate.Retry<2,
+                            customerPortrait:target.Photo);
                     lookup=new(target,connection,token,stop,task){Retry=candidate.Retry};
                     nextProfile=Environment.TickCount64+500;
                     return;

@@ -36,10 +36,12 @@ def check(browser, home):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
         page.locator(".page-switch select").select_option("chat")
-        page.locator(".live-mode").get_by_text("四栏总览", exact=True).click()
+        # The toolbar counts all channels even while the inbox is scoped to assistants.
+        expect(page.locator(".unified-list")).to_be_visible()
         total = page.locator(".live-waiting")
         expect(total).to_contain_text("待回复 4", timeout=10000)
         total.click()
+        expect(page.locator(".live-mode").get_by_text("四栏总览", exact=True)).to_have_attribute("aria-pressed", "true")
         support = page.locator('.live-column[data-role="support"]')
         vip = page.locator('.live-column[data-role="vip"]')
         for column in (support, vip):

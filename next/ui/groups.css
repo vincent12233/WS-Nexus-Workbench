@@ -11,6 +11,29 @@
   .grp-sync .mt-compare>div:last-child { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between }
 }
 .grp-form { display:grid; gap:12px }
+.grp-conflict { display:grid; gap:14px; min-width:0; overflow-wrap:anywhere; line-height:1.6 }
+.modal .grp-conflict :is(p,.form-actions,.module-pager) { margin:0 }
+.grp-conflict>p { font-size:13px }
+.grp-conflict>p[role=status],.grp-pause-banner { background:var(--tint); color:var(--alert); padding:9px 14px; font-size:13px }
+.grp-pause-banner { justify-content:center; min-height:38px }
+.grp-conflict fieldset { min-width:0; padding:0; margin:0; border:0; display:grid; gap:12px }
+.grp-conflict legend { padding-bottom:8px; font-weight:600 }
+.grp-conflict select { max-width:100%; min-width:0 }
+.grp-candidates { max-height:38dvh; overflow:auto; border:1px solid var(--rule); border-radius:9px }
+.grp-candidates label { display:flex; gap:12px; align-items:center; padding:12px; font-size:14px; cursor:pointer }
+.grp-candidates label+label { border-top:1px solid var(--rule) }
+.grp-candidates label:has(input:disabled) { cursor:default; color:var(--quiet) }
+.grp-candidates label:has(input:enabled):hover { background:var(--hover) }
+.grp-candidates label:has(input:checked) { background:var(--selected) }
+.grp-candidates input { flex:none }
+.grp-candidates code,.grp-candidates small { color:var(--quiet); font-size:12px }
+.grp-candidates small { display:block }
+.grp-candidates label>small { margin-left:auto; flex:none }
+.grp-candidates label:focus-within { outline:2px solid var(--focus); outline-offset:-2px }
+.grp-registration .btn { max-width:100%; white-space:normal; padding:8px 12px; margin-top:8px }
+.grp .grp-registration .btn.attention,.grp-main .grp-roster td small.attention { color:var(--alert) }
+.grp-side .grp-registration dl>div { height:auto; min-height:31px; padding-block:5px }
+.grp-side .grp-registration dd { white-space:normal; overflow-wrap:anywhere; text-align:right }
 .grp-form p { margin:0; font-size:13px }
 .grp-form .form-actions { margin-top:8px }
 .grp-form dl>div { display:grid;grid-template-columns:100px 1fr;gap:8px; padding:8px 0;border-bottom:1px solid var(--rule) }
@@ -97,9 +120,10 @@
 .grp-columns.with-side { grid-template-columns:var(--grp-width) minmax(0,1fr) 335px }
 .grp-columns.compact { grid-template-columns:minmax(0,1fr) }
 .grp-columns.compact.with-side { grid-template-columns:minmax(0,1fr) 335px }
-.grp-menu,.grp-main,.grp-side { min-width:0; height:100%; border:1px solid var(--rule); background:var(--paper); border-radius:14px; box-shadow:0 2px 4px #1f3d4806; overflow:auto; scrollbar-width:thin }
+.grp-menu,.grp-main,.grp-side,.grp-placeholder-side { min-width:0; height:100%; border:1px solid var(--rule); background:var(--paper); border-radius:14px; box-shadow:0 2px 4px #1f3d4806; overflow:auto; scrollbar-width:thin }
 .grp-menu,.grp-main { display:flex; flex-direction:column; align-items:stretch }
 .grp-menu>*,.grp-main>* { flex:none }
+.grp-main,.grp-main .module-table,.grp-links,.grp-side,.grp-placeholder-side { scrollbar-gutter:stable }
 .grp-main { container:grp-main / inline-size }
 .grp .grp-columns :is(.find,.btn,select) { border-radius:8px; font-size:13px; min-height:34px }
 .grp .find { background:color-mix(in srgb,var(--rail) 60%,var(--paper)); border:1px solid var(--rule); min-width:0; padding:0 11px }
@@ -129,17 +153,18 @@
 .grp-links button:hover,.grp-scopes button:hover,.grp-pager button:hover,.grp-tools button:hover,.grp-memberships button:enabled:hover { background:var(--hover) }
 .grp-links button[aria-current=true] { background:var(--selected); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 20%,var(--selected)) }
 .grp-links button[aria-current=true] strong { color:var(--accent) }
-.grp-links button>span:nth-child(2) { min-width:0; flex:1 }
+.grp-links button>span:nth-child(2) { min-width:0; flex:1; position:relative }
 .grp-links :is(strong,small,code),.grp-monitor strong,.grp-heading :is(h2,.module-subtitle),.grp-member :is(strong,small),.grp-side dd,.grp-memberships button>span { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
 .grp-links strong { color:var(--ink); font-size:14.5px; font-weight:615 }
 .grp-links small,.grp-links code { color:var(--quiet); font:inherit; font-size:12px }
 .grp-links code { font-size:11px }
-.grp-links button:not(:hover,:focus-visible) code:not(.same-title) { display:none }
-.grp-links svg,.grp-links b { font-size:12px; width:15px; color:var(--accent) }
+/* Hover, keyboard focus and a moving selection must not move the labels. */
+.grp-links code:not(.same-title) { position:absolute; inset:100% 0 auto; line-height:12px }
+.grp-links button:not(:hover,:focus-visible) code:not(.same-title) { visibility:hidden }
+.grp-links svg,.grp-links b,.grp-marker { font-size:12px; width:15px; color:var(--accent) }
 .grp-state { font-size:12px; color:var(--quiet) }
 .grp-state::before { content:""; display:inline-block; width:6px; height:6px; margin:0 5px 1px 0; background:currentColor; border-radius:50% }
-.grp-state.live { color:var(--accent) }
-.grp-state.live::before { background:#16bb82 }
+.grp-state.live { color:var(--success-ink) }
 .grp-monitor { border-radius:0; height:62px; padding:0 18px; color:var(--accent); border-top:1px solid var(--rule); background:color-mix(in srgb,var(--rail) 30%,var(--paper)) }
 .grp-monitor strong { color:var(--body); flex:1; font-size:13.5px; font-weight:560 }
 .grp-monitor svg { width:18px }
@@ -151,6 +176,10 @@
 .grp-heading .status { font-size:12px; padding:2px 8px }
 .grp-heading .module-subtitle { margin-top:4px; font-size:12px }
 .grp-title .btn { min-height:36px }
+/* Keep the localized action widths without mounting actionable controls. */
+.grp-title .grp-tool-slot,.grp-await-tools { flex:none; border-color:transparent; background:var(--rail) }
+.grp-tool-slot::before { content:attr(data-caption); padding-left:24px; visibility:hidden }
+.grp-await-tools { width:36px; height:36px; border-radius:8px; margin-left:auto }
 .grp-recheck { position:relative }
 .grp-recheck>span { position:absolute; z-index:2; text-align:right; top:100%; right:0; width:max-content; max-width:min(420px,65cqw); background:var(--paper); font-size:11px; line-height:1.5; overflow-wrap:anywhere }
 .grp-more { position:relative; margin-left:auto }
@@ -172,7 +201,7 @@
 .grp-coverage-filter[aria-pressed=true] { box-shadow:inset 0 -2px var(--accent) }
 .grp-coverage-filter:focus-visible { outline-offset:-2px }
 .grp-ring { width:41px; height:41px; display:grid; place-items:center; color:var(--signal); border-radius:50%; background:conic-gradient(currentColor var(--ratio),var(--rule) 0) }
-.grp-ring.pictured { color:#5489eb }
+.grp-ring.pictured { color:var(--success) }
 .grp-ring svg { background:var(--paper); border-radius:50%; width:34px; height:34px; padding:9px }
 .grp.module .grp-main>.module-tabs { min-height:59px; height:59px; margin:0; padding:0 21px; gap:29px; border-bottom:1px solid var(--rule); border-radius:0; background:none; align-items:stretch; overflow:auto }
 .grp.module .grp-main>.module-tabs button { height:100%; padding:0; border-radius:0; font-size:13.5px; font-weight:480; color:var(--body); border:0; gap:5px }
@@ -208,6 +237,7 @@
 .grp-roster tbody tr:not([aria-selected=true]):is(:hover,:focus-within) { background:var(--hover) }
 .grp-roster tbody tr[aria-selected=true] { background:color-mix(in srgb,var(--selected) 72%,var(--paper)) }
 .grp-main .grp-roster .grp-member small { font-size:12px }
+.grp-main .grp-member .grp-compact-state { display:none }
 .grp-member { gap:9px; width:100%; line-height:1.3 }
 .grp-member>span:last-child { min-width:0 }
 .grp-member strong { font-size:14px; color:var(--ink); font-weight:620 }
@@ -217,14 +247,15 @@
 .grp-portrait .initials { color:var(--plum); background:var(--blush) }
 .grp-role { font-size:11.5px; border-radius:6px; padding:4px 6px; background:#e9f1ff; color:#356cbd }
 .grp-linked,.grp-complete { display:flex; align-items:center; gap:5px }
-.grp-linked,.grp-complete svg { color:var(--accent) }
+.grp-linked { color:var(--accent) }
+.grp-complete svg { color:var(--success) }
 .grp-linked svg,.grp-complete svg { width:14px; height:14px }
 .grp-pager { height:56px; padding:0 19px; font-size:12.5px; gap:4px; color:var(--quiet); border-top:1px solid var(--rule) }
 .grp-pager span { margin-right:auto }
 .grp-pager button { width:28px; height:28px; display:grid; place-items:center; border-radius:6px }
 .grp-pager svg { width:15px; height:15px }
 .grp-pager select { margin-right:5px }
-.grp-side { position:relative; padding:0 21px 12px; isolation:isolate }
+.grp-side,.grp-placeholder-side { position:relative; padding:0 21px 12px; isolation:isolate }
 .grp-side-title { height:53px; justify-content:space-between; border-bottom:1px solid var(--rule); gap:6px }
 .grp-side-title .icon { margin-right:-8px }
 .grp-side-title h2,.grp-side h3 { font-size:15px; font-weight:640 }
@@ -249,11 +280,11 @@
 @container grp (max-width:1370px) {
   .grp-columns { gap:12px; grid-template-columns:min(var(--grp-width),20%) minmax(0,1fr) }
   .grp-columns.with-side { grid-template-columns:min(var(--grp-width),20%) minmax(0,1fr) 288px }
-  .grp-side { padding-inline:16px }
+  .grp-side,.grp-placeholder-side { padding-inline:16px }
   .grp-links button { padding-inline:12px; gap:9px }
 }
 @container grp (max-width:1160px) {
-  .grp-columns.with-side { grid-template-columns:min(var(--grp-width),30%) minmax(0,1fr) }
+  .grp-columns:not(.compact) { grid-template-columns:min(var(--grp-width),30%) minmax(0,1fr) }
   .grp-columns.compact.with-side { grid-template-columns:minmax(0,1fr) }
   .grp-side { display:none; width:min(340px,95%); position:absolute; z-index:6; right:0; top:0; box-shadow:var(--shadow-float) }
   .show-side .grp-side { display:block }
@@ -294,6 +325,7 @@
 }
 
 @container grp-main (max-width:630px) {
+  .grp-main .grp-member .grp-compact-state { display:block; color:var(--alert) }
   .grp-main .grp-roster table { min-width:0 }
   .grp-roster :is(th,td):is(:nth-child(3),:nth-child(6)) { display:none }
   .grp-roster th:nth-child(2) { width:auto }
@@ -320,12 +352,12 @@
 .grp-placeholder-title::before,.grp-placeholder-side>div[aria-hidden]::before {
   content:""; display:block; width:46px; aspect-ratio:1; border-radius:50%; background:var(--rail)
 }
-.grp-placeholder-side { min-width:0; height:100%; padding:0 21px; background:var(--paper); border:1px solid var(--rule); border-radius:14px; overflow:hidden }
+.grp-placeholder-side { overflow:hidden }
 .grp-placeholder-side>div[aria-hidden]::before { width:72px; margin:10px auto 20px }
 .grp-placeholder-side>div[aria-hidden]::after { content:""; display:block; height:128px; margin:0 14%; background:repeating-linear-gradient(var(--rail) 0 10px,transparent 10px 32px); border-radius:4px }
 .grp-placeholder-side p { text-align:center; padding-block:22px }
 .grp-placeholder-links { height:100%; margin-inline:18px; background:repeating-linear-gradient(transparent 0 22px,var(--rail) 22px 32px,transparent 32px 40px,var(--rail) 40px 48px,transparent 48px 73px) }
-.grp-main .grp-placeholder-list { background:repeating-linear-gradient(transparent 0 50px,var(--rule) 50px 51px) 0 39px }
+.grp-main .grp-placeholder-list { background:repeating-linear-gradient(transparent 0 58px,var(--rule) 58px 59px) 0 39px }
 .grp-placeholder-list>div { display:flex; align-items:center; justify-content:space-around; gap:12px; white-space:nowrap; height:39px; background:var(--rail); color:var(--quiet); font-size:12.8px; overflow:hidden }
 @container grp (max-width:1160px) {
   .grp-placeholder-side { display:none }

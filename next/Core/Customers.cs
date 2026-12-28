@@ -244,15 +244,15 @@ public static class Customers
         ,coalesce(nullif(p.raw_phone,''),c.phone) AS raw_phone,coalesce(p.archive_reason,'') AS archive_reason,
         coalesce(p.merged_into,0) AS merged_into,coalesce(p.checked_phone,'') AS checked_phone,
         (SELECT min(id) FROM ws_thread WHERE customer=c.id) AS threadId
-        """;
-    const string From = " FROM ws_customer c LEFT JOIN crm_profile p ON c.id=p.customer ";
+        """ + Groups.FilingColumns;
+    static readonly string From = " FROM ws_customer c LEFT JOIN crm_profile p ON c.id=p.customer "+Groups.FilingJoin+" ";
     const string VisibleArchive = """
         c.archived=1 AND p.merged_into IS NULL AND NOT EXISTS(
             SELECT 1 FROM crm_change h JOIN crm_batch b ON b.id=h.batch
             WHERE h.customer=c.id AND h.version=c.version AND h.previous='封存' AND b.undone=0)
         """;
     static readonly string InGroup = $"""
-        EXISTS(SELECT 1 FROM ws_member m JOIN ws_group g ON m.group_id=g.id WHERE m.customer=c.id AND m.active=1 AND {Groups.MemberVisible}
+        EXISTS(SELECT 1 FROM ws_member m JOIN ws_group g ON m.group_id=g.id WHERE m.customer=c.id AND m.active=1 AND {Groups.MemberVisible} AND {Groups.CurrentMembership}
             AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0))
         """;
     const string Due = "EXISTS(SELECT 1 FROM ws_task WHERE customer=c.id AND status='待跟进')";
@@ -319,7 +319,7 @@ public static class Customers
                 OR c.id IN (SELECT customer FROM ws_thread WHERE account IN
                     (SELECT code FROM ws_account WHERE lower(code)=lower({parameter})))
                 OR c.id IN (SELECT m.customer FROM ws_group g CROSS JOIN ws_member m ON m.group_id=g.id
-                    WHERE m.active=1 AND {Groups.MemberVisible} AND instr(lower(g.external_id||' '||g.name||' '||g.alias),lower({parameter}))>0))
+                    WHERE m.active=1 AND {Groups.MemberVisible} AND {Groups.CurrentMembership} AND instr(lower(g.external_id||' '||g.name||' '||g.alias),lower({parameter}))>0))
             """;
     }
 
@@ -404,6 +404,7 @@ public static class Customers
                 string v = a.Text(key);
                 if (v!="") Where($"coalesce({(Core.Contains(key)?"c":"p")}.{key},'')=?",v=="未登记"?"":v);
             }
+            if (a.Text("effective_group")!="") Where("effective.name=?",a.Text("effective_group"));
             if (a.Text("tags")!="") Where("instr(p.tags,?)>0",a.Text("tags"));
             if (a.Text("weekly")=="是") filters.Add("""
                 EXISTS(SELECT 1 FROM ws_entry e WHERE e.customer=c.id AND e.removed=0 AND e.kind='入金' AND e.status='已核实'
@@ -476,7 +477,7 @@ public static class Customers
                     (SELECT count(DISTINCT t.customer) FROM ws_task t CROSS JOIN ws_customer c ON t.customer=c.id
                         WHERE t.status='待跟进' AND c.archived=0) AS due,
                     (SELECT count(DISTINCT m.customer) FROM ws_member m JOIN ws_group g ON m.group_id=g.id
-                        CROSS JOIN ws_customer c ON m.customer=c.id WHERE m.active=1 AND c.archived=0 AND {Groups.MemberVisible}
+                        CROSS JOIN ws_customer c ON m.customer=c.id WHERE m.active=1 AND c.archived=0 AND {Groups.MemberVisible} AND {Groups.CurrentMembership}
                         AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)) AS member,
                     (SELECT count(*) FROM ws_customer c INDEXED BY ws_active_day WHERE c.archived=0 AND {Fresh}) AS fresh
                 """,Read).Single();
@@ -553,7 +554,7 @@ public static class Customers
                 UNION ALL SELECT day,kind,title||' · '||status,id,'业务' FROM ws_entry WHERE customer=$p0 AND removed=0
                 UNION ALL SELECT stamp,'登记回访',details,id,'跟进' FROM ws_visit WHERE customer=$p0
                 UNION ALL SELECT e.stamp,CASE e.kind WHEN 'baseline' THEN '初始名册' WHEN 'join' THEN '进群'
-                    WHEN 'rejoin' THEN '再次进群' WHEN 'leave' THEN '退群' WHEN 'remove' THEN '移出群' ELSE e.kind END,
+                    WHEN 'rejoin' THEN '再次进群' WHEN 'leave' THEN '已退群' WHEN 'remove' THEN '已移除' WHEN 'unknown' THEN '已离群（原因未知）' ELSE e.kind END,
                     g.name,e.id,'群组' FROM ws_group_event e JOIN ws_group g ON e.group_id=g.id
                     WHERE e.customer=$p0 AND e.status='applied' AND {Groups.EventVisible}
                 UNION ALL SELECT created_day,'首次建档',group_name,id,'档案' FROM ws_customer WHERE id=$p0
@@ -565,7 +566,7 @@ public static class Customers
             {
                 var groupCount=sql.Id($"""
                     SELECT count(*) FROM ws_member m JOIN ws_group g ON g.id=m.group_id
-                    WHERE m.customer=$p0 AND m.active=1 AND {Groups.MemberVisible}
+                    WHERE m.customer=$p0 AND m.active=1 AND {Groups.MemberVisible} AND {Groups.CurrentMembership}
                       AND g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0)
                     """,id);
                 return new {history,groupCount};
@@ -594,7 +595,7 @@ public static class Customers
                 WHERE customer=$p0 AND removed=0 ORDER BY day DESC,id DESC
                 """,Read,id);
             var groups = sql.Rows($"""
-                SELECT g.id,g.name,m.active,m.role,m.stamp,
+                SELECT g.id,g.name,g.external_id AS externalId,m.active,m.role,m.stamp,m.kind,
                     g.generation=coalesce((SELECT generation FROM maintenance_account WHERE code=''),0) AS current
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id
                 WHERE m.customer=$p0 AND {Groups.MemberVisible} ORDER BY m.stamp DESC
@@ -655,6 +656,14 @@ public static class Customers
             Date(next["created_day"]);
             bool newNumber = old==null || phone!=Value(old,"phone");
             if (newNumber) CheckIdentity(phone,id);
+            if ((newNumber || old!=null && new[]{"group_name","group_code","channel","group_status"}.Any(k=>Value(old,k)!=next[k]))
+                && sql.Id("""
+                    SELECT 1 FROM ws_group_filing WHERE generation=$p0 AND group_id IS NULL
+                    AND (phone IN ($p1,$p2) OR (customer<>0 AND customer=$p3))
+                    """,Maintenance.Generation(sql,""),phone,old==null?"":Value(old,"phone"),id)>0)
+                throw new InvalidOperationException("跨群登记已暂停，请先在群组监控中指定唯一有效群。");
+            if(old!=null && Id(old,"effective_group_id")>0 && next["group_status"]!=Value(old,"group_status"))
+                throw new InvalidOperationException("群状态已由有效群更新，请刷新客户资料。");
             if (old==null)
             {
                 id = (int)sql.Id("""
@@ -746,7 +755,7 @@ public static class Customers
         // A later restore or a new archive gets a different version and remains independent.
         public object Clear(JsonElement args,bool commit)
         {
-            const string eligible="SELECT c.id,c.version"+From+"WHERE "+VisibleArchive+"""
+            string eligible="SELECT c.id,c.version"+From+"WHERE "+VisibleArchive+"""
 
                 AND NOT EXISTS(SELECT 1 FROM crm_request r WHERE r.customer=c.id AND r.status<>'已撤回') ORDER BY c.id
                 """;
@@ -1040,6 +1049,9 @@ public static class Customers
                     if (PhoneIssue(row,phone) is string problem) return Skip(problem);
                     if (!seen.Add(phone)) return Skip("同批次已出现此号码。","重复");
                     existing.TryGetValue(phone,out old);
+                    if (old==null && sql.Id("SELECT 1 FROM ws_group_filing WHERE generation=$p0 AND phone=$p1 AND group_id IS NULL",
+                        Maintenance.Generation(sql,""),phone)!=0)
+                        return Skip("跨群登记已暂停，请先指定唯一有效群。");
                     if (old==null && archived.Contains(phone))
                         return Skip("号码有封存记录，请先核实归属。");
                     if (old!=null && Id(old,"locked")==1) return Skip("此档案已锁定，请人工核实。");
@@ -1229,7 +1241,7 @@ public static class Customers
         static readonly Dictionary<string,string> Links = new()
         {
             ["ws_thread"]="会话",["ws_task"]="待办",["ws_visit"]="跟进",["ws_entry"]="业务",["ws_proof"]="自述",
-            ["ws_first_member"]="首次在群",["ws_member"]="群关系",["ws_group_event"]="群事件",
+            ["ws_first_member"]="首次在群",["ws_member"]="群关系",["ws_group_event"]="群事件",["ws_group_filing"]="登记归属",
             ["ws_group_receipt"]="阅读回执",["ws_group_speech"]="群发言",
             ["crm_member"]="自定义名单"
         };

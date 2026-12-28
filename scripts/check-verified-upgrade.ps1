@@ -89,7 +89,7 @@
         if ($hash -cne $setupHash) { throw 'Unexpected setup hash' }
         Assert-PublishMode '0.2.32'
         Assert-PublishMode '0.2.32' -PublishOnly
-        foreach ($unsupported in '0.4.1','0.04.0','0.4.00','v0.4.0','0.4.0-preview','0.4.0+build','0.2.34','0.2.41','0.3.0','0.3.5','0.3.40','0.3.04','v0.3.4','0.3.4-rc','0.3.4+build',"0.3.4`n",
+        foreach ($unsupported in '0.4.2','0.4.01','v0.4.1','0.4.1-rc','0.4.1+build','0.04.0','0.4.00','v0.4.0','0.4.0-preview','0.4.0+build','0.2.34','0.2.41','0.3.0','0.3.5','0.3.40','0.3.04','v0.3.4','0.3.4-rc','0.3.4+build',"0.3.4`n",
                                 '0.3.30','0.3.03','v0.3.3','0.3.3-rc','0.3.3+build',"0.3.3`n",
                                 '0.3.20','0.3.02','v0.3.2','0.3.2-rc','0.3.2+build',"0.3.2`n",'0.3.01','0.3.10','v0.3.1','0.3.1-rc','0.3.1+build',"0.3.1`n",'0.2.040','0.2.400','v0.2.40','0.2.40-rc','0.2.40+build',"0.2.40`n",
                                 '0.2.039','0.2.390','v0.2.39','0.2.39-rc','0.2.39+build',"0.2.39`n",
@@ -101,7 +101,7 @@
             catch [System.Management.Automation.ParameterBindingException] { continue }
             throw "Unexpectedly accepted download version $unsupported"
         }
-        foreach ($targetVersion in '0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0') {
+        foreach ($targetVersion in '0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0','0.4.1') {
             Assert-PublishMode $targetVersion -PublishOnly
             Reject { Assert-PublishMode $targetVersion } '请指定 -PublishOnly'
             Reject { Get-VerifiedReleaseFiles $release '' $output -Version $targetVersion } '正式版类型'

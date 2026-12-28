@@ -35,7 +35,7 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33','0.2.35','0.2.36','0.2.37','0.2.38','0.2.39','0.2.40','0.3.1','0.3.2','0.3.3','0.3.4','0.4.0','0.4.1').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
@@ -59,7 +59,15 @@ function Assert-ReleaseBuild($Artifact, $Run, [long]$ArtifactId, [string]$Commit
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.4.0') {
+        if ($version -ceq '0.4.1') {
+            $changes = @(
+                '助理私聊和三方私聊分别汇总。客服和 VIP 快捷登录默认接收全部群聊，既有连接保留原范围。改进断线补收和手机已读同步。'
+                '已授权的账号可在后台更新高清头像。多群客户暂停登记，人工确认唯一有效群后保留原来源。群组监控区分已退群、已移除和原因未知。'
+                '数据维护新增存储与性能，可估算并清理网页缓存。保留登录会话、聊天记录、草稿、附件和备份。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请保存加密备份和密码，从托盘完全退出旧版。'
+                '首次解锁旧库会先保存加密副本，再升级到 v15。v0.4.0 及更早版本无法打开 v15，回退时请使用升级前的备份。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.4.0') {
             $changes = @(
                 '统一收件箱支持私聊、客服群和 VIP 群，保留四栏总览。切换账号不会自动打开首条消息。已选群接收不再等待归档核实。'
                 '主直连按授权分批回传已读，可在同步中心开启断线文字核对。无法确认的消息仍需对照手机。扫码登录、客户头像大图和跟进视图已更新。'

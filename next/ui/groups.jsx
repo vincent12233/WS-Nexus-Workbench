@@ -12,6 +12,7 @@ import { CatalogBridge } from './catalog-bridge.jsx'
 import { GroupSync, RosterCheck } from './group-sync.jsx'
 import { GroupActions } from './group-actions.jsx'
 import { GroupCoverage, GroupPager, GroupPicture, MemberCells, MemberPanel, groupTime } from './groups-panel.jsx'
+import { GroupConflicts, membershipLabel } from './groups-registration.jsx'
 import Scan from '~icons/tabler/face-id'
 import Download from '~icons/tabler/download'
 import './groups.css'
@@ -20,14 +21,17 @@ const api=(action,args)=>call('groups.'+action,args)
 const feedIssue=m=>m?.stale?'接收范围待重新授权':m?.paused?'文件接收暂停':''
 const roles={member:'成员',admin:'管理员',owner:'群主'}
 const profileStates={complete:'已补齐',name:'姓名待补充',photo:'头像待补充',review:'待核实'}
-const membershipStates={active:'在群',earlier:'在群记录较早',left:'已退群'}
+const membershipStates={active:'在群',earlier:'在群记录较早',left:'全部离群',leave:'已退群',remove:'已移除',unknown:'已离群（原因未知）'}
 const policies={unknown:'发言权限未知',all:'全员可发言',admins:'仅管理员可发言'}
-const kinds={baseline:'名册观察',join:'进群',rejoin:'再次进群',leave:'退群',remove:'被移除'}
-const statuses={applied:'已写入',pending:'待核对',ignored:'已忽略',stale:'重复或过期',excluded:'已排除'}
+const kinds={baseline:'名册观察',join:'进群',rejoin:'再次进群',leave:'退群',remove:'被移除',unknown:'已离群（原因未知）'}
+const statuses={applied:'已写入',clarified:'已补充离群原因',pending:'待核对',held:'暂停登记',rejected:'拒绝登记',ignored:'已忽略',stale:'重复或过期',excluded:'已排除'}
 const states={unknown:'未知',delivered:'已送达',unread:'明确未读',read:'已读'}
 const labels={members:'成员名册',events:'进退动态',identity:'身份核对',tracks:'指定阅读',targets:'回执明细',speech:'群发言',syncLog:'同步记录',exclusions:'排除号码',log:'排除记录'}
 const titles={save:'群组设置',roster:'录入名册',event:'人工登记',resolve:'核实成员身份',track:'指定消息',speech:'登记发言',receipt:'登记回执',exclude:'批量排除',detail:'事件详情'}
 const en={
+  已补充离群原因:'Departure clarified',全部离群:'All departures',已移除:'Removed','已离群（原因未知）':'Left (reason unknown)',暂停登记:'Registration paused',拒绝登记:'Registration declined',
+  跨群登记核对:'Review cross-group registration',来源群:'Source group',唯一有效群:'Designated group',未指定:'None selected',
+  '登记已暂停，核对跨群记录':'Registration paused · Review groups',非有效群:'Not the designated group',
   筛选姓名待补充的成员:'Filter members missing a name',筛选头像待补充的成员:'Filter members missing a photo',
   上一位成员:'Previous member',下一位成员:'Next member',清除成员筛选:'Clear member filters',移除筛选:'Remove filter',成员筛选条件:'Member filters',
   范围:'Scope',全局:'Global',当前监控号:'Current monitor',管理全局排除:'Manage global exclusion',全局排除设置:'Global exclusions',
@@ -36,7 +40,7 @@ const en={
   同步名册:'Sync roster',补查资料:'Fill gaps',补查:'Retry',重新查询姓名和头像:'Check name and photo again',群组操作:'Group actions',
   身份关联:'Identity',姓名与头像:'Profile',进群日期:'Joined',资料状态:'Profile status',筛选:'Filters',导出:'Export',已补齐:'Complete',
   待核实:'Unverified',姓名待补充:'No name',头像待补充:'No photo',已锁定:'Locked',成员总数:'Members',每页条数:'Page size','条 / 页':'per page',
-  上一页:'Previous',下一页:'Next',身份资料:'Identity',本群信息:'Membership',所在群组:'Groups',当前群:'Current',关联客户:'Customer',
+  上一页:'Previous',下一页:'Next',身份资料:'Identity',本群信息:'Membership',群关系:'Group memberships',当前群:'Current',关联客户:'Customer',
   群内昵称:'Group nickname',姓名来源:'Name source',头像来源:'Photo source',加入时间:'Joined',最近发言:'Last post',客户档案:'Customer record',
   复制号码:'Copy number',号码已复制:'Number copied',发起私聊:'Message',查看档案:'Profile',选择私聊助理:'Choose an assistant',
   打开已有会话:'Open thread',创建本地会话:'Start local thread',助理:'Assistant',搜索群名称或编号:'Group name or ID',
@@ -86,10 +90,16 @@ const code=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toStri
 const empty={rows:[],total:0}
 // Names and portraits can arrive while selecting. They do not change the
 // destination of an action, unlike a new owner, number or membership status.
-const checkKey=r=>JSON.stringify([r.id,r.customer,r.phone,r.identity,r.active,r.linked,r.status,r.notice])
-const summary=r=>r.invalid!=null ? '可处理 '+r.count+' · 重复 '+r.duplicates+' · 无效 '+r.invalid :
-  r.created!=null ? '已匹配 '+r.count+' · 新建档案 '+r.created+' · 待核对 '+r.pending+' · 排除 '+r.excluded+' · 重复或过期 '+(r.duplicates+r.stale)
-  : r.synced?'已同步 '+r.synced+' 份客户资料':r.count===0?'没有新的变动':'已保存'
+const checkKey=r=>JSON.stringify([r.id,r.customer,r.phone,r.identity,r.active,r.kind,r.linked,r.status,r.notice,r.paused,r.effectiveGroupId])
+function summary(r){
+  if(r.invalid!=null)return '可处理 '+r.count+' · 重复 '+r.duplicates+' · 无效 '+r.invalid
+  if(r.created==null)return r.synced?'已同步 '+r.synced+' 份客户资料':r.count===0?'没有新的变动':'已保存'
+  const held=r.held??r.results?.filter(row=>row.status==='暂停登记').length??0
+  const rejected=r.rejected??r.results?.filter(row=>row.status==='拒绝登记').length??0
+  return ['已匹配 '+r.count,'新建档案 '+r.created,'待核对 '+(r.pending-held),
+    held&&'暂停登记 '+held,rejected&&'拒绝登记 '+rejected,r.absent&&'离群原因未知 '+r.absent,
+    '排除 '+r.excluded,'重复或过期 '+(r.duplicates+r.stale-rejected)].filter(Boolean).join(' · ')
+}
 
 const columns={
   group:['群标识','稳定群标识','群组标识','群编号','群号','群id','群组id','群jid','jid','groupjid','groupid','externalid'],
@@ -408,11 +418,11 @@ function Editor({type,record:r={},group,generation,targets,close,saved,t}) {
       </>}
       {type==='event' && <div class="form-grid">
         <label>{t('事件')}<select name="kind" value={kind} onChange={e=>setKind(e.currentTarget.value)}>
-          {options({join:'进群',leave:'退群',remove:'被移除'},t)}</select></label>
+          {options({join:'进群',leave:'退群',remove:'被移除',unknown:'已离群（原因未知）'},t)}</select></label>
         {input('phone','号码')}{input('name','成员姓名')}{input('identity','来源成员标识',{maxLength:180})}
         <label>{t('角色')}<select name="role"><option value="">{t('沿用名册')}</option>{options(roles,t)}</select></label>
         {time}{input('source','来源事件编号',{placeholder:'留空自动编号'})}
-        {input('evidence','来源及依据',{required:kind==='remove',maxLength:500})}
+        {input('evidence','来源及依据',{required:kind==='remove'||kind==='unknown',maxLength:500})}
         {kind==='join'&&<label>已授权头像（选填）<input type="file" name="photo" accept="image/png,image/jpeg,image/webp"/></label>}
       </div>}
       {type==='resolve' && <>
@@ -454,7 +464,8 @@ function Editor({type,record:r={},group,generation,targets,close,saved,t}) {
 
 const titlesForExport={
   directory:{name:'群名称',externalId:'群标识',alias:'本地别名',channel:'渠道',observed:'目录观察时间',members:'在群人数',hot:'热聊',converted:'有已核实入金',pending:'待核对',notices:'待确认提醒'},
-  members:{groupKey:'群标识',title:'群名称',name:'客户姓名',observedName:'成员',phone:'号码',channel:'建档渠道',hasAvatar:'已存头像',identity:'来源标识',role:'角色',active:'在群状态',stamp:'观察时间'},
+  members:{groupKey:'群标识',title:'群名称',name:'客户姓名',observedName:'成员',phone:'号码',channel:'建档渠道',hasAvatar:'已存头像',identity:'来源标识',role:'角色',active:'在群状态',stamp:'观察时间',
+    sourceGroup:'来源群',sourceGroupCode:'来源群编号',effectiveGroup:'唯一有效群',effectiveGroupCode:'有效群编号',paused:'跨群暂停登记'},
   events:{groupKey:'群标识',title:'群名称',stamp:'发生时间',source:'来源',kind:'事件',name:'姓名',phone:'原始号码',identity:'来源标识',resolved:'核实号码',status:'状态',reason:'原因',evidence:'依据',other:'其他群',notice:'提醒'},
   tracks:{groupKey:'群标识',title:'群名称',stamp:'时间',label:'追踪名称',message:'消息编号',targets:'目标人数',confirmed:'确认已读',active:'追踪状态'},
   targets:{groupKey:'群标识',title:'群名称',message:'消息编号',label:'追踪名称',sent:'消息时间',customer:'客户编号',name:'成员',phone:'目标号码',state:'回执',stamp:'回执时间'},
@@ -465,6 +476,7 @@ const titlesForExport={
 // group event suspends the link. Use only roster evidence for that member.
 function rosterMember(row){
   return row.linked?row:{...row,name:'',named:false,channel:'',vip:0,avatar:null,hasAvatar:0,
+    sourceGroup:'',sourceGroupCode:'',effectiveGroup:'',effectiveGroupCode:'',effectiveGroupId:0,paused:null,
     observedName:row.nickname||''}
 }
 async function collect(tab,args){
@@ -475,8 +487,9 @@ async function collect(tab,args){
 async function exportAll(tab,args){
   const records=await collect(tab,args)
   const cols=titlesForExport[tab==='identity'||tab==='syncLog'?'events':tab]
-  const display={global:['当前监控号','全局'],kind:kinds,role:roles,state:states,status:statuses,hasAvatar:['否','是'],notice:['无','待确认','已确认'],active:tab==='tracks'?['已停','追踪中']:['已退','在群']}
-  exportCsv(labels[tab]||'群摘要',Object.values(cols),records.map(row=>Object.keys(cols).map(k=>display[k]?.[row[k]]??row[k])))
+  const display={global:['当前监控号','全局'],kind:kinds,role:roles,state:states,status:statuses,hasAvatar:['否','是'],paused:['否','是'],notice:['无','待确认','已确认'],active:['已停','追踪中']}
+  exportCsv(labels[tab]||'群摘要',Object.values(cols),records.map(row=>Object.keys(cols).map(k=>
+    tab==='members'&&k==='active'?membershipLabel(row):display[k]?.[row[k]]??row[k])))
 }
 
 // Only the local, versioned portrait for a visible row is needed. The monitor
@@ -531,7 +544,7 @@ function Coverage({generation,monitor,close,open}) {
   }
   return <Modal wide title="群组覆盖核对" close={close}>
     <section class="grp-coverage">
-      <p><strong>{monitor?.name||'本机专用号'}</strong>　仅核对当前绑定的本地记录。来源声明完整只表示行数相符，无法证明平台全量。名册缺人不会登记退群。</p>
+      <p><strong>{monitor?.name||'本机专用号'}</strong>　仅核对当前绑定的本地记录。来源声明完整只表示行数相符。只有完整且可核实的同步名册才会将缺员记为已离群（原因未知），部分名单保留原状态。</p>
       {error?<p class="attention" role="alert">{error}</p>:!rows?<p>正在核对…</p>:<>
         <div class="filters">{Object.entries(checks).map(([name,test])=>
           <button key={name} aria-pressed={name===filter} onClick={()=>{choose(name);page(0)}}>{name} {rows.filter(test).length}</button>)}</div>
@@ -572,6 +585,10 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const [tools,setTools]=useState(false)
   const [moreFilters,expand]=useState(false)
   const [focus,setFocus]=useState(null)
+  // The user can dismiss the pane independently of the current page/row.
+  const [panelClosed,setPanelClosed]=useState(false)
+  const openMember=id=>{setPanelClosed(false);setFocus(id)}
+  const closeMember=()=>{setPanelClosed(true);setFocus(null)}
   const [actionId,setAction]=useState()
   const popup=useRef()
   useEffect(()=>{
@@ -603,7 +620,8 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const checked=selection.length?data.rows.filter(r=>selection.includes(checkKey(r))).map(r=>r.id):[]
   const shifted=selection.length!==checked.length
   const tab=view.tab,events=tab==='events'||tab==='identity',exclusions=tab==='exclusions'||tab==='log'
-  const enabled=!!(group?.externalId && group.watched && catalog.monitor?.enabled!==false)
+  const canManage=g=>!!(g?.externalId && g.watched && catalog.monitor?.enabled!==false)
+  const enabled=canManage(group)
   const edit=(type,record)=>setEditor({type,record,group,generation,monitor:catalog.monitor,targets:tab==='members'?data.rows.filter(r=>checked.includes(r.id)).map(r=>r.customer):[]})
   const change=patch=>setView({offset:0,...patch})
   const filter=patch=>{
@@ -616,7 +634,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const back=()=>{change(previous.current||{tab:tab==='targets'?'tracks':'members'});previous.current=null}
   const select=(id,customerId,destination)=>{
     previous.current=null
-    setFocus(null)
+    setFocus(null);setError('')
     // A membership link can leave the current page and its filters. Locate
     // the new directory row by stable group id even when titles coincide.
     const outside=destination&&!catalog.rows.some(g=>g.id===id)
@@ -699,7 +717,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
         if(canSync(result.monitor))setEditor({type:'sync',monitor:result.monitor,generation,reconnect:target.reconnect})
         else notify('请先在桌面版核对专用号绑定、授权和接收范围。')
       }
-    }).catch(e=>{if(current)setError(e.message)}),criteria.query?150:0)
+    }).catch(e=>{if(current)setError(e.message)}),criteria.query&&catalog===empty?150:0)
     return ()=>{current=false;clearTimeout(timer)}
   },[active,criteria,revision,generation,target])
   useEffect(()=>{setChecked([])},[active,view,groupId,generation])
@@ -733,7 +751,9 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
     if(editor.type==='track'){previous.current={tab:'tracks'};change({tab:'targets',trackId:result.trackId})}
     if(editor.type==='speech') change({tab:'speech'})
     if(editor.type==='import')setCriteria({groupId:result.groupId,offset:0,sort:'recent'})
-    if(['import','roster','verify','event'].includes(editor.type))change({tab:result.pending?'identity':editor.type==='event'?'events':'members'})
+    // A paused cross-group filing is reviewed separately from identity errors.
+    const identityPending=result.results?result.results.some(row=>row.status==='待核对'):result.pending>(result.held||0)
+    if(['import','roster','verify','event'].includes(editor.type))change({tab:identityPending?'identity':editor.type==='event'?'events':'members'})
     notify(result.origin?result.origin+' · 已更新 '+result.changed+' 个群组':result.changed?'群组变更 '+result.changed+' · '+summary(result):summary(result),true)
     refresh().catch(e=>notify(e.message))
   }
@@ -769,7 +789,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const checkable=tab==='members'||events
   const shown=events||tab==='syncLog'?'events':tab
   const shownFocus=retaining?searchFrame.current.focus:focus
-  const selected=active&&tab==='members'&&shownFocus!==false?(shownFocus==null?display.rows[0]:display.rows.find(row=>row.id===shownFocus)):null
+  const selected=active&&!panelClosed&&tab==='members'&&shownFocus!==false?(shownFocus==null?display.rows[0]:display.rows.find(row=>row.id===shownFocus)):null
   const actionRow=tab==='members'&&data.rows.find(row=>row.id===actionId)
   const portrait=row=><MemberAvatar key={[generation,groupId,row.id,row.customer,row.version,row.hasAvatar,row.linked].join('/')}
     row={row} generation={generation} groupId={groupId} name={row.named?row.name:''} missing={t('未获取头像')}/>
@@ -803,13 +823,14 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   }[shown]
   function cells(r){
     const who=<td>{customer(r)}<small>{r.phone||r.identity||r.resolved||t('号码待核实')}</small></td>
-    if(tab==='members')return <MemberCells row={r} {...{roles,t,portrait}}
-      show={()=>setFocus(r.id)} actions={()=>{setFocus(r.id);setAction(r.id)}} disabled={!enabled||busy} retry={()=>retry(r)}/>
+    if(tab==='members')return <MemberCells row={r} {...{groupId,roles,t,portrait}}
+      show={()=>openMember(r.id)} actions={()=>{openMember(r.id);setAction(r.id)}} disabled={!enabled||busy} retry={()=>retry(r)}/>
     if(events||tab==='syncLog')return <><td>{t(kinds[r.kind])}<small>{r.stamp}</small></td>{who}
-      <td><span class={'status'+(r.status==='pending'?' attention':'')}>{t(statuses[r.status])}</span>
+      <td><span class={'status'+(['pending','held','rejected'].includes(r.status)?' attention':'')}>{t(statuses[r.status])}</span>
         <small>{r.reason || t(r.notice===1?'提醒待确认':r.notice===2?'提醒已确认':'')}{r.other&&' · '+t('其他群')+' '+r.other}</small>
         {r.known&&r.status==='pending'&&<small>{t('已关联')} {r.known}</small>}</td>
       <td><div>{button('详情',()=>edit('detail',r))}
+        {r.status==='held'&&button('跨群登记核对',()=>edit('conflicts'))}
         {['ack','notice'].includes(data.status)&&button('原事件',()=>change({tab:'events',focusId:r.id}))}
         {r.notice===1&&button('确认提醒',()=>run('ack',{ids:[r.id]}),!enabled)}
         {r.status==='pending'&&<>{button('核实身份',()=>edit('resolve',r),!enabled)}
@@ -879,9 +900,10 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   </div>
   const waitingDirectory=!error&&(catalog===empty||!group&&!!criteria.groupId&&catalog.requested!==criteria.groupId)
   const waitingRows=!error&&display===empty&&(waitingDirectory||!!group||exclusions)
-  // Reserve the pane with neutral placeholders, never stale buttons or contact
-  // details. A zero-match query keeps the search controls in the same place.
-  const reservePanel=tab==='members'&&focus!==false&&(waitingRows||!!criteria.query||!!view.query)
+  // Only the heading already available in this directory may anticipate
+  // the reply. Permissions, statistics and member requests still require group.
+  const heading=group||(waitingDirectory&&catalog.rows.find(g=>g.id===criteria.groupId))
+  const reservePanel=tab==='members'&&!panelClosed&&(waitingRows||!!group||!!criteria.query)
   const collection=<>
     {controls}
     {tab==='members'&&view.status==='earlier'&&data!==empty&&<div class="grp-line">
@@ -917,17 +939,19 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       {data.total>50 && group.pending>0&&button('重试筛选内全部待核对项',()=>run('retryAll'))}
       {data.total>50 && tab==='events' && group.notices>0&&button('确认筛选内全部提醒',()=>run('ackAll'))}
     </div>}
-    {waitingRows?<div class="module-table grp-placeholder-list" role="status" aria-label={english?'Searching':'正在查询'}>
+    {waitingRows&&tab!=='members'?<div class="module-table grp-placeholder-list" role="status" aria-label={english?'Searching':'正在查询'}>
       <div aria-hidden="true">{heads.map(h=><span key={h}>{t(h)}</span>)}</div>
-    </div>:display.rows.length>0?<div class={'module-table'+(tab==='members'?' grp-roster':'')} inert={!!retaining} aria-busy={!!retaining}
-      key={tab+'-'+groupId+'-'+display.offset}><table><thead><tr>
-      {checkable&&<th><input type="checkbox" aria-label={t('全选本页')} checked={checked.length===display.rows.length}
-        disabled={shifted} onChange={e=>setChecked(e.currentTarget.checked?data.rows.map(checkKey):[])}/></th>}
+    </div>:display.rows.length>0||tab==='members'?<div class={'module-table'+(tab==='members'?' grp-roster':'')+(waitingRows?' grp-placeholder-list':'')}
+      inert={!!retaining} aria-busy={!!retaining||waitingRows} key={tab+'-'+heading?.id+'-'+(display.offset??view.offset??0)}><table><thead><tr>
+      {checkable&&<th><input type="checkbox" aria-label={t('全选本页')} checked={checked.length>0&&checked.length===display.rows.length}
+        disabled={shifted||!data.rows.length} onChange={e=>setChecked(e.currentTarget.checked?data.rows.map(checkKey):[])}/></th>}
       {heads.map(h=><th key={h}>{t(h)}</th>)}</tr></thead>
       <tbody>{display.rows.map(r=><tr key={r.id} aria-selected={tab==='members'?r===selected:r.id===view.focusId} ref={r.id===view.focusId?focusRow:null}
-        onClick={tab==='members'?e=>{if(!e.target.closest('button,input'))setFocus(r.id)}:undefined}>
+        onClick={tab==='members'?e=>{if(!e.target.closest('button,input'))openMember(r.id)}:undefined}>
         {checkable&&<td>{pick(r,r.name||r.identity||r.id)}</td>}{cells(r)}
-      </tr>)}</tbody></table></div>:<div class="module-table grp-empty-results"><Empty>{!group&&!exclusions?'':english?'No matching records':'暂无符合条件的'+labels[tab]}</Empty></div>}
+      </tr>)}</tbody></table>
+      {waitingRows?<span role="status" aria-label={english?'Searching':'正在查询'}/>:!display.rows.length&&group&&<Empty>{english?'No matching records':'暂无符合条件的'+labels[tab]}</Empty>}
+    </div>:<div class="module-table grp-empty-results"><Empty>{!group&&!exclusions?'':english?'No matching records':'暂无符合条件的'+labels[tab]}</Empty></div>}
     {waitingRows&&tab==='members'?<div class="grp-pager" aria-hidden="true"/>:tab==='members'?<div class="grp-frame" inert={!!retaining}>
       <GroupPager total={display.total} offset={display.offset||0} limit={view.limit||10} t={t}
         onChange={offset=>filter({offset})} resize={limit=>filter({limit})}/></div>:<Pager total={data.total} offset={data.offset||0} onChange={offset=>filter({offset})}/>}
@@ -936,7 +960,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const phase=sync?.phase==='reconnecting'?'重连中':sync?'在线':demo||!live?'本机':'未连接'
   const status=g=>!g.externalId?'待核实':!g.watched?'已暂停':catalog.monitor?.enabled===false?'未获得授权':
     sync?.phase==='reconnecting'?'重连中':sync?.absentGroups?.includes(g.id)?'本轮未发现':reviewFeed?'有待核对':sync?.members||sync?.events?'监控中':'已启用'
-  const description=group&&[group.externalId||t('未登记标识'),group.channel||t('未填渠道'),t(policies[group.policy])].join(' · ')
+  const description=heading&&[heading.externalId||t('未登记标识'),heading.channel||t('未填渠道'),t(policies[heading.policy])].join(' · ')
   const manage=<div class="grp-more" ref={popup}>
     <button class="btn" aria-label={t('群组操作')} aria-expanded={tools} onClick={()=>setTools(!tools)}><Ellipsis/></button>
     {tools&&<div class="grp-tools" onClick={e=>{if(e.target.closest('button'))setTools(false)}}>
@@ -956,6 +980,7 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       {group&&<button onClick={()=>edit('save')}><Plus/>{t('登记群组')}</button>}
       {compact&&<button onClick={()=>edit('import')}><FileUp/>{english?'Import groups':'导入群表'}</button>}
       <button onClick={()=>edit('coverage')} disabled={generation==null}>{t('群组覆盖核对')}</button>
+      <button onClick={()=>edit('conflicts')} disabled={generation==null}>{t('跨群登记核对')}</button>
       <button onClick={()=>run('summary')} disabled={!catalog.total}>{t('导出群摘要')}</button>
       <button onClick={()=>setCriteria({...criteria})}><RotateCcw/>{t('刷新群目录')}</button>
       <button onClick={()=>setCompact(!compact)}><PanelLeft/>{t(compact?'展开群目录':'收起群目录')}</button>
@@ -975,9 +1000,9 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
       <p>{english?'Both lists hide members and block new customer records. A number on both lists stays excluded until cleared from each. History covers this monitor only.':
         '任一范围的排除都会隐藏群成员并阻止新建客户档案。同一号码如有两条规则，需要分别解除。变更记录仅包含当前监控号。'}</p>
       <Tabs items={[['exclusions',t('当前排除')],['log',t('变更记录')]]} value={tab} onChange={tab=>change({tab})}/>{collection}</div>:
-    <div class={'grp-columns'+(compact?' compact':'')+(selected||reservePanel?' with-side':'')+(focus?' show-side':'')} style={{'--grp-width':width+'px'}}>
+    <div class={'grp-columns'+(compact?' compact':'')+(reservePanel?' with-side':'')+(focus&&selected?' show-side':'')} style={{'--grp-width':width+'px'}}>
       {!compact&&<aside class="grp-menu">
-        <div class="grp-list-title"><h2>{t('群目录')}</h2><small>{waitingDirectory?'—':catalog.total}</small>
+        <div class="grp-list-title"><h2>{t('群目录')}</h2><small>{catalog===empty?'—':catalog.total}</small>
           <button class="icon" aria-label={english?'Import groups':'导入群表'} title={english?'Import groups':'导入群表'}
             disabled={generation==null||catalog===empty||catalog.monitor?.enabled===false} onClick={()=>edit('import')}><Plus/></button></div>
         <label class="find"><Search/><SearchInput aria-label={t('群名、标识或渠道')} placeholder={t('搜索群名称或编号')} type="search" value={criteria.query||''}
@@ -986,15 +1011,15 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
           <button aria-pressed={scope===(criteria.scope||'')} onClick={()=>search({scope,pendingOnly:false})}>
             {t(label)}{scope==='issues'&&!!catalog.issues&&<b>{catalog.issues}</b>}</button>)}</div>
         <div class="grp-links" key={catalog.offset}>
-          {waitingDirectory&&<div class="grp-placeholder-links" aria-hidden="true"/>}
-          {catalog.rows.map(g=><button key={g.id} aria-current={g.id===groupId?'true':null} onClick={()=>select(g.id)}
+          {waitingDirectory&&catalog===empty&&<div class="grp-placeholder-links" aria-hidden="true"/>}
+          {catalog.rows.map(g=><button key={g.id} aria-current={g.id===heading?.id?'true':null} onClick={()=>select(g.id)}
           title={[g.alias,g.name,g.externalId,g.channel,t(status(g)),g.recent].filter(Boolean).join(' · ')}>
           <GroupPicture group={g}/>
           <span><strong>{g.alias||g.name}</strong>
             <small>{g.members}{!english&&' 人'}　·　<span class={'grp-state'+(['监控中','已启用'].includes(status(g))?' live':'')}>{t(status(g))}</span></small>
             {g.externalId&&<code class={catalog.rows.some(other=>other.id!==g.id&&(other.alias||other.name)===(g.alias||g.name))?'same-title':''}>{g.externalId}</code>}
           </span>
-          {!!(g.pending+g.notices)?<b>{g.pending+g.notices}</b>:g.id===groupId&&<ChevronRight/>}
+          {!!(g.pending+g.notices)?<b>{g.pending+g.notices}</b>:g.id===heading?.id?<ChevronRight/>:<span class="grp-marker" aria-hidden="true"/>}
         </button>)}</div>
         <GroupPager total={catalog.total} offset={catalog.offset||0} limit={8} t={t} onChange={offset=>setCriteria({...criteria,offset,groupId:0})}/>
         <button class="grp-monitor" disabled={catalog===empty} aria-label={t(live?'同步群组':'监控号设置')} onClick={()=>live?edit('sync'):setupMonitor()} title={live?syncLabel:demo?'演示名册 · 未连接真实平台':t('监控号设置')}>
@@ -1002,23 +1027,33 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
         </button>
       </aside>}
       <section class="grp-main" data-hold-refresh={tools||actionRow?true:undefined}>
+        {!!directory.conflictCount&&<button class="grp-pause-banner" onClick={()=>edit('conflicts')}>
+          <Bell/>{t('暂停登记')} {directory.conflictCount} · {t('跨群登记核对')}<ChevronRight/>
+        </button>}
         {!!catalog.failed&&<button class="btn attention" onClick={()=>go('automation',{tab:'batches',account:'',generation,state:'失败'})}>{t('接收失败')} {catalog.failed}</button>}
         {reviewFeed&&<button class="btn attention" onClick={setupMonitor}>查看接收范围</button>}
         {!group&&!waitingDirectory&&!criteria.query?<><div class="grp-title"><button class="btn primary" onClick={()=>edit('save')}><Plus/>{t('登记群组')}</button>{manage}</div>
           <Empty>{criteria.groupId?'原群组不在当前接收范围，请重新选择。':criteria.query||criteria.pendingOnly||criteria.scope?'没有匹配的群组':'先登记群组，再录入已获授权的成员名册。'}</Empty></>:
         <>
-          {group?<div class="grp-title">
-            <GroupPicture group={group}/>
+          {heading?<div class="grp-title" aria-busy={waitingDirectory}>
+            <GroupPicture group={heading}/>
             <div class="grp-heading" title={description}>
-              <div><h2>{group.alias||group.name}</h2><span class="status">{t(status(group))}</span></div>
-              <div class="module-subtitle">{[sync?syncLabel:demo?'演示名册 · 未连接真实平台':group.observed?groupTime(group.observed)+' '+t('同步'):'',description].filter(Boolean).join(' · ')}</div>
+              <div><h2>{heading.alias||heading.name}</h2><span class="status">{t(status(heading))}</span></div>
+              <div class="module-subtitle">{[sync?syncLabel:demo?'演示名册 · 未连接真实平台':heading.observed?groupTime(heading.observed)+' '+t('同步'):'',description].filter(Boolean).join(' · ')}</div>
             </div>
-            {!group.externalId&&<button class="btn" onClick={()=>edit('import',group)}><FileUp/>{t('从旧目录核实编号')}</button>}
+            {group&&!group.externalId&&<button class="btn" onClick={()=>edit('import',group)}><FileUp/>{t('从旧目录核实编号')}</button>}
             {enabled&&(sync?.members?<RosterCheck key={sync.ticket+'/'+groupId} {...{sync,group,english}} disabled={busy||!!checked.length||sync.absentGroups?.includes(groupId)}
               pin={()=>{if(!criteria.groupId)setCriteria(c=>({...c,groupId}))}}/>:
               <button class="btn" aria-label={t(live?'同步名册':'录入名册')} onClick={()=>edit(live?'sync':'roster')}><RotateCcw/>{t(live?'同步名册':'录入名册')}</button>)}
             {enabled&&<button class="btn primary" disabled={busy} onClick={()=>retry()}><Scan/>{t('补查资料')}</button>}
-            {manage}
+            {group?manage:<>
+              {!heading.externalId&&<span aria-hidden="true" class="btn grp-tool-slot" data-caption={t('从旧目录核实编号')}/>}
+              {canManage(heading)&&<>
+                <span aria-hidden="true" class="btn grp-tool-slot" data-caption={t(live?'同步名册':'录入名册')}/>
+                <span aria-hidden="true" class="btn primary grp-tool-slot" data-caption={t('补查资料')}/>
+              </>}
+              <span class="grp-await-tools" role="status" aria-label={t('正在读取群目录…')}/>
+            </>}
           </div>:<div class="grp-title grp-placeholder-title">
             {waitingDirectory?<span role="status">{t('正在读取群目录…')}</span>:<><span>{english?'No matching groups':'没有匹配的群组'}</span>{manage}</>}
           </div>}
@@ -1030,29 +1065,32 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
             {button(tab==='members'?'指定所选成员阅读':'登记指定消息',()=>edit('track'))}
             <small>{t('无回执时保留未知')}</small></div>}
           {tab==='speech'&&<p>从成员名册登记获授权的发言，仅展示已匹配且未排除的客户。</p>}
-          {tab==='syncLog'&&<p>仅展示本群名册观察记录。未出现在名册中不代表已退群。</p>}
+          {tab==='syncLog'&&<p>只有完整且可核实的同步名册才会将缺员记为已离群（原因未知）。部分名单保留原状态。</p>}
           {collection}
         </>}
       </section>
       {!selected&&reservePanel&&<aside class="grp-placeholder-side">
-        <div class="grp-side-title"><h2>{t('成员详情')}</h2></div>
-        {waitingRows?<div aria-hidden="true"/>:<p>{english?'No member selected':'暂无可展示的成员'}</p>}
+        <div class="grp-side-title"><h2>{t('成员详情')}</h2><button class="icon" aria-label={t('关闭成员详情')} onClick={closeMember}><X/></button></div>
+        {waitingRows?<div aria-hidden="true"/>:<p>{shownFocus===false?t('所选成员已不在本页，请重新选择。'):
+          english?'No members to display':'暂无可展示的成员'}</p>}
       </aside>}
       {selected&&<div class="grp-frame" inert={!!retaining}><MemberPanel key={[generation,groupId,selected.id,selected.customer,selected.version,selected.stamp,selected.linked].join('/')}
         row={selected} revision={loaded.revision} {...{groupId,generation,portrait,roles,t,go,notify,select,startChat,openChat,busy}}
+        review={()=>edit('conflicts',{customerId:selected.customer})}
         steps={<RecordSteps rows={display.rows} current={selected} open={setFocus} previous={t('上一位成员')} next={t('下一位成员')}/>}
-        close={()=>setFocus(false)} retry={()=>retry(selected)} actions={()=>setAction(selected.id)}/></div>}
+        close={closeMember} retry={()=>retry(selected)} actions={()=>setAction(selected.id)}/></div>}
       {actionRow&&<Modal title={t('成员操作')} close={()=>setAction(null)}>
         <div class="grp-form" onClick={e=>{if(e.target.closest('button'))setAction(null)}}>
           <strong>{actionRow.name||actionRow.nickname||t('待核实')}</strong>
-          <button class="btn" onClick={()=>setFocus(actionRow.id)}>{t('查看详情')}</button>
+          <button class="btn" onClick={()=>openMember(actionRow.id)}>{t('查看详情')}</button>
           <button class="btn" onClick={()=>navigate('events',{customerId:actionRow.customer})}>{t('动态')}</button>
           {enabled&&<button class="btn" onClick={()=>edit('event',{...actionRow,kind:actionRow.active?'leave':'join'})}>{t(actionRow.active?'退群':'进群')}</button>}
           {enabled&&!!actionRow.active&&!!actionRow.linked&&<button class="btn" onClick={()=>edit('speech',actionRow)}>{t('登记发言')}</button>}
         </div>
       </Modal>}
     </div>}
-    {editor&&(editor.type==='sync'?active&&canSync(catalog.monitor)&&<GroupSync {...editor} close={()=>setEditor(null)} refresh={refresh} notify={notify} go={go}/>:
+    {editor&&(editor.type==='conflicts'?active&&<GroupConflicts customerId={editor.record?.customerId} close={()=>setEditor(null)} refresh={refresh}/>:
+      editor.type==='sync'?active&&canSync(catalog.monitor)&&<GroupSync {...editor} close={()=>setEditor(null)} refresh={refresh} notify={notify} go={go}/>:
       editor.type==='batch'?active&&<GroupActions generation={editor.generation} sync={editor.record}
         close={()=>setEditor(null)} setup={canSync(catalog.monitor)?()=>edit('sync'):null} refresh={refresh}/>:
       editor.type==='coverage'?<Coverage generation={editor.generation} monitor={catalog.monitor} close={()=>setEditor(null)}
