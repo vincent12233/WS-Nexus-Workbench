@@ -135,8 +135,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const webAvailable=window.nexusWhatsAppWeb===true&&!demo&&!trial
   // Read only the options captured at unlock. Saving settings (even in
   // another window) must not start browsers or interrupt a running receiver.
-  const legacyWeb=webAvailable&&preferences.options.legacyWeb===true
-  const webSessions=useWebSessions(legacyWeb,preferences.options,!demo&&!trial)
+  const chromeChat=webAvailable&&window.nexusChromeChat===true
+  const legacyWeb=webAvailable&&!chromeChat&&preferences.options.legacyWeb===true
+  const webSessions=useWebSessions(chromeChat||legacyWeb,preferences.options,!demo&&!trial)
   const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webAvailable?'chat':'home'}
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
@@ -279,6 +280,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     go('chat',{threadId:id})
   }
   async function startChat(customerId,account='A',version){
+    if(chromeChat){go('chat',{account,customerId});return}
     const {threadId}=await call('workspace.start',{customerId,version,account:account||'A'})
     openChat(threadId,true)
   }
@@ -506,7 +508,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   }
   const item=(key,group,items)=>{
     const [Icon,label]=routes[key]
-    const count=key==='chat'?(data.chatUnread?Object.values(data.chatUnread).reduce((a,b)=>a+b,0):unreadCount):key==='review'?pendingCount+factCount:0
+    const count=key==='chat'&&chromeChat?0:key==='chat'?(data.chatUnread?Object.values(data.chatUnread).reduce((a,b)=>a+b,0):unreadCount):key==='review'?pendingCount+factCount:0
     const status=count>0?(key==='chat'?count+' 条未读消息':count+' 项待核对'):undefined
     return <button class="nav-item" key={key} data-page={key} data-tone={moduleTone(key)} aria-current={key===page?'page':family?.[0]===key&&!pinned.includes(page)?'true':null}
       draggable={items.length>1} onDragStart={e=>{
@@ -534,7 +536,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   const pageTitle=tabTitle(page)
   const recentPages=[...new Set(stack.slice().reverse())].filter(key=>key!==page&&Object.hasOwn(pages,key)).slice(0,8)
   const context={...data,recentPages,connections,returnToSource,sourcePage:stack.at(-1),focusCustomer,focused,chatCustomer,onChatCustomer,demo,empty,go,openChat,startChat,edit,refresh,notify,account,routes,revision,peerRevision,person,clearChat,lock,close,
-    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing,legacyWeb,webAvailable,webAdmin,initialTab:settingsTab}
+    options,configure,pages,tabs,setTabs,page,change,appearance,panel,contact:editing,chromeChat,legacyWeb,webAvailable,webAdmin,initialTab:settingsTab}
   const label=trial?'临时试用':demo?'演示数据':'本机加密'
   const themeLabel=managed?'深浅模式由 Web 管理后台控制':dark?'切换至浅色':'切换至深色'
   const paletteLabel=berry?'换成靛蓝与琥珀橙':'换成桑葚红与杏黄'

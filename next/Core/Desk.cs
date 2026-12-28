@@ -111,7 +111,7 @@ public static class Desk
         if(Changed("inboxView"))fields.Add("消息视图");
         if(Changed("density"))fields.Add("界面密度");
         if(Changed("followSystem"))fields.Add("跟随系统深浅色");
-        if(new[]{"layout","tone","cards","hidden","dock","pins","navOrder","presets"}.Any(Changed))
+        if(new[]{"layout","tone","cards","hidden","dock","pins","navOrder","presets","chromeLayouts","webCards"}.Any(Changed))
             fields.Add("布局");
         if(fields.Count>0)sql.Log("工作区设置","修订 "+(revision+1)+" · "+string.Join("、",fields));
         tx.Commit();

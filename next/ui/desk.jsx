@@ -40,8 +40,8 @@ const features=[
   ['日志','maintenance','logs'],['健康检查','maintenance','health'],['身份待关联','enrich','pending'],['导入私聊 · WhatsApp TXT','enrich','import'],
   ['审核历史','enrich','done'],['归档核对','enrich','coverage'],['归档记录','enrich','all'],
   ['日志与诊断','accounts','logs'],['设备直连 · 手机扫码、客服和 VIP 群聊','accounts','accounts'],['内置备用 · Whatsmeow 扫码','accounts','accounts'],
-  ['外观与布局 · 密度、主题、统一收件箱和四栏','settings','外观与布局'],['通知、托盘与自动锁定','settings','工作区'],
-  ['设置变更记录','maintenance',{tab:'logs',verb:'工作区设置'}],['消息同步中心 · 断线补收与手机已读','chat',{syncCenter:true}]
+  [window.nexusChromeChat?'外观与布局 · 密度和主题':'外观与布局 · 密度、主题、统一收件箱和四栏','settings','外观与布局'],['通知、托盘与自动锁定','settings','工作区'],
+  ['设置变更记录','maintenance',{tab:'logs',verb:'工作区设置'}],[window.nexusChromeChat?'采集中心 · 本机接收与断线补收':'消息同步中心 · 断线补收与手机已读','chat',{syncCenter:true}]
 ]
 
 const resultsSelector='.desk-hits:not([inert]) .row,.desk-features button,[data-launch]'
@@ -275,9 +275,9 @@ export function Help() {
     ['⌘ / Ctrl + O','客户文件'],['⌘ / Ctrl + B','备份与恢复'],['⌘ / Ctrl + L','锁定工作区'],
     ['Ctrl + PgUp / PgDn','切换已打开的页面'],['⌘ / Ctrl + 1–9','按顺序切换已打开的页面（输入时除外）'],
     ['方向键 / Home / End','在导航或页签中移动焦点'],
-    ['Ctrl / ⌘ + Enter','全局搜索 · 打开唯一匹配客户的最近会话'],['Ctrl + F','消息工作台 · 查找当前会话'],
-    ['← / →','搜索结果 · 在档案和最近会话间切换'],['Alt + ←','返回来源'],['↑ / ↓　Enter','搜索时选择和打开结果'],['Esc','关闭对话框'],['F1','查看快捷键'],['Shift + F10','助理私聊 · 打开会话操作'],
-    ...Object.values(boxNames).map((name,i)=>['Alt + '+(i+1),'消息工作台 · '+name])].map(([key,name])=>
+    ['Ctrl / ⌘ + Enter','全局搜索 · 打开唯一匹配客户的最近会话'],['Ctrl + F',window.nexusChromeChat?'Chrome 窗口 · 查找网页文字':'消息工作台 · 查找当前会话'],
+    ['← / →','搜索结果 · 在档案和最近会话间切换'],['Alt + ←','返回来源'],['↑ / ↓　Enter','搜索时选择和打开结果'],['Esc','关闭对话框'],['F1','查看快捷键'],...(window.nexusChromeChat?[]:[['Shift + F10','助理私聊 · 打开会话操作'],
+      ...Object.values(boxNames).map((name,i)=>['Alt + '+(i+1),'消息工作台 · '+name])])].map(([key,name])=>
       <div class="desk-help"><span>{name}</span><kbd>{key}</kbd></div>)}</>
 }
 
@@ -398,7 +398,8 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
             : check('tray','关闭窗口时保留在菜单栏')}</div>
         </>}
       </div>
-      {webAvailable&&<div class="field">
+      {webAvailable&&window.nexusChromeChat&&<p>聊天在独立的 Google Chrome 窗口打开。前往消息工作台编辑个人布局和客户工具。</p>}
+      {webAvailable&&!window.nexusChromeChat&&<div class="field">
         {check('legacyWeb','旧版网页窗口')}
         <small>兼容旧版 WhatsApp 网页工作台。开启后，解锁时会自动打开已保存的网页账号。此设置不影响设备直连接收。保存后锁定并重新解锁即可生效。</small>
       </div>}
@@ -418,9 +419,9 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
         <label>界面密度<select disabled={managed} value={managed?options.density:draft.density} onChange={e=>patch({density:e.currentTarget.value})}>
           <option value="comfortable">舒适</option><option value="compact">紧凑</option>
         </select></label>
-        <label>消息工作台默认视图<select value={draft.inboxView} onChange={e=>patch({inboxView:e.currentTarget.value})}>
+        {!window.nexusChromeChat&&<label>消息工作台默认视图<select value={draft.inboxView} onChange={e=>patch({inboxView:e.currentTarget.value})}>
           <option value="unified">统一收件箱</option><option value="board">四栏工作台</option>
-        </select></label>
+        </select></label>}
       </div>
       <div class="desk-choice">{[['compact','紧凑侧栏'],['left','展开侧栏'],['top','顶部导航']].map(([key,label])=>
         <button aria-pressed={layout===key} onClick={()=>patch({layout:key})}>

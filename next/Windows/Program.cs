@@ -22,6 +22,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     [STAThread]
     public static void Main(string[] args)
     {
+        if (ChromeNativeMain.TryHandle(args)) return;
         if (args is ["--check-install"])
         {
             Environment.ExitCode = new InstallCheck().Run(RequireExited,Installer,ProbeRelease);
@@ -127,13 +128,22 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         var surface = new Grid();
         surface.Children.Add(browser);
         window = new Window { Title = Title, Content = surface };
-        if (scope.Folder == null) webChat = new WebChatPane(surface, browser, window, WebEventAsync);
+        if (scope.Folder == null)
+        {
+            webChat = new ChromeChat(browser, window, WebEventAsync, DropChromeLink);
+            window.Activated += (_, e) =>
+            {
+                if (e.WindowActivationState != WindowActivationState.Deactivated) webChat.RaiseSplit();
+            };
+        }
         launchStage = "Window theme";
         colors = new WindowColors(window, browser);
         customerWindow = new CustomerWindow(window, id => Activate(null, id));
         avatarWindow = new AvatarWindow(window, ReloadAvatar);
         window.AppWindow.Changed += (sender, change) =>
         {
+            if (change.DidPositionChange || change.DidPresenterChange)
+                webChat?.OwnerMoved();
             if (!change.DidVisibilityChange) return;
             if (!sender.IsVisible) ClearWindows();
             else webChat?.RequestLayout();
@@ -224,6 +234,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                     Object.defineProperty(window,'nexusBackupPicker',{value:true});
                     Object.defineProperty(window,'nexusWhatsAppWeb',{value:true});
+                    Object.defineProperty(window,'nexusChromeChat',{value:true});
                     Object.defineProperty(window,'nexusWebCache',{value:true});
                     """);
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
@@ -618,6 +629,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             }
             closing = true;
             await pending;
+            if (webChat != null) await webChat.FinishClosingAsync();
             await Task.Run(() => session?.Dispose());
         }
         finally

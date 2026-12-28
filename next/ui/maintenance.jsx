@@ -147,7 +147,7 @@ function MemorySample(){
     <h3>运行内存</h3>
     {now&&<>
       <p>桌面主进程 {reading('hostBytes')}<br/>网页与界面进程 {reading('browserBytes')}</p>
-      <p class="mt-hint">{now.at} 采样 · {now.pages} 个 WhatsApp 网页，{now.reduced} 个已调低内存目标。{now.partial?'部分进程暂时无法读取。':''}</p>
+      <p class="mt-hint">{now.at} 采样 · {now.pages} 个 WhatsApp 网页{window.nexusChromeChat?'。仅统计专用 Chrome 主进程和本地界面，未计入全部子进程。':<>，{now.reduced} 个已调低内存目标。{now.partial?'部分进程暂时无法读取。':''}</>}</p>
       <p class="mt-hint">显示进程工作集。共享内存可能重复统计，不含独立收信进程。{before&&'括号内为与上次采样的差值。'}</p>
     </>}
     {problem}
@@ -218,7 +218,7 @@ function WebStorage({notify}){
       <label class="field">可清理缓存上限（MB）
         <input type="number" min="16" max="8192" step="1" disabled={busy||!status} value={limit} onInput={e=>setLimit(e.currentTarget.value)}/>
       </label>
-      <p class="mt-hint">{valid?'默认 256 MB。':'请输入 16 至 8192 之间的整数。'}工作区解锁、电脑空闲满 2 分钟后定期检查。达到上限才自动清理，收发消息、补收和回传已读的账号稍后再试。</p>
+      <p class="mt-hint">{valid?'默认 256 MB。':'请输入 16 至 8192 之间的整数。'}工作区解锁、电脑空闲满 2 分钟后定期检查。达到上限才自动清理，正在使用或补收的账号稍后再试。</p>
       <button class="btn" disabled={!valid||busy||!changed} onClick={()=>request('settings',{limit:+limit,automatic})}>保存清理设置</button>
       <MemorySample/>
     </aside>
@@ -805,7 +805,7 @@ function AccountRows(props) {
   const narrowed=filters.role||filters.search||filters.state||filters.health
   const monitor=props.connections.rows.find(r=>r.account==='')
   const canConnect=row=>!props.demo&&!trial&&!!row.binding&&row.enabled&&row.scope==='all'
-  const connectionLabel=row=>row.role==='monitor'?'同步群组':seatRole(row.role)?'连接群聊':
+  const connectionLabel=row=>row.role==='monitor'?'同步群组':props.chromeChat?'配置采集':seatRole(row.role)?'连接群聊':
     row.transport==='device'?'设备登录':'接收私聊'
   const update=(row,operation,message)=>run(async()=>{
     setChecked(null)
@@ -839,12 +839,12 @@ function AccountRows(props) {
       {narrowed&&<button class="link" onClick={()=>filter({role:'',state:'',search:''})}>清除账号筛选</button>}
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
       <button class={local?'btn primary':'btn'} disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
-      {!local&&<button class="btn primary" disabled={busy} onClick={()=>props.add(true)}><Radio/>添加 WhatsApp</button>}
+      {!local&&<button class="btn primary" disabled={busy} onClick={()=>props.chromeChat?props.go('chat',{addChrome:true}):props.add(true)}><Radio/>添加 WhatsApp</button>}
     </div>
-    <p class="mt-hint">{local?'示例工作区不连接设备。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊。客服和 VIP 快捷登录默认接收全部群聊，已有连接保留原范围。'}</p>
+    <p class="mt-hint">{local?'示例工作区不连接设备。':props.chromeChat?'「添加 WhatsApp」使用 Chrome 独立扫码。后台采集单独授权，关闭采集不影响聊天。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊。客服和 VIP 快捷登录默认接收全部群聊，已有连接保留原范围。'}</p>
     {!local&&<details class="wa-explain"><summary>配对、锁定与发送权限</summary>
-      <p>设备直连和内置备用需分别配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收。解锁后，在线的主直连可重新授权发送和已读回传，其他连接请按提示重新授权或连接。完全退出应用后断开。</p>
-      <button class="link" onClick={()=>props.go('chat',{syncCenter:true})}>查看消息同步中心</button>
+      {props.chromeChat?<p>消息收发与已读交给 Chrome 中的 WhatsApp。采集使用单独的关联设备，锁定后仅保留已授权接收，完全退出后断开。</p>:<p>设备直连和内置备用需分别配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收。解锁后，在线的主直连可重新授权发送和已读回传，其他连接请按提示重新授权或连接。完全退出应用后断开。</p>}
+      <button class="link" onClick={()=>props.go('chat',{syncCenter:true})}>{props.chromeChat?'查看采集中心':'查看消息同步中心'}</button>
     </details>}
     {!props.demo&&!trial&&<ActiveConnections {...props} expandScope={item=>{
       if(accounts.pending)return notify('正在同步账号，稍后请重试。')
@@ -902,7 +902,7 @@ function AccountRows(props) {
             <button class="btn" disabled={busy} onClick={()=>row.role==='monitor'?
               props.go('groups',{sync:true,reconnect:true}):setDevice({...row,reconnect:true})}>重新连接</button>}
           {row.role!=='monitor'&&<button class="btn" onClick={()=>props.go('chat',{role:row.role,account:row.code,
-            synced:row.role==='third'&&!!live})}>会话</button>}
+            synced:row.role==='third'&&!!live,...(props.chromeChat?{openChrome:row.code}:{})})}>会话</button>}
           {!props.demo&&!trial&&row.role==='third'&&row.binding&&row.enabled&&row.scope==='all'&&
             <button class="btn" disabled={busy} onClick={()=>setDevice({...row,authorizationOnly:true})}>私聊授权</button>}
           {!props.demo&&!trial&&!!row.binding&&row.transport==='device'&&<button class="btn" title="检查组件、代理和到 WhatsApp 的网络"

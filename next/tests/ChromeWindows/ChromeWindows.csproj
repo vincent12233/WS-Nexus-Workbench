@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Windows/ChromeWindow.cs" />
+    <Compile Include="../../Windows/ChromeLink.cs" />
+    <Compile Include="../../Windows/WebChatPolicy.cs" />
+    <Compile Include="../../Windows/WebChatProfiles.cs" />
+    <Compile Include="../../Windows/WebCacheFiles.cs" />
+  </ItemGroup>
+</Project>

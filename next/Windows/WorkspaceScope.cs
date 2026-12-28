@@ -34,7 +34,7 @@ internal sealed record WorkspaceScope(string Key, string? Folder)
 
     public DesktopSession OpenSession()
     {
-        if (Folder == null) return new DesktopSession();
+        if (Folder == null) return new DesktopSession { ChromeChat = true };
         if (StartupCheck) return new DesktopSession(Folder);
         // WebView initialization can take several seconds after the command line is parsed.
         ValidateDirectory(Folder,Key[3..]);

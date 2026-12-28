@@ -1,5 +1,7 @@
 export const eligible=r=>r.role==='assistant'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted
-// These accounts restore direct receivers only, never a web page.
+export const chromeRoles={assistant:'助理',third:'三方',support:'客服',vip:'VIP'}
+export const chromeEligible=r=>Object.hasOwn(chromeRoles,r.role)&&r.enabled&&!!r.binding&&r.scope==='all'&&!r.deleted&&r.generation>0
+// Background capture authorization is separate from the browser session.
 const receiverOnly=r=>['third','support','vip','monitor'].includes(r.role)&&r.enabled&&r.binding&&
   r.scope==='all'&&!r.deleted&&r.phoneTail&&(r.transport==='device'||r.role!=='third')
 export async function resumeReceiver(send,row,engine){
@@ -52,7 +54,8 @@ export function captureStatus(page,receiver,error) {
 
 // One registry per unlocked workspace. Placement is independent of the lifetime
 // of each browser, including when the user closes the chat module itself.
-export function createWebSessions(send,render,options) {
+export function createWebSessions(send,render,options,chrome=false) {
+  const canBrowse=chrome?chromeEligible:eligible
   const pages=new Map(),views=new Map()
   const recovery=new Map(),pendingReceivers=new Set()
   let inFlight=0
@@ -68,17 +71,17 @@ export function createWebSessions(send,render,options) {
     const entry=pages.get(row?.code)
     return entry && row.generation===entry.generation ? entry : null
   }
-  function drop(entry) {
+  function drop(entry,manual=false) {
     if(!entry || pages.get(entry.code)!==entry)return
     pages.delete(entry.code)
     recovery.delete(entry)
     if(entry.identity)views.delete(entry.identity.view)
     clearTimeout(entry.timer)
-    if(entry.identity)send('web.close',{view:entry.identity.view}).catch(()=>{})
+    if(entry.identity)send('web.close',{view:entry.identity.view,...(chrome&&manual?{manual:true}:{})}).catch(()=>{})
   }
   function close(row) {
     closed.add(key(row))
-    drop(get(row))
+    drop(get(row),true)
     render()
   }
   function closeAll() {
@@ -108,7 +111,7 @@ export function createWebSessions(send,render,options) {
     },60000)
     render()
   }
-  function start({code,generation},attempt=0) {
+  function start({code,generation},attempt=0,background=false) {
     if(!current({code,generation}))return
     drop(pages.get(code))
     const identity={account:code,generation,view:crypto.randomUUID()}
@@ -118,13 +121,13 @@ export function createWebSessions(send,render,options) {
     entry.timer=setTimeout(()=>{
       if(pages.get(code)===entry && entry.state==='loading'){entry.state='slow';render()}
     },30000)
-    const opening=send('web.open',identity).catch(e=>fail(entry,e.message,false))
+    const opening=send('web.open',chrome?{...identity,background}:identity).catch(e=>fail(entry,e.message,false))
     firstOpen()
     render()
     return opening
   }
   function open(row,reload=false) {
-    if(row.role&&row.role!=='assistant')return
+    if(row.role&&!(chrome?chromeEligible(row):row.role==='assistant'))return
     closed.delete(key(row))
     const previous=get(row)
     if(reload || !previous || previous.state==='failed')start(row)
@@ -182,6 +185,12 @@ export function createWebSessions(send,render,options) {
       if(entry.attempt)entry.timer=setTimeout(()=>{entry.attempt=0},60000)
       render()
     }
+    if(chrome&&state==='closed'){
+      closed.add(key(entry))
+      views.delete(view);entry.identity=null;drop(entry);render()
+      return
+    }
+    if(chrome&&state==='failed')return fail(entry,'Google Chrome 窗口启动失败，请检查安装及账号隔离设置。',false)
     if(state==='failed')fail(entry,'网页版无法加载，请检查网络和 WebView2 运行环境。后台采集独立运行。',true)
     if(state==='closed')fail(entry,'助理授权已变化，请重新核对账号。',false)
   }
@@ -212,21 +221,21 @@ export function createWebSessions(send,render,options) {
     }
   }
   function ensure(row) {
-    if(current(row)&&!closed.has(key(row))&&!get(row))open(row)
+    if(current(row)&&!closed.has(key(row))&&!get(row))return chrome?start(row,0,true):open(row)
   }
   // WinUI handles calls in order. Limit outstanding probes so the selected page
   // can open and accept input while the rest of the profiles are being restored.
   async function discover(openWeb){
     const {rows}=await send('maintenance.accounts')
-    const queue=cards(rows.filter(r=>eligible(r)||receiverOnly(r)),options)
+    const queue=cards(rows.filter(r=>canBrowse(r)||receiverOnly(r)),options)
     let index=0
     async function worker(){
       while(!locked&&index<queue.length){
         const row=queue[index++]
         if(!current(row))continue
         const args={account:row.code,generation:row.generation}
-        const profile=openWeb&&eligible(row)&&send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
-          if(saved)ensure(row)
+        const profile=openWeb&&canBrowse(row)&&send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved,paused})=>{
+          if(saved&&!paused)return ensure(row)
         })
         if(receiverOnly(row)||row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
         const receiver=receivers.has(key(row))?resume(row):null
@@ -297,7 +306,7 @@ export function createWebSessions(send,render,options) {
     pump()
   }
   function reconcile(rows) {
-    authorized=new Set(rows.filter(r=>!r.role||eligible(r)).map(key))
+    authorized=new Set(rows.filter(r=>!r.role||canBrowse(r)).map(key))
     receivers.clear()
     for(const row of rows)if(receiverOnly(row)||eligible(row)&&row.transport==='device'&&row.phoneTail)receivers.set(key(row),row)
     for(const id of pendingReceivers)if(!receivers.has(id))pendingReceivers.delete(id)

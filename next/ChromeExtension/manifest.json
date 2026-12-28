@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "WS Nexus 客户联动",
+  "version": "0.4.3",
+  "description": "将当前 WhatsApp 私聊中可见的完整号码交给本机 WS Nexus 匹配客户。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkaenXH/tuq28T6dky1XyeL9xwKAcgg4/CfkKNDIfqBE1c5EJ5P3iBadU3QNKcFCk71vTNVy0GILjcudYpHtp5djQSbFZAJwbXwTkZyIXUKUu4mDhYn7PHqJ1p7gCZE0GbqbFMiqceqFFRVFlebvGGq3X/EqJiLKul67U+78wefbhVblQgTUiX25HvI10t1cDqVO/yXQlZaorrvu9Ejle1pDWAvx8r5dIaMDfpo4/LIm0R9gKgVS4pjvHuwhQmdBVTaT4jdAC2iANg2xr5+090pmatdAWvDL1TBnLJ7/iTn540diN4EQR7uX8uxCI1ZvWIhhs9xEdu6O95vEXEDvPKwIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "candidate.js",
+        "observe.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

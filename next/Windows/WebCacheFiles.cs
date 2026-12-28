@@ -7,7 +7,11 @@ namespace Nexus.Windows;
 // Storage, downloads, IndexedDB and the receive/backup folders have no route here.
 internal sealed partial class WebChatProfiles
 {
-    static readonly string[] ResourceFolders = [
+    readonly string[] resourceFolders;
+    static readonly string[] ChromeResources = [
+        @"Default\Code Cache\js", @"Default\Code Cache\wasm", @"Default\Cache\Cache_Data"
+    ];
+    static readonly string[] WebViewResources = [
         @"EBWebView\Default\Code Cache\js", @"EBWebView\Default\Code Cache\wasm",
         @"EBWebView\Default\Cache\Cache_Data"
     ];
@@ -67,9 +71,9 @@ internal sealed partial class WebChatProfiles
                 if(!ready(account,key)){report.Deferred.Add(key);continue;}
                 var items=new List<CacheItem>();
                 int checkedFiles=0;
-                for(int kind=0;kind<ResourceFolders.Length;kind++)
+                for(int kind=0;kind<resourceFolders.Length;kind++)
                 {
-                    var path=Path.Combine(profile,ResourceFolders[kind]);
+                    var path=Path.Combine(profile,resourceFolders[kind]);
                     try
                     {
                         if(!Folder(path,false))continue;
@@ -135,7 +139,7 @@ internal sealed partial class WebChatProfiles
                     if(profile==null){report.Changed++;break;}
                     foreach(var group in batch.GroupBy(x=>x.Kind))
                     {
-                        var path=Path.Combine(profile,ResourceFolders[group.Key]);
+                        var path=Path.Combine(profile,resourceFolders[group.Key]);
                         using var pin=new PinnedPath(path);
                         foreach(var item in group)
                         {

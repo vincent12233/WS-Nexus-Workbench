@@ -4,11 +4,14 @@ namespace Nexus.Windows;
 
 internal sealed partial class DesktopApp
 {
-    WebChatPane? webChat;
+    ChromeChat? webChat;
+    string? ChromeViewFor(int chromePid) => workspaceOpen && localSession && !closeRequested && !failed &&
+        window.AppWindow.IsVisible ? webChat?.SelectedView(chromePid) : null;
     WebCacheMaintenance? webCache;
     const string CachePreference=@"HKEY_CURRENT_USER\Software\WSNexus-Next";
     void StopCache()
     {
+        StopChromeLink();
         webCache?.Dispose();
         webCache=null;
     }
@@ -16,12 +19,13 @@ internal sealed partial class DesktopApp
     {
         StopCache();
         if(!localSession || webChat==null || session==null)return;
+        StartChromeLink();
         try
         {
             int saved=Microsoft.Win32.Registry.GetValue(CachePreference,"WebCacheMB",null) is int value?
                 value:WebCacheMaintenance.DefaultLimit;
             webCache=new WebCacheMaintenance(webChat.CacheStore,()=>session.CacheProfiles(token),
-                (account,key)=>session.CacheReady(token,account,key),WebChatPane.CacheIdle,saved,
+                (account,key)=>session.CacheReady(token,account,key),ChromeWindow.CacheIdle,saved,
                 setting=>Microsoft.Win32.Registry.SetValue(CachePreference,"WebCacheMB",setting));
         }
         catch(Exception) { /* Optional maintenance must never prevent login or message reception. */ }
@@ -32,9 +36,7 @@ internal sealed partial class DesktopApp
     {
         try
         {
-            var json=state.StartsWith("owner:",StringComparison.Ordinal)
-                ?JsonSerializer.Serialize(new {view,state="owner",phone=state[6..]})
-                :JsonSerializer.Serialize(new {view,state});
+            var json=JsonSerializer.Serialize(new {view,state});
             await OpenTargetAsync(json,"nexus-wa-status");
         }
         catch (Exception)
@@ -60,7 +62,7 @@ internal sealed partial class DesktopApp
             number.ValueKind!=JsonValueKind.Number || !number.TryGetInt64(out var id) ||
             !root.TryGetProperty("session",out var keyValue) || keyValue.ValueKind!=JsonValueKind.String)return null;
         string? action=op.GetString();
-        if(action is not ("web.saved" or "web.open" or "web.place" or "web.close" or "web.forget" or "web.number" or "maintenance.account"
+        if(action is not ("web.saved" or "web.open" or "web.place" or "web.close" or "web.forget" or "web.number" or "web.extension" or "maintenance.account"
             or "cache.status" or "cache.estimate" or "cache.settings" or "cache.clear" or "cache.memory"))
             return null;
         var token=keyValue.GetString()!;
@@ -71,10 +73,14 @@ internal sealed partial class DesktopApp
             var code=Field("code").Trim();
             var operation=Field("operation").Trim();
             if(operation is not ("pause" or "scope" or "revoke" or "delete"))return null;
-            string? key=null;
+            string? key=null,legacy=null;
             if(operation is "delete" or "revoke")
             {
-                try { key=await Task.Run(()=>session!.WebRemovalProfile(token,code)); }
+                try
+                {
+                    (key,legacy)=await Task.Run(()=>(session!.WebRemovalProfile(token,code),
+                        session!.WebRemovalProfile(token,code,legacy:true)));
+                }
                 catch(Exception) { return Reject("暂时无法核对网页登录，未更改账号。请稍后重试。"); }
             }
             var reply=await Task.Run(()=>session!.Dispatch(json));
@@ -84,7 +90,7 @@ internal sealed partial class DesktopApp
                 webChat.CloseAccount(code);
                 if(key!=null)
                 {
-                    try { webChat.Forget(key); }
+                    try { webChat.Forget(key,legacy); }
                     catch (Exception) { window.Title=Title+" · 请在手机上解除对应的网页版关联"; }
                 }
             }
@@ -113,53 +119,77 @@ internal sealed partial class DesktopApp
             catch(InvalidOperationException ex){return Reject(ex.Message);}
             catch(Exception){return Reject("本机缓存维护不可用，请检查工作区和设置权限。");}
         }
-        if(!WebChatPolicy.IsView(view))return Reject("网页版窗口已变化，请重新打开。");
-        if(action=="web.close")
+        if(action=="web.extension")
         {
-            webChat.CloseView(view);
-            return Ok(new {ok=true});
+            if(!Allowed())return Reject("请先解锁工作区。");
+            string operation=Field("operation");
+            if(operation!="status"&&!args.Flag("confirm"))return Reject("请确认 Chrome 联动操作。");
+            try
+            {
+                await Task.Run(()=>session!.WebProfiles(token,[]));
+                if(!Allowed())return Reject("工作区已变化，请重新进入。");
+                switch(operation)
+                {
+                    case "status": break;
+                    case "enable": RegisterChromeLink(); break;
+                    case "disable": UnregisterChromeLink(); break;
+                    default: return Reject("未知联动操作。");
+                }
+                return Ok(new {registered=chromeLifetime!=null,folder=Path.Combine(AppContext.BaseDirectory,"ChromeExtension")});
+            }
+            catch(Exception){return Reject("无法设置 Chrome 联动，请检查当前工作区和本机权限。");}
         }
+        if(!WebChatPolicy.IsView(view))return Reject("Chrome 窗口已变化，请重新打开。");
         try
         {
-            if(!Allowed())return Reject("请在解锁的本机工作区打开网页版。");
+            if(!Allowed())return Reject("请在解锁的本机工作区打开 Chrome。");
+            if(action=="web.close")
+            {
+                await Task.Run(()=>session!.WebProfiles(token,[]));
+                if(!Allowed())return Reject("工作区已变化，请重新进入。");
+                webChat.CloseView(view,manual:args.Flag("manual"));
+                return Ok(new {ok=true});
+            }
             var account=args.Text("account",30);
             int generation=args.Int("generation",-1);
             string key=await Task.Run(()=>session!.WebProfile(token,account,generation));
             if(!Allowed())return Reject("工作区已变化，请重新打开网页版。");
-            if(action=="web.saved")return Ok(new {saved=webChat.Saved(key)});
+            if(action=="web.saved")return Ok(new {saved=webChat.Saved(key),paused=webChat.Paused(key)});
             if(action=="web.forget")
             {
                 if(!args.Flag("confirm"))return Reject("请确认清除该账号的网页登录。");
-                webChat.Forget(key);
+                string? legacy=await Task.Run(()=>session!.WebRemovalProfile(token,account,legacy:true));
+                if(!Allowed())return Reject("工作区已变化，请重新进入。");
+                webChat.Forget(key,legacy);
                 return Ok(new {ok=true});
             }
             // Opening and placement are separate. A background start must never
             // cover a different chat, a dialog or a workspace restored from the tray.
             if(action=="web.open")
             {
-                webChat.Open(account,key,view,accounts=>session!.WebProfiles(token,accounts));
+                webChat.Open(account,key,view,args.Flag("background"),accounts=>session!.WebProfiles(token,accounts));
                 return Ok(new {ok=true});
             }
             if(!window.AppWindow.IsVisible)return Ok(new {hidden=true});
             if(!webChat.Matches(key,view))return Reject("网页版已关闭，请重新打开。");
             if(action=="web.number")
             {
-                string phone;
-                try { phone=await webChat.CandidateAsync(view); }
-                catch (Exception) { phone=""; }
-                if(!Allowed() || !webChat.Matches(key,view))return Reject("助理已切换，请重新核对。");
-                return Ok(new {phone});
+                return Ok(new {phone=ChromeCandidate(view)});
             }
             // A hide can overtake a database check. A stale layout must never
             // show the remote control over a confirmation or a lock screen.
             bool placed=window.AppWindow.IsVisible && layout==webChat.LayoutVersion && webChat.Place(view,args);
             return Ok(new {ok=true,placed});
         }
+        catch(ChromeLaunchException error)
+        {
+            return Reject(error.Message);
+        }
         catch(Exception)
         {
-            webChat.CloseView(view,notify:true);
+            if(action=="web.open")webChat.CloseView(view,notify:true);
             return Reject(action=="web.forget"?"网页登录未能清除，请在手机上检查关联设备。":
-                "无法打开网页版，请检查助理绑定、接收权限和本机浏览器配置。");
+                "Chrome 窗口操作失败，请检查账号绑定及本机配置。");
         }
     }
 }

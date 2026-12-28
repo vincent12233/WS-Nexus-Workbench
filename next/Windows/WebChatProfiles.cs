@@ -2,24 +2,27 @@ using System.Text;
 
 namespace Nexus.Windows;
 
-// WebView2 locks files after a view closes. Only a marker in "active" can
+// Chromium locks files after a view closes. Only a marker in "active" can
 // reopen a profile. Retire that marker synchronously, then reclaim the cache.
 internal sealed partial class WebChatProfiles
 {
     static readonly object Gate = new();
     readonly string root, active;
+    readonly bool chrome;
     bool swept;
 
     internal WebChatProfiles() : this(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "WSNexus-Next", "WhatsAppWeb")) { }
 
-    internal WebChatProfiles(string root)
+    internal WebChatProfiles(string root, bool chrome = false)
     {
         if (!Path.IsPathFullyQualified(root) || root.StartsWith(@"\\", StringComparison.Ordinal))
             throw Invalid();
         this.root = Path.GetFullPath(root);
         active = Path.Combine(this.root, "active");
+        this.chrome = chrome;
+        resourceFolders = chrome ? ChromeResources : WebViewResources;
     }
 
     static InvalidDataException Invalid() => new("网页版登录目录无效，请核对本机工作区。");
@@ -83,6 +86,26 @@ internal sealed partial class WebChatProfiles
         }
     }
 
+    // A manual stop survives restarts, but belongs to this slot only. Never
+    // store instructions in the web site's writable Chrome profile itself.
+    internal bool Paused(string key)
+    {
+        lock (Gate)
+            return HasProfile(key) && Exists(Path.Combine(Owned(Read(Path.Combine(active,key)),key),"paused"), false);
+    }
+
+    internal void SetPaused(string key, bool paused)
+    {
+        lock (Gate)
+        {
+            if (!HasProfile(key)) return;
+            var marker = Path.Combine(Owned(Read(Path.Combine(active,key)),key),"paused");
+            if (Exists(marker,false) == paused) return;
+            if (paused) Write(marker,"1");
+            else File.Delete(marker);
+        }
+    }
+
     internal string Open(string key)
     {
         if (!IsKey(key)) throw Invalid();
@@ -104,6 +127,13 @@ internal sealed partial class WebChatProfiles
             {
                 var data = Path.Combine(Owned(Read(marker), key), "profile");
                 if (!Exists(data, true)) throw Invalid();
+                if (chrome)
+                {
+                    // Never follow a redirected profile or state file into an
+                    // unrelated Chrome installation. Both may be absent on first use.
+                    Exists(Path.Combine(data,"Default"),true);
+                    Exists(Path.Combine(data,"Local State"),false);
+                }
                 return data;
             }
             var id = NewId();
@@ -158,6 +188,8 @@ internal sealed partial class WebChatProfiles
         var profile = Path.Combine(slot, "profile");
         // Directory.Delete removes nested links without descending through them.
         if (Exists(profile, true)) Directory.Delete(profile, recursive: true);
+        var paused = Path.Combine(slot, "paused");
+        if (Exists(paused,false)) File.Delete(paused);
         File.Delete(Path.Combine(slot, "owner"));
         Directory.Delete(slot);
         File.Delete(marker);

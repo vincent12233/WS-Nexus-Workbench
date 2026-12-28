@@ -1,3 +1,4 @@
+import {ChromeWorkspace} from './chrome-workspace.jsx'
 import { backupDevice, deviceName } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -2294,6 +2295,7 @@ export function Chat(props) {
   const [web,setWeb]=useState(false)
   const lastWeb=useRef('')
   useLayoutEffect(()=>{setWeb(false)},[props.target])
+  if(props.chromeChat)return props.active?<ChromeWorkspace {...props}/>:null
   if(!props.legacyWeb || !window.nexusWhatsAppWeb || props.demo || trial)return <ChatInbox {...props}/>
   const enabled=web&&props.active
   function enter(){

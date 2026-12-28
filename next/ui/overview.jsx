@@ -304,7 +304,7 @@ export function Overview(props) {
     </header>
     <div class="headline-stats" hidden={options.hidden.includes('trend')}>
       <button class="waiting-total" data-late={overdue(waiting.oldest)} onClick={()=>go('chat')}>
-        <span><Clock/>{waiting.groupTotal?'待回复事项':'待回复会话'}</span><b>{waiting.ready?waiting.total:'—'}</b>
+        <span><Clock/>{props.chromeChat?'本机记录待回复':waiting.groupTotal?'待回复事项':'待回复会话'}</span><b>{waiting.ready?waiting.total:'—'}</b>
         <small>{!waiting.ready?waiting.error?'暂时无法读取':'正在读取':!waiting.total?'暂无待回复':props.demo?'打开消息工作台':'最久已等 '+waitLabel(waiting.oldest)}<ArrowRight/></small>
       </button>
       <button class="review-total" onClick={()=>go('review')}>
