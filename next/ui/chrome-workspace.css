@@ -1,0 +1,121 @@
+/* Account list. The user-selected accent follows the personal layout. */
+.cwx-list { min-width:0; min-height:0; display:flex; flex-direction:column; gap:9px; padding:8px 10px }
+.cwx-list>header { display:flex; align-items:center; justify-content:space-between; padding-left:4px }
+.cwx-list>header>.icon { width:28px; height:28px }
+.cwx-list>header .glyph { width:18px; height:18px }
+.cwx-list>.btn .glyph { width:16px; height:16px }
+.cwx-find {
+  border:1px solid var(--rule); background:var(--paper); border-radius:var(--radius); display:flex;
+  align-items:center; padding:7px 9px; gap:7px; font-size:13px; color:var(--body)
+}
+.cwx-find:focus-within { outline:2px solid var(--focus); outline-offset:1px }
+.cwx-find input { width:100%; min-width:0 }
+.cwx-find .glyph { width:15px; height:15px; color:var(--quiet) }
+.cwx-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; margin:0 -6px; padding:0 6px }
+.cwx-scroll>p { text-align:center; margin:16px auto; font-size:13px }
+.cwx-scroll>section+section { margin-top:9px }
+.cwx-group {
+  justify-content:space-between; width:100%; padding:5px; color:var(--body); font-size:.93em; font-weight:600
+}
+.cwx-group small { padding:1px 7px; background:var(--hover); border-radius:20px; min-width:22px; text-align:center }
+.cwx-card { position:relative; margin:3px 0 }
+.cwx-account {
+  width:100%; display:grid; grid-template-columns:32px minmax(0,1fr); padding:10px 28px 10px 8px;
+  border-radius:var(--radius); gap:8px; border:1px solid transparent; background:var(--paper)
+}
+.cwx-account[aria-pressed=true] {
+  background:var(--selected); color:var(--accent); box-shadow:inset 3px 0 var(--accent);
+  border-color:color-mix(in srgb,var(--accent) 18%,var(--selected))
+}
+.cwx-account .wa-avatar {
+  display:grid; place-items:center; width:32px; height:32px; overflow:hidden; border-radius:50%;
+  background:color-mix(in srgb,hsl(var(--wa-hue,186) 72% 56%) 20%,var(--paper)); color:var(--ink);
+  font-size:12px; font-weight:600
+}
+.cwx-account .wa-avatar img { width:100%; height:100%; object-fit:cover }
+.cwx-account>span:last-child { display:grid; min-width:0; gap:2px }
+.cwx-account :is(strong,small) { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.cwx-account strong .glyph { width:13px; height:13px; margin-right:3px; vertical-align:-1px }
+.cwx-card>.icon { position:absolute; top:6px; right:2px; width:24px; height:26px; color:var(--quiet) }
+.cwx-card>.icon .glyph { width:17px }
+
+/* This rectangle is also the host's measurement anchor for the Chrome window. */
+.cwx-center {
+  min-width:0; min-height:0; overflow:auto; display:grid; place-items:safe center;
+  background:radial-gradient(ellipse at center,color-mix(in srgb,var(--cwl-tint) 58%,var(--paper)),var(--paper) 76%)
+}
+.cwx-center>div {
+  width:min(100%,460px); display:grid; justify-items:center; padding:30px 18px; gap:14px;
+  text-align:center; text-wrap:balance; overflow-wrap:anywhere
+}
+.cwx-center>div>.glyph {
+  color:var(--cwl-ink); width:76px; height:76px; background:var(--cwl-tint); border-radius:24px;
+  padding:17px; margin-bottom:12px; box-shadow:0 0 0 8px var(--paper),0 8px 24px #101e3210
+}
+.cwx-center h2 { font-size:clamp(18px,2cqw,24px); line-height:1.4; letter-spacing:-.02em }
+.cwx-center p { font-size:14px; color:var(--quiet) }
+.cwx-center p[role=alert],.cwx-history [role=alert],.cwx-tool [role=alert] { color:var(--alert) }
+.cwx-center .btn { margin-top:6px; background:var(--paper); color:var(--accent); border:1px solid var(--border) }
+.cwx-center .btn:hover { background:var(--selected); color:var(--accent); border-color:var(--accent) }
+.cwx-center .btn .glyph { width:16px }
+
+/* Per-account controls and read-only tools. */
+.cwx-buttons { display:flex; align-items:center; flex-wrap:wrap; min-width:0; gap:7px }
+.cwl-lead .cwx-buttons>.btn { min-height:31px; gap:5px; padding:5px 8px; border-color:transparent; color:var(--body) }
+.cwl-lead .cwx-buttons>.btn .glyph { width:17px; height:17px; color:var(--quiet) }
+.cwl-lead .cwx-buttons .link { padding:5px; color:var(--accent) }
+.cwl-welcome {
+  display:grid; align-items:center; grid-template-columns:auto 1fr; gap:9px; padding:var(--cwl-padding);
+  margin-bottom:calc(var(--cwl-padding)*.75); border-radius:var(--radius); background:var(--cwl-tint)
+}
+.cwl-welcome .glyph { color:var(--cwl-ink); width:22px; height:22px }
+.cwl-welcome small { grid-column:1/-1; color:var(--body); white-space:normal; line-height:1.7 }
+.cwl-widget-body :is(.link,small) { white-space:normal; overflow-wrap:anywhere; line-height:1.6 }
+.cwl-widget-body .link { color:var(--accent); padding:3px 0 }
+.cwl-widget-body .link:hover { text-decoration:underline; text-underline-offset:3px }
+.cwl-widget-body .cwx-buttons { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(94px,100%),1fr)) }
+.cwl-widget-body .cwx-buttons .link {
+  padding:6px; color:var(--body); justify-content:center; background:var(--rail); font-size:12px
+}
+.cwl-widget-body .cwx-buttons .link:hover { background:var(--hover); color:var(--accent); text-decoration:none }
+.cwx-tool { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; color:var(--body) }
+.cwx-tool form { display:flex; min-width:0; gap:6px }
+.cwx-tool form input { flex:1; width:0 }
+.cwx-tool form .btn { padding-inline:8px; color:var(--accent) }
+.cwx-tool form .glyph { width:16px; height:16px }
+.cwx-tool dl:empty { display:none }
+.cwx-tool dl>div { display:flex; flex-wrap:wrap; gap:4px; align-items:baseline; padding:6px 0 }
+.cwx-tool dl>div+div { border-top:1px solid var(--rule) }
+.cwx-tool dl dt { font-size:12px; color:var(--quiet); margin-right:auto }
+.cwx-tool dl dd { min-width:0; color:var(--ink); text-align:right; overflow-wrap:anywhere }
+.cwx-tool .chat-thumbnail { justify-self:center }
+.cwx-tool .chat-thumbnail .avatar { width:48px; height:48px }
+.cwx-phrase { display:flex; align-items:flex-start; gap:4px }
+.cwx-phrase>button:first-child {
+  align-items:baseline; flex:1; background:var(--rail); padding:7px; line-height:1.6; overflow-wrap:anywhere
+}
+.cwx-phrase>button:first-child:hover { background:var(--selected) }
+.cwx-phrase>button:first-child .glyph { width:15px; height:15px; align-self:flex-start; margin-top:2px; color:var(--accent) }
+
+.cwx-history { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.cwx-history :is(small,strong,button) { white-space:normal; overflow-wrap:anywhere }
+.cwx-history .row { width:100%; padding:12px 8px; gap:6px; justify-content:space-between; flex-wrap:wrap }
+.cwx-history .row+.row,.cwx-history article { border-top:1px solid var(--rule) }
+.cwx-history p { white-space:pre-wrap }
+.cwx-history article { margin-top:8px; padding:8px 0 }
+.cwx-history .cwx-draft { padding:10px; background:var(--tint); border-radius:var(--radius); margin:12px 0 }
+@container cwl (width < 900px) {
+  .cwl-lead .cwx-buttons { gap:2px }
+  .cwl-lead .cwx-buttons>.btn { padding-inline:5px }
+}
+@container cwl (width < 740px) {
+  .cwl-work .cwl-lead { flex-basis:100% }
+  .cwl-work .cwl-top .cwl-views { margin-right:auto }
+}
+@container cwl (width < 590px) {
+  .cwx-list { padding:5px; gap:5px }
+  .cwx-list .btn { padding:4px; font-size:12px }
+  .cwx-account { grid-template-columns:minmax(0,1fr); padding:7px 24px 7px 5px }
+  .cwx-account .wa-avatar { display:none }
+  .cwx-center>div { padding-inline:10px }
+}

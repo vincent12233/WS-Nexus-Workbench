@@ -6,63 +6,65 @@ namespace Nexus;
 
 internal static class WhatsAppWeb
 {
-    internal static InvalidOperationException Changed()=>new("助理账号或授权已变化，请重新核对绑定和接收范围。");
-    sealed record Binding(long Generation,string Name);
+    internal static InvalidOperationException Changed()=>new("聊天账号或授权已变化，请重新核对绑定和接收范围。");
+    sealed record Binding(long Generation,string Name,string Role);
 
     // A null generation is reserved for removing a login after account revocation.
     // Legacy local accounts without an explicit binding cannot own a browser login.
-    static Binding? FindBinding(ModuleDb sql,string account,long? generation)
+    static Binding? FindBinding(ModuleDb sql,string account,long? generation,bool chrome=false)
     {
         if(account.Length is 0 or >30)return null;
         return sql.Rows("""
-            SELECT generation,binding FROM maintenance_account WHERE code=$p0 AND generation>0
-            AND role='assistant' AND binding<>'' AND transport<>'deleted'
+            SELECT generation,binding,role FROM maintenance_account WHERE code=$p0 AND generation>0
+            AND (role='assistant' OR $p2=1 AND role IN ('third','support','vip')) AND binding<>'' AND transport<>'deleted'
             AND ($p1 IS NULL OR generation=$p1 AND enabled=1 AND scope='all')
-            """,r=>new Binding(r.GetInt64(0),r.GetString(1)),account,generation).SingleOrDefault();
+            """,r=>new Binding(r.GetInt64(0),r.GetString(1),r.GetString(2)),account,generation,chrome).SingleOrDefault();
     }
 
-    internal static string? Profile(SqliteConnection db,string account,long? generation)
+    internal static string? Profile(SqliteConnection db,string account,long? generation,bool chrome=false)
     {
         using var tx=db.BeginTransaction(deferred:true);
         var sql=new ModuleDb(db,tx);
-        var binding=FindBinding(sql,account,generation);
+        var binding=FindBinding(sql,account,generation,chrome);
         if(binding==null)return null;
         var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
-        try { return ProfileKey(owner,account,binding); }
+        try { return ProfileKey(owner,account,binding,chrome); }
         finally { CryptographicOperations.ZeroMemory(owner); }
     }
 
-    static string ProfileKey(byte[] owner,string account,Binding binding)
+    static string ProfileKey(byte[] owner,string account,Binding binding,bool chrome)
     {
-        var context=JsonSerializer.SerializeToUtf8Bytes(new {purpose="whatsapp-web-v1",account,binding});
+        var context=chrome
+            ?JsonSerializer.SerializeToUtf8Bytes(new {purpose="whatsapp-chrome-v1",account,binding})
+            :JsonSerializer.SerializeToUtf8Bytes(new {purpose="whatsapp-web-v1",account,binding=new {binding.Generation,binding.Name}});
         return Convert.ToHexString(HMACSHA256.HashData(owner,context));
     }
 
     // One read snapshot and one workspace key for the native periodic check.
     // Opening, placing and removal still verify the individual account directly.
-    internal static IReadOnlyDictionary<string,string> Profiles(SqliteConnection db,string[] accounts)
+    internal static IReadOnlyDictionary<string,string> Profiles(SqliteConnection db,string[] accounts,bool chrome=false)
     {
         using var tx=db.BeginTransaction(deferred:true);
         var sql=new ModuleDb(db,tx);
         var rows=sql.Rows("""
-            SELECT code,generation,binding FROM maintenance_account
+            SELECT code,generation,binding,role FROM maintenance_account
             WHERE code IN (SELECT value FROM json_each($p0)) AND generation>0
-            AND role='assistant' AND binding<>'' AND transport<>'deleted' AND enabled=1 AND scope='all'
-            """,r=>(Account:r.GetString(0),Binding:new Binding(r.GetInt64(1),r.GetString(2))),JsonSerializer.Serialize(accounts));
+            AND (role='assistant' OR $p1=1 AND role IN ('third','support','vip')) AND binding<>'' AND transport<>'deleted' AND enabled=1 AND scope='all'
+            """,r=>(Account:r.GetString(0),Binding:new Binding(r.GetInt64(1),r.GetString(2),r.GetString(3))),JsonSerializer.Serialize(accounts),chrome);
         var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
-        try { return rows.ToDictionary(r=>r.Account,r=>ProfileKey(owner,r.Account,r.Binding),StringComparer.Ordinal); }
+        try { return rows.ToDictionary(r=>r.Account,r=>ProfileKey(owner,r.Account,r.Binding,chrome),StringComparer.Ordinal); }
         finally { CryptographicOperations.ZeroMemory(owner); }
     }
 
     // A stopped receiver still owns its identity. Never disclose the other
     // account or return a stored phone to the caller.
-    internal static object CheckOwner(SqliteConnection db,JsonElement args)
+    internal static object CheckOwner(SqliteConnection db,JsonElement args,bool chrome=false)
     {
         string account=args.Text("account",30);
         int generation=args.Int("generation",-1);
         using var tx=db.BeginTransaction(deferred:true);
         var sql=new ModuleDb(db,tx);
-        if(FindBinding(sql,account,generation)==null || !args.TryGetProperty("phone",out var field) ||
+        if(FindBinding(sql,account,generation,chrome)==null || !args.TryGetProperty("phone",out var field) ||
            field.ValueKind!=JsonValueKind.String || field.GetString() is not {Length:>=8 and <=16} phone ||
            phone[0]!='+' || phone[1]=='0' || !phone[1..].All(char.IsAsciiDigit))throw Changed();
         bool conflict=sql.Id("""
@@ -72,12 +74,12 @@ internal static class WhatsAppWeb
         return new {conflict};
     }
 
-    internal static object Phrases(SqliteConnection db,JsonElement args)
+    internal static object Phrases(SqliteConnection db,JsonElement args,bool chrome=false)
     {
         string account=args.Text("account",30);
         using var tx=db.BeginTransaction();
         var sql=new ModuleDb(db,tx);
-        if(FindBinding(sql,account,args.Int("generation",-1))==null)throw Changed();
+        if(FindBinding(sql,account,args.Int("generation",-1),chrome)==null)throw Changed();
         switch(args.Text("operation"))
         {
             case "add":
@@ -99,7 +101,7 @@ internal static class WhatsAppWeb
 
     // One read snapshot covers the binding, exact CRM owner and this assistant's
     // existing thread. A lookup never creates a customer, thread or pending message.
-    internal static object Peer(SqliteConnection db,JsonElement args)
+    internal static object Peer(SqliteConnection db,JsonElement args,bool chrome=false)
     {
         static string Text(JsonElement obj,string key)=>obj.TryGetProperty(key,out var value) &&
             value.ValueKind==JsonValueKind.String?value.GetString()!:"";
@@ -110,7 +112,7 @@ internal static class WhatsAppWeb
         var generation=args.Int("generation",-1);
         using var tx=db.BeginTransaction(deferred:true);
         var sql=new ModuleDb(db,tx);
-        if(FindBinding(sql,account,generation)==null)throw Changed();
+        if(FindBinding(sql,account,generation,chrome)==null)throw Changed();
         bool details=args.Flag("details");
         object Blocked(string reason)=>details?new {status="blocked",reason}:new {status="blocked"};
         if(sql.Id("SELECT 1 FROM wa_identity WHERE account=$p0 AND generation=$p1 AND phone=$p2",account,generation,phone)==1)

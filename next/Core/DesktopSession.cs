@@ -6,6 +6,8 @@ namespace Nexus;
 // One window owns one serial request stream and one non-pooled SQLCipher connection.
 public sealed class DesktopSession : IDisposable
 {
+    // Native host capability. A web request cannot turn the legacy sender back on.
+    public bool ChromeChat { get; init; }
     public const int SchemaVersion = 15;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
@@ -136,7 +138,7 @@ public sealed class DesktopSession : IDisposable
         {
             if(db==null || token==null || token!=session || mustLock || usage==null)
                 throw new InvalidOperationException("请先解锁桌面版加密工作区。");
-            return WhatsAppWeb.Profile(db,account,generation)??throw WhatsAppWeb.Changed();
+            return WhatsAppWeb.Profile(db,account,generation,ChromeChat)??throw WhatsAppWeb.Changed();
         }
     }
 
@@ -146,7 +148,7 @@ public sealed class DesktopSession : IDisposable
         {
             if(db==null || token==null || token!=session || mustLock || usage==null)
                 throw new InvalidOperationException("请先解锁桌面版加密工作区。");
-            return WhatsAppWeb.Profiles(db,accounts);
+            return WhatsAppWeb.Profiles(db,accounts,ChromeChat);
         }
     }
 
@@ -157,8 +159,10 @@ public sealed class DesktopSession : IDisposable
         {
             if(db==null || token==null || token!=session || mustLock || usage==null)
                 throw new InvalidOperationException("请先解锁桌面版加密工作区。");
-            var accounts=new ModuleDb(db).Rows("SELECT code FROM maintenance_account WHERE role='assistant'",r=>r.GetString(0));
-            return WhatsAppWeb.Profiles(db,accounts.ToArray());
+            var accounts=new ModuleDb(db).Rows(ChromeChat
+                ? "SELECT code FROM maintenance_account WHERE role IN ('assistant','third','support','vip')"
+                : "SELECT code FROM maintenance_account WHERE role='assistant'",r=>r.GetString(0));
+            return WhatsAppWeb.Profiles(db,accounts.ToArray(),ChromeChat);
         }
     }
 
@@ -169,19 +173,19 @@ public sealed class DesktopSession : IDisposable
         {
             return db!=null && token!=null && token==session && !mustLock && usage!=null &&
                 !storage.Waiting && !device.CacheBusy(account) &&
-                WhatsAppWeb.Profiles(db,[account]).GetValueOrDefault(account)==profile;
+                WhatsAppWeb.Profiles(db,[account],ChromeChat).GetValueOrDefault(account)==profile;
         }
         finally { Monitor.Exit(serial); }
     }
 
     // Capture the old key before a successful revoke/delete erases the binding.
-    // This never authorizes opening the profile, including for a paused assistant.
-    internal string? WebRemovalProfile(string session,string account)
+    // This never authorizes opening the profile, including for a paused account.
+    internal string? WebRemovalProfile(string session,string account,bool legacy=false)
     {
         lock(serial)
         {
             if(db==null || token==null || token!=session || mustLock || usage==null)return null;
-            return WhatsAppWeb.Profile(db,account,null);
+            return WhatsAppWeb.Profile(db,account,null,ChromeChat && !legacy);
         }
     }
 
@@ -252,6 +256,12 @@ public sealed class DesktopSession : IDisposable
         if (db == null || token == null || token != key) throw new InvalidOperationException("工作区已锁定，请重新打开。");
         if (mustLock && action!="session.lock")
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
+        if(ChromeChat && usage!=null)
+        {
+            if(action=="chrome.history")return ChromeHistory.Read(db,args);
+            if(action=="send.available")return new {available=false,phone="",reason=ChromeCapture.ReadOnly};
+            args=ChromeCapture.Enforce(action,args);
+        }
         switch (action)
         {
             case "webAdmin.state" or "webAdmin.reporting" or "webAdmin.pair" or "webAdmin.open" or "webAdmin.openDefault" or "webAdmin.sync" or "webAdmin.disconnect":
@@ -262,13 +272,13 @@ public sealed class DesktopSession : IDisposable
                 return connection.Run(db,action,args,code=>code==""?groups.Phase:device.Phase(code));
             case "web.phrases":
                 if(usage==null)throw WhatsAppWeb.Changed();
-                return WhatsAppWeb.Phrases(db,args);
+                return WhatsAppWeb.Phrases(db,args,ChromeChat);
             case "web.checkOwner":
                 if(usage==null)throw WhatsAppWeb.Changed();
-                return WhatsAppWeb.CheckOwner(db,args);
+                return WhatsAppWeb.CheckOwner(db,args,ChromeChat);
             case "web.peer":
                 if(usage==null)throw new InvalidOperationException("网页版客户核对仅限桌面版加密工作区。");
-                return WhatsAppWeb.Peer(db,args);
+                return WhatsAppWeb.Peer(db,args,ChromeChat);
             case "catalogBridge.info" or "catalogBridge.start" or "catalogBridge.poll" or "catalogBridge.stop":
                 return catalog.Run(db,action,args,usage!=null);
             case "update.check" or "update.download" or "update.poll" or "update.stop":

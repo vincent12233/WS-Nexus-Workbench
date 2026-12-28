@@ -6,6 +6,11 @@ var secret = Guid.NewGuid().ToString("N");
 try
 {
     using var host = new DesktopSession(root);
+    if(args.Length==0 || args[0]=="--chrome-capture")
+    {
+        ChromeCaptureChecks.Run(Path.Combine(root,"chrome-capture"),secret);
+        if(args.Length>0)return;
+    }
     if(args.Length==0 || args[0]=="--web-admin")
     {
         WebAdminChecks.Run(Path.Combine(root,"web-qa"));

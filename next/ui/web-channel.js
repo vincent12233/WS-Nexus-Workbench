@@ -2,8 +2,8 @@ import { useLayoutEffect, useReducer, useState } from 'preact/hooks'
 import { createWebSessions } from './web-sessions.js'
 import { call } from './api.js'
 
-// Only the offline workbench knows this bridge. Each native WebView2
-// gets no app session or JavaScript API. Its URL comes exclusively from WinUI.
+// Only the offline workspace can call the native window controller.
+// Chrome never receives its session, paths or access to desktop RPCs.
 export function hideWeb() {
   window.chrome?.webview?.postMessage('nexus-web-hide')
 }
@@ -25,7 +25,7 @@ function placement(node) {
 export function useWebSessions(enabled,options,desktop=enabled) {
   const [sessions]=useState(()=>{
     const listeners=new Set()
-    const registry=createWebSessions(call,()=>{for(const update of listeners)update()},options)
+    const registry=createWebSessions(call,()=>{for(const update of listeners)update()},options,window.nexusChromeChat===true)
     registry.subscribe=update=>{
       listeners.add(update)
       return ()=>listeners.delete(update)

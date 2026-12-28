@@ -12,7 +12,7 @@ const presence={signed:'已登录',pair:'待扫码',offline:'网络离线',unkno
 
 // Codes often share a prefix. Keep the distinguishing suffix visible even
 // when the name column is truncated. Never use a customer photo for an account.
-function AccountAvatar({row}){
+export function AccountAvatar({row}){
   if(row.photo)return <span class="wa-avatar" aria-hidden="true"><img src={row.photo} alt=""/></span>
   const label=row.alias||row.nickname||row.code
   const suffix=(row.phoneTail||label.match(/[0-9]+$/)?.[0]||'').slice(-2)
@@ -73,7 +73,8 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
   </aside>
 }
 
-export function AddAccount({close,created}){
+export function AddAccount({close,created,roles}){
+  const [role,setRole]=useState('assistant')
   const [name,setName]=useState('')
   const [error,warn]=useState('')
   const [busy,wait]=useState(false)
@@ -83,15 +84,18 @@ export function AddAccount({close,created}){
     wait(true)
     const code='WA'+crypto.randomUUID().slice(0,8).toUpperCase()
     try{
-      await call('maintenance.account',{operation:'bind',role:'assistant',scope:'all',transport:'device',
+      await call('maintenance.account',{operation:'bind',role,scope:'all',transport:'device',
         code,binding:'WhatsApp '+code,nickname:name.trim(),revision:0})
     }catch(e){warn(e.message);wait(false);return}
     created(code)
   }
   return <Modal title="添加 WhatsApp 账号" close={()=>!busy&&close()}>
     <form class="mt-stack" onSubmit={submit}>
+      {roles&&<label class="field">账号用途<select class="control" value={role} onChange={e=>setRole(e.currentTarget.value)}>
+        {Object.entries(roles).map(([id,name])=><option value={id}>{name}</option>)}
+      </select></label>}
       <label class="field">账号名称<input class="control" autoFocus required maxLength={40} value={name} placeholder="例如 售前一组" onInput={e=>setName(e.currentTarget.value)}/></label>
-      <p>将添加一个独立的助理账号。请用手机「已关联设备」扫码登录。后台采集需另行授权。</p>
+      <p>{roles?'请为每种用途使用专用账号，Chrome 会显示该号码的所有聊天。':'将添加一个独立的助理账号。'}请用手机「已关联设备」扫码登录。后台采集需另行授权。</p>
       {error&&<p role="alert">{error}</p>}
       <div class="form-actions"><button class="btn primary" disabled={busy||!name.trim()}>去扫码</button></div>
     </form>
@@ -121,7 +125,7 @@ export function AccountOptions({row,rows,close,save,move,session,reload,stop,for
         {[-1,1].map(delta=><button class="btn" disabled={rows[index+delta]?.pinned!==row.pinned} onClick={()=>move(row.code,rows[index+delta].code)}>
           {delta<0?<><ArrowUp/>上移</>:<><ArrowDown/>下移</>}</button>)}
       </div>
-      <p class="mt-hint">关闭网页仅对本次解锁生效。网页登录保存在这台电脑的 Windows 用户目录。清除网页登录不会停止独立授权的采集。</p>
+      <p class="mt-hint">{window.nexusChromeChat?'关闭后需手动重新打开。':'关闭网页仅对本次解锁生效。'}网页登录保存在这台电脑的 Windows 用户目录。清除网页登录不会停止独立授权的采集。</p>
       <div class="mt-actions">
         {session&&<button class="link" onClick={reload}>重新加载</button>}
         {session&&<button class="link" onClick={stop}>关闭当前网页</button>}
