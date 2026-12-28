@@ -6,7 +6,7 @@ namespace Nexus;
 // One window owns one serial request stream and one non-pooled SQLCipher connection.
 public sealed class DesktopSession : IDisposable
 {
-    public const int SchemaVersion = 14;
+    public const int SchemaVersion = 15;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -45,7 +45,8 @@ public sealed class DesktopSession : IDisposable
         10 => ReactionSchema + "\nPRAGMA user_version=11;\n" + Upgrade(11),
         11 => Workspace.WaitingSchema + "\nPRAGMA user_version=12;\n" + Upgrade(12),
         12 => WaitingPortraitSchema + "\nPRAGMA user_version=13;\n" + Upgrade(13),
-        13 => Assistant.GroupReplySchema + "\n" + GroupPictures.Schema + "\nPRAGMA user_version=14;",
+        13 => Assistant.GroupReplySchema + "\n" + GroupPictures.Schema + "\nPRAGMA user_version=14;\n" + Upgrade(14),
+        14 => Groups.RegistrationSchema + "\nPRAGMA user_version=15;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -147,6 +148,30 @@ public sealed class DesktopSession : IDisposable
                 throw new InvalidOperationException("请先解锁桌面版加密工作区。");
             return WhatsAppWeb.Profiles(db,accounts);
         }
+    }
+
+    // Native maintenance only. File enumeration and deletion must run outside serial.
+    internal IReadOnlyDictionary<string,string> CacheProfiles(string session)
+    {
+        lock(serial)
+        {
+            if(db==null || token==null || token!=session || mustLock || usage==null)
+                throw new InvalidOperationException("请先解锁桌面版加密工作区。");
+            var accounts=new ModuleDb(db).Rows("SELECT code FROM maintenance_account WHERE role='assistant'",r=>r.GetString(0));
+            return WhatsAppWeb.Profiles(db,accounts.ToArray());
+        }
+    }
+
+    internal bool CacheReady(string session,string account,string profile)
+    {
+        if(!Monitor.TryEnter(serial))return false;
+        try
+        {
+            return db!=null && token!=null && token==session && !mustLock && usage!=null &&
+                !storage.Waiting && !device.CacheBusy(account) &&
+                WhatsAppWeb.Profiles(db,[account]).GetValueOrDefault(account)==profile;
+        }
+        finally { Monitor.Exit(serial); }
     }
 
     // Capture the old key before a successful revoke/delete erases the binding.

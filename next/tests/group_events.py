@@ -150,10 +150,18 @@ def check(home, server):
         assert rows()[0]["kind"] == "leave" and "group.v2.participants" in rows()[0]["evidence"]
         peer.send(event("return", "join", MEMBER, age=30))
         peer.send(event("old", "leave", dict(MEMBER, role="left"), age=60))
-        peer.send(event("across", "join", MEMBER, group=SECOND))
-        wait(eventCount=4, eventCreated=1, eventSkipped=5)
+        # Finish the ordering check before sending a separate cross-group
+        # observation. A single simultaneous batch would suspend all three.
+        wait(eventCount=3, eventCreated=1, eventSkipped=5)
         assert rows()[0]["kind"] == "rejoin" and rows(status="stale")[0]["kind"] == "leave"
-        assert rows(group=SECOND)[0]["other"] == "一班"
+        peer.send(event("across", "join", MEMBER, group=SECOND))
+        wait(eventCount=3, eventCreated=1, eventPending=2, eventSkipped=5)
+        assert rows(group=SECOND)[0]["status"] == "held" and not rows("members", SECOND)
+        conflict, = call("groups.conflicts", customerId=customer)["rows"]
+        assert {g["name"] for g in conflict["groups"]} == {"一班", "二班"}
+        call("groups.designate", generation=1, phone=conflict["phone"], revision=conflict["revision"],
+             groupId=groups[SECOND])
+        assert rows("members", SECOND)[0]["customer"] == customer
         assert rows("members", status="active")[0]["customer"] == customer
         group = call("groups.directory", groupId=groups[FIRST])["selected"]
         call("groups.save", id=group["id"], name=group["name"], externalId=FIRST,

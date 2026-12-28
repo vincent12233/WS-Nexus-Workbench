@@ -1,5 +1,7 @@
 using Nexus.Windows;
 
+if(OperatingSystem.IsWindows())WebCacheTests.Run();
+
 static void Reject(Action operation)
 {
     try { operation(); }

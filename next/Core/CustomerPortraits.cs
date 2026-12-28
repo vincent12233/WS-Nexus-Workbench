@@ -15,6 +15,7 @@ internal sealed partial class DeviceImport
                 CASE WHEN h.verb='更换头像' THEN '本机导入'
                     WHEN h.verb='群组同步' THEN '群成员同步'
                     WHEN h.detail='保存设备头像大图' THEN '设备大图'
+                    WHEN h.detail='自动更新设备头像' THEN '设备自动同步'
                     WHEN h.verb='私聊同步' THEN '会话同步' ELSE '本地头像' END, coalesce(h.stamp,'')
             FROM ws_customer c LEFT JOIN crm_profile p ON p.customer=c.id
             LEFT JOIN crm_history h ON h.id=(
@@ -63,6 +64,7 @@ internal sealed partial class DeviceImport
                 }
                 catch(InvalidOperationException){continue;}
                 sources.Add(new {account=t.Account,role=job.Role,peer=t.Peer,threadId=t.Id,customerId,version,
+                    portraitStatus=job.PortraitStatus(t.Peer,customerId),
                     connection=job.Ticket,approval=job.ApprovalVersion});
             }
         }

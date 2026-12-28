@@ -1377,6 +1377,11 @@ function connect(restore){
                 return address===identity || (phone && address===phone.slice(1)+'@s.whatsapp.net');
             }));
     }
+    function confirmedSelf({identity,phone}){
+        // An overlap suffices to hide our own record, but every supplied
+        // address must agree before a filtered roster can prove an absence.
+        return ownMember({identity}) && (!phone || ownMember({phone}));
+    }
     function reconcile(){
         if(roomInbox){
             if(watchSelection.size && active() && !overflow)for(const deliver of heldPhone.splice(0))deliver();
@@ -1400,7 +1405,7 @@ function connect(restore){
                 if(!next)break;
                 const [jid,slot]=next;slot.state='loading';
                 try{
-                    const roster=await readRoster(current.query,jid,desktopGroups?{withRoles:true,exclude:ownMember}:undefined);
+                    const roster=await readRoster(current.query,jid,desktopGroups?{withRoles:true,exclude:ownMember,confirmedSelf}:undefined);
                     if(live() && slots.get(jid)===slot){
                         if(profiles?.enabled)for(const row of roster.people)profiles.observe(jid,slot.token,row,true);
                         emit('roster',{...roster,token:slot.token});slot.state=roster.complete?'ready':'partial';
@@ -1673,16 +1678,17 @@ function connect(restore){
                 if(desktopGroups && watchEvents){
                     // The host identifies a change by source and member, not
                     // by array position. Keep no message, portrait or name.
-                    const {source,identity,phone,kind,at,removed}=event;
+                    const {source,identity,phone,kind,at,removed,unknown}=event;
                     const key=JSON.stringify([jid,token,source,identity]),prior=notices.get(key);
                     if(prior){
-                        if(prior.kind!==kind || prior.at!==at || prior.phone!==phone || prior.removed!==removed){
+                        if(prior.kind!==kind || prior.at!==at || prior.phone!==phone || prior.removed!==removed ||
+                            prior.unknown!==unknown){
                             reject(prior);reject(event);
                         }
                         continue;
                     }
                     if(notices.size>=8192)notices.delete(notices.keys().next().value);
-                    notices.set(key,{jid,token,identity,phone,kind,at,removed});
+                    notices.set(key,{jid,token,identity,phone,kind,at,removed,unknown});
                 }
                 if(watchEvents || event.kind==='退群')profiles?.observe(jid,token,event);
                 if(!watchEvents)continue;

@@ -50,7 +50,11 @@ public static class IntegrationChecks
             WHERE t.customer=$p0 AND p.account=t.account AND m.body='来自 '||t.account
             """,customer)==2,"历史自动挂接到正确助理");
         var coverage=Call(Analytics.Run,"analytics.read",new {tab="群组覆盖"}).GetProperty("summary");
-        Check(coverage.Int("people")==1 && coverage.Int("records")==2,"跨群人数按主档去重");
+        Check(coverage.Int("people")==1 && coverage.Int("records")==1,"暂停的跨群观察不写入统计");
+        var review=Call(Groups.Run,"groups.conflicts").GetProperty("rows")[0];
+        Call(Groups.Run,"groups.designate",new {generation=0,phone,groupId=second,revision=review.Text("revision")});
+        coverage=Call(Analytics.Run,"analytics.read",new {tab="群组覆盖"}).GetProperty("summary");
+        Check(coverage.Int("people")==1 && coverage.Int("records")==2,"有效群和保留的历史群按主档去重");
         int threadId=(int)sql.Id("SELECT id FROM ws_thread WHERE account='A'");
         int attachment=Call(Assistant.Run,"assistant.file",new {threadId,filename="历史.txt",data="YQ=="}).Int("id");
         Call(Workspace.Run,"workspace.draft",new {threadId,text="草稿甲"});
@@ -75,6 +79,8 @@ public static class IntegrationChecks
             }
             Check((string?)sql.Scalar("SELECT draft FROM ws_thread WHERE account='A'")=="草稿甲" &&
                   (string?)sql.Scalar("SELECT draft FROM ws_thread WHERE account='B'")=="","草稿不跨助理");
+            Check(sql.Id("SELECT customer FROM ws_group_filing WHERE phone=$p0 AND group_id=$p1",phone,second)==id,
+                "有效群随合并和撤销归还档案");
             Check(Numbers()==numbers,"客户合并和业务写入不改变独立台账");
         }
         Call(Customers.Run,"customers.archive",new {id=customer,version=1,reason="合成重复档"});

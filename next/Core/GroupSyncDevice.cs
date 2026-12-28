@@ -157,6 +157,7 @@ internal sealed partial class GroupSync
 
         void RetryDirectory(DirectClient device)
         {
+            ResetRound();
             if(watches.Count>0)device.WatchGroups(connection,[]);
             ResetProfiles();
             awaiting.Clear();
@@ -263,8 +264,9 @@ internal sealed partial class GroupSync
             int ignored=people.GetArrayLength()-rows.Count;
             bool complete=packet.Flag("complete") && ignored==0;
             stamp=observation;
-            SaveRoster(db,item,
-                new(rows.Values.OrderBy(m=>m.identity,StringComparer.Ordinal).ToArray(),ignored),complete);
+            WahaClient.Roster roster=new(rows.Values.OrderBy(m=>m.identity,StringComparer.Ordinal).ToArray(),ignored);
+            if(single==null)StageRoster(item,roster,complete);
+            else SaveRoster(db,item,roster,complete);
             return true;
         }
 
@@ -273,7 +275,7 @@ internal sealed partial class GroupSync
             var observed=Observation(packet);
             var member=DeviceMember(packet);
             string source=packet.Text("source"),kind=packet.Text("kind") switch {
-                "进群"=>"join","退群"=>packet.Flag("removed")?"remove":"leave",_=>""
+                "进群"=>"join","退群"=>packet.Flag("removed")?"remove":packet.Flag("unknown")?"unknown":"leave",_=>""
             };
             if(observed=="" || member==null || source.Length is 0 or >160 || kind==""){eventSkipped++;return;}
             changes.Add(new(source,packet.Text("jid"),kind,observed,member));

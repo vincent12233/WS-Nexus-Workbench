@@ -1,10 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { accountHealth } from './account-health.mjs'
+import { accountHealth, receiptConnection } from './account-health.mjs'
 
 const assistant={role:'assistant',code:'A',generation:2,binding:'A',enabled:true,scope:'all',revision:5}
 const device={role:'assistant',account:'A',generation:2,phase:'online'}
 const snapshot=(row=assistant,rows=[device],errors=[],offline=false)=>accountHealth([row],{rows,errors},offline)[0]
+
+test('overview colours only the current authorized device as receiving',()=>{
+  const report={account:'A',role:'assistant',generation:2,allowed:true,bound:true,paused:true}
+  const state=(row,device)=>receiptConnection(row,{rows:[device]})
+  assert.equal(state(report,device),'receiving')
+  assert.equal(state(report,{...device,phase:'starting'}),'connecting')
+  assert.equal(state(report,{...device,phase:'reconnecting'}),'reconnecting')
+  for(const change of [{generation:1},{account:'B'},{role:'third'},{bound:false},{allowed:false}])
+    assert.equal(state({...report,...change},device),null)
+  const monitor={...report,role:'monitor',account:''}
+  const sync={account:'',generation:2,phase:'waiting'}
+  assert.equal(state(monitor,sync),'connecting')
+  assert.equal(state(monitor,{...sync,started:true}),'receiving')
+})
 
 test('a previous binding, another role and an offline demo are never presented as live',()=>{
   for(const state of [snapshot(assistant,[{...device,generation:1}]),snapshot(assistant,[{...device,role:'vip'}]),

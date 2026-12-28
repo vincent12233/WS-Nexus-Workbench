@@ -48,6 +48,13 @@
 .crm-card .crm-grid { border:1px solid var(--rule); border-radius:10px; overflow:hidden; gap:0; background:var(--paper) }
 .crm-card .crm-grid > div { box-shadow:1px 1px 0 var(--rule); padding:11px 14px }
 .crm-card .crm-grid dd { font-weight:530; font-size:14px }
+.crm-card .grp-registration { padding:12px 14px; margin-bottom:12px; border:1px solid var(--rule); border-radius:10px; background:var(--rail) }
+.crm-card .grp-registration dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:12px }
+.crm-card .grp-registration dt,.crm-membership code { color:var(--quiet); font-size:12px }
+.crm-card .grp-registration dd,.crm-membership>span { margin-top:4px; white-space:normal; overflow-wrap:anywhere }
+.crm-membership code { display:block }
+.crm-card .crm-membership small { white-space:normal; text-align:right }
+.crm-pause { flex:none; border-radius:5px; color:var(--alert); background:var(--tint); font-size:11px; padding:2px 5px }
 .crm-card .module-tabs { overflow-x: auto; margin: 10px 0 18px; gap: 22px; max-width: 100%; scrollbar-width: thin }
 .crm-card .module-tabs button { white-space: nowrap; height: 40px }
 .crm-card .crm-brief { background: var(--rail); color: var(--body); padding: 12px 16px; border-radius: var(--radius); font-size: 13px; flex-wrap: wrap }
@@ -74,7 +81,9 @@
 dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(var(--control) + 36px) }
 .modal:has(>.crm-form) > header { position: sticky; top: 0; z-index: 1; margin-block: -8px 8px; padding-block: 8px; background: var(--surface) }
 .crm-form .form-actions { position: sticky; bottom: 0; background: var(--surface); padding: 12px 0; margin: 0; border-top: 1px solid var(--rule) }
-.crm-photo { height: 52dvh; overflow: auto; background: var(--rail); display: grid; place-items: safe center; touch-action: none }
+.crm-photo { height: 52dvh; overflow: auto; background: var(--rail); display: grid; place-items: safe center; touch-action: none; border-radius: var(--radius); scrollbar-gutter: stable both-edges }
+.crm-photo:fullscreen { border-radius: 0 }
+.crm-photo:focus-visible { outline-offset: -2px }
 .crm-photo img { max-width: 100%; max-height: 52dvh; cursor: zoom-in; user-select: none }
 .crm-photo:fullscreen img { max-height: 100dvh }
 .crm-photo.zoom img { max-width: none; max-height: none; cursor: grab }
@@ -83,6 +92,8 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-photo[data-scale=double] img { width: 200%; height: 200% }
 .crm-photo-info, .crm-photo-device { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding-block:9px; color:var(--body); font-size:13px; font-variant-numeric:tabular-nums }
 .crm-photo-info strong { color:var(--accent) }
+.crm-photo-info .photo-resolution { color:var(--ink); font-weight:550 }
+.crm-photo-info .photo-caution { padding:3px 8px; border-radius:6px; background:var(--tint); color:var(--alert) }
 .crm-photo-device { border-top:1px solid var(--rule) }
 .crm-photo-device small { font-size:12px; overflow-wrap:anywhere }
 .crm-photo-device select { max-width:100% }
@@ -263,11 +274,11 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-face img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit }
 .crm-dot { position: absolute; bottom: -1px; right: 0; border-radius: 50%; width: 13px; height: 13px; background: #16bd82; border: 2px solid var(--paper) }
 .crm-chip { display: inline-block; max-width: 100%; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 1.25; padding: 4px 8px; font-weight: 540; border-radius: 6px }
-.crm-directory [data-tint=green] { color:var(--accent); background:var(--selected) }
+.crm-directory [data-tint=green] { color:var(--success-ink); background:var(--success-wash) }
 .crm-directory [data-tint=gray] { color:var(--body); background:var(--rail) }
 .crm-directory [data-tint=purple] { color:var(--plum); background:var(--blush) }
-.crm-directory [data-tint=blue] { color:color-mix(in srgb,#467de3 65%,var(--ink)); background:color-mix(in srgb,#467de3 10%,var(--paper)) }
-.crm-directory [data-tint=amber] { color:color-mix(in srgb,#da8b22 60%,var(--ink)); background:color-mix(in srgb,#da8b22 10%,var(--paper)) }
+.crm-directory [data-tint=blue] { color:light-dark(#285697,#a3c8ff); background:color-mix(in srgb,#467de3 10%,var(--paper)) }
+.crm-directory [data-tint=amber] { color:light-dark(#915111,#ffca82); background:color-mix(in srgb,#da8b22 10%,var(--paper)) }
 .crm-gold { display: inline-flex; gap: 4px; align-items: center; flex: none; font-size: 11.5px; color: #956010; background: #fff1d1; font-weight: 680 }
 .crm-gold .glyph { width: 14px; height: 14px }
 .crm-id-line .crm-gold { padding: 3px 6px; font-size: 10.5px }
@@ -301,7 +312,7 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-side-head,.crm-section-head { font-size: 15px; font-weight: 660 }
 .crm-side-head { height: 53px; color:var(--ink); border-bottom:1px solid var(--rule) }
 .crm-side-head .icon { color: inherit; margin-right: -8px }
-.crm-big-face { align-self: center; position: relative; padding: 4px; background: var(--paper); border-radius: 50%; box-shadow: 0 3px 10px #12372e12 }
+.crm-big-face { align-self: center; position: relative; padding: 4px; background: var(--paper); border-radius: 50%; box-shadow: 0 0 0 1px var(--rule),var(--panel-shadow) }
 .crm-big-face .crm-face { font-size: 25px; width: 64px; height: 64px }
 .crm-big-face .glyph { width: 42px; height: 42px }
 .crm-big-face .crm-dot { right: -2px; bottom: -2px; width: 19px; height: 19px; border-width: 3px }
@@ -345,6 +356,14 @@ dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(v
 .crm-tick > span:last-child { font-size: 13.5px; line-height: 1.3; margin-top: 1px; color: var(--body) }
 .crm-tick small { display: block; margin-top: 3px }
 .crm-show-card { margin: auto 0 2px; color: var(--body) }
+@media (max-height:920px) {
+  .crm-summary-head { padding-top:12px }
+  .crm-side-acts { margin-block:12px }
+  .crm-next { padding:12px; gap:8px }
+  .crm-basic { margin-top:12px; padding-block:12px }
+  .crm-activity { padding-top:12px }
+  .crm-tick { height:44px }
+}
 
 @container crm-master (max-width: 1300px) {
   .crm-side { width: 302px; padding-inline: 16px }

@@ -221,7 +221,7 @@ internal sealed partial class WahaClient
             int observedScope=Scope;
             var payload=Field(root,"payload");
             var kind=Text(payload,"type");
-            if(kind is not ("join" or "leave"))return;
+            if(kind is not ("join" or "leave" or "remove"))return;
             var group=GroupAddress(Field(Field(payload,"group"),"id"));
             var participants=Field(payload,"participants");
             var id=Text(root,"id");
@@ -233,7 +233,7 @@ internal sealed partial class WahaClient
             var ownLid=GroupAddress(Field(Field(root,"me"),"lid"));
             foreach(var item in participants.EnumerateArray())
             {
-                var member=ParseGroupMember(item,me,kind=="leave");
+                var member=ParseGroupMember(item,me,kind!="join");
                 if(member==null || member.identity==ownLid){Skipped++;continue;}
                 await queue.Writer.WriteAsync(new(id,group,kind,stamp,member,observedScope),token).ConfigureAwait(false);
             }

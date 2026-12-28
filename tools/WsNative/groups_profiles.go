@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -28,6 +29,7 @@ type groupProfile struct {
 type groupCard struct {
 	query       *groupProfile
 	name, photo string
+	limited     bool
 }
 
 func (g *groupReceiver) cancelProfile() {
@@ -115,8 +117,9 @@ func (g *groupReceiver) lookup(cmd Object) {
 	_, nameOK := cmd["name"].(bool)
 	_, photoOK := cmd["photo"].(bool)
 	wantName, wantPhoto := flag(cmd, "name"), flag(cmd, "photo")
+	original := flag(cmd, "customerPortrait")
 	if p == nil || p.id != id || p.phone != number || !groupPhone.MatchString(number) || g.s.me == number ||
-		p.left || p.conflict || !nameOK || !photoOK || !wantName && !wantPhoto {
+		p.left || p.conflict || !nameOK || !photoOK || !wantName && !wantPhoto || original && !wantPhoto {
 		// Release the desktop lookup without echoing unverified addresses.
 		g.s.emit("group-profile", Object{"request": request, "result": "unavailable"})
 		return
@@ -143,9 +146,15 @@ func (g *groupReceiver) lookup(cmd Object) {
 				}
 			}
 			if wantPhoto && ctx.Err() == nil {
-				picture, err := c.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true, CommonGID: groupJID(w.jid)})
+				picture, err := c.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: !original, CommonGID: groupJID(w.jid)})
+				result.limited = errors.Is(err, whatsmeow.ErrIQRateOverLimit)
 				if err == nil && picture != nil {
-					result.photo = groupPhoto(ctx, picture.URL)
+					limit := groupPhotoLimit
+					if original {
+						limit = 4 * 1024 * 1024
+					}
+					data, limited := readGroupPhoto(ctx, picture.URL, limit)
+					result.photo, result.limited = base64.StdEncoding.EncodeToString(data), limited
 				}
 			}
 		}
@@ -169,8 +178,12 @@ func (g *groupReceiver) profileDone(card groupCard) {
 	if q.name && card.name == "" {
 		p.waiting = q.request
 	}
-	g.s.emit("group-profile", Object{"jid": w.jid, "token": w.token, "request": q.request, "identity": p.id,
-		"phone": p.phone, "name": card.name, "data": card.photo, "result": "ok"})
+	reply := Object{"jid": w.jid, "token": w.token, "request": q.request, "identity": p.id,
+		"phone": p.phone, "name": card.name, "data": card.photo, "result": "ok"}
+	if card.limited {
+		reply["retryPhoto"] = "limited"
+	}
+	g.s.emit("group-profile", reply)
 }
 
 // Use only the sender header for a previously verified member. Never forward
@@ -192,37 +205,38 @@ func (g *groupReceiver) pushName(e *events.Message) {
 	}
 }
 
-func groupPhoto(ctx context.Context, raw string) string {
-	return base64.StdEncoding.EncodeToString(groupPhotoBytes(ctx, raw))
-}
-
 const groupPhotoLimit = 512 * 1024
 
 func groupPhotoBytes(ctx context.Context, raw string) []byte {
+	data, _ := readGroupPhoto(ctx, raw, groupPhotoLimit)
+	return data
+}
+
+func readGroupPhoto(ctx context.Context, raw string, limit int) ([]byte, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
-		return nil
+		return nil, false
 	}
 	host := strings.ToLower(u.Hostname())
 	if !strings.HasSuffix(host, ".whatsapp.net") && !strings.HasSuffix(host, ".whatsapp.com") && !strings.HasSuffix(host, ".fbcdn.net") {
-		return nil
+		return nil, false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > groupPhotoLimit {
-		return nil
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > int64(limit) {
+		return nil, resp.StatusCode == http.StatusTooManyRequests
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, groupPhotoLimit+1))
-	if err != nil || len(data) > groupPhotoLimit || !strings.HasPrefix(http.DetectContentType(data), "image/") {
-		return nil
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil || len(data) > limit || !strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return nil, false
 	}
-	return data
+	return data, false
 }

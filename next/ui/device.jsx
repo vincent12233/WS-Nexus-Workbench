@@ -465,7 +465,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         {!backup&&!seat&&background&&<label><input type="checkbox" checked={profileNames} onChange={e=>{setProfileNames(e.currentTarget.checked);approve(false)}}/> 用 WhatsApp 显示名补齐仅有号码的客户姓名</label>}
         {canCollect&&<div>
           <label><input type="checkbox" checked={portraits} onChange={e=>{setPortraits(e.currentTarget.checked);approve(false)}}/> 自动采集会话头像</label>
-          <p class="mt-hint">仅采集接收范围内可见的头像。{!direct&&'仅使用本机 WAHA 返回的内嵌图片。'}待关联头像随会话保存，不单独建档。匹配客户后只补空头像。停止采集后保留已保存的图片。</p>
+          <p class="mt-hint">仅采集接收范围内可见的私聊头像。{!direct&&'仅使用本机 WAHA 返回的图片。'}待关联会话保存预览图，不单独建档。已关联客户定期检查设备大图，保留人工维护、锁定和更清晰的头像。停止采集后保留已保存的图片。</p>
         </div>}
         {!direct&&background&&!interval&&<>
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>

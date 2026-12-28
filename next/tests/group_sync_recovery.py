@@ -52,6 +52,15 @@ def rosters(server):
     return [p.split("/")[4] for p in server.requests if p.endswith("/participants/v2")]
 
 
+def waiting_for_retry(call, server):
+    # The healthy roster has been requested, but the first registration now
+    # waits for the other group's retry to rule out a cross-group duplicate.
+    wait(lambda: rosters(server), lambda requests: len(requests) >= 2)
+    progress(call, phase="roster", failedRosters=1, checkedGroups=0)
+    assert rosters(server) == [FIRST, SECOND], server.requests
+    assert not call("workspace.snapshot")["customerCount"]
+
+
 def missing(call, server):
     ticket, events = start(call, server, 404)
     result = progress(call, phase="waiting", rounds=1)
@@ -64,12 +73,13 @@ def missing(call, server):
     call("groupSync.now", ticket=ticket)
     progress(call, phase="waiting", rounds=2, failedRosters=0)
     assert not events.closed.is_set() and call("workspace.snapshot")["customerCount"] == 2
+    # The recovered first roster also contains the member who joined SECOND.
+    assert call("groups.conflicts")["total"] == 1
 
 
 def temporary(call, server):
     ticket, events = start(call, server, 503)
-    progress(call, phase="roster", failedRosters=1, checkedGroups=1)
-    assert rosters(server) == [FIRST, SECOND]
+    waiting_for_retry(call, server)
     # A new exclusion applies to the retry and queued events. Another number
     # on the same event can still be filed on the existing live subscription.
     call("maintenance.exclude", phone="+12025550126")
@@ -107,7 +117,7 @@ def pause_resume(call):
 
 def paused(call, server):
     start(call, server, 503)
-    progress(call, phase="roster", failedRosters=1, checkedGroups=1)
+    waiting_for_retry(call, server)
     pause_resume(call)
     progress(call, phase="waiting", rounds=1)
     assert rosters(server) == [FIRST, SECOND] and call("workspace.snapshot")["customerCount"] == 1

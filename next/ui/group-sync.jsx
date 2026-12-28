@@ -60,7 +60,7 @@ function RosterIssues({data,direct,open}){
       {open&&<button class="link" onClick={()=>open(r.groupId)}>查看群组</button>}
     </div>)}
     <Pager offset={offset} total={rows?.length||0} limit={limit} onChange={page}/>
-    <small class="mt-hint">{!direct&&'WAHA 不提供名册完整性标记。'}未出现的成员不会被标记为退群。
+    <small class="mt-hint">{!direct&&'WAHA 不提供名册完整性标记。'}部分名册保留原状态。只有完整且可核实的名册才会将缺员记为已离群（原因未知）。
       {data.background&&data.phase==='waiting'&&'打开群组后，可单独补核已授权的名册。'}
       {!open&&'停止本次同步后可查看群组。'}</small>
   </section>
@@ -331,7 +331,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go,reconnect=
             <option value="0">仅本次</option>{[15,30,60].map(v=><option key={v} value={v}>每 {v} 分钟</option>)}
           </select></label>
         </div>
-        <p class="mt-hint">按完整群编号更新目录，含新增群组。已暂停群不会更新。不读取群聊正文，不会因缺人判定退群。{background?'完全退出应用、手动停止或撤权后，后台同步停止。':interval?'关闭弹窗、离开页面或锁定工作区即停止。':'仅本次同步，完成后自动断开。'}</p>
+        <p class="mt-hint">按完整群编号更新目录，含新增群组。已暂停群不会更新。不读取群聊正文。{members&&'完整且可核实的名册缺员记为已离群（原因未知），部分名册保留原状态。'}{background?'完全退出应用、手动停止或撤权后，后台同步停止。':interval?'关闭弹窗、离开页面或锁定工作区即停止。':'仅本次同步，完成后自动断开。'}</p>
         {interval>0&&<label><input type="checkbox" checked={background} onChange={e=>{delegate(e.currentTarget.checked);monitorEvents(false);confirm(false);permit(false)}}/> {direct?'离开页面或锁定工作区后继续同步':'我同意在工作区锁定或离开页面后继续后台同步'}</label>}
         {data.monitorActions&&<small class="mt-hint">{background?'同步完成后可在「批量操作」逐批确认。':'当前未开启后台同步，无法使用批量开关群和群发。'}</small>}
         {direct&&background&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);confirm(false)}}/> 下次解锁自动恢复后台同步（沿用本次范围，不含群管理或发送权限）</label>}
@@ -349,7 +349,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go,reconnect=
           <small class="mt-hint">本次监测中渠道为空的群将保存此设置。已有的群渠道和客户手动修改的渠道会保留。</small>
           <label><input type="checkbox" checked={profiles} onChange={e=>{setProfiles(e.currentTarget.checked);confirm(false);permit(false)}}/> 查询并补齐成员姓名和头像</label>
           <small class="mt-hint">{profiles?
-            <>通过{direct?'专用号设备':'本机 WAHA'}逐一查询已核实号码的在群成员，只补空白资料。{direct&&'也可从授权群后续消息头获取公开昵称，不读取正文。'}受隐私设置限制时，姓名或头像可能不可见。</>:
+            <>通过{direct?'专用号设备':'本机 WAHA'}逐一查询已核实号码的在群成员，补齐空白姓名和头像。{background&&members&&'后台名册同步会定期检查设备大图，保留人工维护、锁定或更清晰的头像。'}{direct&&'也可从授权群后续消息头获取公开昵称，不读取正文。'}受隐私设置限制时，姓名或头像可能不可见。</>:
             '仅使用名册或进群记录附带的姓名和内嵌头像，不额外查询。'}</small>
         </section>}
         <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我已核实这是专用号「{monitor.name}」，同意按所选频率读取群目录{background&&'，离开页面或锁定工作区后仍每 '+interval+' 分钟后台同步'}{filing&&profiles&&'，并查询成员姓名和头像'}{defaultChannel&&'，未填渠道的群使用「'+defaultChannel+'」'}</label>
@@ -381,7 +381,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go,reconnect=
           <strong role="status">实时进退群 · {finished?'已停止':({connecting:'正在连接',live:direct?'已连接 · 监测 '+data.monitoredGroups+' 个群':'已连接',retrying:'连接中断，正在重试',unavailable:'连接不可用，请检查 WAHA 版本及事件权限'})[data.eventStatus]}</strong>
           <p>本次更新 {data.eventCount} 条 · 新建客户 {data.eventCreated} 位 · 待核对 {data.eventPending} 条 · 重复 {data.eventDuplicates} 条 · 跳过 {data.eventSkipped} 条</p>
           {!!data.eventLast&&<small>最近保存于 {data.eventLast} · 明细见群组的进退群记录</small>}
-          {(data.eventInterruptions>0||data.eventStatus==='unavailable')&&<small class="mt-error">实时连接{data.eventInterruptions>0?'曾中断 '+data.eventInterruptions+' 次':'不可用'}，期间可能漏报。名册缺员不会算作退群。</small>}
+          {(data.eventInterruptions>0||data.eventStatus==='unavailable')&&<small class="mt-error">实时连接{data.eventInterruptions>0?'曾中断 '+data.eventInterruptions+' 次':'不可用'}，期间可能漏报。部分名册保留原状态。</small>}
         </div>}
         {!!data.lastComplete&&<small>已完成 {data.rounds} 轮 · 最近完成于 {data.lastComplete}</small>}
       </>}

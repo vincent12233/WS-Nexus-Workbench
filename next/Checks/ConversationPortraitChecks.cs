@@ -28,12 +28,12 @@ static class ConversationPortraitChecks
                 INSERT INTO wa_identity(account,generation,phone,session,port,stamp)
                 VALUES($p0,1,$p1,'device',0,'2026-01-01')
                 """,account,account=="A"?"+12025550120":"+12025550121");
-            Check(Workspace.MissingConversationPortrait(sql,account,peer)==null,"没有会话不查号");
+            Check(Workspace.ConversationPortraitTarget(sql,account,peer)==null,"没有会话不查号");
             Check(Workspace.SavePrivateDirectory(sql,account,1,[(peer,1),(extra,2)]),"模拟设备目录");
-            var target=Workspace.MissingConversationPortrait(sql,account,peer)!;
+            var target=Workspace.ConversationPortraitTarget(sql,account,peer)!;
             Check(target.Customer==0 && target.Thread==0,"仅目录的待关联会话");
             Workspace.SaveConversationPortrait(sql,account,1,target,image);
-            Check(Workspace.MissingConversationPortrait(sql,account,peer)==null,"不重复读取");
+            Check(Workspace.ConversationPortraitTarget(sql,account,peer,refresh:true)==null,"未关联的预览图不重复读取");
         }
         long first=Listed("A"),second=Listed("B");
         Check(first!=second && Photo("A",first)==image && Photo("B",second)==image &&
@@ -50,10 +50,15 @@ static class ConversationPortraitChecks
         Check(sql.Id("SELECT count(*) FROM ws_customer")==1 && Photo("B",second)=="" &&
             sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0 &&
             sql.Id("SELECT count(*) FROM crm_profile WHERE avatar_data=$p0",image)==1,"空会话建档后移交头像");
-        var next=Workspace.MissingConversationPortrait(sql,"B",extra)!;
+        var linked=Workspace.ConversationPortraitTarget(sql,"B",peer,refresh:true)!;
+        Check(linked.Customer>0 && linked.Photo && Workspace.ConversationPortraitTarget(sql,"B",peer)==null,
+            "已有小图仅允许授权升级，不由待关联预览图替换");
+        Check(!Workspace.SaveConversationPortrait(sql,"B",1,linked,image).Saved &&
+            Workspace.ConversationPortraitTarget(sql,"B",peer,refresh:true)==linked,"设备原图不变时不修改档案版本");
+        var next=Workspace.ConversationPortraitTarget(sql,"B",extra)!;
         Workspace.SaveConversationPortrait(sql,"B",1,next,image);
         Customers.Run(db,"customers.save",Args(new {name="人工清除",phone=extra,photo=""}));
-        Check(Workspace.MissingConversationPortrait(sql,"B",extra)==null &&
+        Check(Workspace.ConversationPortraitTarget(sql,"B",extra,refresh:true)==null &&
             sql.Id("SELECT count(*) FROM crm_profile WHERE avatar_data<>''")==1,"以人工选择为准");
         // Archiving a second spelling does not prove it belonged to the same person.
         const string ambiguous="+12025550114";
@@ -61,10 +66,10 @@ static class ConversationPortraitChecks
         Customers.Run(db,"customers.archive",Args(new {id=prior,version=1,reason="归属待核对"}));
         Customers.Run(db,"customers.save",Args(new {name=ambiguous,phone=ambiguous}));
         Check(Assistant.Receive(sql,"B",ambiguous,"exact","2026-01-02 10:00",false,"准确号码")==2,"完整号码仍关联原会话");
-        Check(Workspace.MissingConversationPortrait(sql,"B",ambiguous,true,true)==null,"归档异写号码不能自动补头像或昵称");
+        Check(Workspace.ConversationPortraitTarget(sql,"B",ambiguous,true,true,refresh:true)==null,"归档异写号码不能自动补头像或昵称");
         const string revoked="+12025550113";
         Workspace.SavePrivateDirectory(sql,"B",1,[(revoked,3)]);
-        Workspace.SaveConversationPortrait(sql,"B",1,Workspace.MissingConversationPortrait(sql,"B",revoked)!,image);
+        Workspace.SaveConversationPortrait(sql,"B",1,Workspace.ConversationPortraitTarget(sql,"B",revoked)!,image);
         Assistant.Run(db,"assistant.authorize",Args(new {account="B",archive=true,media=false}));
         Customers.Run(db,"customers.save",Args(new {name="撤权后匹配",phone=revoked}));
         Check(sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0 &&

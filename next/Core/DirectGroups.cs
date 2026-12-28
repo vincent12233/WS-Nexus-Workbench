@@ -64,18 +64,21 @@ internal sealed partial class DirectClient
         var request=pending.Id;
         try
         {
-            await Write(new {action="group-profile",connectionId,request,jid,token,identity,phone,name,photo},connectionId,cancellation);
+            await Write(new {action="group-profile",connectionId,request,jid,token,identity,phone,name,photo,
+                customerPortrait=photo},connectionId,cancellation);
             var data=await pending.Result.Task.WaitAsync(cancellation).ConfigureAwait(false);
             if(!Allowed() || data.Text("connectionId")!=connectionId || data.Text("jid")!=jid ||
                 data.Text("token")!=token || data.Text("identity")!=identity || data.Text("phone")!=phone ||
                 data.Text("result")!="ok")throw new InvalidOperationException("无法核对成员资料。");
             string label=name?WahaClient.GroupLabel(phone,data.Text("name",256)):"";
             string image="";
+            if(photo && data.Text("retryPhoto")=="limited")throw new WahaClient.Throttled();
+            if(photo && data.Text("retryPhoto")=="transient")throw new WahaClient.Transient("成员头像暂时不可用。");
             if(photo && data.TryGetProperty("data",out var bytes) && bytes.ValueKind==JsonValueKind.String)
             {
                 var encoded=bytes.GetString()!;
-                if(encoded.Length is >0 and <=699052)
-                    try { image=WahaClient.ContactImage(encoded,maxBytes:512*1024); }
+                if(encoded.Length is >0 and <=5_592_408)
+                    try { image=WahaClient.ContactImage(encoded); }
                     catch(Exception ex) when(ex is FormatException or InvalidOperationException) { }
             }
             return (label,image);

@@ -721,10 +721,12 @@ public static partial class Maintenance
         finally {RemoveTemporaryCopy(stage);}
     }
 
+    // Raw string DDL retains the build machine's line endings in sqlite_schema.
+    // A Windows snapshot must validate against an LF checkout and vice versa.
     private static string[] SchemaOf(ModuleDb sql) => sql.Rows("""
         SELECT type||':'||name||':'||coalesce(sql,'') FROM sqlite_schema
         WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name
-        """,r=>r.GetString(0)).Select(statement=>
+        """,r=>r.GetString(0).Replace("\r\n","\n",StringComparison.Ordinal)).Select(statement=>
             statement.StartsWith("table:ws_customer:",StringComparison.Ordinal) ||
             statement.StartsWith("table:appearance:",StringComparison.Ordinal) ?
             string.Concat(statement.Where(c=>!char.IsWhiteSpace(c))) : statement).ToArray();
@@ -762,6 +764,7 @@ public static partial class Maintenance
         "wa_waiting_draft" or "wa_waiting_delivery" or "wa_waiting_block" or "wa_waiting_copy" or "wa_waiting_unread" or "wa_waiting_media" or "wa_fill_source" => 12,
         "wa_waiting_portrait" => 13,
         "as_group_reply" or "as_group_reply_open" or "as_group_quote" or "as_group_quote_target" or "as_group_picture" => 14,
+        "ws_group_filing" or "ws_filing_review" or "ws_held_phone" => 15,
         _ => 1
     };
 
@@ -849,6 +852,8 @@ public static partial class Maintenance
                 if (table=="sqlite_sequence") sql.Exec("DELETE FROM main.sqlite_sequence"+filter);
                 sql.Exec($"INSERT INTO main.{safe} SELECT * FROM restoring.{safe}"+filter);
             }
+            // Earlier backups contain memberships but no registration decisions.
+            if(version<15)sql.Exec(Groups.RegistrationSchema);
             foreach (var trigger in triggers) sql.Exec(trigger.statement);
             sql.Exec(Workspace.RebuildRecency);
             DisableAccess(sql,portable);

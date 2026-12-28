@@ -42,18 +42,44 @@ def run(ctx, home):
         page.locator("input[name=confirm]").fill("fake-groups-9038")
         click("创建并进入")
         page.locator('nav [data-page=groups]').click()
+        # Establish the source independently of the subsequent designation.
+        # The second customer has a genuine tie between the first two sightings.
+        header = "群标识,群名称,建档渠道,姓名,号码,成员标识,观察时间\n"
         click("导入群表")
         dialog.get_by_label("群组资料").fill(
-            "群标识,群名称,建档渠道,姓名,号码,成员标识,观察时间\n"
+            header +
             "sample-A,研习社,门店,合成甲,0980001234,A,2025-04-01 09:00\n"
-            "sample-B,研习社,转介,合成甲,0980001234,A,2025-04-01 10:00\n"
             "sample-A,研习社,门店,合成乙,0980001235,B,2025-04-01 09:10\n"
-            "sample-B,研习社,转介,合成乙,0980001235,B,2025-04-01 09:10\n"
             "sample-A,研习社,门店,待核验,,C,2025-04-01 09:30")
         click("预览", dialog)
         expect(dialog).to_contain_text("待核对 1")
-        click("确认写入 5 行", dialog)
+        expect(dialog).to_contain_text("新建档案 2")
+        click("确认写入 3 行", dialog)
         expect(dialog).not_to_be_visible()
+        click("导入群表")
+        dialog.get_by_label("群组资料").fill(
+            header +
+            "sample-B,研习社,转介,合成甲,0980001234,A,2025-04-01 10:00\n"
+            "sample-B,研习社,转介,合成乙,0980001235,B,2025-04-01 09:10")
+        click("预览", dialog)
+        expect(dialog).to_contain_text("暂停登记 2")
+        click("确认写入 2 行", dialog)
+        expect(dialog).not_to_be_visible()
+        pending = page.locator(".grp:visible .grp-pause-banner")
+        expect(pending).to_contain_text("暂停登记 2")
+        pending.click()
+        confirm = dialog.get_by_role("button", name="确认唯一有效群")
+        for remaining, phone in [(1, "0980001234"), (0, "0980001235")]:
+            dialog.get_by_label("待核对客户").select_option(phone)
+            expect(confirm).to_be_disabled()
+            options = dialog.locator(".grp-candidates label")
+            expect(options.filter(has_text="sample-A")).to_contain_text("在群")
+            options.filter(has_text="sample-B").get_by_role("radio").check()
+            confirm.click()
+            expect(dialog.locator("option")).to_have_count(remaining)
+            expect(dialog).to_contain_text("sample-B 指定为唯一有效群")
+        click("关闭窗口", dialog)
+        expect(pending).to_have_count(0)
         launch("business")
         click("导入", ledger)
         dialog.locator("textarea").fill(

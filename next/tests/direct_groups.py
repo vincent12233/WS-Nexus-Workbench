@@ -95,7 +95,7 @@ for await (const line of createInterface({input:process.stdin})){
             assert(groups.some(g=>g.id===jid))
             watch.set(jid,token)
             if(q.members && previous.get(jid)!==token && !existsSync(path('hold'))){
-                const people=config.rosters?.[jid]??[{identity:'12025550126@s.whatsapp.net',phone:'+12025550126'},{identity:'9988@lid',phone:''}]
+                const people=config.rosters?.[jid]??[]
                 emit('roster',{jid,token,at:Math.floor(Date.now()/1000),people,complete:true})
             }
         }
@@ -133,6 +133,15 @@ class Fixture:
         self.run = self.runtime / uuid4().hex
         self.run.mkdir()
         groups = [dict(id=jid, title=TITLE) for jid in (FIRST, SECOND)]
+        # The rooms have the same name, but unrelated members. Tests for an
+        # actual shared phone supply it explicitly in both roster packets.
+        if rosters is None and phone == MONITOR:
+            rosters = {
+                FIRST: [dict(identity="12025550126@s.whatsapp.net", phone="+12025550126"),
+                        dict(identity="9988@lid", phone="")],
+                SECOND: [dict(identity="12025550136@s.whatsapp.net", phone="+12025550136"),
+                         dict(identity="9989@lid", phone="")],
+            }
         profile = dict(run=self.run.name, phone=phone, qr=qr, groups=groups, monitor=phone == MONITOR, desktop=desktop,
                        rosters=rosters)
         (self.runtime / "profile").write_text(json.dumps(profile))
@@ -568,8 +577,11 @@ def check_monitor(call, runtime):
     roster = start(members=True, confirmMembers=True)
     selection, = fixture.commands("watch-groups")
     assert selection["members"] and not selection["events"]
-    assert roster["checkedGroups"] == 2 and roster["created"] == 1
+    assert roster["checkedGroups"] == 2 and roster["created"] == 2, roster
     assert all((g["members"], g["pending"]) == (1, 1) for g in groups().values())
+    assert not call("groups.conflicts")["total"]
+    assert {(r["phone"], r["effective_group_code"]) for r in call("customers.list")["rows"]} == {
+        ("+12025550126", FIRST), ("+12025550136", SECOND)}
     before = groups()
     ticket = start(events=True, confirmEvents=True, **settings)
     progress(phase="waiting", eventStatus="live")
@@ -597,7 +609,7 @@ def check_monitor(call, runtime):
         fixture.emit("member-event", **event)
     progress(eventDuplicates=1, eventCreated=1)
     assert groups()[FIRST]["members"] == 2 and groups()[SECOND]["members"] == 1
-    assert call("workspace.snapshot")["customerCount"] == 2
+    assert call("workspace.snapshot")["customerCount"] == 3
 
     fixture.emit("reconnecting")
     progress(phase="reconnecting")
@@ -617,7 +629,8 @@ def check_monitor(call, runtime):
                                         source="late", at=int(time()), token=fixture.watch()[FIRST]))
     progress(eventCount=3)
     call("groupSync.stop", ticket=ticket)
-    # A fresh roster lacks the new arrival. Absence doesn't establish a departure.
+    # A fresh roster lacks the new arrival but includes an unresolved LID.
+    # Its coverage is not verifiable enough to infer a departure.
     ticket = start(members=True, confirmMembers=True, events=True, confirmEvents=True, **settings)
     progress(phase="waiting", checkedGroups=2, unchanged=1)
     assert groups()[FIRST]["members"] == 2
@@ -643,7 +656,7 @@ def check_monitor(call, runtime):
     assert "+12025550131" in phones and "+12025550130" not in phones
 
     # Drop the connection in mid-request. Returning online must re-read the directory
-    # and both rosters without inferring a departure from the shorter snapshot.
+    # and both rosters without inferring a departure from the unresolved snapshot.
     call("groupSync.refreshRoster", **check)
     until(lambda: fixture.watch()[FIRST] != current[FIRST])
     fixture.emit("reconnecting")
@@ -688,7 +701,8 @@ def monitor_ui(context, home, fixture):
         call("maintenance.account", operation="bind", role="monitor", scope="all", code="",
              binding="测试专用", transport="waha")
 
-    fixture.profile(MONITOR, qr=True)
+    fixture.profile(MONITOR, qr=True, rosters={
+        FIRST: [dict(identity="12025550126@s.whatsapp.net", phone="+12025550126")], SECOND: []})
     page, process, errors = desktop.connect(context, home)
     page.set_default_timeout(30000)
     dialog = page.locator("dialog[open]").last
@@ -738,6 +752,7 @@ def monitor_ui(context, home, fixture):
         expect(page.get_by_text("设备直连 · 群目录", exact=True).first).to_be_visible()
         page.locator("nav [data-page=groups]").click()
         panel = page.locator(".grp:visible")
+        panel.locator(".grp-links button").filter(has_text=FIRST).click()
         expect(panel.locator(".grp-member")).to_contain_text("设备显示名")
         expect(panel.locator(".grp-channel")).to_have_text("活动入口")
         expect(panel.locator(".grp-member img.avatar")).to_be_visible()

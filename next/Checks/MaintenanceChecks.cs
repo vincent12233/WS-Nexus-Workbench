@@ -32,6 +32,7 @@ public static class MaintenanceChecks
         """,account)==1,"合成同步进度");
 
     internal static string PreviousSchema(int version) =>
+        (version<15 ? "DROP TABLE ws_group_filing; DROP INDEX ws_held_phone;" : "") +
         (version<14 ? "DROP TABLE as_group_quote; DROP TABLE as_group_reply; DROP TABLE as_group_picture;" : "") +
         (version<13 ? "DROP TABLE wa_waiting_portrait;" : "") +
         (version<12 ? "DROP TABLE wa_waiting_copy; DROP TABLE wa_waiting_unread; DROP TABLE wa_waiting_draft; DROP TABLE wa_waiting_delivery; DROP TABLE wa_waiting_media; DROP TABLE wa_fill_source;" : "") +
@@ -471,6 +472,12 @@ public static class MaintenanceChecks
             Run(previous,"account",new{code="A",role="assistant",operation="bind",binding="测试助理",scope="all"});
             var old=new ModuleDb(previous);
             old.Exec(PreviousSchema(12));
+            // Archives produced from a Windows checkout and an LF checkout
+            // have equivalent multiline DDL stored with different newlines.
+            var trigger=(string)old.Scalar("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='ws_origin_insert'")!;
+            var opposite=trigger.ReplaceLineEndings(trigger.Contains("\r\n")?"\n":"\r\n");
+            Ensure(opposite!=trigger,"旧版多行建表语句需要覆盖不同换行格式");
+            old.Exec("DROP TRIGGER ws_origin_insert;"+opposite);
             AddWaiting(old,"A");
             id=Run(previous,"backup").Text("id");
         }
@@ -490,6 +497,44 @@ public static class MaintenanceChecks
         AddPortrait(sql,"A");
         Run(db,"restore",new{id,preview=Preview(db,id),confirm=Confirm});
         Ensure(WaitingRestored(sql,portable:false) && sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0,"v12 备份恢复待关联资料并清除新版头像");
+    }
+
+    private static void Version14Snapshot(string file,string password)
+    {
+        string backup;
+        using(var previous=DesktopSession.Connect(file,password,true))
+        {
+            var sql=new ModuleDb(previous);
+            sql.Exec(PreviousSchema(14)+"""
+                DELETE FROM crm_option WHERE field='group_status' AND value IN ('已移除','已离群（原因未知）');
+                INSERT INTO ws_customer(id,name,phone,job,city,years,group_name,created_day)
+                    VALUES(1,'原客户','0998000011','','','','原群','2025-01-02'),
+                          (2,'单群客户','0998000012','','','','当前群','2025-01-02');
+                INSERT INTO crm_profile(customer,group_status,group_code) VALUES(1,'在群','a'),(2,'已退群','b');
+                INSERT INTO ws_group(id,generation,name,external_id,alias,channel,watched,notify,policy,updated)
+                    VALUES(1,0,'原群','a','','',1,1,'unknown',''),(2,0,'当前群','b','','',1,1,'unknown','');
+                INSERT INTO ws_member(group_id,identity,name,phone,role,customer,active,stamp,kind)
+                    VALUES(1,'','','0998000011','member',1,1,'2025-01-02 00:00:00','join'),
+                          (2,'','','0998000011','member',1,0,'2025-01-03 00:00:00','leave'),
+                          (2,'','','0998000012','member',2,0,'2025-01-03 00:00:00','remove');
+                """);
+            backup=Run(previous,"backup").Text("id");
+        }
+        using var db=DesktopSession.Connect(file,password,false);
+        var live=new ModuleDb(db);
+        void Verify()
+        {
+            Ensure(Groups.ConflictCount(live)==1 &&
+                live.Id("SELECT count(*) FROM ws_group_filing WHERE customer=1 AND group_id IS NULL")==1 &&
+                live.Id("SELECT group_id FROM ws_group_filing WHERE customer=2")==2 &&
+                Equals(live.Scalar("SELECT group_status FROM crm_profile WHERE customer=2"),"已移除") &&
+                Equals(live.Scalar("SELECT group_code FROM crm_profile WHERE customer=1"),"a"),
+                "v14 旧群重叠须暂停，可信移除保持准确，原来源群不变");
+        }
+        Verify();
+        live.Exec("DELETE FROM ws_group_filing");
+        Run(db,"restore",new{id=backup,preview=Preview(db,backup),confirm=Confirm});
+        Verify();
     }
 
     private static void Version13Snapshot(string file,string password)
@@ -724,6 +769,7 @@ public static class MaintenanceChecks
             Version4Snapshot(Path.Combine(folder.FullName,"prior.db"),localKey);
             Version12Snapshot(Path.Combine(folder.FullName,"waiting.db"),localKey);
             Version13Snapshot(Path.Combine(folder.FullName,"groups.db"),localKey);
+            Version14Snapshot(Path.Combine(folder.FullName,"filing.db"),localKey);
         }
         finally {folder.Delete(true);}
     }

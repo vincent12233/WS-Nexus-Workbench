@@ -39,11 +39,11 @@ def delayed(call, runtime):
     call("assistant.authorize", account="A", archive=True, media=True)
     device, ticket = connect(call, runtime, True)
     device.private("待匹配")
-    first = lookup(device, 0)
+    first = lookup(device, 0, linked=None)
     respond(device, first, data="")
     # A subsequent command proves the empty result has already been processed.
     device.private("另一位", phone=OTHER)
-    another = lookup(device, 1)
+    another = lookup(device, 1, linked=None)
     assert another["phone"] == OTHER
     respond(device, another)
     assert call("workspace.snapshot")["customerCount"] == 0
@@ -73,7 +73,7 @@ def restored(call, runtime):
     assert messages(call, "A", OTHER)["linked"] == 2
     device, ticket = connect(call, runtime, True, profile_names=True)
     device.private("收信正常", phone="+12025550166")
-    barrier = lookup(device, 0)
+    barrier = lookup(device, 0, linked=None)
     assert barrier["phone"] == "+12025550166"
     respond(device, barrier)
     call("customers.save", id=customer["id"], version=1, locked=False)

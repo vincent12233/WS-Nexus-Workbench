@@ -19,6 +19,7 @@ internal sealed class WebChatPane
     readonly Func<string,string,Task> report;
     // A redirected or inaccessible browser folder must not prevent local startup.
     readonly Lazy<WebChatProfiles> profiles=new(()=>new WebChatProfiles());
+    internal WebChatProfiles CacheStore=>profiles.Value;
     readonly DispatcherTimer activity=new() {Interval=TimeSpan.FromSeconds(1)};
     readonly WebChatSessions<WebView2> sites;
     Func<string[],IReadOnlyDictionary<string,string>>? checkBindings;
@@ -59,6 +60,42 @@ internal sealed class WebChatPane
     struct LastInput { public uint Size,Time; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    internal static bool CacheIdle()
+    {
+        var input=new LastInput { Size=(uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref input) && unchecked((uint)Environment.TickCount64-input.Time)>=120_000;
+    }
+    // Sample only WebView2 environments created by this host. A browser
+    // process can serve several controls, so count its working set once.
+    internal object MemorySample()
+    {
+        var pages=sites.Snapshot();
+        var ids=new HashSet<int>();
+        bool partial=false;
+        foreach(var view in pages.Select(x=>x.Page).Prepend(workspace))
+        {
+            try
+            {
+                if(view.CoreWebView2==null){partial=true;continue;}
+                foreach(var info in view.CoreWebView2.Environment.GetProcessInfos())
+                    if(info.ProcessId>0)ids.Add((int)info.ProcessId);
+            }
+            catch(Exception){partial=true;}
+        }
+        long browserBytes=0;
+        foreach(int id in ids)
+        {
+            try
+            {
+                using var process=System.Diagnostics.Process.GetProcessById(id);
+                browserBytes+=process.WorkingSet64;
+            }
+            catch(Exception){partial=true;}
+        }
+        using var host=System.Diagnostics.Process.GetCurrentProcess();
+        return new {hostBytes=host.WorkingSet64,browserBytes,partial,pages=pages.Length,
+            reduced=pages.Count(x=>x.ReducedMemory),at=DateTime.Now.ToString("HH:mm:ss")};
+    }
     void CheckActivity()
     {
         var input=new LastInput {Size=(uint)Marshal.SizeOf<LastInput>()};
@@ -169,6 +206,7 @@ internal sealed class WebChatPane
     {
         if(!sites.Live(site))return;
         sites.Remove(site);
+        profiles.Value.PageActive(site.Key,false);
         if(sites.Count==0)
         {
             activity.Stop();
@@ -212,7 +250,11 @@ internal sealed class WebChatPane
     {
         if(sites.Matches(key,view))return;
         if(cleanupPending)ForgetAll();
-        var folder=profiles.Value.Open(key);
+        var store=profiles.Value;
+        store.PageActive(key,true);
+        string folder;
+        try {folder=store.Open(key);}
+        catch {store.PageActive(key,false);throw;}
         var page=new WebView2 {
             HorizontalAlignment=HorizontalAlignment.Left, VerticalAlignment=VerticalAlignment.Top,
             Visibility=Visibility.Collapsed, AllowDrop=true, Opacity=0, IsHitTestVisible=false, IsTabStop=false

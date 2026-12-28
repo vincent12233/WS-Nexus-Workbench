@@ -229,7 +229,7 @@ public static partial class Automation
                 throw new ArgumentException("找不到该规则");
             var (join,where,origin,source)=condition switch {
                 "进群" or "退群"=>("JOIN ws_group_event e ON e.customer=c.id JOIN ws_group g ON g.id=e.group_id",
-                    "e.status='applied' AND e.resolved=c.phone AND e.kind IN "+(condition=="进群"?"('join','rejoin')":"('leave','remove')"),
+                    "e.status='applied' AND e.resolved=c.phone AND e.kind IN "+(condition=="进群"?"('join','rejoin')":"('leave','remove','unknown')"),
                     "'event/'||e.id","g.name||' · '||e.source"),
                 "确认阅读"=>("JOIN ws_group_receipt e ON e.customer=c.id JOIN ws_group_track t ON t.id=e.track JOIN ws_group g ON g.id=t.group_id",
                     "e.state='read' AND e.phone=c.phone AND t.active=1","'read/'||e.track||'/'||e.phone","g.name||' · '||t.message"),
@@ -507,6 +507,8 @@ public static partial class Automation
                 RequireReplacement(retryId,range);
                 if(events.ValueKind!=JsonValueKind.Array || events.GetArrayLength() is <1 or >10000)
                     throw new InvalidDataException("每批需含 1 至 10000 条 JSON 数组记录");
+                var simultaneous=source.Account=="" && packet is not {Replay: >0}
+                    ? Groups.MultipleGroups(ObservedGroups(events)) : null;
                 foreach(var row in events.EnumerateArray())
                 {
                     if(packet is {Replay: >0}) break;
@@ -526,7 +528,7 @@ public static partial class Automation
                     if(string.CompareOrdinal(stamp,last)>0) last=stamp;
                     if(account=="")
                     {
-                        var result=Group(row,source.Generation,stamp);
+                        var result=Group(row,source.Generation,stamp,simultaneous);
                         if(result.Int("pending")>0) pending++;
                         else if(result.Int("count")>0) applied++;
                         else skipped++;
@@ -593,10 +595,33 @@ public static partial class Automation
                 reason=="" && packet!=null && source.Folder==""?Acknowledged(source,id).coverage:null);
         }
 
-        JsonElement Group(JsonElement row,long generation,string stamp)
+        static IEnumerable<(string phone,string group)> ObservedGroups(JsonElement events)
+        {
+            foreach(var row in events.EnumerateArray())
+            {
+                if(row.ValueKind!=JsonValueKind.Object)continue;
+                string type=row.Text("type"),group=row.Text("group",180);
+                if(type=="群组事件")type=row.Text("event");
+                if(type=="成员快照")
+                {
+                    if(row.TryGetProperty("phones",out var phones))
+                    {
+                        foreach(var p in phones.EnumerateArray())
+                            yield return (Registry.PhoneKey(p.GetString()??""),group);
+                    }
+                    else if(row.TryGetProperty("members",out var members))
+                        foreach(var m in members.EnumerateArray())
+                            yield return (Registry.PhoneKey(m.Text("phone",48)),group);
+                }
+                else if(type is "进群" or "join" or "退群" or "leave" or "移除" or "remove" or "unknown")
+                    yield return (Registry.PhoneKey(row.Text("phone",48)),group);
+            }
+        }
+
+        JsonElement Group(JsonElement row,long generation,string stamp,HashSet<string>? simultaneous)
         {
             JsonElement Deliver(string action,object data) =>
-                JsonSerializer.SerializeToElement(Groups.InTransaction(db,tx,"groups."+action,JsonSerializer.SerializeToElement(data)));
+                JsonSerializer.SerializeToElement(Groups.InTransaction(db,tx,"groups."+action,JsonSerializer.SerializeToElement(data),simultaneous));
             if (row.TryGetProperty("body",out _)||row.TryGetProperty("text",out _))
                 throw new InvalidDataException("监控号只接收群目录、成员和回执元数据");
             var type=row.Text("type");
@@ -632,7 +657,7 @@ public static partial class Automation
                     return Deliver("receipt",new {groupId,trackId,customerId,stamp,state});
                 default:
                     var kind=type switch {
-                        "进群" or "join"=>"join","退群" or "leave"=>"leave","移除" or "remove"=>"remove",
+                        "进群" or "join"=>"join","退群" or "leave"=>"leave","移除" or "remove"=>"remove","unknown"=>"unknown",
                         _=>throw new InvalidDataException("仅支持群目录、进群、退群、移除、成员快照及回执")
                     };
                     return Deliver("event",new {groupId,source,stamp,kind,phone=row.Text("phone"),identity=row.Text("member"),

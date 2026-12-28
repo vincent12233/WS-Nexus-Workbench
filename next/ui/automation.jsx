@@ -72,7 +72,7 @@ function Intake({source,run,busy,open}) {
       </div>
     </section>
     <aside class="module-side"><h2>文件示例</h2>
-      <p>{source.account?'只接收此账号的一对一文字，包括收件和发件。归档消息需另行授权。没有匹配客户的私聊会等待关联。':'群标识须稳定。可先导入群目录，再接收名册、进退群和指定消息回执。名册缺人不会自动判定退群。'}</p>
+      <p>{source.account?'只接收此账号的一对一文字，包括收件和发件。归档消息需另行授权。没有匹配客户的私聊会等待关联。':'群标识须稳定。可先导入群目录，再接收名册、进退群和指定消息回执。仅有观察时间且人数、身份均可核实的完整名册，才会将缺员标为已离群（原因未知）。'}</p>
       <pre>{JSON.stringify(source.account ?
         [{account:source.account,id:'m01',phone:'0980001234',direction:'收件',at:'2026-01-20 09:00',body:'收到'}]:
         [{type:'群目录',group:'G01',title:'一群',at:'2026-01-20 08:30'},

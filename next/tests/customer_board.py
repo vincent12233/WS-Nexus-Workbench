@@ -177,6 +177,18 @@ def check(page, call, owner, threads, other):
         e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight)""")
     if shots:
         page.screenshot(path=shots / "customer-board.png")
+    # Crossing the drawer breakpoint must preserve the actual customer, not
+    # replace the active row with the first result. A narrow drawer starts shut.
+    rows.nth(1).locator('[data-field=phase]').click()
+    second = rows.nth(1).locator(".crm-id-line strong").inner_text()
+    expect(side.locator(".crm-side-name")).to_contain_text(second)
+    page.set_viewport_size({"width": 980, "height": 700})
+    expect(side).not_to_be_visible()
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    expect(side.locator(".crm-side-name")).to_contain_text(second)
+    expect(rows.nth(1)).to_have_class("crm-current")
+    rows.first.locator('[data-field=phase]').click()
+    expect(side).to_contain_text("Rahul Sharma")
     check_portraits(page, call, owner, rows, side)
 
     # Marking all threads read must not remove a customer who still needs a reply.
@@ -212,8 +224,14 @@ def check(page, call, owner, threads, other):
     expect(dialog.locator("input[name=name]")).to_have_value("Rahul Sharma")
     click(dialog, "取消")
     click(dialog, "关闭")
+    # Filtering with the compact drawer closed leaves no prior selection.
+    # The first preview after expanding must pin its identity before a refresh.
+    page.set_viewport_size({"width": 980, "height": 700})
+    expect(side).not_to_be_visible()
     board.get_by_label("负责助理", exact=True).select_option("A02")
     expect(rows).to_have_count(5)
+    expect(side).not_to_be_visible()
+    page.set_viewport_size({"width": 1600, "height": 1000})
     expect(side).to_contain_text("Priya Singh")
     # If a peer reassigns this customer, do not retarget an open sidebar.
     selected = call("customers.list", q="Priya Singh")["rows"][0]

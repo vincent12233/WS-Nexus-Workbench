@@ -30,7 +30,7 @@ export function liveGroupSpeech(item,type) {
     return {jid:key.remoteJid,id:key.id,body,at,...who};
 }
 
-export async function readRoster(query, jid, {withRoles=false,exclude}={}) {
+export async function readRoster(query, jid, {withRoles=false,exclude,confirmedSelf}={}) {
     const at = Math.floor(Date.now()/1000);
     const response = await query({tag:'iq', attrs:{to:jid,type:'get',xmlns:'w:g2'},
         content:[{tag:'query',attrs:{request:'interactive'}}]}, 20000);
@@ -48,8 +48,21 @@ export async function readRoster(query, jid, {withRoles=false,exclude}={}) {
     });
     if (people.length>4096 || new Set(people.map(p=>p.identity)).size!==people.length)
         throw new Error('invalid roster');
-    const complete = typeof group.attrs.size==='string' && /^(0|[1-9]\d*)$/.test(group.attrs.size) && Number(group.attrs.size)===people.length;
-    const rows=exclude?people.filter(p=>!exclude(p)):people;
+    // The server count includes the monitor. Only a single verified self
+    // exclusion is harmless. Do not infer departures from any other filtering.
+    let complete = typeof group.attrs.size==='string' && /^(0|[1-9]\d*)$/.test(group.attrs.size) && Number(group.attrs.size)===people.length;
+    const rows=[],phones=new Set();
+    let skipped=0;
+    for(const person of people){
+        if(person.phone && phones.has(person.phone))complete=false;
+        if(person.phone)phones.add(person.phone);
+        if(exclude?.(person)){
+            if(++skipped>1 || confirmedSelf?.(person)!==true)complete=false;
+            continue;
+        }
+        if(withRoles && !person.phone)complete=false;
+        rows.push(person);
+    }
     // Large inline avatars must not exceed the desktop pipe's per-packet limit.
     // Members without an inline image may still be checked individually.
     let available=4*1024*1024;
@@ -58,15 +71,17 @@ export async function readRoster(query, jid, {withRoles=false,exclude}={}) {
         if(bytes>available)delete row.photo;
         else available-=bytes;
     }
-    return {jid,at,people:rows,complete:complete && rows.length===people.length};
+    return {jid,at,people:rows,complete};
 }
 
 // A remove stanza also represents leaving voluntarily. Only compare verified ids of the same address type.
-function removedByAnother(actor,participant){
+function departureCause(actor,participant){
     const who=memberIdentity(actor.participant??actor.participant_pn??actor.participant_lid,
         actor.participant_pn,actor.participant_lid);
-    if(!who || who.identity===participant.identity || who.phone && who.phone===participant.phone)return false;
-    return !!(who.phone && participant.phone) || lid.test(who.identity) && lid.test(participant.identity);
+    if(!who)return {unknown:true};
+    if(who.identity===participant.identity || who.phone && who.phone===participant.phone)return {};
+    if(who.phone && participant.phone || lid.test(who.identity) && lid.test(participant.identity))return {removed:true};
+    return {unknown:true};
 }
 export function membershipNotice(node,jid,onIssue) {
     if (node.tag!=='notification' || node.attrs.from!==jid || node.attrs.type!=='w:gp2') return [];
@@ -97,9 +112,10 @@ export function membershipNotice(node,jid,onIssue) {
                 continue;
             }
             const event={jid,at,source,kind:action.tag==='add'?'进群':'退群',...person,
-                ...(action.tag==='remove' && removedByAnother(node.attrs,person)?{removed:true}:{})};
+                ...(action.tag==='remove'?departureCause(node.attrs,person):{})};
             const prior=byId.get(event.identity),peer=byPhone.get(event.phone);
-            if(prior && (event.kind!==prior.kind || event.phone!==prior.phone || event.removed!==prior.removed)){
+            if(prior && (event.kind!==prior.kind || event.phone!==prior.phone || event.removed!==prior.removed ||
+                event.unknown!==prior.unknown)){
                 reject(prior);reject(event);
             }
             if(peer && peer.identity!==event.identity){

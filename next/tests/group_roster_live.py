@@ -16,9 +16,8 @@ def seed(call):
     first, second, crowd = [call("groups.save", name=name, externalId=key)["id"]
                             for name, key in [("同名群", FIRST), ("同名群", SECOND), ("日常群", "daily")]]
     call("customers.save", name="档案姓名", phone=PHONE, photo=PIXEL, channel="专属渠道", vip=True)
-    for group in (first, second):
-        call("groups.roster", groupId=group, batch="名册",
-             rows=[dict(phone=PHONE, identity="opaque", name="群内昵称")])
+    call("groups.roster", groupId=first, batch="名册",
+         rows=[dict(phone=PHONE, identity="opaque", name="群内昵称")])
     call("groups.roster", groupId=crowd, batch="名册", stamp="2025-01-02 12:00:00",
          rows=[dict(name=f"成员{i:02d}", phone=f"+12025552{i:03d}") for i in range(42)])
     return first, second, crowd
@@ -124,6 +123,17 @@ def check(context, home, call):
         expect(members.locator("img.avatar")).to_be_visible()
         expect(side).to_contain_text("档案姓名")
 
+        # The second verified membership now requires an explicit designation.
+        # It must leave the first membership available as historical evidence.
+        call("groups.roster", groupId=second, batch="名册",
+             rows=[dict(phone=PHONE, identity="opaque", name="群内昵称")])
+        review = call("groups.conflicts")
+        conflict, = review["rows"]
+        assert {r["groupId"] for r in conflict["groups"]} == {first, second}
+        assert not call("groups.list", groupId=second)["rows"]
+        call("groups.designate", generation=review["generation"], phone=conflict["phone"],
+             revision=conflict["revision"], groupId=second)
+
         # The destination of a membership link can be outside a narrowed
         # directory and have the exact same title as the current group.
         destination = side.locator(".grp-memberships button:enabled")
@@ -166,6 +176,7 @@ def check(context, home, call):
         click("清空选择")
         expect(selected).not_to_be_checked()
         expect(side).to_have_count(0)
+        expect(group.locator(".grp-placeholder-side")).to_contain_text("所选成员已不在本页，请重新选择。")
         members.first.click()
         expect(side).to_contain_text("新成员")
         page.set_viewport_size(dict(width=1600, height=700))

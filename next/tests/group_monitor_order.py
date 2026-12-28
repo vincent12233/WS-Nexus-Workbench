@@ -17,7 +17,7 @@ PERSON, OTHER = "+12025550141", "+12025550142"
 
 
 class Monitor:
-    def __init__(self, call, runtime, *, members=False, profiles=False, before_roster=None):
+    def __init__(self, call, runtime, *, members=False, profiles=False, before_roster=None, shared_order=None):
         self.call = call
         bind(call, "", "monitor")
         self.device = Fixture(runtime).profile(SELF)
@@ -31,7 +31,9 @@ class Monitor:
         until(lambda: self.device.watch().get(FIRST))
         self.id = next(g["id"] for g in call("groups.batchTargets", generation=1) if g["externalId"] == FIRST)
         self.base = int(time()) - 120
-        if members:
+        if shared_order:
+            self.shared_rosters(shared_order, 0)
+        elif members:
             self.device.emit("roster", jid=SECOND, token=self.device.watch()[SECOND], at=self.base,
                              complete=True, people=[])
             if before_roster:
@@ -50,6 +52,12 @@ class Monitor:
 
     def rows(self, tab="members"):
         return self.call("groups.list", groupId=self.id, generation=1, tab=tab)["rows"]
+
+    def shared_rosters(self, order, offset):
+        watches = self.device.watch()
+        for key in order:
+            self.device.emit("roster", jid=key, token=watches[key], at=self.base + offset,
+                             complete=True, people=[member(PERSON)])
 
     def roster(self, offset, initial=False):
         token = self.device.watch()[FIRST]
@@ -84,6 +92,41 @@ def replay(call, runtime):
     args = dict(generation=1, groupId=m.id, source="manual", kind="join", **member(OTHER))
     call("groups.event", **args)
     call("groups.event", **args, name="edited", expect_error="来源编号")
+
+
+def shared_phone(call, runtime, order):
+    # Deliver through the real device packet parser, not the import endpoint.
+    m = Monitor(call, runtime, members=True, shared_order=order)
+    state = m.progress(phase="waiting", rounds=1, checkedGroups=2)
+    assert state["created"] == 0 and state["pending"] == 2, state
+    assert call("workspace.snapshot")["customerCount"] == 0
+    pending = call("groups.conflicts")
+    conflict, = pending["rows"]
+    assert pending["total"] == 1 and conflict["customerId"] == 0 and conflict["phone"] == PERSON
+    ids = {g["externalId"]: g["groupId"] for g in conflict["groups"]}
+    assert set(ids) == {FIRST, SECOND}
+
+    def roster(key):
+        return call("groups.list", generation=1, groupId=ids[key], tab="members")["rows"]
+
+    assert not roster(FIRST) and not roster(SECOND)
+    result = call("groups.designate", generation=pending["generation"], phone=PERSON,
+                  revision=conflict["revision"], groupId=ids[SECOND])
+    # Replay both groups in the other order. The decision must survive the
+    # repeat, and neither a repeat nor a rejected event should open a new case.
+    old = m.device.watch()
+    call("groupSync.now", ticket=m.ticket)
+    until(lambda: all(m.device.watch().get(key) not in (None, old[key]) for key in order))
+    m.shared_rosters(reversed(order), 10)
+    m.progress(phase="waiting", rounds=2, checkedGroups=2)
+    m.event("non-designated", "进群", 20)
+    wait(lambda: m.rows("events"), lambda rows: any(
+        r["kind"] == "join" and r["status"] == "rejected" for r in rows))
+    assert not call("groups.conflicts")["total"] and not roster(FIRST)
+    person, = call("customers.list")["rows"]
+    registered, = roster(SECOND)
+    assert registered["active"] and registered["customer"] == result["customerId"] == person["id"]
+    assert person["effective_group_code"] == SECOND and not person["group_paused"]
 
 
 def delayed_event(call, runtime):
@@ -231,10 +274,14 @@ def revoke_in_flight(call, server):
 
 if __name__ == "__main__":
     with temporary_device(FAKE) as runtime:
+        for order in ((FIRST, SECOND), (SECOND, FIRST)):
+            with TemporaryDirectory() as home, workspace(home, create=True) as call:
+                shared_phone(call, runtime, order)
+                assert not call("groupSync.list")["errors"]
         for test in (replay, delayed_event, delayed_roster, excluded_roster, departure_first, changed_profile, revoked_profile):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 test(call, runtime)
                 assert not call("groupSync.list")["errors"]
     with peer() as server, TemporaryDirectory() as home, workspace(home, create=True) as call:
         revoke_in_flight(call, server)
-    print("PASS monitor replay isolation, dated roster ordering and per-group grant revocation")
+    print("PASS shared-phone roster order, monitor replay isolation, dated rosters and per-group grant revocation")

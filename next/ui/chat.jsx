@@ -3,7 +3,8 @@ import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Radio, ArrowRight, ArrowDown, ArrowUpRight, Copy, Clipboard, Send, Check, ChevronDown, CircleAlert, Languages, List, Sliders, Star, Pin, Contacts, Notebook,
   Message as MessageIcon, Ellipsis, FileUp, Settings, Search, Undo, User, X, MapPin, Briefcase, TrendUp, Users } from './icons.js'
-import { Badge } from './ui.jsx'
+import { Badge, Kbd } from './ui.jsx'
+import { BrandMark } from './brand.jsx'
 import { Avatar, dayLabel } from './overview.jsx'
 import { call, trial } from './api.js'
 import { avatarUrl, boxNames } from './data.js'
@@ -2305,6 +2306,32 @@ function InboxStatus({role='assistant',account,connections,go,notify,demo,login,
   </section>
 }
 
+function InboxWelcome({showList,addAccount}) {
+  const mac=/Mac/.test(navigator.platform)
+  return <section class="empty-chat unified-welcome">
+    <span class="inbox-art" aria-hidden="true">
+      <svg viewBox="0 0 144 96" fill="none">
+        <path d="M38 8h69a13 13 0 0 1 13 13v30a13 13 0 0 1-13 13H58L38 78V64a13 13 0 0 1-13-13V21A13 13 0 0 1 38 8Z"
+          fill="var(--paper)" stroke="var(--border)" stroke-width="1.5"/>
+        <rect x="37" y="21" width="29" height="29" rx="8" fill="var(--nav)"/>
+        <g transform="translate(41 25)"><BrandMark size={21}/></g>
+        <path d="M76 30h29m-29 10h18" stroke="var(--border)" stroke-linecap="round" stroke-width="4"/>
+        <path d="M84 49h37a11 11 0 0 1 11 11v12a11 11 0 0 1-11 11v9l-14-9H84a11 11 0 0 1-11-11V60a11 11 0 0 1 11-11Z"
+          fill="var(--bubble)" stroke="var(--rail)" stroke-width="3" stroke-linejoin="round"/>
+        <g fill="white"><circle cx="93" cy="66" r="2.5"/><circle cx="103" cy="66" r="2.5"/><circle cx="113" cy="66" r="2.5"/></g>
+      </svg>
+    </span>
+    <h2>选择会话开始处理</h2>
+    <p>切换渠道或账号时，消息会保留原来的未读状态。</p>
+    <div><button class="btn" onClick={showList}><Users/>浏览会话</button>
+      {addAccount&&<button class="btn primary" onClick={addAccount}>添加 WhatsApp</button>}</div>
+    <footer class="inbox-keys">
+      <span><Kbd>{mac?'⌘':'Ctrl'} F</Kbd>搜索会话</span>
+      <span><Kbd>{mac?'⌥':'Alt'} 1–4</Kbd>切换渠道</span>
+    </footer>
+  </section>
+}
+
 export function Chat(props) {
   const [web,setWeb]=useState(false)
   const lastWeb=useRef('')
@@ -2599,12 +2626,7 @@ function ChatInbox(props) {
     isCurrent={c=>c.role===role&&!paused&&(c.unlinked?unlinked?.account===c.account&&unlinked.phone===c.phone:
       c.threadId?current?.threadId===c.threadId:!privateBox&&roomId===c.id&&seat.account===c.account)}/>
   const workspace=unified?'chat-workspace is-unified':'chat-workspace'
-  const emptyFeed=unified&&<section class="empty-chat unified-welcome">
-    <span><MessageIcon/></span><h2>选择会话开始处理</h2>
-    <p>选择会话后才会打开消息。切换来源或账号不会标记已读。</p>
-    <div><button class="btn" onClick={showList}><Users/>浏览会话</button>
-      {!props.demo&&!trial&&<button class="btn primary" onClick={()=>connect(true)}>添加 WhatsApp</button>}</div>
-  </section>
+  const emptyFeed=unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}
     <RoomDesk {...{unifiedList,emptyFeed,positions,thirdLink,notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class={workspace} data-selected={!!(unlinked||current)&&!paused}>{inboxBar}

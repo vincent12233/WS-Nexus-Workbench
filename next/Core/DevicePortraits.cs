@@ -10,17 +10,34 @@ internal sealed partial class DeviceImport
         int waitingSource;
         string waitingCursor="";
         readonly Queue<string> pendingMatches=new();
-        long portraitThread=long.MaxValue;
+        const long PortraitInterval=24*60*60*1000;
+        long portraitThread=long.MaxValue,nextPortraitScan;
         int portraitsSaved,namesSaved;
         long newestThread=-1,newestHistory=-1,nextThreadCheck;
         long nextPortrait,notifyPortraits;
         readonly Queue<string> recentPortraits=new(),olderPortraits=new();
         readonly HashSet<string> queuedPortraits=new(StringComparer.Ordinal);
-        readonly Dictionary<string,(long Until,bool Pending)> attemptedPortraits=new(StringComparer.Ordinal);
+        readonly Dictionary<string,(long Until,bool Pending,long Customer,string Note)> attemptedPortraits=new(StringComparer.Ordinal);
         readonly PriorityQueue<(string Peer,long Until,int Attempt),long> portraitRetries=new();
         sealed record PortraitQuery(Workspace.PortraitTarget Target,int Approval,int Attempt,bool NameOnly,
             CancellationTokenSource Stop,Task<(string Name,string Photo,string Retry)> Response);
         PortraitQuery? portraitQuery;
+
+        internal string PortraitStatus(string peer,long customer)
+        {
+            if(!portraits)return "未开启自动采集";
+            if(portraitQuery?.Target is {Photo:true} target && target.Customer==customer && target.Peer==peer)
+                return "正在检查设备头像";
+            return attemptedPortraits.TryGetValue(peer,out var last) && last.Customer==customer && last.Note!=""
+                ?last.Note:"后台定期检查设备头像";
+        }
+
+        void PortraitNote(PortraitQuery query,string note)
+        {
+            var target=query.Target;
+            if(target.Photo && target.Customer!=0 && attemptedPortraits.TryGetValue(target.Peer,out var last))
+                attemptedPortraits[target.Peer]=(last.Until,last.Pending,target.Customer,note);
+        }
 
         void QueuePortrait(string peer,bool older=false)
         {
@@ -79,7 +96,7 @@ internal sealed partial class DeviceImport
         void LoadPortraits(ModuleDb sql)
         {
             const int page=128;
-            if(contact!=null){portraitThread=0;return;}
+            if(contact!=null){QueuePortrait(contact.Phone,true);portraitThread=0;return;}
             var rows=sql.Rows("""
                 SELECT t.id,c.phone FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
                 WHERE t.account=$p0 AND t.id<$p1 AND c.archived=0 AND c.phone<>''
@@ -128,14 +145,16 @@ internal sealed partial class DeviceImport
             newestHistory=end;
         }
 
-        Workspace.PortraitTarget? Target(ModuleDb sql,string peer,bool allowPhoto=true) =>
-            Allowed(sql,peer)?Workspace.MissingConversationPortrait(sql,Account,peer,
-                allowPhoto && portraits && Assistant.CanReceiveMedia(sql,Account,peer),profileNames):null;
+        Workspace.PortraitTarget? Target(ModuleDb sql,string peer,bool allowPhoto=true,bool refresh=true) =>
+            Allowed(sql,peer)?Workspace.ConversationPortraitTarget(sql,Account,peer,
+                allowPhoto && portraits && Assistant.CanReceiveMedia(sql,Account,peer),profileNames,refresh):null;
 
         async Task<(string Name,string Photo,string Retry)> ReadPortrait(Workspace.PortraitTarget target,CancellationToken token)
         {
-            if(direct!=null)return await direct.CaptureProfile(target.Peer,target.Name,target.Photo,token).ConfigureAwait(false);
-            var result=await client!.VerifiedProfile(phone,target.Peer,target.Photo,token,publicNameOnly:true).ConfigureAwait(false);
+            bool linked=target.Customer!=0;
+            if(direct!=null)return await direct.CaptureProfile(target.Peer,target.Name,target.Photo,linked,token).ConfigureAwait(false);
+            var result=await client!.VerifiedProfile(phone,target.Peer,target.Photo,token,publicNameOnly:true,
+                retryPhoto:true,customerPortrait:linked && target.Photo).ConfigureAwait(false);
             return (result.Name,result.Photo,"");
         }
 
@@ -155,6 +174,7 @@ internal sealed partial class DeviceImport
         void RetryPortrait(PortraitQuery query,bool throttled=false)
         {
             long now=Environment.TickCount64;
+            PortraitNote(query,throttled?"设备请求受限，已推迟检查":"连接暂时不可用，已推迟检查");
             if(throttled)nextPortrait=now+60000;
             if(query.NameOnly || query.Attempt>=2 || portraitRetries.Count>=10000 || query.Approval!=ApprovalVersion)return;
             string peer=query.Target.Peer;
@@ -169,14 +189,20 @@ internal sealed partial class DeviceImport
             (string Name,string Photo,string Retry) result;
             try { result=query.Response.GetAwaiter().GetResult(); }
             catch(WahaClient.IdentityMismatch){throw;}
-            catch(Exception ex) when(ex is OperationCanceledException or IOException or WahaClient.Transient)
+            catch(Exception ex) when(ex is OperationCanceledException or IOException or HttpRequestException or WahaClient.Transient)
             {
                 RetryPortrait(query,ex is WahaClient.Throttled);
                 return;
             }
-            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or FormatException){return;}
+            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or FormatException or
+                System.Text.Json.JsonException or InvalidDataException or OverflowException)
+            {
+                PortraitNote(query,"设备未返回可核实的头像");
+                return;
+            }
             if(result.Retry!="")RetryPortrait(query,result.Retry=="limited");
             string photo=query.Target.Photo?result.Photo:"",name=query.Target.Name?result.Name:"";
+            if(photo=="" && result.Retry=="")PortraitNote(query,"设备暂未提供可用头像");
             if(photo=="" && name=="" || stop.IsCancellationRequested || !PortraitReady || query.Approval!=ApprovalVersion)return;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
@@ -188,19 +214,21 @@ internal sealed partial class DeviceImport
                 // Never reuse a stale reply. A concurrent edit can leave just one
                 // missing field, or another assistant may have filled the other.
                 if(current!=null && current.Customer!=0 && (query.Target.Customer==0 ||
-                    current.Customer==query.Target.Customer && current.Thread==query.Target.Thread))
+                    current.Customer==query.Target.Customer && current.Thread==query.Target.Thread &&
+                    Target(sql,peer,query.Target.Photo,refresh:false)!=null))
                 {
                     attemptedPortraits.Remove(peer);
                     QueuePortrait(peer);
                 }
                 return;
             }
-            Workspace.SaveConversationPortrait(sql,Account,access.Generation,current,photo,name);
+            var (saved,note)=Workspace.SaveConversationPortrait(sql,Account,access.Generation,current,photo,name);
             if(query.Approval!=ApprovalVersion || !PortraitReady)return;
             tx.Commit();
-            if(photo!="")portraitsSaved++;
+            if(photo!="")PortraitNote(query,note);
+            if(saved)portraitsSaved++;
             if(name!="")namesSaved++;
-            portraitsChanged=true;
+            portraitsChanged|=saved || name!="";
         }
 
         // One bounded lookup per assistant, separate from sending, receiving and
@@ -226,6 +254,16 @@ internal sealed partial class DeviceImport
                 Committed=true;
                 portraitsChanged=false;
                 notifyPortraits=now+3000;
+            }
+            // Leave the network and the write pump to live traffic and recovery.
+            if(Sending!=null || phase=="syncing" || LiveWake || replayPending ||
+                direct is {PacketsReady:true} or {ReceiptsReady:true} or {ArchiveWaiting:true})return;
+            // Start the interval after the final page drains. Otherwise all but
+            // its first customer could still be cooling down on tomorrow's scan.
+            if(portraits && portraitThread==0 && olderPortraits.Count==0 && portraitQuery==null)
+            {
+                if(nextPortraitScan==0)nextPortraitScan=now+PortraitInterval;
+                else if(now>=nextPortraitScan){portraitThread=long.MaxValue;nextPortraitScan=0;}
             }
             bool checkLinks=now>=nextThreadCheck && queuedPortraits.Count<=9400;
             bool namesReady=profileNames && direct!=null && direct.NameHints.Reader.TryPeek(out _);
@@ -264,7 +302,8 @@ internal sealed partial class DeviceImport
                     if(!nameOnly)
                     {
                         if(attemptedPortraits.Count>=20000)attemptedPortraits.Clear();
-                        attemptedPortraits[peer]=(Environment.TickCount64+30*60*1000,target.Customer==0);
+                        long interval=target.Photo && target.Customer!=0?PortraitInterval:30*60*1000;
+                        attemptedPortraits[peer]=(Environment.TickCount64+interval,target.Customer==0,target.Customer,"");
                     }
                     var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                     stop.CancelAfter(TimeSpan.FromSeconds(25));

@@ -27,12 +27,12 @@ internal sealed partial class WahaClient
         Text(card,"displayName"),Text(card,"verifiedName"),Text(card,"verifiedBizName"),
         Text(card,"shortName"),Text(card,"formattedName"));
 
-    static string MemberPhoto(JsonElement card)
+    static string MemberPhoto(JsonElement card,bool customerPortrait=false)
     {
         foreach(string field in new[]{"photo","profilePictureURL","profilePictureUrl"})
         {
             string src=Text(card,field);
-            if(src.Length>3*1024*1024 || !src.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase))continue;
+            if(src.Length>(customerPortrait?5_592_440:3*1024*1024) || !src.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase))continue;
             int pos=src.IndexOf(";base64,",StringComparison.Ordinal);
             if(pos is <12 or >24)continue;
             try { return ContactImage(src[(pos+8)..],src[5..pos]); }
@@ -60,18 +60,19 @@ internal sealed partial class WahaClient
 
     // The caller supplies one verified group member or private peer. Do not read the full
     // address book, chat history or a URL returned by the device.
-    internal Task<(string Name,string Photo)> VerifiedProfile(string me,string peer,bool photo,CancellationToken token,bool publicNameOnly=false,bool retryPhoto=false)=>
+    internal Task<(string Name,string Photo)> VerifiedProfile(string me,string peer,bool photo,CancellationToken token,
+        bool publicNameOnly=false,bool retryPhoto=false,bool customerPortrait=false)=>
         Read(async ct=>{
             if(peer==me || !peer.StartsWith('+') || !Digits(peer[1..]) || peer[1]=='0')throw InvalidResponse();
             await RequireSameSession(me,ct).ConfigureAwait(false);
             string query="?contactId="+Uri.EscapeDataString(peer[1..]+"@c.us")+"&session="+session;
-            using var response=await Get("contacts"+query,1024*1024,ct).ConfigureAwait(false);
+            using var response=await Get("contacts"+query,customerPortrait?6*1024*1024:1024*1024,ct).ConfigureAwait(false);
             var card=response.RootElement;
             if(!MatchesMember(card,me,peer,requireId:true))throw InvalidResponse();
             string name=publicNameOnly?GroupLabel(peer,Text(card,"pushname"),Text(card,"pushName"),
                 Text(card,"notify"),Text(card,"verifiedName"),Text(card,"verifiedBizName")):MemberName(card,peer);
-            string image=photo?MemberPhoto(card):"";
-            if(photo && image=="")
+            string image=photo?MemberPhoto(card,customerPortrait):"";
+            if(photo && (image=="" || customerPortrait))
             {
                 // Reserve time for the final account check even if the member
                 // has hidden their portrait or this WAHA engine lacks the route.
@@ -79,15 +80,18 @@ internal sealed partial class WahaClient
                 probe.CancelAfter(timeout/2);
                 try
                 {
-                    var avatar=await GetBytes("contacts/profile-picture"+query,768*1024,probe.Token).ConfigureAwait(false);
+                    string candidate="";
+                    var avatar=await GetBytes("contacts/profile-picture"+query,customerPortrait?6*1024*1024:768*1024,probe.Token).ConfigureAwait(false);
                     if(avatar.Media?.StartsWith("image/",StringComparison.OrdinalIgnoreCase)==true)
-                        image=ContactImage(Convert.ToBase64String(avatar.Body.Span),avatar.Media);
+                        candidate=ContactImage(Convert.ToBase64String(avatar.Body.Span),avatar.Media);
                     else
                     {
                         using var json=ParseJson(avatar.Body);
                         var value=json.RootElement;
-                        if(MatchesMember(value,me,peer,requireId:false))image=MemberPhoto(value);
+                        if(MatchesMember(value,me,peer,requireId:false))candidate=MemberPhoto(value,customerPortrait);
                     }
+                    if(candidate!="" && (image=="" || PortraitImage.TryPixels(candidate)>=PortraitImage.TryPixels(image)))
+                        image=candidate;
                 }
                 catch(OperationCanceledException) when(!ct.IsCancellationRequested)
                 {

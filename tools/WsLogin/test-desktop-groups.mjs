@@ -1101,7 +1101,7 @@ test('desktop monitor has separate roster and change grants and never emits conv
     watch([{jid,token:next}],true,false);
     const roster=await until('roster');
     assert.equal(roster.token,next);
-    assert.equal(roster.complete,false);
+    assert.equal(roster.complete,true);
     assert.deepEqual(roster.people,[{identity:'12025550101@s.whatsapp.net',phone:'+12025550101',role:'admin'}]);
     await directory();
     simulate('pulse');

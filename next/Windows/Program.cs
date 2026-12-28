@@ -224,6 +224,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                     Object.defineProperty(window,'nexusBackupPicker',{value:true});
                     Object.defineProperty(window,'nexusWhatsAppWeb',{value:true});
+                    Object.defineProperty(window,'nexusWebCache',{value:true});
                     """);
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                 (() => {
@@ -420,6 +421,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 {
                     workspaceOpen = false;
                     workspaceEpoch++;
+                    StopCache();
                     webChat?.Close();
                     ClearWindows();
                 }
@@ -468,6 +470,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             {
                 workspaceEpoch++;
                 workspaceOpen = localSession = false;
+                StopCache();
                 ClearWindows();
                 try { webChat?.ForgetAll(); }
                 catch (Exception) { window.Title = Title + " · 网页缓存清理失败，请在手机上检查关联设备"; }
@@ -526,11 +529,16 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         {
             var wasLocal = localSession;
             localSession = false;
+            StopCache();
             if (action == "session.demo") closeToTray = true;
             if (wasLocal && notices != null) await notices.ClearAsync();
             else notices?.Routes.Lock();
         }
-        else if (action is "session.create" or "session.unlock") localSession = scope.Folder == null;
+        else if (action is "session.create" or "session.unlock")
+        {
+            localSession = scope.Folder == null;
+            if(localSession)StartCache(result.GetProperty("session").GetString()!);
+        }
         else if (action == "desk.alerts")
         {
             if (localSession || scope.Folder != null)
@@ -551,6 +559,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     {
         if (closing || failed) return;
         failed = true;
+        StopCache();
         webChat?.Close();
         ClearWindows();
         RemoveTray();
@@ -594,6 +603,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     {
         if (closeRequested) return;
         closeRequested = true;
+        StopCache();
         webChat?.Close();
         ClearWindows();
         await Task.Yield();
