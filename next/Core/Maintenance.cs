@@ -444,13 +444,22 @@ public static partial class Maintenance
             protectedReset=sql.Id("SELECT verifier IS NOT NULL FROM maintenance_local WHERE id=1")==1,
             policy.minutes,policy.copies,policy.last};
     }
-    private static SqliteConnection Open(string path,string key,bool readOnly=false,bool create=true)
+    private static SqliteConnection Open(string path,string key,bool readOnly=false,bool create=true,bool immutable=false)
     {
         if (path!=":memory:" && key.Length==0) throw new InvalidOperationException("无法使用未加密的备份。");
-        var copy=new SqliteConnection(new SqliteConnectionStringBuilder {
+        // SQLite needs both the extended Win32 prefix and a VFS with room for the full path.
+        // Include the journal suffix when staging a new copy. Only extend local drive paths.
+        bool extended=OperatingSystem.IsWindows() && path.Length+(readOnly?0:"-journal".Length)>=260 &&
+            Path.GetPathRoot(path) is {Length:3};
+        if (extended) path=@"\\?\"+Path.GetFullPath(path);
+        // Escape the '?' in the Win32 prefix so it cannot start the SQLite URI query.
+        if (immutable) path=(extended?"file:"+Uri.EscapeDataString(path):new Uri(path).AbsoluteUri)+"?immutable=1";
+        var options=new SqliteConnectionStringBuilder {
             DataSource=path,Password=key,Pooling=false,ForeignKeys=true,
             Mode=readOnly ? SqliteOpenMode.ReadOnly : create ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite
-        }.ToString());
+        };
+        if (extended) options.Vfs="win32-longpath";
+        var copy=new SqliteConnection(options.ToString());
         try
         {
             copy.Open();
@@ -1401,7 +1410,7 @@ public static partial class Maintenance
                 throw new InvalidDataException("备份摘要不一致，请保留原件并另选一份快照。");
             closed.ThrowIfCancellationRequested();
             // Read the single encrypted file without allowing SQLite to create sidecar files.
-            using var source=Open(new Uri(path).AbsoluteUri+"?immutable=1",key,true);
+            using var source=Open(path,key,readOnly:true,immutable:true);
             using var registration=closed.Register(()=>SQLitePCL.raw.sqlite3_interrupt(source.Handle));
             var saved=new ModuleDb(source);
             long version=saved.Id("PRAGMA user_version");

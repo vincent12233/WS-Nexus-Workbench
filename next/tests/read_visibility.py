@@ -139,6 +139,8 @@ def exercise(context, home, runtime, call):
 
 if __name__ == "__main__":
     with temporary_device(FAKE) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call, sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=which("chromium"))
+        # The standalone headless shell can keep both tabs focused. Exercise real tab focus
+        # with the full Chromium binary even when it isn't linked on PATH (e.g. Windows).
+        browser = pw.chromium.launch(executable_path=which("chromium") or pw.chromium.executable_path)
         exercise(browser.new_context(offline=True, viewport=dict(width=1366, height=800)), home, runtime, call)
         browser.close()
