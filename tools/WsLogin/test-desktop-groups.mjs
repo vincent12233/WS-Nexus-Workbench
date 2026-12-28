@@ -124,7 +124,7 @@ export default function makeSocket(config){
         if(event==='room-key'){roomKey('12025550199:4@s.whatsapp.net','app-key');mark('room-key-end');return;}
         if(event==='replace-owner'){config.auth.creds.me={id:'changed'};mark('replaced-owner');return;}
         if(event?.frameMiB){
-            const attrs=event.phone?{from:owner,category:'peer',id:'control'}:{from:jid,id:event.id};
+            const attrs=event.phone?{from:owner,category:'peer',id:'control'}:{from:event.from??jid,id:event.id};
             ws.emit('CB:message',{attrs,content:[{tag:'enc',content:Buffer.alloc(event.frameMiB*1024*1024)}]});
             mark('frame-end');
             return;
@@ -188,7 +188,7 @@ export default function makeSocket(config){
             return;
         }
         if(event?.advance){
-            globalThis.advanceTimers(event.advance);
+            globalThis.advanceTimers(event.advance,event.deferTimers);
             setImmediate(()=>mark('advanced'));
             return;
         }
@@ -509,8 +509,9 @@ const timerHook=`
         return timer;
     };
     globalThis.clearTimeout=t=>{if(!timers.delete(t))cancel(t)};
-    globalThis.advanceTimers=ms=>{
+    globalThis.advanceTimers=(ms,defer)=>{
         now+=ms;
+        if(defer)return;
         for(const [timer,task] of [...timers])if(task.at<=now && timers.delete(timer))task.run();
     };
 `;
@@ -3403,6 +3404,57 @@ test('oversized first frame retains only a bounded warning pending renewed group
     write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
     assert.equal(packets.filter(p=>p.state==='group-discovery-gap').length,1);
     assert(!packets.some(p=>p.state==='group-text'));
+});
+
+test('all-room discovery preserves a later group and its overflow after the first group expires',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets}=await run(t,true,false,{clock:true});
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    simulate({frameMiB:1,id:'unlisted',from:'987654321@g.us'});await until('frame-end');
+    await advance(15000);await advance(15000);await advance(10000);
+    simulate({frameMiB:1,id:'later'});await until('frame-end');
+    simulate({frameMiB:9,id:'too-large'});await until('frame-end');
+    await advance(6000);
+    assert.equal(packets.filter(p=>p.state==='group-discovery').length,4);
+    assert(!packets.some(p=>p.state==='group-text'||p.state==='group-discovery-gap'));
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>[p.id,p.token]),[['later',token]]);
+    assert.deepEqual(packets.filter(p=>p.state==='group-discovery-gap').map(p=>[p.jid,p.token]),[[jid,token]]);
+    await advance(60000);
+    assert.equal(packets.filter(p=>p.state==='group-discovery').length,4);
+});
+
+test('all-room discovery expires each frame without extending older frames or alerts',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets}=await run(t,true,false,{clock:true});
+    write({action:'watch-groups',allRooms:true,groups:[]});await directory();
+    simulate({frameMiB:1,id:'first'});await until('frame-end');
+    simulate({frameMiB:9,id:'old-overflow'});await until('frame-end');
+    simulate({advance:40000});await until('advanced');
+    simulate({frameMiB:1,id:'second'});await until('frame-end');
+    simulate({advance:5000});await until('advanced');
+    await directory();
+    write({action:'watch-groups',allRooms:true,groups:[{jid,token}]});await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['second']);
+    assert(!packets.some(p=>p.state==='group-discovery-gap'));
+});
+
+test('all-room discovery enforces expiry and frees capacity even before delayed timers run',{timeout:10000},async t=>{
+    const {until,write,simulate,directory,packets}=await run(t,true,false,{clock:true});
+    const grant=groups=>write({action:'watch-groups',allRooms:true,groups});
+    const frame=async(id,frameMiB)=>{simulate({frameMiB,id});await until('frame-end');};
+    const stall=async()=>{simulate({advance:45000,deferTimers:true});await until('advanced');};
+    grant([]);await directory();
+    await frame('expired',8);await frame('expired-alert',1);
+    await stall();await directory();
+    grant([{jid,token}]);await directory();
+    assert(!packets.some(p=>p.state==='group-text'||p.state==='group-discovery-gap'));
+    grant([]);await directory();
+    await frame('expired-again',8);await stall();
+    await frame('current',1);await directory();
+    grant([{jid,token}]);await directory();
+    assert.deepEqual(packets.filter(p=>p.state==='group-text').map(p=>p.id),['current']);
+    assert(!packets.some(p=>p.state==='group-discovery-gap'));
 });
 
 test('all-room discovery cannot replay after revocation, expiry or under a manual watch',{timeout:10000},async t=>{

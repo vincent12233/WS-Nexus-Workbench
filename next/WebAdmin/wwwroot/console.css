@@ -102,6 +102,13 @@ main { max-width: 1320px; margin-inline: auto; padding: 30px var(--gutter) 56px;
 .device > .icon, .empty > .icon { width: 48px; height: 48px; border-radius: 14px; padding: 12px; background: var(--wash); color: var(--accent) }
 .device h2 { font-size: 18px }
 .device p { margin-top: 4px; font-size: 13px }
+.device-filters { display: flex; flex-wrap: wrap; gap: 8px }
+.device-filters [data-scope="review"], .reason { color: #854b08 }
+.device-filters [aria-pressed="true"] { background: var(--wash); border-color: #9997e6; color: #3931a2; font-weight: 600 }
+.panel .device-filters { margin: 16px 0 8px }
+.filter-hint { margin-bottom: 16px }
+.channel-review { margin-top: 14px }
+.channel-review div + div { margin-top: 5px }
 .expand { flex: 1; min-width: 0 }
 .expand .row { justify-content: start }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-inline: 0 }
@@ -193,6 +200,8 @@ dialog .warning { font-size: 13px }
   .device { flex-wrap: wrap }
   .device .expand { flex-basis: 65% }
   .device button { width: 100% }
+  .device-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .device-filters button { white-space: normal; padding-inline: 5px; font-size: 13px }
   h1 { font-size: 22px }
   .metrics { grid-template-columns: 1fr 1fr; row-gap: 24px }
   .metric { padding-left: 20px }

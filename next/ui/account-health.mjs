@@ -30,8 +30,7 @@ export function accountHealth(rows,connections,offline=false) {
     const failed=!!(!offline&&enabled&&!live&&matches(failure))
     const connected=isConnected(live,row.role)
     const health=receptionState({rows:live?[live]:[],errors:failed?[failure]:[]})
-    const reasons=[health.alert&&health.description,live?.readUnconfirmed>0&&!live.readIssue&&'回执未确认',
-      live?.unresolvedLids>0&&'号码待识别'].filter(Boolean)
+    const reasons=[health.alert&&health.description,live?.unresolvedLids>0&&'号码待识别'].filter(Boolean)
     return {row,status,enabled,connected,live,failed,issue:reasons.join('，'),attention:reasons.length>0,
       idle:!!(enabled&&row.binding&&row.scope==='all'&&!devices.has(row.code)),hasThreads:row.threads>0}
   })
