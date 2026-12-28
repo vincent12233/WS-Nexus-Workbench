@@ -33,14 +33,58 @@ const actions = {
   login:'登录', logout:'退出', 'staff-add':'添加员工','staff-change':'更新员工','staff-remove':'移除员工', recovery:'恢复保护', invite:'生成配对码', cancel:'取消配对码',
   pair:'设备已配对', revoke:'撤销设备访问', settings:'保存设备设置', disconnect:'设备解除配对', applied:'设备确认设置'
 }
-const recent = d => d.lastSeen && Date.now() - Date.parse(d.lastSeen) < 150000
 const badge = (text, state = '') => el('span', 'badge ' + state, text)
-const state = d => !d.lastSeen ? badge('等待首次上报') : recent(d) ? badge('近期上报', 'green') : badge('上报超时', 'amber')
+const state = check => check.fresh ? badge('近期上报', 'green') : badge(check.label, 'amber')
 const synced = d => !d.settings ? badge('暂无设置') : d.revision === d.reportedRevision ? badge('已确认', 'green') : badge('待设备确认', 'amber')
 const heading = (title, trailing) => el('div', 'row', el('h2', '', title), trailing)
 const empty = (title, hint, control) => el('section', 'panel empty', icon('monitor'), el('h2', '', title), el('p', '', hint), control)
 const item = (name, value) => el('div', 'datum', el('dt', '', name), el('dd', '', value))
 const pending = invites => invites.filter(i => Date.parse(i.expiresAt) > Date.now())
+
+const scopes = {all:'全部设备', review:'消息待核对', stale:'上报超时', missing:'缺少渠道数据'}
+// Pending reads are in transit. Silence and the age of a message are never
+// evidence of a gap. Only the last server-received snapshot can raise a flag.
+function assess(d, now) {
+  if (!d.lastSeen) return {kind:'missing', label:'等待首次上报'}
+  const age = now - Date.parse(d.lastSeen)
+  if (!Number.isFinite(age) || age < 0) return {kind:'missing', label:'上报时间待核实'}
+  if (age >= 150000) return {kind:'stale', label:'上报超时'}
+  const channels = d.status?.channels
+  if (!channels?.length) return {kind:'missing', fresh:true}
+  const reasons = []
+  for (const row of channels) {
+    const issues = [
+      row.pendingSend > 0 && '发送结果未知 ' + count(row.pendingSend) + ' 条',
+      row.reviewWindows > 0 && '断线待核对 ' + count(row.reviewWindows) + ' 次',
+      row.unconfirmedRead > 0 && '已读未确认 ' + count(row.unconfirmedRead) + ' 条'
+    ].filter(Boolean)
+    if (issues.length) reasons.push(roles[row.role] + ' · ' + issues.join('，'))
+  }
+  return {kind:reasons.length ? 'review' : 'clear', fresh:true, reasons}
+}
+
+export function deviceSummary(devices, now = Date.now()) {
+  const totals = {all:devices.length, review:0, stale:0, missing:0}
+  const rows = devices.map(device => {
+    const check = assess(device, now)
+    if (check.kind !== 'clear') totals[check.kind]++
+    return {device, check}
+  })
+  return {totals, rows}
+}
+
+function filterDevices(totals, go, active) {
+  const filters = Object.keys(scopes).map(key => {
+    const control = button(scopes[key] + ' ' + count(totals[key]), () => go('devices', undefined, key))
+    control.dataset.scope = key
+    if (active) control.setAttribute('aria-pressed', String(active === key))
+    return control
+  })
+  const bar = el('div','device-filters', ...filters)
+  bar.setAttribute('role','group')
+  bar.setAttribute('aria-label','按设备状态筛选')
+  return bar
+}
 
 function bytes(n) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
@@ -88,37 +132,46 @@ export function enterprise(data, edit, remove) {
   return nodes
 }
 
-function channels(rows) {
+function channels(rows, check) {
   if (!rows) return el('section','panel',heading('渠道汇总'),el('p','blank','请在新版桌面端的 Web 管理中开启渠道汇总。'))
-  if (!rows.length) return null
-  const table = el('table','',el('thead','',el('tr','',...['渠道','实时新增','历史补收','今日导入','上次实时新增','发送待核对','已读排队','已读未确认','待核对断线'].map(label=>el('th','',label)))),
+  if (!rows.length) return el('section','panel',heading('渠道汇总'),el('p','blank','此次快照没有可统计的消息渠道。'))
+  const table = el('table','',el('thead','',el('tr','',...['渠道','实时新增','历史补收','今日导入','上报时距上次新增','发送待核对','已读排队','已读未确认','待核对断线'].map(label=>el('th','',label)))),
     el('tbody','',...rows.map(row=>el('tr','',el('th','',roles[row.role]),
       ...[row.live,row.recovered,row.imported].map(value=>el('td','',count(value))),
-      el('td','',row.lastLiveMinutes==null?'暂无':row.lastLiveMinutes===0?'刚刚':row.lastLiveMinutes+' 分钟前'),
-      ...[row.pendingSend,row.pendingRead,row.unconfirmedRead,row.reviewWindows].map(value=>el('td','',value?badge(count(value),'amber'):'0'))))))
+      el('td','',row.lastLiveMinutes==null?'暂无':row.lastLiveMinutes===0?'不足 1 分钟':row.lastLiveMinutes+' 分钟'),
+      ...['pendingSend','pendingRead','unconfirmedRead','reviewWindows'].map(key=>el('td','',
+        check.fresh && key !== 'pendingRead' && row[key] ? badge(count(row[key]),'amber') : count(row[key])))))))
   table.setAttribute('aria-label','渠道汇总')
-  return el('section','panel',heading('渠道汇总'),el('div','table-wrap',table),
+  return el('section','panel',heading('渠道汇总',!check.fresh ? badge('历史快照') : null),
+    check.kind === 'review' ? el('div','warning channel-review',
+      ...check.reasons.map(reason => el('div','',reason)),
+      el('div','','请在这台设备的「消息同步中心」核对记录。发送结果未知时，请先对照手机再决定是否重发。')) : null,
+    el('div','table-wrap',table),
     el('small','','以上次上报为准。实时、补收和已读按当前后台接收任务累计，任务重启会重置。今日导入按设备当地消息日期统计旧记录。发送和断线待核对来自本地记录。未确认数量不代表手机未读条数。'))
 }
 
-export function overview(d, go, canEdit) {
+export function overview(d, go, canEdit, summary) {
   const status = d.status
+  const check = summary.rows.find(row => row.device === d).check
+  const filters = filterDevices(summary.totals, go)
   const head = el('section', 'panel device', icon('monitor'),
-    el('div', 'expand', heading(d.name, state(d)),
+    el('div', 'expand', heading(d.name, state(check)),
       el('p', '', '最近上报 · ' + time(d.lastSeen))),
     canEdit ? button('设备设置', () => go('preferences'), '', 'sliders') : null)
-  if (!status) return [head, empty('等待设备上报', '请在已配对的桌面端解锁工作区，稍后刷新本页。')]
+  if (!status) return [filters, head, empty('等待设备上报', '请在已配对的桌面端解锁工作区，稍后刷新本页。')]
   const totals = key => status.accounts.reduce((sum, a) => sum + a[key], 0)
   const frequency = status.backupMinutes
   return [
-    head,
-    !recent(d) ? el('p', 'warning', '超过 150 秒未上报。设备可能已锁定、退出或断网。以下为最后一次快照。') : null,
+    filters, head,
+    !check.fresh ? el('p', 'warning', check.kind === 'stale'
+      ? '超过 150 秒未上报。设备可能已锁定、退出或断网。以下为最后一次快照。'
+      : '上报时间无法核实。以下只显示历史快照，请检查时间并刷新。') : null,
     el('section', 'panel metrics',
       metric('在线账号', totals('online'), totals('total'), 'signal'),
       metric('可接收账号', totals('authorized'), totals('total'), 'shield'),
       metric('当日接收', status.received, null, 'receive'),
       metric('当日发送', status.sent, null, 'send')),
-    channels(status.channels),
+    channels(status.channels, check),
     el('div', 'split',
       el('section', 'panel', heading('账号状态'),
         accountsTable(status.accounts),
@@ -134,15 +187,20 @@ export function overview(d, go, canEdit) {
   ]
 }
 
-export function devices(data, go, revoke, canEdit) {
+export function devices(data, go, revoke, canEdit, summary, scope) {
   const invites = pending(data.invites)
+  const rows = summary.rows.filter(row => scope === 'all' || row.check.kind === scope)
   return [
     el('section', 'panel', heading('已配对设备', el('small', '', data.devices.length + ' 台')),
-      !data.devices.length ? el('p', 'blank', '还没有设备完成配对。') : null,
-      ...data.devices.map(d => el('div', 'line',
-        el('div', 'expand', heading(d.name, state(d)), el('small', '', '配对于 ' + time(d.pairedAt)),
-          el('small', '', '最近上报 ' + time(d.lastSeen))),
-        el('div', 'buttons', button('查看', () => go('home', d.id)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
+      filterDevices(summary.totals, go, scope),
+      el('small','filter-hint','仅按最近 150 秒内上报的渠道汇总判断消息待核对项。未上报与没有新消息均不能说明漏信。'),
+      !rows.length ? el('p', 'blank', data.devices.length ? '没有符合筛选条件的设备。' : '还没有设备完成配对。') : null,
+      ...rows.map(({device:d,check}) => el('div', 'line',
+        el('div', 'expand', heading(d.name, state(check)), el('small', '', '配对于 ' + time(d.pairedAt)),
+          el('small', '', '最近上报 ' + time(d.lastSeen)),
+          check.kind === 'missing' && check.fresh ? el('small','','暂无渠道汇总') : null,
+          ...(check.reasons || []).map(reason => el('small','reason',reason))),
+        el('div', 'buttons', button(check.kind === 'review' ? '查看待核对项' : '查看', () => go('home', d.id)), canEdit ? button('设置', () => go('preferences', d.id)) : null,
           revoke ? button('撤销访问', () => revoke(d, false), 'risk') : null)))),
     el('section', 'panel', heading('待配对', el('small', '', invites.length + ' 个')),
       !invites.length ? el('p', 'blank', '当前没有有效的配对码。') : null,

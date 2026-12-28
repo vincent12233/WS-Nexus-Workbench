@@ -1,3 +1,4 @@
+import { SupportReportButton } from './support-report.jsx'
 import { ConnectionPicker } from './connection-picker.jsx'
 import { accountHealth, accountStatus } from './account-health.mjs'
 import { seatRole } from './reception-state.mjs'
@@ -526,12 +527,6 @@ function LogDetail({row:r,go,openChat,close}) {
 }
 
 function Logs(props) {
-  const [support,setSupport]=useState('')
-  async function previewSupport(){
-    setFailure('')
-    try { setSupport((await call('maintenance.supportReport')).text) }
-    catch(e) { setFailure(e.message) }
-  }
   const defaults={account:props.selected??null,mode:'',from:'',to:'',category:'',result:'',verb:'',objectType:'customerId',objectNumber:'',search:''}
   const [args,apply]=useFilter(defaults)
   const [selected,show]=useState(null)
@@ -605,7 +600,7 @@ function Logs(props) {
       <button class="btn" disabled={!logs?.rows?.length||logs.pending} onClick={()=>exportCsv('操作记录',headers,logs.rows.map(values))}>导出本页</button>
       {progress==null?<button class="btn" disabled={!logs?.total||logs.pending} onClick={exportAll}>导出筛选结果</button>:
         <button class="btn" aria-busy="true" onClick={cancel}>取消导出 · {progress}/{logs?.total}</button>}
-      {!props.demo&&!trial&&<button class="btn" onClick={previewSupport}>生成售后报告</button>}
+      {!props.demo&&!trial&&<SupportReportButton/>}
       {!props.demo&&!trial&&<button class="btn" title="仅含时间、组件状态和错误代码，不含消息、号码或密钥" onClick={exportRunLog}>导出运行日志</button>}
     </div>
     {failure&&error(failure)}
@@ -631,14 +626,6 @@ function Logs(props) {
       <td class="mt-detail"><div class="mt-log-summary">{r.customer && r.customer+' · '}{r.detail}</div></td>
       <td><div class="row-actions"><button class="btn" onClick={()=>show(r)}>详情</button></div></td>
     </tr>}/>
-    {support && <Modal title="售后报告预览" close={()=>setSupport('')} wide>
-      <p class="mt-hint">仅在本机生成，包含系统版本、资源占用和匿名连接统计。请先核对内容，再自行交给售后。</p>
-      <pre style={{whiteSpace:'pre-wrap',overflow:'auto',maxHeight:'45vh',lineHeight:1.7}}>{support}</pre>
-      <div class="row-actions">
-        <button class="btn" onClick={()=>setSupport('')}>关闭</button>
-        <button class="btn primary" onClick={()=>downloadFile('WS-Nexus-售后诊断.txt','\uFEFF'+support,'text/plain;charset=utf-8')}>保存报告</button>
-      </div>
-    </Modal>}
     {selected && <LogDetail {...props} row={selected} close={()=>show(null)}/>}
   </>
 }

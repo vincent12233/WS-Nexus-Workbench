@@ -3,7 +3,8 @@ import {call} from './api.js'
 import {boxNames} from './data.js'
 import {ActiveConnections} from './device.jsx'
 import {Modal} from './modules.jsx'
-import {readGuidance,recoveryStatus,syncAccounts} from './reception-state.mjs'
+import {SupportReportButton} from './support-report.jsx'
+import {readGuidance,recoveryStatus,syncAccounts,matchesSyncFilter} from './reception-state.mjs'
 import {CircleAlert,RotateCcw,Radio,Send,Search,X} from './icons.js'
 import {SearchInput} from './search-input.jsx'
 import './sync-center.css'
@@ -168,9 +169,10 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
   const [failed,showFailures]=useState(false)
   const gap=r?.gap
   const recent=r?.lastLive||r?.lastComplete
-  const receiving=!r?'未接收':room?(r.allRooms?'全部群聊 · ':'已选 ')+(r.watching?.length||0)+' 个群':
+  const receiving=!r?'未接收':room&&!r.catalogReady?'正在读取群目录':room?(r.allRooms?'全部群聊 · ':'已选 ')+(r.watching?.length||0)+' 个群':
     r.peer?'指定私聊':r.knownOnly?'指定范围':r.includeArchived?'含归档私聊':'当前授权范围'
-  const readMode=!item.connected?'未连接':r.autoRead?'回传已开启':'仅本地阅读'
+  const readMode=!item.connected?'未连接':r.autoRead?'回传已开启':
+    r.readPause==='locked'||r.readPause==='reconnect'?'回传已暂停':'仅本地阅读'
   const recovery=recoveryStatus(item)
   const readHint=readGuidance(r)
   const actions=r||item.stopped
@@ -187,12 +189,12 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
       <div><dt>断线与补收</dt><dd>{recovery}</dd>
         {r&&<small>{r.transport==='device'?'实时 '+r.liveReceived+' · 历史 '+r.historyReceived:'新增 '+r.added} · 去重 {r.duplicate}</small>}
         {(r?.replayed>0||r?.replayDuplicates>0)&&<small>其中暂存恢复 {r.replayed} · 已去重 {r.replayDuplicates}</small>}</div>
-      <div><dt>发送</dt><dd>{item.canSend?'已授权发送':item.connected?'仅接收':'不可发送'}</dd>
+      <div><dt>发送</dt><dd>{item.canSend?'已授权发送':item.ready?'仅接收':'暂不可发送'}</dd>
         {item.outgoing&&<small class={item.unconfirmed?'sync-warn':''}>{item.outgoing}</small>}</div>
       <div><dt>手机已读</dt><dd>{readMode}</dd>{item.receipts&&<small>{item.receipts}</small>}
         {r?.readSynced>0&&<small>其他设备读过 {r.readSynced} 条</small>}</div>
     </dl>
-    {health.description&&<p class={health.alert?'sync-warn':''}>{health.description}</p>}
+    {health.description&&<p class={health.alert?'sync-warn':''}>{health.description}{item.pollingHint&&'。'+item.pollingHint}</p>}
     {readHint&&!details&&<p class="sync-warn">{readHint}{item.connected&&!r.autoRead&&<button type="button"
       class="link" onClick={()=>expand(true)}>查看已读设置</button>}</p>}
     {r?.unresolvedLids>0&&<p class="sync-warn">{r.unresolvedLids} 个会话的号码待核实。</p>}
@@ -205,13 +207,16 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
     <GapControl {...{item,notify}}/>
     {item.gapCount>0&&<GapReminder key={item.gapId} {...{item,notify,reload}}/>}
     {r&&!gap?.supported&&<small>当前连接不支持按断线区间请求文字，请对照手机核对。</small>}
-    {room&&r?.catalogReady&&!r.allRooms&&!r.watching?.length&&<p>请进入会话列表，在「在线群目录」选择要接收的群。</p>}
+    {!r&&!item.stopped&&<p>未检测到当前账号的接收任务。请到账号管理核对登录和接收设置。</p>}
+    {room&&item.connected&&r.catalogReady&&r.allRooms&&!r.watching?.length&&
+      <p>已启用全部群聊接收，目前目录中没有可接收的群。若手机上已入群，请在会话列表核对在线群目录。</p>}
+    {room&&item.connected&&r.catalogReady&&!r.allRooms&&!r.watching?.length&&<p>请进入会话列表，在「在线群目录」选择要接收的群。</p>}
     {details&&actions&&<ActiveConnections inChat connections={{rows:r?[r]:[],errors:item.stopped?[item.stopped]:[]}} go={go} notify={notify}/>}
   </article>
 }
 
 export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false}){
-  const [accounts,update]=useState(null)
+  const [snapshot,update]=useState(null)
   const [filter,choose]=useState(sends?'sends':'all')
   const withFailures=filter==='sends'
   const [query,search]=useState('')
@@ -224,28 +229,37 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
     async function load(){
       try{
         const {rows}=await call('device.syncOverview',{withFailures})
-        if(live){update(rows);warn('')}
+        if(live){update({rows,withFailures});warn('')}
       }catch(e){if(live){update(null);warn(e.message)}}
       if(live)timer=setTimeout(load,withFailures?15000:3000)
     }
     load()
     return ()=>{live=false;clearTimeout(timer)}
   },[refresh,withFailures])
+  // Failure history is intentionally loaded only on the sends tab. A
+  // lightweight snapshot can't prove that there were no failures.
+  const accounts=snapshot?.rows
+  const loading=!accounts||(withFailures&&!snapshot.withFailures)
   const all=syncAccounts(accounts||[],connections)
   const attention=all.filter(a=>a.alert).length
   const term=query.trim().toLowerCase()
-  const rows=all.filter(a=>(filter==='all'||(filter==='sends'?a.unconfirmed>0||a.failed>0:filter==='alert'?a.alert:a.role===filter))&&
+  const empty={
+    sends:'暂无待核对的发送记录。',alert:'暂无需要核对的异常。',
+    receive:'暂无需要排查的接收账号。',reads:'暂无需要核查的已读回传。'
+  }
+  const rows=all.filter(a=>matchesSyncFilter(a,filter)&&
     (!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term)))
   return <Modal title="消息同步中心" wide close={close}>
     <section class="sync-hub">
       <div class="sync-head">
         {accounts&&<><strong><Radio/>{all.filter(a=>a.connected).length} / {all.length} 已连接</strong>
+          <span>{all.filter(a=>a.ready).length} 个接收就绪</span>
           <span><Send/>{all.filter(a=>a.canSend).length} 个可发送</span>
           <span class={attention?'sync-warn':''}><CircleAlert/>{attention} 个需留意</span></>}
         <button class="link" onClick={()=>reload(n=>n+1)}><RotateCcw/>刷新状态</button>
       </div>
       <div class="sync-tabs" role="group" aria-label="筛选同步状态">
-        {Object.entries({all:'全部',alert:'需留意',sends:'发送异常',...boxNames}).map(([key,title])=>
+        {Object.entries({all:'全部',alert:'需留意',receive:'接收排查',sends:'发送异常',reads:'已读待查',...boxNames}).map(([key,title])=>
           <button type="button" key={key} aria-pressed={filter===key} onClick={()=>choose(key)}>{title}</button>)}
         <div class="sync-find">
           <Search/><SearchInput type="search" aria-label="搜索同步账号" value={query} maxLength={120} placeholder="搜索账号或渠道"
@@ -253,12 +267,15 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
           {query&&<button type="button" aria-label="清空账号搜索" onClick={()=>search('')}><X/></button>}
         </div>
       </div>
-      {error?<p class="sync-warn" role="alert">{error}</p>:!accounts?<p role="status">正在读取同步状态…</p>:
-        !rows.length?<p role="status">{!all.length?'暂无已启用接收的账号。':term?'当前筛选下没有匹配的账号。':filter==='sends'?'暂无待核对的发送记录。':filter==='alert'?'暂无需要核对的异常。':'该渠道暂无已启用接收的账号。'}</p>:
+      {filter==='receive'&&<p class="sync-help">显示未连接、接收范围尚未就绪、补收和附件待核对的账号。没有新来信本身不会触发提醒。</p>}
+      {filter==='reads'&&<p class="sync-help">显示因锁定或重连暂停回传，以及有回传异常的账号。主动选择仅本地阅读的账号无需处理。</p>}
+      {error?<p class="sync-warn" role="alert">{error}</p>:loading?<p role="status">{withFailures?'正在核对最近 7 天的发送记录…':'正在读取同步状态…'}</p>:
+        !rows.length?<p role="status">{!all.length?'暂无已启用接收的账号。':term?'当前筛选下没有匹配的账号。':empty[filter]||'该渠道暂无已启用接收的账号。'}</p>:
         rows.map(item=><SyncRow key={JSON.stringify([item.role,item.account,item.generation,item.device?.ticket])}
           {...{item,go,notify,inspect,openThread}} reload={()=>reload(n=>n+1)}/>)}
       <p class="sync-help">接收和已读统计仅限本次连接。已提交表示设备已发出同步请求，手机上的未读数请以手机为准。待核对的发送记录在断线后保留。</p>
       <div class="form-actions">
+        <SupportReportButton/>
         <button class="btn" onClick={()=>go('accounts',{tab:'accounts'})}>账号管理</button>
         <button class="btn primary" onClick={connect}>关联设备</button>
       </div>

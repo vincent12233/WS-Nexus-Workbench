@@ -1,10 +1,11 @@
-import {el, button, time, overview, devices, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
+import {el, button, time, overview, devices, deviceSummary, audit, preferences, welcome, enterprise, staffRoles} from './views.js'
 
 const byId = id => document.getElementById(id)
 const workspace = byId('workspace'), modal = byId('modal'), entry = byId('entry')
 const picker = byId('picker'), content = byId('content'), login = byId('login')
 const tabs = document.querySelectorAll('[data-tab]')
 let data, tab = 'home', selected = '', dirty = false, busy = false, generation = 0
+let deviceScope = 'all'
 let flashTimer, codeTimer
 
 async function api(path, body) {
@@ -49,6 +50,7 @@ function loginPage(message = '') {
   dirty = false
   selected = ''
   tab = 'home'
+  deviceScope = 'all'
   content.replaceChildren()
   picker.replaceChildren()
   byId('identity').textContent='Web 管理中心'
@@ -61,6 +63,7 @@ function loginPage(message = '') {
 }
 
 function show() {
+  const focusedScope = document.activeElement?.dataset?.scope
   const owner = data?.user.role === 'owner'
   const canEdit = !!data && data.user.role !== 'viewer' && !data.expired
   const canAdd = owner && !data.expired
@@ -83,12 +86,12 @@ function show() {
   selected = d?.id || ''
   picker.replaceChildren(...data.devices.map(row => new Option(row.name, row.id, false, selected === row.id)))
   let nodes
-  if (tab === 'devices') nodes = devices(data, navigate, owner ? revoke : null, canEdit)
+  if (tab === 'devices') nodes = devices(data, navigate, owner ? revoke : null, canEdit, deviceSummary(data.devices), deviceScope)
   else if (tab === 'enterprise') nodes = enterprise(data, editStaff, removeStaff)
   else if (tab === 'audit') nodes = [audit(data.audit)]
   else if (!d) nodes = [canAdd ? welcome(addDevice, navigate, data.invites) :
     el('p','panel', '暂无已配对设备，请联系企业管理员。')]
-  else if (tab === 'home') nodes = overview(d, navigate, canEdit)
+  else if (tab === 'home') nodes = overview(d, navigate, canEdit, deviceSummary(data.devices))
   else nodes = preferences(d, save, value => { dirty = value }, owner)
   const expiry = data.license.expiresAt
   if (expiry && (data.expired || Date.parse(expiry) - Date.now() <= 14*86400000)) {
@@ -98,22 +101,25 @@ function show() {
     nodes.unshift(alert)
   }
   content.replaceChildren(...nodes.filter(Boolean))
+  if (focusedScope) content.querySelector('[data-scope="' + focusedScope + '"]')?.focus({preventScroll:true})
 }
 
 function leave() {
   return !dirty || window.confirm('设备设置尚未保存，放弃本次更改？')
 }
 
-function navigate(page, id = selected) {
+function navigate(page, id = selected, scope = 'all') {
   if (!leave()) {
     picker.value = selected
     return
   }
   tab = page
   selected = id
+  deviceScope = scope
   dirty = false
   show()
-  byId('main').focus({preventScroll:true})
+  const target = content.querySelector('.device-filters [aria-pressed="true"]') || byId('main')
+  target.focus({preventScroll:true})
   window.scrollTo(0, 0)
 }
 
@@ -136,7 +142,11 @@ async function refresh(auto = false) {
   } catch (error) {
     if (ticket !== generation) return
     if (error.status === 401) loginPage('登录已过期，请重新登录。')
-    else alertUser(error.message + (data ? ' 当前保留上一次读取的数据。' : ''))
+    else {
+      alertUser(error.message + (data ? ' 当前保留上一次读取的数据。' : ''))
+      // Age the cached snapshots even while the management API is unreachable.
+      if (data && (tab === 'home' || tab === 'devices')) show()
+    }
   } finally {
     if (ticket === generation) byId('reload').disabled = false
   }

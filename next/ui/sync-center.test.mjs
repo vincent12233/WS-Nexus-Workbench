@@ -92,3 +92,98 @@ test('selected rooms remain available on an old archive wait, without broadening
     assert.equal(find(role).canSend,false)
   }
 })
+
+test('connection and receive readiness are different, including all-groups mode',()=>{
+  const live={...online,role:'support',account:'S',allRooms:true,watching:[]}
+  const [offline,loading,empty,watching]=[null,live,{...live,catalogReady:true},{...live,catalogReady:true,watching:[1]}].map(
+    row=>state.syncAccounts([desk[1]],{rows:row?[row]:[],errors:[]})[0])
+  assert.equal(loading.status,'读取群目录')
+  assert.equal(empty.status,'暂无可接收群')
+  assert.equal(empty.connected,true)
+  assert.equal(empty.canSend,false)
+  assert.equal(empty.alert,false)
+  assert.doesNotMatch(state.recoveryStatus(empty),/缺口/)
+  assert.deepEqual([offline,loading,empty,watching].map(r=>r.ready),[false,false,false,true])
+  assert.deepEqual([offline,loading,empty,watching].map(r=>r.receiveReview),[true,true,true,false])
+  assert.equal(state.receptionState({rows:[empty.device]}).alert,false)
+  const [manual]=state.syncAccounts([desk[1]],{rows:[{...empty.device,allRooms:false}],errors:[]})
+  assert.equal(manual.status,'未选群')
+  assert.equal(manual.alert,true)
+})
+
+test('receipt filters flag interrupted reads, never local-only choice, queue or submission alone',()=>{
+  for(const a of desk){
+    const row=extra=>({...online,...a,unconfirmed:0,catalogReady:true,watching:[1],...extra})
+    const item=extra=>state.syncAccounts([{...a,unconfirmed:0}],{rows:[row(extra)],errors:[]})[0]
+    for(const extra of [{readIssue:true},{readPause:'locked'},{readPause:'reconnect'},{readUnconfirmed:1},{readFailure:'cancelled'}]){
+      assert.equal(item(extra).readReview,true)
+      assert.equal(item(extra).receiveReview,false)
+      assert.equal(item(extra).alert,true)
+      const summary=state.receptionState({rows:[row(extra)]},a.role)
+      assert.equal(summary.alert,true)
+      assert.equal(summary.description.split('，').length,1)
+    }
+    for(const extra of [{autoRead:false,readPause:'local'},{readPending:1},{readSubmitted:4},{liveReceived:0}]){
+      assert.equal(item(extra).readReview,false)
+      assert.equal(item(extra).receiveReview,false)
+      assert.equal(item(extra).alert,false)
+    }
+  }
+})
+
+test('gap alarms stay with the current account without fabricating a receipt or a gap after review',()=>{
+  const a=desk[2]
+  const device={...online,...a,catalogReady:true,allRooms:true,watching:[3]}
+  const item=extra=>state.syncAccounts([a],{rows:[{...device,...extra}],errors:[]})[0]
+  for(const extra of [{groupGap:true},{historyGap:true},{mediaIssues:1},{unresolvedLids:3},
+      {gap:{enabled:true,marker:1,review:1}}]){
+    assert.equal(item(extra).receiveReview,true)
+    assert.equal(item(extra).readReview,false)
+    assert.equal(item(extra).alert,true)
+  }
+  for(const gap of [{enabled:false,marker:1,review:1},{enabled:true,marker:1,reviewed:true,review:1}]){
+    assert.equal(item({gap}).receiveReview,false)
+    assert.equal(state.receptionState({rows:[{...device,gap}]}).alert,false)
+  }
+  const stale=item({generation:1,readUnconfirmed:4,groupGap:true})
+  assert.equal(stale.device,null)
+  assert.equal(stale.readReview,false)
+  assert.equal(stale.alert,false)
+})
+
+test('a WAHA push outage explains fallback polling and clears on recovery',()=>{
+  const account=desk[3]
+  const current=liveStatus=>state.syncAccounts([account],{errors:[],rows:[
+    {...online,...account,transport:'waha',liveStatus,phase:'waiting',interval:15}
+  ]})[0]
+  for(const status of ['retrying','unavailable']){
+    const r=current(status)
+    assert.equal(r.ready,true)
+    assert.equal(r.canSend,true)
+    assert.equal(r.health.label,'实时通知中断')
+    assert.match(r.pollingHint,/15 秒/)
+    assert.equal(state.matchesSyncFilter(r,'receive'),true)
+    assert.equal(state.matchesSyncFilter(r,'reads'),false)
+    assert.equal(state.matchesSyncFilter(r,'sends'),false)
+  }
+  for(const status of [undefined,'connecting','live']){
+    const r=current(status)
+    assert.equal(r.alert,false)
+    assert.equal(r.pollingHint,'')
+  }
+})
+
+test('issue filters preserve role separation and never interpret a past failure as a live outage',()=>{
+  const accounts=desk.map(a=>({...a,failed:a.role==='third'?2:0}))
+  const rows=state.syncAccounts(accounts,{errors:[],rows:accounts.map(a=>({
+    ...online,...a,catalogReady:true,watching:[3],groupGap:a.role==='support',readUnconfirmed:a.role==='vip'?1:0
+  }))})
+  const show=key=>rows.filter(r=>state.matchesSyncFilter(r,key)).map(r=>r.account)
+  assert.deepEqual(show('sends'),['A','T'])
+  assert.deepEqual(show('receive'),['S'])
+  assert.deepEqual(show('reads'),['V'])
+  assert.deepEqual(show('alert'),['A','S','V'])
+  assert.deepEqual(show('all'),['A','S','V','T'])
+  assert.deepEqual(show('assistant'),['A'])
+  assert.deepEqual(show('third'),['T'])
+})

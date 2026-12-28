@@ -522,51 +522,70 @@ function connect(restore){
     // Only an explicit all-room watch can ask for discovery. Keep the first
     // encrypted frames outside the SDK (no decode/ack) until both a newer
     // directory and a watch for this same socket prove group membership.
-    let discoverRooms=false,catalogEpoch=0,discoveryTimer,discoveryRetry,joinBytes=0;
-    // Keep one directory epoch per affected JID, never an overflow payload,
-    // sender or message key. This is bounded by the same limit as a watch.
+    let discoverRooms=false,catalogEpoch=0,discoveryTimer,nextDiscovery=0,joinBytes=0;
+    const discoveryWindow=45000;
+    // Keep only the latest overflow's epoch and deadline per JID, never
+    // its payload, sender or message key. Use the same limit as a watch.
     const joining=[],missedJoins=new Map();
     const discoveryPending=()=>joining.length>0 || missedJoins.size>0;
     const unseenGroup=jid=>discoverRooms && typeof jid==='string' &&
         /^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/.test(jid) && !watchSelection.has(jid) && active();
     function clearDiscovery(){
         clearTimeout(discoveryTimer);
-        clearTimeout(discoveryRetry);
-        discoveryTimer=discoveryRetry=undefined;
+        discoveryTimer=undefined;
+        nextDiscovery=0;
         joining.length=joinBytes=0;
         missedJoins.clear();
     }
-    function discoverGroup(){
-        if(discoveryTimer)return;
-        discoveryTimer=setTimeout(clearDiscovery,45000).unref();
-        emit('group-discovery');
+    // Both collections are ordered by arrival. A busy socket may process
+    // the watch command before a delayed timer, so check deadlines inline too.
+    function expireDiscovery(now){
+        while(joining[0]?.expires<=now)joinBytes-=joining.shift().size;
+        for(const [jid,miss] of missedJoins){
+            if(miss.expires>now)break;
+            missedJoins.delete(jid);
+        }
     }
-    function retryDiscovery(remaining=2){
-        if(!remaining || !discoveryPending() || discoveryRetry)return;
-        discoveryRetry=setTimeout(()=>{
-            if(!active() || !discoverRooms || !discoveryPending())return;
+    function discoverGroup(){
+        const now=performance.now();
+        if(now>=nextDiscovery){
             emit('group-discovery');
-            discoveryRetry=undefined;
-            retryDiscovery(remaining-1);
-        },15000).unref();
+            nextDiscovery=now+15000;
+        }
+        // Coalesce directory requests across all pending rooms, but never
+        // shorten the lifetime of a later arrival to that of the first one.
+        if(discoveryTimer || !discoveryPending())return;
+        const wake=Math.min(nextDiscovery,joining[0]?.expires??Infinity,
+            missedJoins.values().next().value?.expires??Infinity);
+        discoveryTimer=setTimeout(()=>{
+            discoveryTimer=undefined;
+            expireDiscovery(performance.now());
+            if(active() && discoverRooms && discoveryPending())discoverGroup();
+            else clearDiscovery();
+        },Math.ceil(wake-now)).unref();
     }
     function awaitGroup(jid,node,deliver){
         if(!unseenGroup(jid) || node.attrs.recipient || node.attrs.category==='peer' ||
             !Array.isArray(node.content) || !node.content.some(p=>p?.tag==='enc' &&
                 ArrayBuffer.isView(p.content) && p.content.byteLength))return false;
-        discoverGroup();
+        const now=performance.now(),expires=now+discoveryWindow;
+        expireDiscovery(now);
         const size=node.content.reduce((n,p)=>n+(ArrayBuffer.isView(p?.content)?p.content.byteLength:0),0);
         // Never feed an overflow or an expired, unconfirmed frame to the SDK.
         if(joining.length<128 && joinBytes+size<=8*1024*1024){
-            joining.push({jid,deliver,epoch:catalogEpoch,size});
+            joining.push({jid,deliver,epoch:catalogEpoch,size,expires});
             joinBytes+=size;
-        }else if(missedJoins.size<maxWatchGroups && !missedJoins.has(jid))missedJoins.set(jid,catalogEpoch);
-        retryDiscovery();
+        }else{
+            missedJoins.delete(jid);
+            if(missedJoins.size<maxWatchGroups)missedJoins.set(jid,{epoch:catalogEpoch,expires});
+        }
+        discoverGroup();
         return true;
     }
     function confirmDiscovery(enabled){
         discoverRooms=enabled;
         if(!enabled){clearDiscovery();return;}
+        expireDiscovery(performance.now());
         for(const frame of joining.splice(0)){
             // A join notification can precede the server's directory update.
             // Keep encrypted frames only within the original 45-second window.
@@ -575,7 +594,7 @@ function connect(restore){
             joinBytes-=frame.size;
             if(selected(frame.jid,watchSelection.get(frame.jid)))frame.deliver();
         }
-        for(const [jid,epoch] of missedJoins){
+        for(const [jid,{epoch}] of missedJoins){
             if(epoch===catalogEpoch || !joined.has(jid))continue;
             missedJoins.delete(jid);
             const token=watchSelection.get(jid);
