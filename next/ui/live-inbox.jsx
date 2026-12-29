@@ -1,3 +1,4 @@
+import {DirectHeader} from './direct-desk.jsx'
 import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
@@ -159,7 +160,7 @@ class Conversation extends Component {
     const personal=role==='assistant'||role==='third',group=!personal,Icon=icons[role]
     const count=personal&&!c.local?c.unreadMessages||Number(!!c.unread):c.unread
     const title=c.title||c.name
-    return <button class="live-row" data-role={mixed?role:undefined} aria-current={current?'true':undefined} data-unread={count>0} data-key={mixed?feedKey(c):rowKey(c)} onClick={()=>select.current(role,c,account)}>
+    return <button class="live-row" data-role={mixed?role:undefined} aria-current={current?'true':undefined} data-unread={count>0} title={mixed?title+' · '+labels[role]+' '+c.account:null} data-key={mixed?feedKey(c):rowKey(c)} onClick={()=>select.current(role,c,account)}>
       {personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
         group?<GroupPicture group={c} className="live-group-art"/>:
         <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
@@ -186,7 +187,7 @@ export function intakeStamp(connections,role,account){
 }
 
 export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnread,accounts,thirdAccounts,connections,
-  loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory}){
+  loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory,directTools}){
   const {role,account,query,filter,limit}=params
   const [result,setResult]=useState(null)
   const [options,setOptions]=useState([])
@@ -265,10 +266,12 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     }
     move(e)
   }}>
+    {directTools&&<DirectHeader {...directTools} role={role} directory={directory} sends={openSync}
+      warning={receptionState(connections,role).alert}/>}
     <div class="unified-head">
       <div class="find"><Search/><SearchInput {...field} class="chat-find" type="search" value={query} maxLength={120}
-        title="按 ↓ 聚焦结果，再按回车打开" placeholder="搜索姓名、号码或群名" aria-label="搜索全部会话" onInput={e=>patch({query:e.currentTarget.value})}/>
-        {role==='assistant'&&<button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>}
+        title="按 ↓ 聚焦结果，再按回车打开" placeholder={directTools?'搜索聊天或电话号码':'搜索姓名、号码或群名'} aria-label="搜索全部会话" onInput={e=>patch({query:e.currentTarget.value})}/>
+        {!directTools&&role==='assistant'&&<button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>}
       </div>
       <div class="unified-scope">
         <select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
@@ -284,7 +287,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       <div class="unified-tabs" role="group" aria-label="筛选会话">
         {Object.entries({all:'全部',unread:'未读',waiting:'待回复',...(personalChannel?{pinned:'置顶'}:{})}).map(([key,label])=>
           <button key={key} aria-pressed={key===filter} title={key==='pinned'?'置顶私聊':label} onClick={()=>patch({filter:key})}>{label}</button>)}
-        {openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
+        {!directTools&&openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
       </div>
     </div>
     {visible?.errors.map(e=><div class="unified-error" role="alert" key={e.role}>{labels[e.role]} · {e.error}

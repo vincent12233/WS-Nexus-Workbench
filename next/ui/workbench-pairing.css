@@ -1,0 +1,62 @@
+/* Only the direct workbench's live device-code view uses this white surface. */
+dialog.modal-wide:has(> .modal > .mt-stack > .wb-pairing) {
+  --accent:#007f67; --ink:#142923; --body:#304940; --quiet:#526761; --hover:#edf8f5;
+  width:min(94vw,800px); color:var(--ink); background:white; border-color:#d8e4df;
+  border-radius:20px; color-scheme:light
+}
+.modal:has(> .mt-stack > .wb-pairing) { padding:20px clamp(20px,3vw,36px) 24px }
+.modal:has(> .mt-stack > .wb-pairing) > header:first-child h2 {
+  font-size:14px; color:var(--accent); font-weight:600
+}
+.wb-pairing {
+  display:grid; align-items:center; grid-template-columns:minmax(0,1fr) clamp(212px,30vw,260px);
+  gap:26px clamp(20px,3vw,40px); padding-top:6px; color:var(--body)
+}
+.wb-pair-instructions h3 {
+  font-size:clamp(22px,3vw,29px); color:var(--ink); line-height:1.35; font-weight:550; letter-spacing:-.02em
+}
+.wb-pair-instructions ol { display:grid; gap:18px; margin:26px 0 0; padding:0; counter-reset:step }
+.wb-pair-instructions li {
+  counter-increment:step; display:flex; gap:12px; font-size:15px; line-height:1.85; align-items:baseline
+}
+.wb-pair-instructions li::before {
+  content:counter(step); flex:none; width:25px; text-align:center; line-height:25px;
+  background:#e3f6ee; color:#006852; border-radius:50%; font-size:14px; font-weight:600
+}
+.wb-pair-instructions :is(strong,b) { color:var(--ink); font-weight:600 }
+.wb-pair-instructions b { display:inline-flex; align-items:center; gap:3px; vertical-align:bottom }
+.wb-pair-instructions b svg { width:16px; height:16px }
+.wb-pair-instructions b:first-of-type svg { transform:rotate(90deg) }
+.wb-pair-scan { width:100%; justify-self:center; display:grid; gap:12px; text-align:center }
+.wb-pair-frame {
+  background:white; border:1px solid #d7e4df; border-radius:16px; aspect-ratio:1; padding:14px;
+  display:grid; place-items:center; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr)
+}
+.wb-pair-frame img { display:block; width:100%; height:100%; object-fit:contain; image-rendering:pixelated }
+.wb-pair-spinner { width:36px; height:36px; border:3px solid #e3f6ee; border-top-color:#007f67; border-radius:50% }
+@media(prefers-reduced-motion:no-preference) {
+  .wb-pair-spinner { animation:wb-pair-spin 1s linear infinite }
+}
+@keyframes wb-pair-spin { to { transform:rotate(360deg) } }
+.wb-pair-status { display:flex; gap:10px; align-items:center; justify-content:center; color:var(--accent); font-weight:550 }
+.wb-pair-status [role=timer] { border-left:1px solid #d7e4df; padding-left:10px; color:var(--quiet); min-width:50px }
+.wb-pair-footer {
+  grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; gap:12px 18px;
+  border-top:1px solid #dfebe6; padding-top:18px; color:var(--quiet); line-height:1.65
+}
+.wb-pair-footer > div { display:flex; gap:7px; align-items:flex-start; flex:1 1 260px }
+.wb-pair-footer svg { width:16px; height:16px; margin-top:3px; flex:none }
+.wb-pair-footer .link { color:var(--accent) }
+.wb-pair-footer .btn.primary { color:white; background:var(--accent) }
+.wb-pair-footer .btn.primary:hover { background:#006852 }
+@media(max-width:680px),(max-height:550px) {
+  .modal:has(> .mt-stack > .wb-pairing) { padding:12px 16px 16px }
+  .wb-pairing { gap:16px; padding-top:0 }
+  .wb-pair-instructions ol { margin-top:14px; gap:8px }
+  .wb-pair-instructions li { font-size:14px; gap:9px }
+  .wb-pair-footer { padding-top:12px }
+}
+@media(max-width:600px) {
+  .wb-pairing { grid-template-columns:minmax(0,1fr) }
+  .wb-pair-scan { width:min(100%,228px); gap:8px }
+}

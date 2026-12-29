@@ -11,11 +11,11 @@ internal static class WorkbenchModeChecks
         if(!File.Exists(".workbench-fixture") || Path.GetDirectoryName(DesktopSession.DefaultFolder)!=Environment.CurrentDirectory ||
            Path.GetFullPath(Environment.GetEnvironmentVariable("XDG_DATA_HOME")??".missing")!=Environment.CurrentDirectory)
             throw new InvalidOperationException("An isolated test workspace is required.");
-        var mode=WorkbenchMode.Open(DesktopSession.DefaultFolder);
+        var mode=WorkbenchMode.Open();
         Console.InputEncoding=Console.OutputEncoding=new System.Text.UTF8Encoding(false);
         if(kind=="script")
         {
-            Console.Write(WorkbenchMode.Script(mode.Current));
+            Console.Write(WorkbenchMode.Script);
             return;
         }
         if(kind!="pipe")throw new ArgumentException(nameof(kind));
@@ -40,7 +40,7 @@ internal static class WorkbenchModeChecks
         if(!ok)throw new Exception("工作台模式检查失败 · "+label);
     }
 
-    // Continue the encrypted Chrome fixture through two real session restarts.
+    // Continue the encrypted Chrome fixture through upgrade and real session restarts.
     internal static void Run(string folder,string password,int thread,string account,string plan,string checkpoint)
     {
         string? token=null;
@@ -56,34 +56,48 @@ internal static class WorkbenchModeChecks
         var direct=new {mode="direct",confirm=true};
         var chrome=new {mode="chrome",confirm=true};
         var file=Path.Combine(folder,"workbench.mode");
-        Check(WorkbenchMode.Read(folder)==ChatMode.Chrome && !File.Exists(file),"旧安装保留 Chrome");
-        File.WriteAllText(file,"direct garbage");
-        Check(WorkbenchMode.Read(folder)==ChatMode.Chrome,"配置损坏默认保留 Chrome");
-        var directScript=WorkbenchMode.Script(ChatMode.Direct);
+        Check(!File.Exists(file) && WorkbenchMode.Open().Current==ChatMode.Direct,"旧安装默认自研工作台");
+        var directScript=WorkbenchMode.Script;
         Check(directScript.Contains("nexusBackupPicker") && !directScript.Contains("nexusWhatsAppWeb")
-            && !directScript.Contains("nexusChromeChat") && !directScript.Contains("nexusWebCache"),"独立备份入口");
-        using(var original=new DesktopSession(folder){Workbench=WorkbenchMode.Open(folder)})
+            && !directScript.Contains("nexusChromeChat") && !directScript.Contains("nexusWebCache")
+            && !directScript.Contains("nexusTakeModeGesture"),"不启用网页宿主或切换命令");
+        using(var upgraded=new DesktopSession(folder){Workbench=WorkbenchMode.Open()})
+        {
+            token=Call(upgraded,"session.unlock",new {password}).Text("session");
+            var mode=Call(upgraded,"workbench.mode",new {mode="chrome"});
+            Check(!upgraded.ChromeChat && mode.Text("mode")=="direct" && !mode.Flag("invalidPreference")
+                && !mode.Flag("restartRequired") && !mode.Flag("canSwitch") && !File.Exists(file),"升级后直接进入自研工作台，不改写偏好");
+            Check(mode.Int("drafts")==3 && mode.Int("unknown")==1 &&
+                Call(upgraded,"workspace.thread",new {threadId=thread}).Text("draft")=="私聊草稿" &&
+                Call(upgraded,"chrome.history",new {}).GetProperty("rows").GetArrayLength()==4,"升级保留草稿、发送核对及历史");
+            Call(upgraded,"web.open",new {account},true);
+            Call(upgraded,"web.saved",new {account},true);
+            Call(upgraded,"workbench.setMode",chrome,true,"chrome");
+            Check(!File.Exists(file),"禁止创建模式设置");
+        }
+        const string stale="WSNexus.Workbench/1 chrome";
+        File.WriteAllText(file,stale);
+        using(var original=new DesktopSession(folder){Workbench=WorkbenchMode.Open()})
         {
             Call(original,"workbench.setMode",direct,true,"direct");
             token=Call(original,"session.demo",new {}).Text("session");
             Call(original,"workbench.setMode",direct,true,"direct");
             Call(original,"session.lock",new {});
             token=Call(original,"session.unlock",new {password}).Text("session");
-            var before=Call(original,"workbench.mode",new {mode="direct"});
-            Check(before.Flag("invalidPreference"),"配置损坏时提醒用户");
-            Check(before.Text("mode")=="chrome" && before.Int("drafts")==3 && before.Int("unknown")==1,"当前模式和旧草稿");
-            var web=Call(original,"workbench.capabilities",new {mode="direct"});
-            Check(web.Text("mode")=="chrome" && web.TryGetProperty("canSend",out _) && !web.Flag("canSend"),"网页不能伪造自研能力");
-            Call(original,"workbench.setMode",direct,true);
-            Call(original,"workbench.setMode",direct,true,"chrome");
-            Call(original,"workbench.setMode",new {mode="direct"},true,"direct");
-            var saved=Call(original,"workbench.setMode",direct,gesture:"direct");
-            Check(original.ChromeChat && saved.Flag("restartRequired") && saved.Text("nextMode")=="direct","仅下次生效");
-            Call(original,"workspace.draft",new {threadId=thread,text="禁止"},true);
+            var before=Call(original,"workbench.mode",new {mode="chrome"});
+            Check(!original.ChromeChat && before.Text("mode")=="direct" && before.Text("nextMode")=="direct" &&
+                !before.Flag("restartRequired") && !before.Flag("invalidPreference") && !before.Flag("canSwitch"),
+                "旧版已选择 Chrome 仍仅进入内置消息工作台");
+            foreach(var action in new[]{"web.open","web.saved","web.extension","cache.memory"})
+                Call(original,action,new {account},true);
+            Call(original,"workbench.setMode",chrome,true);
+            Call(original,"workbench.setMode",chrome,true,"chrome");
+            Call(original,"workbench.setMode",direct,true,"direct");
             Call(original,"session.lock",new {});
             Call(original,"workbench.setMode",chrome,true,"chrome");
         }
-        using(var host=new DesktopSession(folder){Workbench=WorkbenchMode.Open(folder)})
+        Check(File.ReadAllText(file)==stale,"旧版已保存设置保持原样");
+        using(var host=new DesktopSession(folder){Workbench=WorkbenchMode.Open()})
         {
             var oldToken=token;
             token=Call(host,"session.unlock",new {password}).Text("session");
@@ -124,21 +138,24 @@ internal static class WorkbenchModeChecks
             var receive=ChromeCapture.ReceiveOnly(JsonSerializer.SerializeToElement(proof));
             Check(!receive.Flag("send") && !receive.Flag("sendFiles") && !receive.Flag("autoRead")
                 && receive.Flag("confirm"),"只接收");
-            var pending=Call(host,"workbench.setMode",chrome,gesture:"chrome");
-            Check(pending.Text("mode")=="direct" && pending.Flag("restartRequired"),"恢复 Chrome 需重启");
-            Check(!Call(host,"send.available",proof).Flag("available"),"暂停新发送");
+            Call(host,"workbench.setMode",chrome,true,"chrome");
+            var current=Call(host,"workbench.mode",new {});
+            Check(current.Text("mode")=="direct" && !current.Flag("restartRequired"),"拒绝切换后仍可继续工作");
             Call(host,"workspace.draft",new {threadId=thread,expectedDraft="新草稿",text="最后保存"});
-            Check(!Call(host,"workbench.setMode",direct,gesture:"direct").Flag("restartRequired"),"取消切换");
-            Call(host,"workbench.setMode",chrome,gesture:"chrome");
         }
-        using(var back=new DesktopSession(folder){Workbench=WorkbenchMode.Open(folder)})
+        Check(File.ReadAllText(file)==stale,"重启仍保留旧设置文件");
+        const string damaged="WSNexus.Workbench/1 chrome damaged";
+        File.WriteAllText(file,damaged);
+        using(var back=new DesktopSession(folder){Workbench=WorkbenchMode.Open()})
         {
             token=Call(back,"session.unlock",new {password}).Text("session");
-            Check(back.ChromeChat && Call(back,"workspace.thread",new {threadId=thread}).Text("draft")=="最后保存","切回旧模式");
+            Check(!back.ChromeChat && Call(back,"workspace.thread",new {threadId=thread}).Text("draft")=="最后保存",
+                "损坏的设置不影响内置消息工作台或草稿");
             Check(Call(back,"workbench.mode",new {}).Int("unknown")==1,"保留未核对发送");
-            Call(back,"workspace.draft",new {threadId=thread,text="禁止"},true);
+            Call(back,"web.open",new {account},true);
         }
-        Check(File.ReadAllText(plan)=="test-plan" && File.ReadAllText(checkpoint)=="test-checkpoint","切换不清除接收与补收");
-        Console.WriteLine("工作台模式 · 受信确认、重启隔离、草稿和接收计划保留通过");
+        Check(File.ReadAllText(file)==damaged,"保留损坏的旧设置文件");
+        Check(File.ReadAllText(plan)=="test-plan" && File.ReadAllText(checkpoint)=="test-checkpoint","升级不清除接收与补收");
+        Console.WriteLine("内置消息工作台 · 旧配置隔离、禁止切换、草稿和接收计划保留通过");
     }
 }

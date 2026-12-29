@@ -206,7 +206,7 @@ function Roster({type,group,generation,monitor,record,close,saved,setup,demo}) {
   const [bridge,setBridge]=useState(null),[reading,setReading]=useState(false)
   const [title,setTitle]=useState(binding?record.name:''),[jid,setJid]=useState('')
   useEffect(()=>{
-    if(!catalog||!canRead||trial||demo||bridge!==null)return
+    if(window.nexusWorkbenchMode==='direct'||!catalog||!canRead||trial||demo||bridge!==null)return
     setBridge(false)
     call('catalogBridge.info').then(r=>setBridge(r.available)).catch(()=>{})
   },[catalog,canRead])

@@ -19,12 +19,9 @@ def translation_build_options():
             "-p:TranslationTestNode=" + str(Path(which("node")).resolve(strict=True))]
 
 
-def workbench(context, home, direct=True, device=False):
+def workbench(context, home, device=False):
     home = Path(home)
     (home / ".workbench-fixture").touch()
-    mode = home / "WSNexus-Next" / "workbench.mode"
-    if direct and not mode.exists():
-        mode.write_text("WSNexus.Workbench/1 direct", encoding="ascii")
     check = desktop.root / "Checks/bin/Release/net10.0/Nexus.Checks.dll"
     if device:
         # temporary_device installs its helper in a disposable copy of the Bridge.
@@ -43,17 +40,20 @@ def workbench(context, home, direct=True, device=False):
         page, process, errors = desktop.connect(context, str(home), secure=True, test_command=[*command, "pipe"])
     page.evaluate("""() => {
       const dispatch = window.dispatch
+      window.testWebCalls = []
       window.dispatch = req => {
-        if (req.action==='workbench.setMode') req.testGesture = window.nexusTakeModeGesture()
+        if (req.action?.startsWith('web.') || req.action?.startsWith('cache.')) window.testWebCalls.push(req.action)
         return dispatch(req)
       }
     }""")
-    assert page.evaluate("window.nexusWorkbenchMode") == ("direct" if direct else "chrome")
+    assert page.evaluate("window.nexusWorkbenchMode") == "direct"
+    assert page.evaluate("""() => !window.nexusChromeChat && !window.nexusWhatsAppWeb &&
+                            !window.nexusWebCache && !window.nexusTakeModeGesture""")
     return page, process, errors
 
 
-def check(context, home, direct):
-    page, process, errors = workbench(context, home, direct)
+def check(context, home):
+    page, process, errors = workbench(context, home)
     page.set_default_timeout(15000)
     def click(label):
         page.get_by_role("button", name=label, exact=True).click()
@@ -61,21 +61,12 @@ def check(context, home, direct):
         page.locator("input[name=password]").fill(PASSWORD)
         click("解锁并进入")
         click("工作区设置")
-        panel = page.get_by_label("消息工作台模式")
-        name = "切换到Chrome 网页" if direct else "切换到自研工作台"
-        click(name)
-        expect(panel).to_contain_text("0 份草稿")
-        # A DOM-click without a real activation cannot change the native setting.
-        confirm = panel.get_by_role("button", name="确认下次启动切换")
-        confirm.evaluate("node => node.click()")
-        expect(panel.get_by_role("alert")).to_be_visible()
-        confirm.click()
-        expect(panel).to_contain_text("新发送已暂停")
-        click("撤销切换")
-        click("确认撤销切换")
-        click(name)
-        confirm.press("Enter")
-        expect(panel).to_contain_text("新发送已暂停")
+        expect(page.get_by_role("dialog", name="工作区设置")).to_be_visible()
+        expect(page.get_by_label("消息工作台模式")).to_have_count(0)
+        expect(page.get_by_label("旧版网页窗口")).to_have_count(0)
+        for name in ("切换到Chrome 网页", "切换到自研工作台", "确认下次启动切换"):
+            expect(page.get_by_role("button", name=name, exact=True)).to_have_count(0)
+        assert not page.evaluate("window.testWebCalls")
         assert not errors, errors
     finally:
         page.close()
@@ -89,8 +80,13 @@ if __name__ == "__main__":
             pass
         browser = pw.chromium.launch(executable_path=which("chromium"))
         context = browser.new_context(viewport=dict(width=1440, height=900))
-        check(context, home, False)
-        check(context, home, True)
-        assert (Path(home) / "WSNexus-Next/workbench.mode").read_text().endswith(" chrome")
+        mode = Path(home) / "WSNexus-Next/workbench.mode"
+        assert not mode.exists()
+        check(context, home)
+        assert not mode.exists()
+        for previous in ("WSNexus.Workbench/1 chrome", "invalid"):
+            mode.write_text(previous, encoding="ascii")
+            check(context, home)
+            assert mode.read_text() == previous
         browser.close()
-    print("PASS Chrome and direct settings, trusted activation, cancellation and restart")
+    print("PASS direct only, no web chat commands or mode switch, old preferences unchanged")

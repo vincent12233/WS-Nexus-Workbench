@@ -5,9 +5,8 @@ namespace Nexus.Windows;
 
 internal sealed record WorkspaceScope(string Key, string? Folder)
 {
-    // Read only once per process. Receiver permissions are owned by the
-    // encrypted workspace, never copied into this display preference.
-    internal WorkbenchSettings? Workbench { get; }=Folder==null?WorkbenchMode.Open(DesktopSession.DefaultFolder):null;
+    // QA workspaces use an isolated test session with no production profile.
+    internal WorkbenchSettings? Workbench { get; }=Folder==null?WorkbenchMode.Open():null;
     public bool StartupCheck => Key.StartsWith("check-", StringComparison.Ordinal);
 
     public static WorkspaceScope Parse(string[] args)

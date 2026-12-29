@@ -1,0 +1,175 @@
+/* Styles stay inside the selected private chat, including its floating view. */
+.direct-desk .chat-center.direct-thread {
+  --thread-paper:#fff;
+  --thread-ink:#14211f;
+  --thread-quiet:#596964;
+  --thread-wall:#efeae2;
+  --thread-own:#d9fdd3;
+  --thread-brand:#007f67;
+  accent-color:var(--thread-brand);
+  --thread-hover:#f2f5f4;
+  --thread-border:#e8ebe9;
+  --thread-accent:#006c59;
+  --thread-shadow:0 1px 2px #0b141a20;
+  --thread-margin:clamp(12px,2vw,24px);
+  background-color:var(--thread-wall);
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='264' height='224' viewBox='0 0 264 224' fill='none' stroke='%23877e6a' stroke-opacity='.13' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate(12 18) rotate(-15)'%3E%3Crect x='1' y='6' width='25' height='17' rx='4'/%3E%3Ccircle cx='14' cy='15' r='5'/%3E%3Cpath d='M7 6l2-4h9l2 4M5 10h1'/%3E%3C/g%3E%3Cpath d='M75 15l3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1zM119 19q-5 8 1 15t15 2q-11-3-9-16zM168 20l28-7-12 26-5-11zM179 28l17-15M239 19q-7-10-12-2t12 19q17-11 12-19t-12 2z'/%3E%3Cg transform='translate(42 59) rotate(14)'%3E%3Cpath d='M0 3h22v8a11 11 0 0 1-22 0zM22 6q13 0 1 9M1 24h23M6-6v4m5-7v7m5-4v4'/%3E%3C/g%3E%3Ccircle cx='100' cy='74' r='13'/%3E%3Cpath d='M94 76q6 9 12 0M96 69v2m8-2v2M152 87V65l15-4v21m-15 5c0 7-12 6-10 1 1-3 6-5 10-3m15-2c0 5-11 5-9 0q1-4 9-2M152 70l15-4M208 58h15q9 0 9 9t-9 10h-7l-9 6 2-6q-9-1-9-10t8-9zM208 67h1m6 0h1m6 0h1'/%3E%3Cg transform='translate(12 110) rotate(-16)'%3E%3Crect width='26' height='18' rx='2'/%3E%3Cpath d='M1 1l12 10L25 1'/%3E%3C/g%3E%3Cpath d='M78 114c-10-13-19 3-6 6-14 8 1 17 6 5 8 13 20-2 6-5 13-8-1-16-6-6zM123 131c-33-30 16-33 5-10zM180 121q-12-4-5-10-1-7 9-5 11-12 16 3 11-1 6 12zM236 129l3-9 10-3-10-3-3-9-3 9-10 3 10 3z'/%3E%3Ccircle cx='55' cy='173' r='14'/%3E%3Cpath d='M55 165v8l6 4M102 170l22-11-2 24-20-12zM109 171l6 8m-10-1 6 7M171 175l10-16 8 13M155 179l10-15 11 15h-21zM220 171l9 9 19-24m-12 2-9 11'/%3E%3Cpath d='M20 72h8m-4-4v8M133 52h6m-3-3v6M211 24h5m-2-3v6M98 133h7m-3-4v7M161 136h6m-3-3v6M16 183h8m-4-4v8M80 197h5m-2-3v6M211 197h8m-4-4v8M110 206q4-9 9 0t9 0M38 141q4-8 8 0t8 0M208 147q4-8 8 0t8 0M142 14l5-4M252 53l-6 8M70 88l6-6M191 205l3 5M19 204l-5 6'/%3E%3Cg stroke-width='2.5'%3E%3Cpath d='M49 21h.2M34 52h.2M115 52h.2M151 27h.2M186 73h.2M247 80h.2M9 94h.2M56 93h.2M125 119h.2M93 154h.2M193 137h.2M146 187h.2M53 206h.2M249 203h.2M23 155h.2M223 94h.2M132 163h.2'/%3E%3C/g%3E%3C/svg%3E");
+  container:direct-thread / inline-size;
+  color:var(--thread-ink);
+}
+.dark .direct-desk .chat-center.direct-thread {
+  --thread-paper:#202c33;
+  --thread-ink:#e9edef;
+  --thread-quiet:#abbcc4;
+  --thread-wall:#0b141a;
+  --thread-own:#005c4b;
+  --thread-hover:#2a3942;
+  --thread-border:#31424a;
+  --thread-accent:#7fe2ca;
+  --thread-shadow:0 1px 2px #0004;
+}
+
+.direct-desk .chat .direct-thread>.chat-bar {
+  min-height:64px; height:64px; padding:0 16px; gap:6px;
+  background:var(--thread-paper); color:var(--thread-ink); border-color:var(--thread-border); box-shadow:none;
+}
+.direct-desk .direct-thread>.chat-bar .avatar { display:inline-grid; place-items:center; width:40px; height:40px }
+.direct-desk .direct-thread>.chat-bar .initials { background:#d5efe5; color:#006854; font-size:17px; font-weight:500 }
+.direct-desk .direct-thread>.chat-bar .chat-peer { margin-inline-start:6px; flex:1; overflow:hidden }
+.direct-desk .direct-thread>.chat-bar h2 { font-size:16px; font-weight:550 }
+.direct-desk .direct-thread>.chat-bar .chat-connection { color:var(--thread-quiet); margin-top:1px }
+.direct-desk .direct-thread>.chat-bar .sender {
+  background:color-mix(in srgb,var(--thread-accent) 9%,var(--thread-paper));
+  color:var(--thread-accent); padding:2px 7px; border-radius:8px; font-size:11px;
+}
+.direct-desk .direct-thread>.chat-bar .icon {
+  margin:0; border-radius:50%; color:var(--thread-ink); width:38px; height:38px;
+}
+.direct-desk .direct-thread>.chat-bar .icon:hover { background:var(--thread-hover) }
+.direct-desk .direct-thread>.chat-bar .icon svg { width:21px; height:21px }
+.direct-desk .direct-thread>.chat-bar .chat-tools { order:1; rotate:90deg }
+
+/* Keep a conversation's own scroll container clear of the wallpaper and controls. */
+.direct-desk .chat.chat-private .chat-center.direct-thread>.messages {
+  background:transparent; padding:18px clamp(18px,6cqw,112px) 6px;
+  color:var(--thread-ink); scrollbar-color:#84918f63 transparent;
+}
+.direct-desk .direct-thread .messages :is(.date-rule,.older) {
+  width:fit-content; border-radius:9px; padding:5px 11px; margin:5px auto 14px;
+  background:var(--thread-paper); color:var(--thread-quiet); box-shadow:var(--thread-shadow);
+}
+.direct-desk .direct-thread .messages .older { color:var(--thread-accent) }
+.direct-desk .direct-thread .messages .message {
+  --message-bg:var(--thread-paper);
+  max-width:min(78%,calc(100% - 90px),68ch); margin-block:0 9px;
+  font-size:14.5px; line-height:1.45;
+}
+.direct-desk .direct-thread .messages .message.outgoing { --message-bg:var(--thread-own) }
+.direct-desk .direct-thread .messages .message[data-continued] { margin-top:-5px }
+.direct-desk .direct-thread .messages .message .direct-bubble {
+  display:flow-root; position:relative; border-radius:8px; box-shadow:var(--thread-shadow);
+  background:var(--message-bg); color:var(--thread-ink); line-height:1.45; padding:6px 9px;
+  --ink:var(--thread-ink); --body:var(--thread-ink); --quiet:var(--thread-quiet);
+  --bubble-text:var(--thread-quiet); --accent:var(--thread-accent);
+  --selected:color-mix(in srgb,var(--thread-ink) 7%,transparent);
+}
+.direct-desk .direct-thread .messages .message:not([data-continued])>.direct-bubble { border-top-left-radius:0 }
+.direct-desk .direct-thread .messages .message.outgoing:not([data-continued])>.direct-bubble { border-radius:8px 0 8px 8px }
+.direct-desk .direct-thread .message:not([data-continued])>.direct-bubble::before {
+  content:""; position:absolute; top:0; left:-7px;
+  width:8px; height:10px; background:var(--message-bg); clip-path:polygon(0 0,100% 0,100% 100%);
+}
+.direct-desk .direct-thread .message.outgoing>.direct-bubble::before { left:auto; right:-7px; transform:scaleX(-1) }
+.direct-desk .direct-thread .message>.direct-bubble .live-author {
+  color:var(--thread-accent); margin:0 0 2px; font-size:12px; font-weight:600; text-align:left;
+}
+.direct-desk .direct-thread .message[data-continued] .live-author,
+.direct-desk .direct-thread .chat-reply-actions .direct-keys {
+  position:absolute; width:1px; height:1px; margin:0; overflow:hidden; clip-path:inset(50%);
+}
+.direct-desk .direct-thread .messages .message .direct-bubble time {
+  display:inline-flex; align-items:center; gap:3px; float:right; margin:5px -2px -3px 12px;
+  color:var(--thread-quiet); font-size:11px; line-height:16px; max-width:100%;
+}
+.direct-desk .direct-thread .direct-bubble .chat-receipt { margin:0; color:inherit }
+.direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=sent],[data-state=delivered],[data-state=read],[data-state=played]) { font-size:0; gap:0 }
+.direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=read],[data-state=played]) { color:#1396d4 }
+.direct-desk .direct-thread .direct-bubble .chat-receipt[data-state=failed] { color:var(--alert) }
+.direct-desk .direct-thread .direct-bubble .translation .link { display:inline-flex; margin-left:8px; color:var(--thread-accent) }
+.direct-desk .direct-thread .direct-actions {
+  position:absolute; top:0; left:100%; display:flex; padding:0 3px; opacity:0; transition:opacity var(--fast);
+}
+.direct-desk .direct-thread .outgoing .direct-actions { left:auto; right:100%; flex-direction:row-reverse }
+.direct-desk .direct-thread .message:is(:hover,:focus-within) .direct-actions { opacity:1 }
+.direct-desk .direct-thread .direct-actions .icon { width:28px; height:30px; color:var(--thread-quiet); border-radius:50% }
+.direct-desk .direct-thread .direct-actions .icon:hover { background:var(--thread-paper); color:var(--thread-accent) }
+.direct-desk .direct-thread .direct-actions .icon svg { width:17px; height:17px }
+@media (hover:none) {
+  .direct-desk .direct-thread .direct-actions { opacity:1 }
+}
+
+/* The normal editor stays one line. Keep routing, warnings and grants visible. */
+.direct-desk .chat .chat-center.direct-thread>.compose {
+  margin:4px var(--thread-margin) 14px; padding:8px 10px; border-radius:24px;
+  background:var(--thread-paper); color:var(--thread-ink); border:0;
+  --quiet:var(--thread-quiet); --accent:var(--thread-accent);
+  box-shadow:0 1px 5px #0b141a18;
+}
+.direct-desk .chat .chat-center.direct-thread>.compose:focus-within {
+  outline:none; box-shadow:0 1px 5px #0b141a18,0 0 0 1px color-mix(in srgb,var(--thread-brand) 42%,transparent)
+}
+.direct-desk .chat .direct-thread[data-drop]>.compose { outline:2px dashed var(--thread-brand) }
+.direct-desk .direct-thread .compose[data-direct]>.live-route {
+  color:var(--thread-quiet); padding:0 10px 4px; margin:0; font-size:11.5px; flex-wrap:wrap;
+}
+.direct-desk .direct-thread .compose[data-direct]>.live-route bdi:first-child { color:var(--thread-accent) }
+.direct-desk .direct-thread .compose .chat-reply-actions {
+  display:grid; grid-template-columns:auto auto auto minmax(0,1fr) auto;
+  grid-template-areas:"file image language draft button" "settings settings settings settings settings" "status status status status status";
+  align-items:center; gap:0; margin:0; padding:0; border:0;
+}
+.direct-desk .direct-thread .compose .chat-reply-actions>textarea {
+  grid-area:draft; field-sizing:content; resize:vertical; min-height:40px; height:auto;
+  line-height:22px; font-size:15px; padding:9px 10px; max-height:min(24vh,220px); color:var(--thread-ink);
+}
+.direct-desk .direct-thread .compose .chat-reply-actions>small {
+  grid-area:status; font-size:12px; white-space:normal; margin:4px 10px 0;
+}
+.direct-desk .direct-thread .chat-reply-actions .direct-attach { grid-area:file }
+.direct-desk .direct-thread .chat-reply-actions .direct-attach:has(+.direct-attach) { grid-area:image }
+.direct-desk .direct-thread .compose .chat-reply-actions .direct-attach[aria-label],
+.direct-desk .direct-thread .chat-reply-actions .wb-lang-bar>.link:only-child {
+  font-size:0; width:36px; height:36px; padding:0; gap:0; justify-content:center; border-radius:50%; color:var(--thread-ink);
+}
+.direct-desk .direct-thread .compose .chat-reply-actions .direct-attach[aria-label] svg,
+.direct-desk .direct-thread .chat-reply-actions .wb-lang-bar>.link:only-child svg {
+  display:block; width:22px; height:22px;
+}
+.direct-desk .direct-thread .compose .chat-reply-actions .direct-attach[aria-label]:hover,
+.direct-desk .direct-thread .chat-reply-actions .wb-lang-bar>.link:only-child:hover { background:var(--thread-hover) }
+.direct-desk .direct-thread .chat-reply-actions .wb-bilingual {
+  grid-area:settings; margin:4px 8px; padding:6px 0 0;
+}
+.direct-desk .direct-thread .chat-reply-actions .wb-bilingual:has(.wb-lang-bar>.link:only-child) {
+  grid-area:language; margin:0; padding:0; border:0;
+}
+.direct-desk .direct-thread .compose .chat-reply-actions>.btn.primary {
+  grid-area:button; height:40px; min-width:40px; padding-inline:12px; border-radius:24px;
+  background:var(--thread-brand); color:#fff; border:0; gap:4px;
+}
+.direct-desk .direct-thread .compose .chat-reply-actions>.btn.primary:hover { background:#006c59 }
+.direct-desk .direct-thread .compose .chat-reply-actions>.btn[data-round] { width:40px; padding:0 }
+.direct-desk .direct-thread .compose .chat-reply-actions>.btn[data-round] span { display:none }
+.direct-desk .direct-thread .compose .chat-reply-actions>.btn.primary svg { display:block; width:21px; height:21px }
+.direct-desk .direct-thread .chat-draft-attachment {
+  --quiet:var(--thread-quiet); --accent:var(--thread-accent);
+  background:var(--thread-paper); margin-inline:var(--thread-margin); border-radius:12px;
+}
+.direct-desk .direct-thread .chat-quote { border-color:var(--thread-brand) }
+.direct-desk .direct-thread .compose .direct-caption { padding-inline:10px; color:var(--thread-ink) }
+@container direct-thread (max-width:480px) {
+  .direct-desk .chat .direct-thread>.chat-bar { gap:2px; padding-inline:8px }
+  .direct-desk .chat .direct-thread>.chat-bar .icon { width:32px; height:34px }
+  .direct-desk .direct-thread>.chat-bar .chat-connection span { display:none }
+  .direct-desk .chat .chat-center.direct-thread>.compose { margin:4px 8px 8px; padding:6px 8px }
+}

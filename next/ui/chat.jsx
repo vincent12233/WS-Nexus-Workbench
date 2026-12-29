@@ -1,3 +1,5 @@
+import {DirectWelcome} from './direct-desk.jsx'
+import {AddWhatsApp} from './maintenance.jsx'
 import {ChromeWorkspace} from './chrome-workspace.jsx'
 import {useBilingualComposer} from './bilingual-composer.jsx'
 import {activeSender,checkPreview,selectedText} from './workbench-state.mjs'
@@ -50,6 +52,7 @@ import {InboxBar,LiveBoard,UnifiedInbox,SendingBubble,useReadingPosition,useInbo
 import {useWaitingReplies} from './waiting-replies.jsx'
 import {GroupReplyActions} from './group-reply-actions.jsx'
 import './live-inbox.css'
+import './direct-thread.css'
 import {receptionState,syncingHistory,waitingForArchive} from './reception-state.mjs'
 
 const fields = {job:[Briefcase,'职业'],city:[MapPin,'所在城市'],years:[TrendUp,'投资年限']}
@@ -795,23 +798,38 @@ function FileLabel({item:{filename,size},query}){
   </span>
 }
 
-function Message({contact,message, keyword, translation, demo, suggest, menu,checked,multi,toggle,quote,translate,task,notify,children}) {
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,children}) {
   const {outgoing,time,change,preserved} = message
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
     <div><Undo/>消息已撤回</div><time>{time}</time>
   </div>
   const text=messageBody(message)
   const start = keyword ? text.indexOf(keyword) : -1
-  return <div class={'message'+(outgoing?' outgoing':'')+(checked?' checked':'')} onContextMenu={e=>{e.preventDefault();menu()}}>
-    {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:
-      <button class="icon bubble-tools" aria-label="消息操作" onClick={menu}><Ellipsis/></button>}
-    <span class="live-author">{outgoing?'我 · '+privateLabel(contact.role)+' '+contact.account:'对方 · '+contact.name}</span>
-    <div>{start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
+  const author=<span class="live-author">{outgoing?'我 · '+privateLabel(contact.role)+' '+contact.account:'对方 · '+contact.name}</span>
+  const more=<button class="icon bubble-tools" aria-label="消息操作" title="消息操作" onClick={menu}><Ellipsis/></button>
+  return <div class={'message'+(outgoing?' outgoing':'')+(checked?' checked':'')} data-continued={continued?'':null}
+    onContextMenu={e=>{e.preventDefault();menu()}}>
+    {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:direct?
+      <span class="direct-actions">
+        {quote&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={()=>quote(message)}><Undo/></button>}
+        {suggest&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
+        {more}
+      </span>:more}
+    {!direct&&author}
+    <div class={direct?'direct-bubble':null}>
+      {direct&&author}
+      {start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
       {message.filename&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
       {children}
-      {translation && message.translation && <div class="translation">{message.translation}</div>}
+      {translation && message.translation && <div class="translation">{message.translation}
+        {direct&&<button class="link" onClick={()=>copyTranslation(message.translation,notify)}>复制译文</button>}
+      </div>}
+      {direct&&<time title={time} dateTime={time}>
+        {change&&<span class="chat-change">{changeLabel(message)}</span>}{time.slice(0,5)}
+        {outgoing&&<Receipt delivery={message.delivery}/>}
+      </time>}
     </div>
     {(message.star||message.pin||message.reaction||message.myReaction||message.peerReaction)&&<small class="chat-markers">
       {message.star&&<span role="img" aria-label="已星标" title="已星标"><Star/></span>}
@@ -820,10 +838,9 @@ function Message({contact,message, keyword, translation, demo, suggest, menu,che
       {message.myReaction&&<span class="chat-react mine" role="img" aria-label={'我回应 '+message.myReaction}>我 {message.myReaction}</span>}
       {message.peerReaction&&<span class="chat-react" role="img" aria-label={'对方回应 '+message.peerReaction}>对方 {message.peerReaction}</span>}
     </small>}
-    {(!outgoing || !demo || !message.translation || translate) && <time>
+    {!direct&&(!outgoing || !demo || !message.translation || translate) && <time>
       {change&&<span class="chat-change">{changeLabel(message)}</span>}{time}
       {outgoing&&(!demo||message.delivery)&&<Receipt delivery={message.delivery}/>}
-      {quote&&<button type="button" class="link" onClick={()=>quote(message)}>引用回复</button>}
       {translate&&<button class="link" onClick={translate}>
         {task?.status==='处理失败'?'翻译失败 · 重试':task?'翻译 · '+task.status:message.translation?'修订译文':'翻译'}
       </button>}
@@ -1892,8 +1909,38 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       await refresh()
     }
   }
+  const showSend=online&&(direct?directSender&&(!fileDraft||fileGrant):hasReply)
+  const sendTitle=pause?'恢复连接后请重新发送':
+    direct&&!hasReply?'输入消息后可预览发送':
+    direct&&reconciling?'核对上次发送':
+    !device?.send?'核对发送权限':
+    direct?'预览发送至 '+contact.phone:'以'+privateLabel(contact.role)+' '+contact.account+' 发送至 '+contact.phone
+  const input=<textarea ref={editor} {...picking.field} rows={direct?1:2} maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
+    placeholder={fileDraft?'添加说明（可选，仅发送原文）':direct?'输入消息':replying?'以'+privateLabel(contact.role)+' '+contact.account+' 回复…':'记录客户来信原文…'}
+    value={incoming ?? draft} disabled={!history} readOnly={busy||reconciling||reloadDraft.current}
+    onInput={e=>type(e.currentTarget.value)} onBlur={flush}
+    onPaste={trial?null:pasteFiles(stageFiles)}
+    style={{height:options.composeHeight?options.composeHeight+'px':null}}
+    onPointerDown={e=>resizeStart.current=e.currentTarget.offsetHeight}
+    onPointerUp={e=>{if(e.currentTarget.offsetHeight!==resizeStart.current)configure({composeHeight:e.currentTarget.offsetHeight})}}
+    onKeyDown={e=>{
+      picking.keyDown(e)
+      if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
+        e.preventDefault()
+        if(e.repeat)return
+        if(direct)prepareOnline()
+        else if(!online)send(e)
+        else if(device||e.ctrlKey||e.metaKey)prepareOnline()
+        else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
+      }
+      if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
+        e.preventDefault()
+        const height=e.currentTarget.offsetHeight+(e.key==='ArrowUp'?12:-12)
+        configure({composeHeight:Math.max(40,Math.min(height,Math.floor(innerHeight/4)))})
+      }
+    }}/>
   return <>
-    <section class="chat-center" {...frame.attrs} {...fileDrop(!trial&&(direct?canSelect:canAttach),stageFiles)}>
+    <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} {...fileDrop(!trial&&(direct?canSelect:canAttach),stageFiles)}>
       {frame.grip}
       <header class="chat-bar">
         <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
@@ -1930,7 +1977,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           return <div key={message.id} data-live-id={message.id} data-outgoing={message.outgoing} data-unread-live={!!message.unreadLive} ref={located?anchor:source?quoteSource:null} class={located?'chat-anchor':source?'chat-source':null} tabIndex={located||source?-1:null}>
             {message.day!==messages[i-1]?.day && <div class="date-rule">{dayLabel(message.day)}</div>}
             <div ref={evidence?proof:null} class={evidence?'evidence':''} tabIndex={evidence?-1:null}>
-              <Message contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
+              <Message direct={direct} continued={direct&&message.day===messages[i-1]?.day&&message.outgoing===messages[i-1]?.outgoing}
+                contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
                 quote={direct&&!multi.length&&message.canQuote&&quote}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
@@ -1993,31 +2041,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           <ReplyShortcuts phrases={extra.phrases} {...{names,editor}} insert={type} manage={extra.phrases?.length?()=>setTool({phrases:true}):null}/>}
         {picking.view}
         {replying&&<PhraseGap {...{draft,editor}}/>}
-        <textarea ref={editor} {...picking.field} rows="2" maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
-          placeholder={fileDraft?'添加说明（可选，仅发送原文）':replying?'以'+privateLabel(contact.role)+' '+contact.account+' 回复…':'记录客户来信原文…'}
-          value={incoming ?? draft} disabled={!history} readOnly={busy||reconciling||reloadDraft.current}
-          onInput={e=>type(e.currentTarget.value)} onBlur={flush}
-          onPaste={trial?null:pasteFiles(stageFiles)}
-          style={{height:options.composeHeight?options.composeHeight+'px':null}}
-          onPointerDown={e=>resizeStart.current=e.currentTarget.offsetHeight}
-          onPointerUp={e=>{if(e.currentTarget.offsetHeight!==resizeStart.current)configure({composeHeight:e.currentTarget.offsetHeight})}}
-          onKeyDown={e=>{
-            picking.keyDown(e)
-            if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
-              e.preventDefault()
-              if(e.repeat)return
-              if(direct)prepareOnline()
-              else if(!online)send(e)
-              else if(device||e.ctrlKey||e.metaKey)prepareOnline()
-              else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
-            }
-            if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
-              e.preventDefault()
-              const height=e.currentTarget.offsetHeight+(e.key==='ArrowUp'?12:-12)
-              configure({composeHeight:Math.max(40,Math.min(height,Math.floor(innerHeight/4)))})
-            }
-          }}/>
-        {bilingualActive&&!fileDraft&&bilingual.composer}
+        {!direct&&input}
         {fileDraft&&draftLength>0&&!reconciling&&<label class="direct-caption">
           <input type="checkbox" disabled={waiting||tooLong||!!drafts.notice} checked={captionApproved}
             onChange={e=>approveCaption(e.currentTarget.checked)}/>确认使用原文说明
@@ -2062,10 +2086,12 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           </>}
           {fileDraft&&directSender&&!fileGrant&&<button class="link direct-attach" type="button"
             disabled={!directReady||!canReview} onClick={needFileGrant}><Paperclip/>开启附件发送</button>}
+          {bilingualActive&&!fileDraft&&bilingual.composer}
+          {direct&&input}
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
-          direct?<small>{!contact.phone?'客户尚未绑定号码，暂不可发送':
+          direct?<small class={directSender&&device.send&&!awaitingGrant&&!reconciling&&!unread&&!newer&&!history?.anchor&&!excerpt&&!fileDraft?'direct-keys':''}>{!contact.phone?'客户尚未绑定号码，暂不可发送':
             !device?'尚未连接此会话的发件账号 · 仅保存草稿':
             !directSender?'当前连接仅接收 · 请核对 Baileys 助理账号':
             awaitingGrant?'正在核对发送授权…':
@@ -2082,8 +2108,11 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           </small>}
           {!direct&&(!quoted||!replying)&&<button class="btn" type="submit" title="仅保存记录，不会发给对方" disabled={waiting||!(hasReply||incoming?.trim())}>
             <Check/>{!replying?'保存来信':demo?'模拟发送':'记录回复'}</button>}
-          {online&&hasReply&&(!direct||directSender&&(!fileDraft||fileGrant))&&<button class="btn primary" type="button" aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送"
-            disabled={!canPrepare} title={pause?'恢复连接后请重新发送':device?.send?'以'+privateLabel(contact.role)+' '+contact.account+' 发送至 '+contact.phone:'核对发送权限'} onClick={prepareOnline}><Send/>{direct?(!device.send?'开启回复':reconciling?'核对上次发送':'预览发送'):device?.send?'发送':'在线发送'}</button>}
+          {showSend&&<button class="btn primary"
+            data-round={direct&&(!hasReply||device.send&&!reconciling)?'':null} type="button" aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送"
+            disabled={!canPrepare} title={sendTitle} onClick={prepareOnline}>
+            <Send/>{direct?<span>{!device.send?'开启回复':reconciling?'核对上次发送':'预览发送'}</span>:device?.send?'发送':'在线发送'}
+          </button>}
         </footer>
       </form>}
     </section>
@@ -2374,7 +2403,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     }catch(e){if(!stop.current)notify(e.message)}
     finally{if(!stop.current)setScanning(false)}
   }
-  return <section class="chat-center" {...frame.attrs}>
+  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
@@ -2398,7 +2427,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       {page?.total>offset+pendingSize&&<button class="link older" onClick={()=>move(pendingSize)}>更早的消息</button>}
       {page?.rows?.map(row=><div key={row.id} data-live-id={row.id} data-outgoing={row.outgoing} data-unread-live={!!row.unread} class={'message'+(row.outgoing?' outgoing':'')}>
         <span class="live-author">{row.outgoing?'我 · '+privateLabel(role)+' '+account:'对方 · '+phone}</span>
-        <div>{row.filename&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
+        <div class={direct?'direct-bubble':null}>{row.filename&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
           {row.body!=='[附件]'||!row.filename?row.body:null}</div><time>{row.outgoing?'我':'对方'} · {row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
           {compose&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');move(0)}}}>引用回复</button>}</time>
@@ -2419,7 +2448,10 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       <button class="btn primary" onClick={()=>openChat(linked)}>打开已关联会话<ArrowRight/></button>
     </div>:
     page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
-    direct?<ReadOnlyDraft reason="待关联私聊当前只读。请先在客户中心核对号码。" draft={page?.composer?.draft}/>:
+    direct?<div class="direct-pending">
+      <ReadOnlyDraft reason="此号码尚未关联客户，当前仅可查阅。" draft={page?.composer?.draft}/>
+      <button class="btn" onClick={()=>go('customers',{q:phone,tab:'主档'})}>核对客户<ArrowRight/></button>
+    </div>:
     compose?<WaitingComposer key={page.composer.generation}
       {...{role,account,phone,lastPendingId,directoryGeneration,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
       page?.latestPendingId?<div class="chat-waiting">请在桌面工作区连接{privateLabel(role)}后回复</div>:null}
@@ -2431,6 +2463,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
 
 function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
   const [rows,setRows]=useState(null)
+  const [adding,add]=useState(false)
   const [device,setDevice]=useState(null)
   const [error,setError]=useState('')
   useEffect(()=>{
@@ -2450,9 +2483,10 @@ function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,cl
     return ()=>{live=false}
   },[])
   if(device)return <DeviceImport fromChat stayOnBoard={overview} row={device} {...{close,go,refresh,notify}}/>
+  if(direct&&(adding||(!account&&rows?.length===0&&!error)))return <AddWhatsApp fromChat defaultRole={role} {...{close,go,refresh,notify}}/>
   if(allRoles)return <Modal title="关联设备" close={close}>
     <div class="mt-stack inbox-connect">
-      <p>{direct?'选择要接收消息的账号。登录后默认仅接收，可在已关联的助理私聊单独开启文字回复。':'选择要接收消息的账号。每个账号只用一种连接，回复沿用收信账号。'}</p>
+      <p>{direct?'选择要接收消息的账号。登录后默认仅接收，可在已关联的助理私聊单独开启回复和附件发送。':'选择要接收消息的账号。每个账号只用一种连接，回复沿用收信账号。'}</p>
       {error?<p role="alert">{error}</p>:!rows?<p>正在读取账号…</p>:!rows.length?
         <p>请先在账号管理中绑定账号并授权接收。</p>:
         Object.entries(boxNames).map(([key,title])=>{
@@ -2465,6 +2499,7 @@ function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,cl
             </button>
           })}</section>
         })}
+      {direct&&<button class="btn primary" onClick={()=>add(true)}>添加 WhatsApp</button>}
       <button class="link" onClick={()=>{close();go('accounts',{tab:'accounts'})}}>管理账号和现有连接</button>
     </div>
   </Modal>
@@ -2491,7 +2526,7 @@ function InboxStatus({direct,role='assistant',account,connections,go,notify,demo
         <h3>{rows.length?'等待 WhatsApp 私聊消息':'还没有私聊消息'}</h3>}
       {!demo&&!trial&&<>
         <p>{rows.some(r=>r.knownOnly||r.followCustomers||r.peer)?'要同步范围外的号码，请在对应账号下选择「切换到全部私聊」，重新核对身份和接收范围。':
-          direct?'待关联号码、三方私聊和群聊仅供查阅。已关联客户的助理私聊支持文字回复。':
+          direct?'待关联号码、三方私聊和群聊仅供查阅。已关联客户的助理私聊支持引用回复和收发附件。':
           '确认账号和接收范围后，手机或 WAHA 返回的私聊会显示在会话列表中。按号码对照客户中心，未匹配号码也能在线回复，后续同号自动关联，不新建客户。'}</p>
         <ActiveConnections inChat connections={{rows,errors}} go={go} notify={notify} expandScope={expandScope}/>
         {!rows.length&&<button class="btn primary" onClick={login}>登录 WhatsApp 并同步私聊</button>}
@@ -2557,9 +2592,9 @@ function ChatInbox(props) {
   const {contacts,person,active,openChat,target} = props
   const [syncOpen,setSyncOpen]=useState(false)
   useEffect(()=>{if(!active)setSyncOpen(false)},[active])
-  const preferred=props.options?.inboxView||'unified'
+  const preferred=props.direct?'unified':props.options?.inboxView||'unified'
   const [overview,setOverview]=useState(()=>preferred==='board'&&!Object.keys(target||{}).length)
-  const [unified,setUnified]=useState(()=>preferred!=='board'&&!target?.role)
+  const [unified,setUnified]=useState(()=>props.direct||preferred!=='board'&&!target?.role)
   const [filters,setFilters]=useState({account:'',query:'',filter:'all',limit:60})
   const feedScroll=useRef(0),lastPreference=useRef(preferred)
   const [boardQuery,searchBoard]=useState('')
@@ -2575,7 +2610,7 @@ function ChatInbox(props) {
   const [unlinked,setUnlinked]=useState(null)
   const [drawer,setDrawer] = useState('')
   const panels=useRef()
-  const [collapsed,setCollapsed] = useState(false)
+  const [collapsed,setCollapsed] = useState(!!props.direct)
   const [paused,setPaused]=useState(false)
   const {options={},configure}=props
   const [role,setRole]=useState(()=>Object.hasOwn(boxNames,options.chatInbox)?options.chatInbox:'assistant')
@@ -2638,7 +2673,8 @@ function ChatInbox(props) {
     clearSelection()
     if(fromLogin||role!==next||!keepFeed)resetFeed()
     setOverview(false)
-    setUnified(keepFeed)
+    setUnified(props.direct||keepFeed)
+    if(props.direct&&!keepFeed)setFilters(old=>({...old,account:account||''}))
     setChoose(false);setRole(next);setPaused(false)
     const patch={chatInbox:next}
     if(account!=null){
@@ -2717,7 +2753,7 @@ function ChatInbox(props) {
     return ()=>window.removeEventListener('keydown',switchBox)
   },[active,role,unified])
   useLayoutEffect(()=>{
-    setDrawer('');setCollapsed(false)
+    setDrawer('');setCollapsed(!!props.direct)
   },[active,person,role])
   useLayoutEffect(()=>{setLogin(false)},[active,role])
   useLayoutEffect(()=>{
@@ -2751,12 +2787,13 @@ function ChatInbox(props) {
   },[active,drawer])
   if (!active) return null
   function showList(){
-    const list=panels.current.querySelector('.people')
+    const list=panels.current?.querySelector('.people')
+    if(!list)return
     if(!list.offsetWidth)setDrawer('list')
-    else (list.querySelector('.person')||list.querySelector('.find input'))?.focus()
+    else (list.querySelector('.person,.live-row')||list.querySelector('.find input'))?.focus()
   }
   const directory=()=>{setChoose(false);setBook(true)}
-  const bookModal=book&&<Directory direct={props.direct} activeDraft={activeDraft} connections={!props.demo&&!trial?props.connections:null} accounts={props.accounts} seat={seats.assistant} close={()=>setBook(false)} go={props.go}
+  const bookModal=book&&<Directory direct={props.direct} activeDraft={activeDraft} connections={!props.demo&&!trial?props.connections:null} accounts={props.accounts} seat={props.direct?filters.account:seats.assistant} close={()=>setBook(false)} go={props.go}
     enter={row=>{
       if(seats.assistant&&seats.assistant!==row.account)switchTo('assistant',row.account)
       setBook(false);setPaused(false);setDrawer('');setJump(row)
@@ -2794,18 +2831,23 @@ function ChatInbox(props) {
     clearSelection();setPaused(false)
     setOverview(value===true);setUnified(value==='unified')
   }
-  const inboxBar=<><InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
+  const directTools=props.direct?{
+    connect:()=>connect(true),add:()=>connect('new'),sync:()=>setSyncOpen(true),
+    manage:()=>props.go('accounts',{role,tab:'accounts'})
+  }:null
+  const inboxBar=<>{!props.direct&&<InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
     filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
     connections={props.connections} toggle={changeMode} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
-    chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>
+    chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>}
     {syncOpen&&active&&<SyncCenter sends={syncOpen==='sends'} connections={props.connections} notify={props.notify} close={()=>setSyncOpen(false)}
       openThread={(id,messageId,customerId,account)=>{
         setSyncOpen(false);setJump(messageId?{threadId:id,messageId,customerId,account}:null);openChat(id,true)
       }}
       go={(...args)=>{setSyncOpen(false);props.go(...args)}} connect={()=>{setSyncOpen(false);connect(true)}}
       inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
-    {connecting&&active&&<ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>}</>
+    {connecting&&active&&(connecting==='new'?<AddWhatsApp {...props} fromChat defaultRole={role} close={()=>connect(false)}/>:
+      <ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>)}</>
   function openRow(key,row,account){
       setDrawer('');setJump(null)
       if(key==='assistant'||key==='third'&&!row?.local){
@@ -2822,12 +2864,13 @@ function ChatInbox(props) {
   if(overview)return <div class="chat-workspace live-overview">{inboxBar}
     <LiveBoard key={board} {...props} {...{Preview,InboxTime,memory,waitingFirst}} lookup={boardQuery.trim()} loadPrivate={inbox} onSelect={openRow}/>
   </div>
-  const unifiedList=unified&&<UnifiedInbox {...props} {...{Preview,InboxTime,directory}} params={feed} patch={patchFeed}
+  const unifiedList=unified&&<UnifiedInbox {...props} {...{Preview,InboxTime,directory,directTools}} params={feed} patch={patchFeed}
     memory={feedScroll} loadPrivate={inbox} onSelect={openRow} openSync={props.demo||trial?null:()=>setSyncOpen('sends')}
     isCurrent={c=>c.role===role&&!paused&&(c.unlinked?unlinked?.account===c.account&&unlinked.phone===c.phone:
       c.threadId?current?.threadId===c.threadId:!privateBox&&roomId===c.id&&seat.account===c.account)}/>
-  const workspace=unified?'chat-workspace is-unified':'chat-workspace'
-  const emptyFeed=unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
+  const workspace='chat-workspace'+(unified?' is-unified':'')+(props.direct?' direct-desk':'')
+  const emptyFeed=directTools?<DirectWelcome {...{showList,role}} connections={props.connections} account={filters.account}
+    manage={directTools.manage} sync={directTools.sync} login={()=>privateBox?setLogin({account:filters.account}):connect(true)}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}
     <RoomDesk {...{unifiedList,emptyFeed,positions,thirdLink,notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class={workspace} data-selected={!!(unlinked||current)&&!paused}>{inboxBar}
@@ -2839,13 +2882,13 @@ function ChatInbox(props) {
     {current&&!paused&&!collapsed&&<Divider key={'profile/'+current.threadId+'/'+current.id} side="profile" label="客户资料宽度" configure={configure}/>}
     {drawer && <button class="chat-scrim" onClick={()=>setDrawer('')} aria-label="关闭浮层"/>}
     {translator&&<InlineTranslation item={translator} close={()=>translate(null)} saved={saved} go={props.go} notify={props.notify}/>}
-    {login&&<ChatLogin {...props} role={role} account={login.account||seat.account} stoppedTicket={login.stoppedTicket} close={()=>setLogin(false)}/>}
+    {login&&<ChatLogin {...props} role={role} account={login.account??seat.account} stoppedTicket={login.stoppedTicket} close={()=>setLogin(false)}/>}
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
     {unlinked&&unlinked.role===role&&!paused?<WaitingThread positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
-      current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
+      current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator||!!connecting||!!syncOpen||!!login} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
       emptyFeed||<InboxStatus {...props} role={role} account={seat.account} hasChats={!!(contacts.length||props.waitingCount||props.directoryOnlyCount)}
         login={()=>setLogin(true)} expandScope={setLogin} showList={showList} choose={()=>setChoose(true)}/>}
@@ -3858,7 +3901,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   const older=current&&!unreadOnly&&page.more&&<button class="link older" onClick={()=>show(query,offset+50,false,view.pinned)}>更早的消息</button>
   const unread=liveUnread??pendingUnread??page?.unread
   const badge=unread>0&&<span role="status">{unread} 条未读</span>
-  return <section class="chat-center" {...frame.attrs} onKeyDown={navigate} {...fileDrop(canAttach,stageFiles)}>
+  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={navigate} {...fileDrop(canAttach,stageFiles)}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
@@ -3893,7 +3936,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
             <Avatar contact={{...m.author,avatar:avatarUrl(m.author.avatar)}}/>}
           <span>{m.author.name||m.sender}</span>{m.author.name&&m.author.name!==m.sender&&<small>{m.sender}</small>}
         </button>:<span class="live-author">{m.outgoing?'我 · '+account:'对方 · '+(m.sender||'未核实成员')}</span>}
-        <div>
+        <div class={direct?'direct-bubble':null}>
           {m.filename&&<button class="chat-attachment" aria-expanded={preview===m.id}
             onClick={()=>setPreview(preview===m.id?0:m.id)}>
             <FileLabel item={m} query={page.view.query}/><ChevronDown/>

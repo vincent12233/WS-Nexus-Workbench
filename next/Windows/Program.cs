@@ -22,7 +22,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     [STAThread]
     public static void Main(string[] args)
     {
-        if (ChromeNativeMain.TryHandle(args)) return;
         if (args is ["--check-install"])
         {
             Environment.ExitCode = new InstallCheck().Run(RequireExited,Installer,ProbeRelease);
@@ -128,25 +127,14 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         var surface = new Grid();
         surface.Children.Add(browser);
         window = new Window { Title = Title, Content = surface };
-        if (scope.Workbench?.Current == ChatMode.Chrome)
-        {
-            webChat = new ChromeChat(browser, window, WebEventAsync, DropChromeLink);
-            window.Activated += (_, e) =>
-            {
-                if (e.WindowActivationState != WindowActivationState.Deactivated) webChat.RaiseSplit();
-            };
-        }
         launchStage = "Window theme";
         colors = new WindowColors(window, browser);
         customerWindow = new CustomerWindow(window, id => Activate(null, id));
         avatarWindow = new AvatarWindow(window, ReloadAvatar);
         window.AppWindow.Changed += (sender, change) =>
         {
-            if (change.DidPositionChange || change.DidPresenterChange)
-                webChat?.OwnerMoved();
             if (!change.DidVisibilityChange) return;
             if (!sender.IsVisible) ClearWindows();
-            else webChat?.RequestLayout();
         };
         window.Closed += (_, _) => ClearWindows();
         window.AppWindow.Closing += OnClosing;
@@ -184,7 +172,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
     private void ClearWindows()
     {
-        webChat?.Hide();
         avatarWindow.Clear();
         customerWindow.Clear();
     }
@@ -230,8 +217,8 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
             var core = browser.CoreWebView2;
             RestrictBrowser(core, environment);
-            if (scope.Workbench is {} workbench)
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(WorkbenchMode.Script(workbench.Current));
+            if (scope.Workbench!=null)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(WorkbenchMode.Script);
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                 (() => {
                   Object.defineProperty(window, 'nexusAvatarWindow', {value: true});
@@ -255,11 +242,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             {
                 if (closing || failed || message.Source != Address || sender.Source != Address) return;
                 var json = message.WebMessageAsJson;
-                if (json == "\"nexus-web-hide\"")
-                {
-                    webChat?.Hide();
-                    return;
-                }
+                if (json == "\"nexus-web-hide\"") return;
                 if (closeRequested && json == "\"nexus-drafts-queued\"")
                 {
                     draftsQueued.TrySetResult();
@@ -427,16 +410,13 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 {
                     workspaceOpen = false;
                     workspaceEpoch++;
-                    StopCache();
-                    webChat?.Close();
                     ClearWindows();
                 }
             }
             var epoch = workspaceEpoch;
-            var layout = webChat?.LayoutVersion;
             await previous;
             if (failed) return;
-            var reply = await DispatchModeAsync(json, epoch) ?? await DispatchWebAsync(json, epoch, layout)
+            var reply = await DispatchAccountCleanupAsync(json)
                 ?? await Task.Run(() => session!.Dispatch(json));
             if (!closing && browser.CoreWebView2.Source == Address)
             {
@@ -477,12 +457,10 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             {
                 workspaceEpoch++;
                 workspaceOpen = localSession = false;
-                StopCache();
                 ClearWindows();
                 try
                 {
-                    if(webChat!=null)webChat.ForgetAll();
-                    else if(scope.Workbench!=null)
+                    if(scope.Workbench!=null)
                     {
                         ChromeChat.Profiles().ForgetAll();
                         new WebChatProfiles().ForgetAll();
@@ -535,7 +513,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 workspaceEpoch++;
                 workspaceOpen = action != "session.lock";
             }
-            webChat?.Close();
             ClearWindows();
         }
         if (!ok) return;
@@ -544,7 +521,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         {
             var wasLocal = localSession;
             localSession = false;
-            StopCache();
             if (action == "session.demo") closeToTray = true;
             if (wasLocal && notices != null) await notices.ClearAsync();
             else notices?.Routes.Lock();
@@ -552,7 +528,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         else if (action is "session.create" or "session.unlock")
         {
             localSession = scope.Folder == null;
-            if(localSession)StartCache(result.GetProperty("session").GetString()!);
         }
         else if (action == "desk.alerts")
         {
@@ -574,8 +549,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     {
         if (closing || failed) return;
         failed = true;
-        StopCache();
-        webChat?.Close();
         ClearWindows();
         RemoveTray();
         if (scope.StartupCheck) { _ = ExitAsync(); return; }
@@ -618,8 +591,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     {
         if (closeRequested) return;
         closeRequested = true;
-        StopCache();
-        webChat?.Close();
         ClearWindows();
         await Task.Yield();
         try
@@ -633,7 +604,6 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             }
             closing = true;
             await pending;
-            if (webChat != null) await webChat.FinishClosingAsync();
             await Task.Run(() => session?.Dispose());
         }
         finally

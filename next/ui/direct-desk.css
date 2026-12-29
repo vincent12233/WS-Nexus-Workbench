@@ -1,0 +1,80 @@
+/* The desktop host renders a single local inbox and the selected conversation. */
+.chat-workspace.direct-desk {
+  --chat-green:light-dark(#007c60,#55dab6);
+  --chat-tint:light-dark(#d9fddf,#163e35);
+  --chat-muted:light-dark(#586962,#abbbb6);
+  --chat-line:light-dark(#e5e9e7,#354642);
+  --chat-gray:light-dark(#f4f6f5,#202d2a);
+  --chat-ink:light-dark(#17221f,#f1f6f4);
+  --accent:var(--chat-green); --selected:var(--chat-tint);
+  color:var(--chat-ink); background:var(--paper)
+}
+@container chat-screen (width >= 900px) {
+  .direct-desk .chat.chat-private {
+    grid-template-columns:clamp(276px,var(--people-size,clamp(320px,27vw,416px)),var(--panel-limit))
+      minmax(0,1fr) var(--profile-track,clamp(255px,var(--profile-size,clamp(264px,21vw,336px)),var(--panel-limit)))
+  }
+  .direct-desk .chat.chat-private.collapsed { --panel-limit:min(45%,480px) }
+  .direct-desk .chat-divider:not(:hover,:focus-visible,:active)::before { visibility:hidden }
+}
+.direct-desk .chat .people.unified-list { border-inline-end:1px solid var(--chat-line); background:var(--paper); color:var(--chat-ink) }
+.direct-desk .direct-head { display:flex; flex:none; align-items:center; gap:3px; padding:0 13px 0 20px; height:64px }
+.direct-desk .direct-head h2 { font-size:23px; font-weight:650; margin:0 auto 0 0 }
+.direct-desk .direct-head :is(.icon,.btn) { position:relative; color:var(--chat-ink); border:0; border-radius:50%; box-shadow:none; padding:0; display:grid; place-items:center; background:none; width:36px; min-width:0; height:36px }
+.direct-desk .direct-head button:hover { background:var(--chat-gray) }
+.direct-desk .direct-head button svg { width:20px; height:20px }
+.direct-desk .direct-head [data-warning=true]::after { content:""; position:absolute; inset:5px 5px auto auto; background:var(--alert); width:7px; height:7px; border-radius:50% }
+.direct-desk .unified-head { border-bottom:0; padding:0 14px 9px; display:flex; flex-direction:column; gap:9px }
+.direct-desk .unified-head .find { background:var(--chat-gray); min-height:40px; padding:0 13px; gap:10px; border-radius:22px; border-color:transparent; color:var(--chat-muted) }
+.direct-desk .unified-head .find:focus-within { border-color:var(--chat-green) }
+.direct-desk .unified-head .chat-find { color:var(--chat-ink); font-size:14px }
+.direct-desk .unified-head .unified-scope { margin:0; order:3; gap:10px; padding-inline:3px }
+.direct-desk .unified-scope select { background:transparent; color:var(--chat-muted); font-size:13px; border:none; height:27px; padding-left:1px; flex:0 1 auto; max-width:52%; cursor:pointer }
+.direct-desk .unified-scope select:last-child { margin-left:auto; flex:0 1 auto }
+.direct-desk .unified-head .unified-tabs { margin:0; justify-content:flex-start; gap:6px }
+.direct-desk .unified-tabs button { color:var(--chat-muted); background:var(--paper); border:1px solid var(--chat-line); padding:5px min(.85vw,14px); flex:0 0 auto; font-size:13px; border-radius:22px }
+.direct-desk .unified-tabs button:hover { background:var(--chat-gray) }
+.direct-desk .unified-tabs button[aria-pressed=true] { color:light-dark(#006b46,#acf1da); background:var(--chat-tint); border-color:transparent; font-weight:550 }
+.direct-desk .unified-list .live-rows { scrollbar-width:thin; scrollbar-gutter:auto; padding-block:0 }
+.direct-desk .unified-list .live-rows .live-row { width:calc(100% - 14px); margin:1px 7px; min-height:74px; padding:0 11px; gap:12px; border-radius:12px; background:transparent; --tone:var(--chat-green); --wash:var(--chat-gray) }
+.direct-desk .unified-list .live-rows .live-row:hover { background:var(--chat-gray) }
+.direct-desk .unified-list .live-rows .live-row[aria-current] { box-shadow:none; background:light-dark(#e9edeb,#30423d) }
+.direct-desk .unified-list .live-row :is(.avatar,.live-icon,.chat-thumbnail,.live-group-art) { width:48px; height:48px; border-radius:50%; font-size:17px }
+.direct-desk .unified-list .live-row .initials { color:light-dark(#286b54,#8eddbf); background:light-dark(#d6f0e5,#253f37) }
+.direct-desk .unified-list .live-row:nth-child(3n+2) .initials { color:light-dark(#355a80,#b4d3ed); background:light-dark(#d8eafa,#314051) }
+.direct-desk .unified-list .live-row:nth-child(3n) .initials { color:light-dark(#874f2d,#f3bc96); background:light-dark(#fae5d3,#513e31) }
+.direct-desk .unified-list .live-row .live-title strong { font-size:16px; line-height:23px; color:var(--chat-ink) }
+.direct-desk .unified-list .live-row .live-title b { background:none; padding:0; color:var(--chat-muted); font-weight:400; font-size:11px; max-width:30%; text-overflow:ellipsis; overflow:hidden }
+.direct-desk .unified-list .live-row .live-meta small { font-size:14px; line-height:21px; color:var(--chat-muted) }
+.direct-desk .unified-list .live-row .live-count { background:#20bc72; color:#08291b; min-width:20px; height:20px; border-radius:12px }
+.direct-desk .direct-welcome.unified-welcome { min-height:0; min-width:0; flex:1; display:flex; flex-direction:column; align-items:center; text-align:center; background:var(--chat-gray); padding:20px; gap:25px; overflow:auto }
+.direct-welcome .direct-intro { display:flex; flex-direction:column; align-items:center; margin:auto; padding-block:24px; gap:24px; max-width:100% }
+.direct-intro .direct-art { position:relative; display:grid; place-items:center; width:180px; height:134px; color:var(--chat-green); margin:0 }
+.direct-art::before { content:""; position:absolute; inset:8px -15px; transform:rotate(-10deg); background:color-mix(in srgb,var(--chat-green) 9%,transparent); border-radius:62% 38% 59% 41%/51% 50% 50% 49% }
+.direct-art>svg { width:135px; height:135px; stroke-width:1.1; position:relative }
+.direct-art>span { width:48px; height:48px; border-radius:50%; display:grid; place-items:center; position:absolute; right:14px; top:0; color:#fff; background:#008266; border:3px solid var(--chat-gray) }
+.direct-art>span svg { width:24px; height:24px }
+.direct-desk .direct-intro h2 { font-size:clamp(23px,2vw,32px); color:var(--chat-ink); font-weight:500; line-height:1.32; margin:0; letter-spacing:-.02em }
+.direct-desk .direct-intro :is(p,ol) { margin:0; color:var(--chat-muted); font-size:15px; line-height:1.75 }
+.direct-desk .direct-intro ol { padding-left:24px; text-align:left; display:grid; gap:10px }
+.direct-desk .direct-intro li::marker { color:var(--chat-green); font-weight:600 }
+.direct-intro .direct-cta { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:22px; padding-top:6px }
+.direct-intro .direct-cta .btn.primary { height:44px; background:#007f67; color:white; padding-inline:24px; border:0; border-radius:24px; font-size:15px }
+.direct-intro .direct-cta .btn.primary:hover { background:#006853 }
+.direct-intro .direct-cta .link { font-size:14px; color:var(--chat-green) }
+.direct-desk .direct-welcome>small { display:flex; align-items:center; justify-content:center; color:var(--chat-muted); gap:6px; font-size:13px }
+.direct-welcome>small svg { width:15px; height:15px }
+@container chat-screen (width < 900px) {
+  .direct-desk .direct-head { padding-inline:10px; gap:1px }
+  .direct-desk .unified-head { padding-inline:9px }
+  .direct-desk .unified-tabs button { padding:5px 7px; font-size:12px }
+  .direct-desk .unified-list .live-rows .live-row { padding-inline:6px; gap:8px }
+  .direct-desk .unified-list .live-row :is(.avatar,.chat-thumbnail,.live-group-art) { width:38px; height:38px }
+}
+@container chat-screen (width < 760px) {
+  .direct-desk.is-unified[data-selected=false] .chat .direct-welcome { display:none }
+}
+
+.direct-desk .direct-pending { display:flex; padding:12px; gap:10px; flex-wrap:wrap; align-items:center; justify-content:center; background:var(--paper) }
+.direct-desk .direct-pending .btn { color:var(--chat-green); border-radius:17px }
+.direct-desk .unified-list .live-meta .draft-label { margin-right:6px; color:var(--chat-green); font-weight:600 }

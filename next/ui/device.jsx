@@ -2,13 +2,14 @@ import { resumeReceiver } from './web-sessions.js'
 import {canRetryArchive,readGuidance,seatRole,syncingHistory,waitingForArchive} from './reception-state.mjs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
-import { Radio, History } from './icons.js'
+import { Radio, History, Lock, Ellipsis, Settings } from './icons.js'
 import { Modal } from './modules.jsx'
 import { Authorize } from './assistant.jsx'
 import { AllRoomAccess } from './seat-online.jsx'
 import { ConnectionPicker, PairOnProbe, backupDevice, consumePairing, deviceName, deviceEngine, pairingVisible, usePairOnProbe } from './connection-picker.jsx'
 import './device-sync.css'
 import './quick-login.css'
+import './workbench-pairing.css'
 
 const chromeChat=window.nexusChromeChat===true
 const workbench=window.nexusWorkbenchMode==='direct'
@@ -41,8 +42,47 @@ export function QuickSummary({role,bound=false,media=false}){
     <strong>扫码后自动识别本人号码{bound?'，并核对原绑定':''}</strong>
     <p>{seatRole(role)?'接收全部群聊的文字和附件，包含归档及新加入的群。'+(receiveOnly?'':'可手动发送文字和附件。'):'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
       后台接收，下次解锁自动恢复接收。</p>
-    {workbench?<p>{role==='assistant'?'扫码只开启接收。进入已关联客户的会话后单独授权文字回复。':'当前账号仅接收。'}不会自动发送消息或回传已读。</p>:chromeChat?<p>此连接只在本机采集，消息发送和已读由 Chrome 中的 WhatsApp 处理。</p>:<p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>}
+    {workbench?<p>{role==='assistant'?'扫码只开启接收。进入已关联客户的会话后单独授权回复和附件发送。':'当前账号仅接收。'}不会自动发送消息或回传已读。</p>:chromeChat?<p>此连接只在本机采集，消息发送和已读由 Chrome 中的 WhatsApp 处理。</p>:<p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>}
     <small>{seatRole(role)?'不拉取成员名册，不自动建档。':media?'':'不开启附件。'}不开启 AI、自动回复或群管理。</small>
+  </div>
+}
+
+// The foreground probe owns the QR and its expiry. Rotated images share
+// one display window, so the countdown must not restart when the image changes.
+const pairingWindowMs=30000
+function WorkbenchPairing({progress,automatic,cancel,check}){
+  const [remaining,showSeconds]=useState(pairingWindowMs/1000)
+  useEffect(()=>{
+    const end=performance.now()+pairingWindowMs
+    const timer=setInterval(()=>showSeconds(Math.max(0,Math.ceil((end-performance.now())/1000))),1000)
+    return ()=>clearInterval(timer)
+  },[])
+  const image=progress.image
+  const status=image?'等待手机扫码':progress.status==='RECONNECTING'?'正在重新连接，配对码已隐藏…':'正在核对登录身份…'
+  return <div class="wb-pairing">
+    <div class="wb-pair-instructions">
+      <h3>使用手机登录 WhatsApp</h3>
+      <ol>
+        <li><span>在手机上打开 <strong>WhatsApp</strong></span></li>
+        <li><span>安卓手机点右上角的 <b><Ellipsis/>菜单</b><br/>iPhone 点右下角的 <b><Settings/>设置</b></span></li>
+        <li><span>选择 <strong>已关联设备</strong>，再点 <strong>关联设备</strong></span></li>
+        <li><span>用手机扫描此处的二维码</span></li>
+      </ol>
+    </div>
+    <div class="wb-pair-scan">
+      <div class="wb-pair-frame">
+        {image?<img alt="本机会话配对码" src={image} draggable={false}/>:<span class="wb-pair-spinner" aria-hidden="true"/>}
+      </div>
+      <div class="wb-pair-status">
+        <span role="status">{status}</span>
+        {image&&<span role="timer" aria-label="配对码剩余显示时间">{remaining} 秒</span>}
+      </div>
+    </div>
+    <div class="wb-pair-footer">
+      <div><Lock/><span>{image&&automatic&&'扫码后自动核对登录号码。'}配对码仅显示 30 秒，切换窗口会隐藏。请勿截图或分享。</span></div>
+      <button type="button" class="link" onClick={cancel}>取消配对显示</button>
+      {image&&!automatic&&<button type="button" class="btn primary" onClick={check}>我已扫码，核对身份</button>}
+    </div>
   </div>
 }
 
@@ -165,7 +205,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   useLayoutEffect(()=>{
     if(phase!=='code'&&phase!=='loadingCode')return
     const job=op.current
-    const deadline=performance.now()+30000
+    const deadline=performance.now()+pairingWindowMs
     let watching=true,timer,expiry
     function hide(){
       if(watching&&op.current===job)fail(new Error('配对码已隐藏，请重新核对。'))
@@ -187,7 +227,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     }
     if(phase==='code'){
       timer=setTimeout(verify,1000)
-      expiry=setTimeout(hide,30000)
+      expiry=setTimeout(hide,pairingWindowMs)
     }
     window.addEventListener('blur',hide)
     document.addEventListener('visibilitychange',hide)
@@ -400,7 +440,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     phase==='offline'&&progress.status==='STOPPED'?['start']:[]
   const operationName=key=>key==='transport'?'切换到'+(direct?'本机 WAHA':requestedEngine==='whatsmeow'?'内置备用 · Whatsmeow':'设备直连'):actions[key]
   const result=['done','failed','stopped'].includes(phase)
-  return <Modal title={(seat?'连接'+(row.role==='vip'?' VIP ':'客服')+'群聊':row.role==='third'?'接收三方私聊':'接收私聊')+' · '+account} close={()=>leave()}>
+  const workbenchCode=workbench&&!chromeChat&&direct&&!webLogin&&phase==='code'
+  return <Modal wide={workbenchCode} title={(seat?'连接'+(row.role==='vip'?' VIP ':'客服')+'群聊':row.role==='third'?'接收三方私聊':'接收私聊')+' · '+account} close={()=>leave()}>
     <section class={phase==='ready'?'mt-stack device-review':'mt-stack'}>
       {phase==='loading'&&<p role="status">正在检查本机授权…</p>}
       {phase==='setup'&&!operation&&(blocked?<div class="mt-stack">
@@ -496,7 +537,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           onChange={e=>{setFillWhenLinked(e.currentTarget.checked);approve(false)}}/> 匹配后自动补空
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
-        {workbench?<p class="mt-hint">本次仅授权接收。{row.role==='assistant'&&!backup&&direct?'已关联客户可在会话内另行授权文字回复。':''}不会自动回传已读。</p>:simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
+        {workbench?<p class="mt-hint">本次仅授权接收。{row.role==='assistant'&&!backup&&direct?'已关联客户可在会话内另行授权回复和附件发送。':''}不会自动回传已读。</p>:simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?(direct&&allRooms?'群目录以及全部现有和新加入群聊的消息':'群目录'):follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{names?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
@@ -519,7 +560,9 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         <label><input type="checkbox" checked={pair} onChange={e=>permitPair(e.currentTarget.checked)}/> 我确认这是自己的本机会话</label>
         <div class="form-actions"><button class="btn primary" disabled={!pair} onClick={()=>pairing('code')}>显示配对码</button></div>
       </>}
-      {phase==='code'&&progress.image&&<>
+      {workbenchCode&&<WorkbenchPairing progress={progress} automatic={simple||!!op.current?.quick}
+        cancel={()=>reset()} check={()=>pairing('check')}/>}
+      {!workbenchCode&&phase==='code'&&progress.image&&<>
         <p role="status">请用自己的 WhatsApp 账号，在手机的“已关联设备”中选择“关联设备”。</p>
         <img alt="本机会话配对码" src={progress.image} draggable={false} style="display:block;width:220px;max-width:100%;padding:10px;background:white;margin:auto" />
         <p class="mt-hint">配对码仅显示 30 秒，切换窗口会隐藏。请勿截图或分享。</p>
@@ -528,7 +571,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           {simple||op.current?.quick?<small role="status">扫码后自动核对登录号码</small>:<button class="btn primary" onClick={()=>pairing('check')}>我已扫码，核对身份</button>}
         </div>
       </>}
-      {phase==='code'&&!progress.image&&<>
+      {!workbenchCode&&phase==='code'&&!progress.image&&<>
         <p role="status">{progress.status==='RECONNECTING'?'正在重新连接，配对码已隐藏…':'正在核对登录身份…'}</p>
         <button class="btn" onClick={()=>reset()}>取消配对显示</button>
       </>}

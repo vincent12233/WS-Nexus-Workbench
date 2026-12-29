@@ -172,7 +172,7 @@ def check(context, home):
         toggle.click()
         selected("A")
         page.set_viewport_size({"width": 1600, "height": 960})
-        page.wait_for_function("""events.filter(e=>e.action==='web.place').at(-1).args.rect.viewportWidth===1600""")
+        page.wait_for_function("""() => events.filter(e=>e.action==='web.place').at(-1).args.rect.viewportWidth===1600""")
         assert page.evaluate("events.filter(e=>e.action==='web.open').length") == 4
 
         click("编辑布局")

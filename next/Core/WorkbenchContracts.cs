@@ -12,7 +12,7 @@ internal sealed record WorkbenchCapabilities(string Mode,string Engine,string[] 
 
 // Only the Windows host creates this object. The current mode is immutable for
 // the lifetime of the process, including across lock/unlock and view reloads.
-internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode> save,bool invalidPreference=false)
+internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode>? save,bool invalidPreference=false)
 {
     internal ChatMode Current { get; }=mode;
     ChatMode next=mode;
@@ -41,6 +41,7 @@ internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode> save,bool
 
     internal object Status(SqliteConnection db,DeviceImport device,JsonElement args,bool change,string? gesture)
     {
+        if(change && save==null)throw new InvalidOperationException("此版本只使用内置消息工作台，无法切换聊天方式。");
         var sql=new ModuleDb(db);
         int sending=device.ActiveTransfers;
         // Interrupted submissions can remain in 'sending' until their account
@@ -54,7 +55,7 @@ internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode> save,bool
                   +(SELECT count(*) FROM seat_delivery WHERE phase IN ('sending','unknown'))
                   +(SELECT count(*) FROM wa_waiting_delivery WHERE phase IN ('sending','unknown'))
             """,r=>(drafts:r.GetInt64(0),pending:r.GetInt64(1))).Single();
-        if(change)
+        if(change && save!=null)
         {
             var requested=args.Text("mode",12);
             if(!args.Flag("confirm") || requested is not ("direct" or "chrome") || gesture!=requested)
@@ -69,7 +70,7 @@ internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode> save,bool
                 device.CancelWorkbenchPreview();
             }
         }
-        return new {mode=Name(Current),nextMode=Name(next),restartRequired=RestartRequired,invalidPreference,
+        return new {mode=Name(Current),nextMode=Name(next),restartRequired=RestartRequired,invalidPreference,canSwitch=save!=null,
             counts.drafts,sending,unknown=Math.Max(0,counts.pending-sending)};
     }
 }
