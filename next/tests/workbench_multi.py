@@ -1,7 +1,7 @@
 """Two linked assistants share a customer but keep independent live device sessions."""
 from shutil import which
 from tempfile import TemporaryDirectory
-from time import time
+from time import monotonic, time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -99,8 +99,18 @@ def check(context, home, runtime):
         expect(thread.locator(".message").filter(has_text=HISTORY[other])).to_have_count(0)
         verify_links()
 
-    def unread(count):
-        page.wait_for_function("async count => (await window.inspectInbox('chat.unread')).assistant === count", arg=count)
+    def unread(code=None):
+        # Await each RPC before comparing values. The async predicate itself
+        # can be truthy while the device event is still queued.
+        expected = [] if code is None else [dict(role="assistant", account=code, unread=1)]
+        deadline = monotonic() + 18
+        while True:
+            state = page.evaluate("() => window.inspectInbox('chat.unread', {byAccount:true})")
+            if state["chatUnread"]["assistant"] == len(expected) and state["accountUnread"] == expected:
+                return
+            if monotonic() >= deadline:
+                raise AssertionError((expected, state))
+            page.wait_for_timeout(75)
 
     try:
         # Use the real host RPC for inspection. Never stop, reconnect or mark a chat read via this helper.
@@ -130,7 +140,7 @@ def check(context, home, runtime):
         for code in "AB":
             switch(code, first=True)
             draft.fill(DRAFT[code])
-        unread(0)
+        unread()
 
         # Use the same peer, external message ID and timestamp for both accounts.
         # Each message must arrive while its account is in the background.
@@ -140,7 +150,7 @@ def check(context, home, runtime):
             expect(account).to_have_value("assistant/" + other)
             text = INCOMING[code]
             devices[code].private(text, key="SHARED", at=stamp)
-            unread(1)
+            unread(code)
             verify_links()
             saved = page.evaluate("target => window.inspectInbox('workspace.thread',target)", targets[code])
             assert [m["text"] for m in saved["messages"]].count(text) == 1
@@ -152,7 +162,7 @@ def check(context, home, runtime):
             switch(code)
             expect(thread.locator(".message").filter(has_text=text)).to_have_count(1)
             expect(draft).to_have_value(DRAFT[code])
-            unread(0)
+            unread()
 
         for index, code in enumerate("ABAB"):
             switch(code, dropdown=index >= 2)
