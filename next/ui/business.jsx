@@ -148,7 +148,7 @@ function QuickDate({set,model,field}) {
   </div>
 }
 
-function TaskFields({form,set,mode,transfer}) {
+function TaskFields({form,set,mode,transfer,fixedCustomer}) {
   const f=(field,label,props={})=><FormField model={form} set={set} field={field} label={label} {...props}/>
   const visit=mode==='visit'||(mode==='act'&&!!form.customer)
   const plan=mode==='plan',move=form.action==='回访改期'
@@ -163,7 +163,8 @@ function TaskFields({form,set,mode,transfer}) {
     {transfer&&<p class="wide bz-hint">请核对原表并选择对应客户，保存后登记为本次回访。<br/>{transfer}</p>}
     {mode==='act'?<p class="wide bz-hint">{form.name} {form.phone} · {form.title} {form.entry?' · 原单 #'+form.entry:''}
       <small>任务 #{form.id} · {form.due||'未安排'} · {form.owner||'未指定负责人'}</small>
-      {form.lastVisit&&<small>上次回访　{form.lastVisit}</small>}</p>:!plan&&
+      {form.lastVisit&&<small>上次回访　{form.lastVisit}</small>}</p>:
+      fixedCustomer?<p class="wide bz-hint">{fixedCustomer}</p>:!plan&&
       <div class="field wide">{visit?'回访客户':'客户（可选）'}
         <CustomerPicker value={form.customer} disabled={!!form.entry} onChange={customer=>set({...form,customer})}/>
       </div>}
@@ -687,7 +688,7 @@ function Editor({item,close,submit,error,busy,openChat}) {
           <p key={row.id}>#{row.id} · {row.name||'独立任务'} {row.phone} · {row.title} · {row.due||'未安排'}</p>)}</div>}
         {mode==='save'&&<EntryFields {...{form,set,proof}} review={item.review}/>}
         {mode==='proof'&&<ProofFields {...{form,set}}/>}
-        {['act','visit','task','postpone'].includes(mode)&&!item.confirm&&<TaskFields {...{form,set,mode}} transfer={item.transfer}/>}
+        {['act','visit','task','postpone'].includes(mode)&&!item.confirm&&<TaskFields {...{form,set,mode}} transfer={item.transfer} fixedCustomer={item.fixedCustomer}/>}
         {item.confirm&&<p class="wide">{item.confirm}</p>}
       </div>
       {error&&<p class="bz-error" role="alert">{error}</p>}
@@ -697,6 +698,29 @@ function Editor({item,close,submit,error,busy,openChat}) {
       </div>
     </form>
   </Modal>
+}
+
+export function ChatFollowUp({contact,close,refresh,notify}) {
+  const [busy,wait]=useState(false)
+  const [error,fail]=useState('')
+  const saving=useRef(false)
+  // Keep the original chat identity until save, even if another window edits the profile.
+  const [item]=useState(()=>({
+    mode:'task',title:'安排跟进',fixedCustomer:[contact.name,contact.phone,'账号 '+contact.account].join(' · '),
+    form:{customer:contact.id,chatThreadId:contact.threadId,chatAccount:contact.account,chatPhone:contact.phone,
+      priority:'普通',due:day(),source:'消息工作台'}
+  }))
+  async function submit(mode,form){
+    if(saving.current)return
+    saving.current=true
+    wait(true)
+    try{await request(mode,form)}
+    catch(e){saving.current=false;wait(false);fail(e.message);return}
+    close()
+    notify('已安排跟进')
+    refresh().catch(()=>notify('跟进已保存，请刷新客户资料。'))
+  }
+  return <Editor {...{item,submit,busy,error}} close={()=>{if(!saving.current)close()}}/>
 }
 
 function Lane({phase,options,q,revision,move,go,task,active,dragged}) {

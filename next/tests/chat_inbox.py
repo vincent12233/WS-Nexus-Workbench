@@ -22,6 +22,10 @@ def seed(home):
                  rows=[dict(stamp=f"2026-01-01 17:0{i}", external=f"test-{i}", body=body, direction=direction)])
         snapshot = call("workspace.snapshot")
         assert snapshot["customerCount"] == 1 and snapshot["waitingCount"] == 2
+        contact = snapshot["contacts"][0]
+        call("business.task", customer=contact["id"], chatThreadId=contact["threadId"],
+             chatPhone=contact["phone"], chatAccount="B", title="不应保存到其他账号",
+             expect_error="会话与客户")
 
 
 def check(context, home):
@@ -52,6 +56,29 @@ def check(context, home):
         expect(rows).to_have_count(2)
         expect(chat.locator(".messages")).to_contain_text("已折叠的来信")
         expect(chat.get_by_text("新建客户", exact=True)).to_have_count(0)
+        draft = chat.locator(".compose textarea")
+        draft.fill("这条回复尚未发送")
+        summary = chat.locator(".chat-summary")
+        schedule = summary.get_by_role("button", name="安排跟进", exact=True)
+        if not summary.is_visible():
+            chat.get_by_role("button", name="客户资料", exact=True).click()
+        schedule.click()
+        dialog = page.get_by_role("dialog", name="安排跟进")
+        expect(dialog).to_contain_text("客户中心甲")
+        expect(dialog).to_contain_text("账号 A")
+        dialog.get_by_role("button", name="取消", exact=True).click()
+        expect(summary).to_contain_text("暂无待跟进事项")
+        schedule.click()
+        dialog.get_by_label("任务名称", exact=True).fill("确认上课时间")
+        dialog.get_by_role("button", name="确认保存").click()
+        expect(dialog).to_have_count(0)
+        expect(summary.get_by_role("button", name="跟进任务")).to_contain_text("确认上课时间")
+        expect(draft).to_have_value("这条回复尚未发送")
+        expect(chat.locator(".messages")).not_to_contain_text("这条回复尚未发送")
+        draft.fill("")
+        close = chat.get_by_role("button", name="关闭资料", exact=True)
+        if close.is_visible():
+            close.click()
         if shots:
             page.screenshot(path=shots / "inbox.png")
         messages = chat.locator(".messages")

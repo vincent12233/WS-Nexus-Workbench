@@ -1082,7 +1082,13 @@ public static class Business
             var source=Text(args,"source");
             if(source.StartsWith("助手建议 · ",StringComparison.Ordinal)||source.StartsWith("批量安排 · ",StringComparison.Ordinal))
                 throw new ArgumentException("请从对应的任务预览确认。");
-            return new {id=NewTask(Id(args,"customer"),Id(args,"entry"),Text(args,"title"),
+            var customer=Id(args,"customer");
+            if(args.TryGetProperty("chatThreadId",out _) && Num("""
+                SELECT count(*) FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
+                WHERE t.id=$p0 AND t.customer=$p1 AND t.account=$p2 AND c.phone=$p3 AND c.archived=0
+                """,Id(args,"chatThreadId"),customer,Text(args,"chatAccount"),Text(args,"chatPhone"))!=1)
+                throw new InvalidOperationException("会话与客户信息已变化，请重新打开会话再安排跟进。");
+            return new {id=NewTask(customer,Id(args,"entry"),Text(args,"title"),
                 Text(args,"due"),Text(args,"owner"),Text(args,"priority"),source)};
         }
 

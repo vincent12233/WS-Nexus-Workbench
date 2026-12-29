@@ -6,7 +6,7 @@ import {activeSender,checkPreview,selectedText} from './workbench-state.mjs'
 import { backupDevice, deviceName } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { Radio, ArrowRight, ArrowDown, ArrowUpRight, Copy, Clipboard, Send, Check, ChevronDown, CircleAlert, Languages, List, Sliders, Star, Pin, Contacts, Notebook,
+import { Radio, ArrowRight, ArrowDown, ArrowUpRight, Copy, Clipboard, Send, Check, ChevronDown, CircleAlert, Languages, List, Sliders, Star, Pin, Contacts, Notebook, CalendarCheck,
   Message as MessageIcon, Ellipsis, FileUp, Settings, Search, Undo, User, X, MapPin, Briefcase, TrendUp, Users } from './icons.js'
 import { Badge, Kbd } from './ui.jsx'
 import { BrandMark } from './brand.jsx'
@@ -15,6 +15,7 @@ import { call, trial } from './api.js'
 import { avatarUrl, boxNames } from './data.js'
 import { Modal, Pager, downloadFile } from './modules.jsx'
 import { ChatReply, fileBase64, scanConversation } from './assistant.jsx'
+import { ChatFollowUp } from './business.jsx'
 import { Photo } from './customers.jsx'
 import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
@@ -79,7 +80,7 @@ function ChatAvatar({contact,extra={},notify,label,thumbnail=false}) {
   </>
 }
 
-function Profile({contact, decide, busy, locate, close, go,extra,revision,notify}) {
+function Profile({contact, decide, busy, locate, close, go,extra,revision,notify,schedule}) {
   const {result,field,label,suggestion,evidenceTime,answer} = contact
   return <aside class="details">
     <header class="chat-bar"><h2>客户资料</h2>
@@ -121,11 +122,11 @@ function Profile({contact, decide, busy, locate, close, go,extra,revision,notify
       {extra.age&&<div><dt><User/>年龄</dt><dd>{extra.age}</dd></div>}
       {extra.investor&&<div><dt><TrendUp/>是否股民</dt><dd>{extra.investor}</dd></div>}
     </dl>
-    <CustomerLinks contact={contact} go={go} revision={revision} facts={extra.facts}/>
+    <CustomerLinks {...{contact,go,revision,schedule}} facts={extra.facts}/>
   </aside>
 }
 
-function CustomerLinks({contact:{threadId,id:customerId,phone,account},go,revision,facts}) {
+function CustomerLinks({contact:{threadId,id:customerId,phone,account},go,revision,facts,schedule}) {
   const [data,setData]=useState(null)
   const [error,setError]=useState('')
   useEffect(()=>{
@@ -148,6 +149,9 @@ function CustomerLinks({contact:{threadId,id:customerId,phone,account},go,revisi
         <small>暂无已关联的群记录</small>}
       {link('业务记录',entry?[entry.kind,entry.title,entry.status].join(' · '):'暂无业务','business',entry&&{entryId:entry.id})}
       {link('跟进任务',task?[task.due||'未定日期',task.title].join(' · '):'暂无待跟进事项','tasks')}
+      {schedule&&<button type="button" disabled={data.customerId!==customerId} onClick={schedule}>
+        <span>安排跟进<CalendarCheck/></span>
+      </button>}
     </>}
   </section>
 }
@@ -2145,7 +2149,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       {!waiting&&!reconciling&&<div class="form-actions"><button class="btn" disabled={!canRemove} onClick={removeAttachment}>从草稿移除附件</button></div>}
     </Modal>}
     {backfill.dialog}
-    {tool?.reply?<ChatReply contact={{...contact,generation:history.generation}} {...{go,notify,refresh}}
+    {tool?.followup?<ChatFollowUp contact={tool.followup} {...{notify,refresh}} close={()=>setTool(null)}/>:
+    tool?.reply?<ChatReply contact={{...contact,generation:history.generation}} {...{go,notify,refresh}}
       proof={tool.reply} saved={text=>{
         local.clear();operation.current=null;setRestore('')
         drafts.load(text,drafts.file)
@@ -2167,7 +2172,10 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       quote={quote} fileScope={fileScope}
       historySearch={historySearch} locate={(id,select)=>{setTool(null);load(id,select)}}
       close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null}/>}
-    <Profile extra={extra} go={go} contact={contact} decide={decide} busy={waiting} locate={locate} close={close} revision={revision} notify={notify}/>
+    <Profile extra={extra} go={go} contact={contact} decide={decide} busy={waiting} locate={locate} close={close} revision={revision} notify={notify}
+      schedule={!trial&&!waiting&&history&&!history.readOnly?async()=>{
+        if(await flush()!==false&&mounted.current)setTool({followup:contact})
+      }:null}/>
   </>
 }
 
