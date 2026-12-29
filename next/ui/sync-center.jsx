@@ -124,6 +124,7 @@ function GapControl({item,notify}){
     {gap.enabled&&gap.started&&<div class="sync-window">
       <small>最近断线 {gap.started} 至 {gap.ended||'尚未重连'}</small>
       {gap.enabled&&<small>已核对边界 {gap.checked} 个会话 · 核对中 {gap.checking} · 待新来信 {gap.waiting} · 需人工核对 {gap.review} · 新增 {gap.added} 条</small>}
+      {gap.ended&&!gap.reviewed&&gap.waiting>0&&<small>已恢复连接。还有 {gap.waiting} 个会话在等待新来信，若一直没有新来信，请在手机上核对断线期间的消息。</small>}
       <small>仅核对手机返回的文字。{gap.limited?'已达会话上限。':''}缺少前后来信、附件及未返回的消息请对照手机。</small>
       {!gap.reviewed&&gap.waiting+gap.checking+gap.review+gap.checked>0&&<>
         <button type="button" class="link" aria-expanded={details} onClick={()=>expand(!details)}>{details?'收起核对明细':'查看逐会话进度'}</button>

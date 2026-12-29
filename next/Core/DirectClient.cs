@@ -967,7 +967,7 @@ internal sealed partial class DirectClient : IDisposable
     }
 
     internal Task<WahaClient.Sent> Send(string expectedMe,string peer,string text,string filename,
-        byte[]? attachment,bool confirm,CancellationToken token,Workspace.Quote? replyTo=null,int? requiredApproval=null)
+        byte[]? attachment,bool confirm,CancellationToken token,Workspace.Quote? replyTo=null,int? requiredApproval=null,string? submission=null)
     {
         var connection=state.Connection;
         if(!PrivateSocket || !confirm || !active || connection=="" || expectedMe!=self || !Includes(peer))
@@ -976,7 +976,7 @@ internal sealed partial class DirectClient : IDisposable
         if(attachment==null && string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("请填写回复。");
         var pending=new Pending(peer,text:text,control:attachment==null?"send":"media-send",
             sendConnection:connection,recoverText:attachment==null && replyTo==null,sendApproval:ApprovalVersion,
-            sendToken:token,requiredApproval:requiredApproval);
+            sendToken:token,submission:submission,requiredApproval:requiredApproval);
         string mime=attachment==null?"":WahaClient.Mime(filename);
         string kind=WahaClient.MediaKind(mime,text);
         var quote=replyTo==null?null:new {id=replyTo.Id,outgoing=replyTo.Outgoing,text=replyTo.Text};

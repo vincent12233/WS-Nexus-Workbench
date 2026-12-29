@@ -1138,7 +1138,7 @@ internal sealed partial class DeviceImport
                 if(!PrivateFilesGranted)throw new InvalidOperationException(NeedFiles);
                 requiredApproval=privateFiles!.Value.Approval;
             }
-            if(direct!=null)return direct.Send(phone,item.Phone,item.Text,item.Filename,item.Bytes,true,token,item.ReplyTo,requiredApproval);
+            if(direct!=null)return direct.Send(phone,item.Phone,item.Text,item.Filename,item.Bytes,true,token,item.ReplyTo,requiredApproval,item.Submission);
             // Excluding one recipient need not change the all-chat grant.
             return client!.Send(phone,item.Phone,item.Text,item.Filename,item.Bytes,true,token,()=>{
                 lock(serial)

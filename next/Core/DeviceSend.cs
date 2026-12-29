@@ -77,7 +77,7 @@ internal sealed partial class DeviceImport
             revision++;
             return new {phase="resolved"};
         }
-        var item=Workspace.PrepareSend(db,args,true,workbench:workbench);
+        var item=Workspace.PrepareSend(db,args,true,workbench:workbench,direct:job.Direct && !job.Native);
         var previous=job.Submission;
         return StartTransfer(job,item.Operation,()=>job.Send(item,serial,db,workbench),(connection,phase,result)=>{
             var key=Workspace.FinishSend(connection,item,phase,result?.Id??"",result?.At??0,result?.Ack,

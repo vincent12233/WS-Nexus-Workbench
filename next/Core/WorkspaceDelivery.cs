@@ -71,7 +71,7 @@ public static partial class Workspace
     // Require the exact device ID, owner and payload. Repeated text alone proves nothing.
     static int ConfirmEcho(ModuleDb sql,string account,string phone,string external,string key)
     {
-        var row=sql.Rows("""
+        var row=sql.Rows($"""
             SELECT d.operation,d.digest,m.thread,m.id,m.body,f.attachment
             FROM wa_delivery d INDEXED BY wa_delivery_pending
             JOIN ws_thread t ON t.id=d.thread AND t.account=d.account
@@ -81,8 +81,9 @@ public static partial class Workspace
             JOIN wa_delivery r ON r.message=m.id AND r.phase='observed' AND r.ack BETWEEN 1 AND 4
             LEFT JOIN as_meta f ON f.message=m.id
             WHERE d.account=$p0 AND d.peer=$p1 AND d.phase IN ('sending','unknown')
+              AND d.phase='unknown'
               AND d.operation GLOB 'device:'||a.generation||':'||t.customer||':'||$p3||':*'
-              AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
+              AND {AvailableEvidence}
             """,r=>new{op=r.GetString(0),digest=r.GetString(1),thread=r.GetInt32(2),id=r.GetInt64(3),
                 text=r.GetString(4),file=r.IsDBNull(5)?null:(byte[])r[5]},account,phone,external,key).SingleOrDefault();
         if(row==null)return 0;
@@ -135,6 +136,12 @@ public static partial class Workspace
         string Filename,byte[]? Bytes,string Operation,string Name,int CustomerId,string Draft,string FileToken,
         Quote? ReplyTo,string? UnconfirmedAt=null,string? RepeatAt=null,string? OriginalDraft=null)
     {
+        // Keep the device id separate from the UI's approval and polling token.
+        // Only a confirmed direct text send may reserve an id before dispatch.
+        internal string? Submission {get;init;}
+        internal string StoredOperation => Submission==null ? Operation :
+            $"device:{Generation}:{CustomerId}:{Submission}:{FileToken}";
+
         internal bool MatchesRecipient(ModuleDb sql)=>ThreadId==0?
             WaitingRecipient(sql,Account,Phone,Generation,Bytes!=null):sql.Id("""
             SELECT 1 FROM ws_thread t JOIN ws_customer c ON t.customer=c.id
@@ -186,7 +193,7 @@ public static partial class Workspace
     sealed record Approval(string Operation,string Fingerprint,long Expires);
     static readonly ConditionalWeakTable<SqliteConnection,Approval> Approvals=new();
 
-    internal static Outbound PrepareSend(SqliteConnection db,JsonElement args,bool begin=false,bool resolve=false,bool workbench=false)
+    internal static Outbound PrepareSend(SqliteConnection db,JsonElement args,bool begin=false,bool resolve=false,bool workbench=false,bool direct=false)
     {
         Approvals.TryGetValue(db,out var approval);
         Approvals.Remove(db);
@@ -257,22 +264,26 @@ public static partial class Workspace
                 }
                 sql.Log("人工核对在线回复",verified=="sent"?"手机显示已发出，非平台回执":"手机确认未发出，保留草稿",waiting?null:item.ThreadId);
             }
-            else if(waiting)sql.Exec("""
-                INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
-                """,item.Operation,item.Account,item.Phone,item.Generation,digest);
             else
             {
                 // Preview never mutates the source draft. On confirmed submission keep the
                 // exact reviewed text for phone reconciliation, even after an interrupted send.
-                if(args.TryGetProperty("outgoingText",out _) && item.Draft!=item.Text)
+                if(!waiting && args.TryGetProperty("outgoingText",out _) && item.Draft!=item.Text)
                 {
                     if(sql.Exec("UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft=$p2",
                         item.ThreadId,item.Text,item.Draft)!=1)throw Changed();
                     item=item with {OriginalDraft=item.Draft,Draft=item.Text};
                 }
-                sql.Exec("""
+                // A crash after writing to the helper can bypass FinishSend. Commit
+                // the identity with the duplicate guard before handing off the text.
+                if(direct && item.Bytes==null && item.ReplyTo==null)
+                    item=item with {Submission=Guid.NewGuid().ToString("N").ToUpperInvariant()};
+                if(waiting)sql.Exec("""
+                    INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
+                    """,item.StoredOperation,item.Account,item.Phone,item.Generation,digest);
+                else sql.Exec("""
                     INSERT INTO wa_delivery(operation,thread,account,peer,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
-                    """,item.Operation,item.ThreadId,item.Account,item.Phone,digest);
+                    """,item.StoredOperation,item.ThreadId,item.Account,item.Phone,digest);
             }
         }
         tx.Commit();
@@ -453,8 +464,9 @@ public static partial class Workspace
             // A roster commit can transfer this operation while the platform is replying.
             var linked=sql.Rows("""
                 SELECT d.thread,t.customer FROM wa_delivery d JOIN ws_thread t ON t.id=d.thread AND t.account=d.account
-                WHERE d.operation=$p0 AND d.account=$p1 AND d.peer=$p2 AND d.phase='sending'
-                """,r=>new {thread=r.GetInt32(0),customer=r.GetInt32(1)},item.Operation,item.Account,item.Phone).SingleOrDefault();
+                WHERE d.account=$p1 AND d.peer=$p2 AND d.phase IN ('sending','unknown') AND d.phase='sending'
+                  AND d.operation=replace($p0,':0:',':'||t.customer||':')
+                """,r=>new {thread=r.GetInt32(0),customer=r.GetInt32(1)},item.StoredOperation,item.Account,item.Phone).SingleOrDefault();
             if(linked!=null)item=item with {ThreadId=linked.thread,CustomerId=linked.customer};
         }
         bool waiting=item.ThreadId==0;
@@ -464,7 +476,7 @@ public static partial class Workspace
             UPDATE wa_waiting_delivery SET phase=$p1,operation=$p3 WHERE operation=$p0 AND phase='sending'
             """:"""
             UPDATE wa_delivery SET phase=$p1,operation=$p3 WHERE operation=$p0 AND phase='sending' AND thread=$p2
-            """,item.Operation,outcome,item.ThreadId,operation)!=1)throw Changed();
+            """,item.StoredOperation,outcome,item.ThreadId,operation)!=1)throw Changed();
         if(outcome=="sent")
         {
             if(!external.StartsWith("wa:",StringComparison.Ordinal))external="wa:"+external;
