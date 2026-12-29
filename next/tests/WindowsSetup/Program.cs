@@ -120,8 +120,20 @@ try
     Publish("d",native);
     File.AppendAllText(Path.Combine(source,"Device","Nexus.Linked.exe"),"changed");
     Reject(()=>Apply(7,DesktopSession.SchemaVersion));
-    Publish("d",native);
+    string[] extension=["ChromeExtension/manifest.json","ChromeExtension/candidate.js","ChromeExtension/observe.js","ChromeExtension/worker.js"];
+    foreach (var extra in new[]{"ChromeExtension/other.js","ChromeExtension/other.json","extra.js"})
+    {
+        Publish("d",[..native,..extension,extra]);
+        Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    }
+    Publish("d",[..native,..extension[..^1]]);
+    Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    Publish("d",[..native,..extension]);
+    File.AppendAllText(Path.Combine(source,"ChromeExtension","worker.js"),"changed");
+    Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    Publish("d",[..native,..extension]);
     Apply(7,DesktopSession.SchemaVersion);
+    Require(extension.All(name=>File.ReadAllText(Path.Combine(Path.GetDirectoryName(Active())!,name))=="d"));
     var runtime=Path.Combine(Path.GetDirectoryName(Active())!,"Device");
     Require(File.ReadAllText(Path.Combine(runtime,"Nexus.Linked.exe"))=="d" && File.Exists(Path.Combine(runtime,"NATIVE-SOURCE.zip")));
     Require(File.ReadAllText(Path.Combine(runtime,"node.exe"))=="d" && File.Exists(Path.Combine(runtime,"NODE-LICENSE.txt")));

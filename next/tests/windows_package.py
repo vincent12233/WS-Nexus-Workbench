@@ -101,12 +101,16 @@ def check_installer(files, get, code):
     pins = {'device/node.exe': b'DeviceNodeSHA256@', 'device/login.mjs': b'DeviceScriptSHA256@',
             'device/nexus.linked.exe': b'DeviceNativeSHA256@'}
     packaged = set()
+    extension = {'chromeextension/manifest.json', 'chromeextension/candidate.js',
+                 'chromeextension/observe.js', 'chromeextension/worker.js'}
     for line in get('nexus.files.sha256').decode('utf-8-sig').splitlines():
         digest, _, name = line.partition('  ')
         name = name.replace('\\', '/').casefold()
         require(name not in packaged and ':' not in name and all(p and p.rstrip(' .')==p for p in name.split('/')),
                 '安装清单路径无效 '+name)
-        if name.startswith('device/'):
+        if name.startswith('chromeextension/'):
+            require(name in extension, '安装清单包含未知网页扩展文件 ' + name)
+        elif name.startswith('device/'):
             require(name in {'device/login.mjs','device/licenses.txt','device/node.exe','device/node-license.txt',
                              'device/nexus.linked.exe','device/native-licenses.txt','device/native-source.zip'},
                     '安装清单包含未知设备组件 '+name)
@@ -117,6 +121,7 @@ def check_installer(files, get, code):
         packaged.add(name)
         if name in pins:
             require(pins[name] + digest.encode('ascii') in code, '组件与入口程序内嵌摘要不符 '+name)
+    require(not extension.intersection(packaged) or extension.issubset(packaged), '网页扩展文件不完整')
     require(('device/nexus.linked.exe' in packaged) == ('device/native-licenses.txt' in packaged)
             == ('device/native-source.zip' in packaged) == (b'DeviceNativeSHA256@' in code),
             '内置备用设备组件和许可证必须同时提供')

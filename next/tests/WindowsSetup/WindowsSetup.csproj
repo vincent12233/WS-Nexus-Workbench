@@ -7,6 +7,7 @@
     <ProjectReference Include="../../Core/Nexus.Core.csproj" />
     <Compile Include="../../../GroupPipeProtocol.cs" Link="GroupPipeProtocol.cs" />
     <Compile Include="../../Windows/ChromeCatalog.cs" />
+    <Compile Include="../../Windows/WorkbenchMode.cs" />
     <Compile Include="../../Windows/InstallCheck.cs;../../Windows/LocalInstall.cs;../../Windows/NoticeRoutes.cs;../../Windows/WorkspaceCheck.cs;../../Windows/WorkspaceScope.cs" />
   </ItemGroup>
 </Project>

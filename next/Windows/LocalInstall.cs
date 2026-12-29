@@ -39,6 +39,8 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
         if (source!=null) File.Copy(Path.Combine(source,Index),index);
         Check(Hash(index)==digest);
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] extension = ["ChromeExtension/manifest.json","ChromeExtension/candidate.js",
+            "ChromeExtension/observe.js","ChromeExtension/worker.js"];
         var folders = new HashSet<string>();
         foreach (var line in File.ReadLines(index))
         {
@@ -46,7 +48,9 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
             var relative = line[66..].Replace('\\','/');
             Check(files.Add(relative) && !relative.Contains(':') &&
                 relative.Split('/').All(p=>p is not ("" or "." or "..") && p.TrimEnd(' ','.')==p));
-            Check(relative.StartsWith("Device/",StringComparison.OrdinalIgnoreCase)
+            Check(relative.StartsWith("ChromeExtension/",StringComparison.OrdinalIgnoreCase)
+                ? extension.Contains(relative,StringComparer.Ordinal)
+                : relative.StartsWith("Device/",StringComparison.OrdinalIgnoreCase)
                 ? relative is "Device/login.mjs" or "Device/LICENSES.txt" or "Device/node.exe" or "Device/NODE-LICENSE.txt"
                     or "Device/Nexus.Linked.exe" or "Device/NATIVE-LICENSES.txt" or "Device/NATIVE-SOURCE.zip"
                 : Path.GetExtension(relative).ToLowerInvariant() is ".dll" or ".exe" or ".winmd" or
@@ -63,6 +67,8 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
             }
             Check(Hash(file)==line[..64]);
         }
+        // Pre-extension installations must still pass rollback checks.
+        Check(!extension.Any(files.Contains) || extension.All(files.Contains));
         Check(files.Contains(Exe) && files.Contains("Nexus.Windows.dll") && files.Contains("Nexus.Core.dll") &&
               files.Contains("WebView2Loader.dll") && files.Contains("e_sqlcipher.dll"));
         Check(files.Contains("Device/login.mjs")==files.Contains("Device/LICENSES.txt") &&
