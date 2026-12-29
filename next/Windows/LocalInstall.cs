@@ -9,6 +9,13 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
     Action<string,string> createLink, Func<string,int> probe)
 {
     const string Exe = "Nexus.Windows.exe", Index = "Nexus.files.sha256", Stamp = "installed.json";
+    static readonly string[] TranslationFiles = [
+        "Translation/files.sha256","Translation/translate.cjs","Translation/LICENSES.txt",
+        "Translation/ort-wasm-simd-threaded.mjs","Translation/ort-wasm-simd-threaded.wasm",
+        "Translation/model/MODEL-LICENSE.txt","Translation/model/config.json","Translation/model/generation_config.json",
+        "Translation/model/special_tokens_map.json","Translation/model/tokenizer.json","Translation/model/tokenizer_config.json",
+        "Translation/model/onnx/encoder_model_quantized.onnx","Translation/model/onnx/decoder_model_merged_quantized.onnx"
+    ];
     sealed record Release(Version Version, int Schema, string Digest, string? Previous);
 
     static string Hash(string file)
@@ -48,7 +55,9 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
             var relative = line[66..].Replace('\\','/');
             Check(files.Add(relative) && !relative.Contains(':') &&
                 relative.Split('/').All(p=>p is not ("" or "." or "..") && p.TrimEnd(' ','.')==p));
-            Check(relative.StartsWith("ChromeExtension/",StringComparison.OrdinalIgnoreCase)
+            Check(relative.StartsWith("Translation/",StringComparison.OrdinalIgnoreCase)
+                ? TranslationFiles.Contains(relative,StringComparer.Ordinal)
+                : relative.StartsWith("ChromeExtension/",StringComparison.OrdinalIgnoreCase)
                 ? extension.Contains(relative,StringComparer.Ordinal)
                 : relative.StartsWith("Device/",StringComparison.OrdinalIgnoreCase)
                 ? relative is "Device/login.mjs" or "Device/LICENSES.txt" or "Device/node.exe" or "Device/NODE-LICENSE.txt"
@@ -69,6 +78,7 @@ internal sealed class LocalInstall(string root, string shortcut, Func<string,str
         }
         // Pre-extension installations must still pass rollback checks.
         Check(!extension.Any(files.Contains) || extension.All(files.Contains));
+        Check(!TranslationFiles.Any(files.Contains) || (TranslationFiles.All(files.Contains) && files.Contains("Device/node.exe")));
         Check(files.Contains(Exe) && files.Contains("Nexus.Windows.dll") && files.Contains("Nexus.Core.dll") &&
               files.Contains("WebView2Loader.dll") && files.Contains("e_sqlcipher.dll"));
         Check(files.Contains("Device/login.mjs")==files.Contains("Device/LICENSES.txt") &&

@@ -11,6 +11,14 @@ from capture import PASSWORD, workspace
 import desktop
 
 
+def translation_build_options():
+    runtime = os.environ.get("WS_TEST_TRANSLATION")
+    if not runtime:
+        return []
+    return ["-p:TranslationRuntime=" + str(Path(runtime).resolve(strict=True)),
+            "-p:TranslationTestNode=" + str(Path(which("node")).resolve(strict=True))]
+
+
 def workbench(context, home, direct=True, device=False):
     home = Path(home)
     (home / ".workbench-fixture").touch()
@@ -25,7 +33,7 @@ def workbench(context, home, direct=True, device=False):
         subprocess.run(["dotnet", "build", str(desktop.root / "Checks"), "-c", "Release", "--no-restore",
                         "--no-dependencies", "-p:ProduceReferenceAssembly=false", "-p:UseSharedCompilation=false", "-p:OutputPath=" + str(app),
                         "-p:IntermediateOutputPath=" + str(app.parent / "check-obj") + "/",
-                        "-p:DeviceRuntime=" + str(app.parent / "fixture")], check=True)
+                        "-p:DeviceRuntime=" + str(app.parent / "fixture"), *translation_build_options()], check=True)
         check = desktop.bridge.with_name(check.name)
     command = ["dotnet", str(check), "--workbench-fixture"]
     script = subprocess.check_output([*command, "script"], text=True, cwd=home,

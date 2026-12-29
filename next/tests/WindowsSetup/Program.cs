@@ -131,8 +131,20 @@ try
     Publish("d",[..native,..extension]);
     File.AppendAllText(Path.Combine(source,"ChromeExtension","worker.js"),"changed");
     Reject(()=>Apply(7,DesktopSession.SchemaVersion));
-    Publish("d",[..native,..extension]);
+    string[] translation=["Translation/files.sha256","Translation/translate.cjs","Translation/LICENSES.txt",
+        "Translation/ort-wasm-simd-threaded.mjs","Translation/ort-wasm-simd-threaded.wasm",
+        "Translation/model/MODEL-LICENSE.txt","Translation/model/config.json","Translation/model/generation_config.json",
+        "Translation/model/special_tokens_map.json","Translation/model/tokenizer.json","Translation/model/tokenizer_config.json",
+        "Translation/model/onnx/encoder_model_quantized.onnx","Translation/model/onnx/decoder_model_merged_quantized.onnx"];
+    Publish("d",[..native,..extension,..translation[..^1]]);
+    Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    Publish("d",[..native,..extension,..translation,"Translation/foreign.js"]);
+    Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    Publish("d",[..extension,..translation]);
+    Reject(()=>Apply(7,DesktopSession.SchemaVersion));
+    Publish("d",[..native,..extension,..translation]);
     Apply(7,DesktopSession.SchemaVersion);
+    Require(translation.All(name=>File.ReadAllText(Path.Combine(Path.GetDirectoryName(Active())!,name))=="d"));
     Require(extension.All(name=>File.ReadAllText(Path.Combine(Path.GetDirectoryName(Active())!,name))=="d"));
     var runtime=Path.Combine(Path.GetDirectoryName(Active())!,"Device");
     Require(File.ReadAllText(Path.Combine(runtime,"Nexus.Linked.exe"))=="d" && File.Exists(Path.Combine(runtime,"NATIVE-SOURCE.zip")));

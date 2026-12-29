@@ -69,6 +69,7 @@ public static partial class Assistant
         public void Stop()
         {
             StopTranslation();
+            bundled.Stop();
             translations.Clear();
             StopInbox();
             StopAuto();

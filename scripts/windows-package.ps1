@@ -22,11 +22,16 @@ try {
     $device = Join-Path $build 'device'
     $node = Join-Path $build 'node'
     $linked = Join-Path $build 'linked'
+    $translation = Join-Path $build 'translation'
     if (Test-Path -LiteralPath $publish) { throw 'Move build/windows aside first to avoid mixing releases.' }
     [void][IO.Directory]::CreateDirectory($build)
 
     npm.cmd --prefix next/ui ci --no-audit --no-fund
     npm.cmd --prefix next/ui run build
+    npm.cmd --prefix next/Translation ci --ignore-scripts --no-audit --no-fund
+    node --test next/Translation/language.test.mjs
+    python -X utf8 next/Translation/fetch-model.py "$translation/model"
+    node --use-env-proxy next/Translation/prepare.mjs $translation
     node next/Device/prepare.mjs $device
     python -X utf8 next/Device/prepare-native.py $linked --os windows
     if (-not $NodeArchive) {
@@ -47,15 +52,17 @@ using System.Reflection;
 "@ | Set-Content "$build\UninstallVersion.cs" -Encoding utf8
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32icon:Assets\WSNexus.ico "/out:$uninstaller" scripts\WindowsUninstall.cs "$build\UninstallVersion.cs"
     dotnet publish next/Windows/Nexus.Windows.csproj -c Release -r win-x64 --self-contained true `
-        -p:WindowsAppSDKSelfContained=true -p:DebugType=None "-p:Uninstaller=$uninstaller" "-p:DeviceRuntime=$device" "-p:DeviceNode=$node" "-p:DeviceNative=$linked" -o $publish
+        -p:WindowsAppSDKSelfContained=true -p:DebugType=None "-p:Uninstaller=$uninstaller" "-p:DeviceRuntime=$device" "-p:DeviceNode=$node" "-p:DeviceNative=$linked" `
+        "-p:TranslationRuntime=$translation" -o $publish
 
-    foreach ($item in 'Nexus.Uninstall.exe','Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt','Device/Nexus.Linked.exe','Device/NATIVE-LICENSES.txt','Device/NATIVE-SOURCE.zip') {
+    foreach ($item in 'Nexus.Uninstall.exe','Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt','Device/Nexus.Linked.exe','Device/NATIVE-LICENSES.txt','Device/NATIVE-SOURCE.zip','Translation/files.sha256') {
         if (-not (Test-Path -LiteralPath (Join-Path $publish $item) -PathType Leaf)) { throw "Missing $item" }
     }
     [void][IO.Directory]::CreateDirectory("$publish/Notices")
     Copy-Item LICENSE "$publish/Notices/LICENSE.txt"
     Copy-Item Assets/Fluent-System-Icons-LICENSE.txt,next/ui/third-party.txt,docs/PRIVACY.md "$publish/Notices/"
     python -X utf8 next/tests/windows_package.py $publish
+    node next/Translation/smoke.mjs "$publish/Translation" "$publish/Device/node.exe"
     $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $publish 'Nexus.Windows.dll')).Version.ToString(3)
     $name = "WS-Nexus-$version-Windows-x64.zip"
     $signed = $PSCmdlet.ParameterSetName -eq 'Signed'

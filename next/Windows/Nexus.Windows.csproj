@@ -45,4 +45,5 @@
     <WriteLinesToFile File="$(PublishDir)Nexus.files.sha256" Lines="@(_SetupHash->'%(FileHash)  %(RelativePath)')" Overwrite="true" Encoding="UTF-8" />
   </Target>
   <Import Project="../Device/Device.targets" />
+  <Import Project="../Translation/Translation.targets" />
 </Project>

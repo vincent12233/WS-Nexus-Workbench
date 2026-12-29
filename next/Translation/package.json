@@ -1,0 +1,9 @@
+{
+  "name": "ws-nexus-translation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "tinyld": "1.3.4"
+  }
+}

@@ -8,4 +8,17 @@
     <ProjectReference Include="../Core/Nexus.Core.csproj" />
   </ItemGroup>
   <Import Project="../Device/Device.targets" Condition="'$(DeviceRuntime)' != ''" />
+  <Import Project="../Translation/Translation.targets" Condition="'$(TranslationRuntime)' != ''" />
+  <!-- A disposable test pipe may use an explicitly chosen, pinned Linux Node.
+       The Windows app never imports this target or searches PATH. -->
+  <Target Name="PinTranslationTestNode" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(TranslationRuntime)' != '' and '$(TranslationTestNode)' != '' and '$(OS)' != 'Windows_NT'">
+    <GetFileHash Files="$(TranslationTestNode)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_TranslationTestNodeHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="TranslationTestNode" Value="$(TranslationTestNode)" />
+      <AssemblyMetadata Include="TranslationTestNodeSHA256" Value="$(_TranslationTestNodeHash)" />
+    </ItemGroup>
+  </Target>
 </Project>

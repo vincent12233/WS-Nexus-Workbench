@@ -15,3 +15,9 @@
 .wb-translate-options small {color:var(--quiet)}
 .wb-translate-options label {display:grid;gap:5px;color:var(--body)}
 .wb-translate-options [role=alert] {color:var(--alert)}
+.wb-provider {display:flex;gap:4px;padding:4px;background:var(--rail);border-radius:10px}
+.wb-provider button {flex:1;justify-content:center;min-height:36px;padding:5px 8px;color:var(--quiet);font-size:13px;background:transparent;border:0;border-radius:7px}
+.wb-provider button[aria-pressed=true] {background:var(--paper);color:var(--accent);font-weight:600;box-shadow:var(--panel-shadow)}
+.wb-builtin-note {display:flex;align-items:flex-start;gap:10px;font-size:14px;color:var(--ink)}
+.wb-builtin-note svg {width:19px;height:19px;flex:none;color:var(--accent)}
+.wb-lang-bar .wb-unsupported {flex-basis:100%;white-space:normal;color:var(--alert);overflow-wrap:anywhere}

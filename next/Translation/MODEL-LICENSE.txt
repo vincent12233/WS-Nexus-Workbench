@@ -1,0 +1,41 @@
+M2M100 418M translation model
+
+Original model by Facebook AI
+https://huggingface.co/facebook/m2m100_418M/tree/55c2e61bbf05dfb8d7abccdc3fae6fc8512fd636
+Paper by Fan et al., "Beyond English-Centric Multilingual Machine Translation"
+https://arxiv.org/abs/2010.11125
+
+ONNX conversion by Xenova
+https://huggingface.co/Xenova/m2m100_418M/tree/9c374f0b7aca709787cea97b047bfbbd1559d177
+
+This distribution includes the quantized ONNX encoder and merged decoder,
+tokenizer, special token map and configuration files from the conversion
+listed above. WS Nexus distributes these files unchanged.
+
+The Facebook model card identifies the original model as MIT licensed.
+The Xenova model card identifies facebook/m2m100_418M as its base model
+and describes the ONNX conversion. It lists no separate license.
+The MIT notice below comes from the original fairseq project.
+https://github.com/facebookresearch/fairseq/blob/main/LICENSE
+
+MIT License
+
+Copyright (c) Facebook, Inc. and its affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

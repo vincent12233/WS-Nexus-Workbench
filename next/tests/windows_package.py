@@ -103,12 +103,24 @@ def check_installer(files, get, code):
     packaged = set()
     extension = {'chromeextension/manifest.json', 'chromeextension/candidate.js',
                  'chromeextension/observe.js', 'chromeextension/worker.js'}
+    translation = {'translation/' + name for name in (
+        'translate.cjs', 'licenses.txt', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm',
+        'model/model-license.txt', 'model/config.json', 'model/generation_config.json',
+        'model/special_tokens_map.json', 'model/tokenizer.json', 'model/tokenizer_config.json',
+        'model/onnx/encoder_model_quantized.onnx', 'model/onnx/decoder_model_merged_quantized.onnx')}
+    index = 'translation/files.sha256'
+    pins[index] = b'TranslationManifestSHA256@'
+    translation_hashes = {}
     for line in get('nexus.files.sha256').decode('utf-8-sig').splitlines():
         digest, _, name = line.partition('  ')
         name = name.replace('\\', '/').casefold()
         require(name not in packaged and ':' not in name and all(p and p.rstrip(' .')==p for p in name.split('/')),
                 '安装清单路径无效 '+name)
-        if name.startswith('chromeextension/'):
+        if name.startswith('translation/'):
+            require(name == index or name in translation, '安装清单包含未知翻译文件 ' + name)
+            if name != index:
+                translation_hashes[name] = digest
+        elif name.startswith('chromeextension/'):
             require(name in extension, '安装清单包含未知网页扩展文件 ' + name)
         elif name.startswith('device/'):
             require(name in {'device/login.mjs','device/licenses.txt','device/node.exe','device/node-license.txt',
@@ -122,6 +134,15 @@ def check_installer(files, get, code):
         if name in pins:
             require(pins[name] + digest.encode('ascii') in code, '组件与入口程序内嵌摘要不符 '+name)
     require(not extension.intersection(packaged) or extension.issubset(packaged), '网页扩展文件不完整')
+    if index in packaged or translation_hashes:
+        require(index in packaged and 'device/node.exe' in packaged and translation_hashes.keys() == translation,
+                '内置翻译组件不完整')
+        entries = get(index).decode('utf8').splitlines()
+        require(len(entries) == len(translation), '翻译文件计数不符')
+        for item in entries:
+            digest, _, name = item.partition('  ')
+            require(translation_hashes.pop('translation/' + name.casefold(), None) == digest, '翻译组件校验失败')
+        require(not translation_hashes, '内置翻译清单缺少文件')
     require(('device/nexus.linked.exe' in packaged) == ('device/native-licenses.txt' in packaged)
             == ('device/native-source.zip' in packaged) == (b'DeviceNativeSHA256@' in code),
             '内置备用设备组件和许可证必须同时提供')

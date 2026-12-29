@@ -213,7 +213,13 @@ public sealed class DesktopSession : IDisposable
             var action = root.GetProperty("action").GetString()!;
             name=action;
             var key = root.TryGetProperty("session", out var value) ? value.GetString() : null;
-            var result = Invoke(action, root.GetProperty("args"), key, gesture);
+            var args = root.GetProperty("args");
+            var result = Invoke(action, args, key, gesture);
+            // These successful writes retire the account's approval. A mere
+            // reconnect checks the binding and does not rotate its revision.
+            if(action=="assistant.authorize")model.RevokeTranslations(args.Text("account",30));
+            if(action=="maintenance.account" && args.Text("operation",20)!="reconnect")
+                model.RevokeTranslations(args.Text("code",30));
             return JsonSerializer.Serialize(new { id, result }, Json);
         }
         catch (Exception e)

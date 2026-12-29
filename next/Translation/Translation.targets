@@ -1,0 +1,16 @@
+<Project>
+  <!-- Translation is an optional, strictly local component. Use only the files
+       produced by prepare.mjs and pin the full manifest in the entry assembly. -->
+  <ItemGroup Condition="'$(TranslationRuntime)' != ''">
+    <Content Include="$(TranslationRuntime)/**/*" Link="Translation/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PinTranslationRuntime" BeforeTargets="GetAssemblyAttributes" Condition="'$(TranslationRuntime)' != ''">
+    <GetFileHash Files="$(TranslationRuntime)/files.sha256" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_TranslationManifestHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="TranslationManifestSHA256" Value="$(_TranslationManifestHash)" />
+    </ItemGroup>
+  </Target>
+</Project>
