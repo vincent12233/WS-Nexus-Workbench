@@ -134,14 +134,15 @@ function canSynchronize(){
 }
 
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
-  const directChat=window.nexusWorkbenchMode==='direct'&&!demo&&!trial
+  const directDesk=window.nexusWorkbenchMode==='direct'&&!trial
+  const directChat=directDesk&&!demo
   const webAvailable=!directChat&&window.nexusWhatsAppWeb===true&&!demo&&!trial
   // Read only the options captured at unlock. Saving settings (even in
   // another window) must not start browsers or interrupt a running receiver.
   const chromeChat=webAvailable&&window.nexusChromeChat===true
   const legacyWeb=webAvailable&&!chromeChat&&preferences.options.legacyWeb===true
   const webSessions=useWebSessions(chromeChat||legacyWeb,preferences.options,!demo&&!trial)
-  const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webAvailable||directChat?'chat':'home'}
+  const defaults={...defaultLayout,layout:window.innerWidth>=1280?'left':'compact',start:webAvailable||directDesk?'chat':'home'}
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
   const [storage,setStorage]=useState('')

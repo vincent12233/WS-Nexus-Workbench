@@ -10,6 +10,43 @@ from direct_groups import bind
 from workbench_modes import workbench
 
 
+def demo(browser, home, shots):
+    context = browser.new_context(offline=True, viewport={"width": 1500, "height": 950})
+    page, process, errors = workbench(context, home)
+    page.set_default_timeout(12000)
+    try:
+        page.evaluate("""() => {
+          const dispatch = window.dispatch
+          window.deviceActions = []
+          window.dispatch = request => {
+            if (request.action?.startsWith('device.')) window.deviceActions.push(request.action)
+            return dispatch(request)
+          }
+        }""")
+        page.locator("button[data-entry=demo]").click()
+        desk = page.locator('[data-screen="chat"] .direct-desk')
+        expect(desk).to_be_visible(timeout=12000)
+        expect(desk.get_by_role("button", name="关联设备", exact=True)).to_have_count(0)
+        desk.locator(".unified-list .live-row").first.click()
+        draft = desk.get_by_label("回复草稿", exact=True)
+        draft.fill("仅限本机的示例回复")
+        desk.get_by_role("button", name="模拟发送", exact=True).click()
+        expect(desk.locator(".direct-thread .message").filter(has_text="仅限本机的示例回复")).to_have_count(1)
+        expect(desk.locator(".direct-thread .message").last).to_contain_text("仅限本机的示例回复")
+        expect(draft).to_have_value("")
+        if shots:
+            page.screenshot(animations="disabled", path=str(shots / "demo.png"))
+        assert page.evaluate("window.deviceActions.concat(window.testWebCalls)") == []
+        assert not errors, errors
+    except Exception:
+        print(errors, page.locator("body").inner_text()[-800:])
+        raise
+    finally:
+        context.close()
+        process.stdin.close()
+        process.wait(timeout=15)
+
+
 def run(browser, home, fresh, shots):
     conversations = [
         ("Lin Chen", ["Could you send the updated quote?"]),
@@ -93,6 +130,18 @@ def run(browser, home, fresh, shots):
             expect(desk.locator(".details")).not_to_be_visible()
             desk.get_by_label("回复草稿", exact=True).fill("Of course. I'll send it here.")
             shot("chat")
+            desk.get_by_role("button", name="聊天菜单", exact=True).click()
+            page.get_by_text("四栏总览", exact=True).filter(visible=True).click()
+            expect(page.locator(".live-column")).to_have_count(4)
+            expect(page.locator(".live-channels [data-role]")).to_have_count(4)
+            page.get_by_role("button", name="返回聊天", exact=True).click()
+            expect(desk.get_by_label("回复草稿", exact=True)).to_have_value("Of course. I'll send it here.")
+            desk.get_by_role("button", name="聊天菜单", exact=True).click()
+            page.get_by_text("四栏总览", exact=True).filter(visible=True).click()
+            page.locator('.live-column[data-role=assistant] .live-row').filter(has_text="Luca").click()
+            expect(desk.locator(".direct-thread .message")).to_contain_text("Grazie")
+            desk.get_by_title("Alex Miller · 助理 A", exact=True).click()
+            expect(desk.get_by_label("回复草稿", exact=True)).to_have_value("Of course. I'll send it here.")
             desk.get_by_role("button", name="客户资料", exact=True).click()
             expect(desk.locator(".details")).to_contain_text("Alex Miller")
             shot("profile")
@@ -121,6 +170,8 @@ if __name__ == "__main__":
         args.shots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=which("chromium"))
+        with TemporaryDirectory() as home:
+            demo(browser, home, args.shots)
         for fresh in (True, False):
             with TemporaryDirectory() as home:
                 run(browser, home, fresh, args.shots)

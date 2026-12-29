@@ -245,8 +245,8 @@ function AccountSetting({item,setup,inspect,details}){
       {resume&&<label>自动恢复接收<input type="checkbox" role="switch" aria-label={account+' 自动恢复接收'}
         checked={!!device.autoResume} disabled={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
     </div>}
-    {(alert||outgoing)&&<button type="button" class="link" onClick={details}>
-      {outgoing||item.health.description||'有消息需要核对'} · 查看详情</button>}
+    {(alert||outgoing||item.failed>0)&&<button type="button" class="link" onClick={details}>
+      {outgoing||item.health.description||(item.failed>0?'近 7 天有发送失败':'有消息需要核对')} · 查看详情</button>}
     {error&&<small role="alert">{error}</small>}
   </article>
 }
@@ -287,11 +287,16 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
   }
   const rows=all.filter(a=>matchesSyncFilter(a,filter)&&
     (!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term)))
-  if(!advanced)return <Modal title="消息设置" close={close}>
+  if(!advanced){
+    const needsReview=item=>!item.connected||item.alert||item.outgoing||item.failed>0
+    const normal=all.filter(item=>!needsReview(item))
+    const visible=normal.filter(a=>normal.length<=5||!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term))
+    const accountRow=item=><AccountSetting key={JSON.stringify([item.role,item.account,item.generation,item.device?.ticket])}
+      {...{item,setup,inspect}} details={()=>{choose(item.failed>0||item.unconfirmed>0?'sends':'all');search(item.account);expand(true)}}/>
+    return <Modal title="消息设置" close={close}>
     <section class="wa-settings">
-      <p>切换账号时，其他账号会继续接收消息。开启自动恢复后，下次解锁会沿用原接收范围，发送仍需确认。</p>
       <div class="wa-setting-row">
-        <small>{setDesktopAlerts?'消息、群组和跟进提醒，不显示聊天内容':'由管理后台统一设置'}</small>
+        <small>{setDesktopAlerts?'提醒新消息和跟进，隐藏聊天内容':'由管理后台统一设置'}</small>
         <label>桌面通知<input type="checkbox" role="switch" checked={desktopAlerts} disabled={savingAlerts||!setDesktopAlerts}
           onChange={async e=>{
             const enabled=e.currentTarget.checked
@@ -304,13 +309,16 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
       </div>
       {error?<p role="alert">{error} <button class="link" onClick={()=>reload(n=>n+1)}>重试</button></p>:
         loading?<p role="status">正在读取账号…</p>:
-        !all.length?<p>登录后可在这里管理每个账号。</p>:<>
-          {all.length>5&&<label class="find"><Search/><SearchInput type="search" aria-label="搜索账号"
-            placeholder="搜索账号" value={query} onInput={e=>search(e.currentTarget.value)}/></label>}
-          {all.filter(a=>all.length<=5||!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term))
-            .map(item=><AccountSetting key={JSON.stringify([item.role,item.account,item.generation,item.device?.ticket])}
-              {...{item,setup,inspect}} details={()=>{choose('all');search(item.account);expand(true)}}/>)}
-          {all.length>5&&!rows.length&&<p role="status">未找到匹配账号</p>}
+        !all.length?<p>添加账号后，扫码即可接收消息。</p>:<>
+          {all.filter(needsReview).map(accountRow)}
+          {normal.length>0&&<details class="wa-auto">
+            <summary>已连接 {normal.length} 个账号 · {normal.filter(a=>a.device.autoResume).length} 个自动恢复</summary>
+            <p>解锁后按原范围恢复接收。发送仍需你确认。</p>
+            {normal.length>5&&<label class="find"><Search/><SearchInput type="search" aria-label="搜索账号"
+              placeholder="搜索账号" value={query} onInput={e=>search(e.currentTarget.value)}/></label>}
+            {visible.map(accountRow)}
+            {!visible.length&&<p role="status">未找到匹配账号</p>}
+          </details>}
         </>}
       <div class="wa-setting-row">
         <button class="link" onClick={()=>{choose('all');search('');expand(true)}}>同步详情与排查</button>
@@ -318,6 +326,7 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
       </div>
     </section>
   </Modal>
+  }
   return <Modal title="消息同步中心" wide close={close}>
     <section class="sync-hub">
       {setup&&<button class="link" onClick={()=>{choose('all');search('');expand(false)}}>返回消息设置</button>}

@@ -1,6 +1,6 @@
 import {MoreActions} from './library/more-actions.jsx'
 import {useLayoutEffect, useRef, useState} from 'preact/hooks'
-import {Messages, Radio, Settings, RotateCcw, FileUp, UserPlus, Partner, Support, Crown, ChevronRight, Plus} from './icons.js'
+import {Messages, Radio, Settings, RotateCcw, FileUp, UserPlus, Partner, Support, Crown, ChevronRight, Plus, Columns} from './icons.js'
 import Inbox from '~icons/tabler/inbox'
 import NewChat from '~icons/tabler/message-plus'
 import Scan from '~icons/tabler/qrcode'
@@ -9,21 +9,32 @@ import Devices from '~icons/tabler/devices'
 import './direct-desk.css'
 
 // Keep the real inbox and connection state as the sole sources of chat data.
-export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread}){
+export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread,overview,demo}){
   const assistant=role==='assistant'
   return <header class="direct-head">
     <h2>{allUnread?'全部未读':assistant||role==='third'?'聊天':'群聊'}</h2>
-    {!allUnread&&assistant&&<button class="icon" title="通讯录和聊天记录" aria-label="助理通讯录" onClick={directory}><NewChat/></button>}
-    <button class="icon" title="关联设备" aria-label="关联设备" onClick={connect}><Scan/></button>
-    <button class="icon" data-warning={warning} title="消息设置" aria-label="消息设置" onClick={sync}><Settings/></button>
+    {!demo&&<>
+      {!allUnread&&assistant&&<button class="icon" title="通讯录和聊天记录" aria-label="助理通讯录" onClick={directory}><NewChat/></button>}
+      <button class="icon" title="关联设备" aria-label="关联设备" onClick={connect}><Scan/></button>
+      <button class="icon" data-warning={warning} title="消息设置" aria-label="消息设置" onClick={sync}><Settings/></button>
+    </>}
     <MoreActions label="聊天菜单" items={[
-      ['add','添加 WhatsApp',UserPlus,add],['accounts','管理账号',Settings,manage],
-      null,['sync','消息设置',Radio,sync],['sends','发送异常',FileUp,sends]
+      ['overview','四栏总览',Columns,overview],
+      ...demo?[]:[['add','添加 WhatsApp',UserPlus,add],['accounts','管理账号',Settings,manage],
+        null,['sync','消息设置',Radio,sync],['sends','发送异常',FileUp,sends]]
     ]}/>
   </header>
 }
 
-export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,unread}){
+export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,unread,demo}){
+  if(demo)return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
+    <div class="direct-intro">
+      <div class="direct-art" aria-hidden="true"><Messages/></div>
+      <h2>选择示例会话</h2>
+      <p>可以试写回复。消息只在示例中显示，不会发送给联系人。</p>
+      <div class="direct-cta"><button class="btn primary" onClick={showList}>浏览会话</button></div>
+    </div>
+  </section>
   const linked=connections.rows.filter(row=>row.role===role&&(!account||row.account===account))
   const online=linked.filter(row=>row.phase==='online')
   const error=connections.errors.some(row=>row.role===role&&(!account||row.account===account))

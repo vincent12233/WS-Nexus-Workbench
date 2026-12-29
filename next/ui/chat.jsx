@@ -1290,7 +1290,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const rebound=direct&&!!history&&(binding.current!==history.generation||
     device?.generation!=null&&device.generation!==binding.current)
   const unbound=direct&&!!history&&!history.readOnly&&!generation
-  const restricted=direct&&(role!=='assistant'&&!thirdText||rebound||unbound||thirdText&&(!directSender||!!drafts.file))
+  const restricted=direct&&!demo&&(role!=='assistant'&&!thirdText||rebound||unbound||thirdText&&(!directSender||!!drafts.file))
   const waiting = !history || busy || history.readOnly || restricted
   const backfill=useDeviceHistory(device,{...identity,phone:contact.phone,version},contact.name,load)
   const pause=device?.phase==='reconnecting'?'正在重连':device?.archiveWaiting?'核对接收范围':''
@@ -1317,7 +1317,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   useLayoutEffect(()=>{
     if(direct)approveCaption(false)
   },[draft,drafts.file?.token,generation,sendTicket,contact.lastId,version,active,fileGrant])
-  const bilingualActive=direct&&!thirdText&&active!==false&&!restricted&&!!generation&&!history.readOnly
+  const bilingualActive=direct&&!demo&&!thirdText&&active!==false&&!restricted&&!!generation&&!history.readOnly
   const bilingual=useBilingualComposer({
     enabled:bilingualActive,identity:{...identity,generation,phone:contact.phone},contact,
     draft,flush,quoted,file:drafts.file,go,pendingReply:history?.pendingReply,
@@ -1874,7 +1874,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   }
   function send(e,proof) {
     e.preventDefault()
-    if(direct)return
+    if(direct&&!demo)return
     if(quoted&&incoming===null)return prepareOnline()
     const outgoing = incoming===null
     const text = (incoming ?? draft).trim()
@@ -1955,7 +1955,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
         e.preventDefault()
         if(e.repeat)return
-        if(direct)prepareOnline()
+        if(direct&&!demo)prepareOnline()
         else if(!online)send(e)
         else if(device||e.ctrlKey||e.metaKey)prepareOnline()
         else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
@@ -2118,7 +2118,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
-          direct?<small class={directSender&&device.send&&!awaitingGrant&&!reconciling&&!unread&&!newer&&!history?.anchor&&!excerpt&&!fileDraft?'direct-keys':''}>{!contact.phone?'客户尚未绑定号码，暂不可发送':
+          direct&&!demo?<small class={directSender&&device.send&&!awaitingGrant&&!reconciling&&!unread&&!newer&&!history?.anchor&&!excerpt&&!fileDraft?'direct-keys':''}>{!contact.phone?'客户尚未绑定号码，暂不可发送':
             !device?'尚未连接此会话的发件账号 · 仅保存草稿':
             !directSender?'当前连接仅接收 · 请核对 Baileys 助理账号':
             awaitingGrant?'正在核对发送授权…':
@@ -2133,7 +2133,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           <small>{replying&&extra.block&&'拦截中文 · '}{trial?'云端临时记录，不外发':demo?'仅本地模拟':!replying?'仅本机记录来信，不外发':
             device?.send?'回车发送 · Shift + 回车换行':device?'仅接收 · 可开启发送':'未连接 · 回车不发送'}
           </small>}
-          {!direct&&(!quoted||!replying)&&<button class="btn" type="submit" title="仅保存记录，不会发给对方" disabled={waiting||!(hasReply||incoming?.trim())}>
+          {(!direct||demo)&&(!quoted||!replying)&&<button class={direct?'btn primary':'btn'} type="submit" title="仅保存记录，不会发给对方" disabled={waiting||!(hasReply||incoming?.trim())}>
             <Check/>{!replying?'保存来信':demo?'模拟发送':'记录回复'}</button>}
           {showSend&&<button class="btn primary"
             data-round={direct&&(!hasReply||device.send&&!reconciling)?'':null} type="button" aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送"
@@ -2732,7 +2732,11 @@ function ChatLogin({direct,role='assistant',account,generation,stoppedTicket,con
     call('maintenance.accounts').then(({rows})=>{
       if(!live)return
       if(allRoles){
-        setRows(rows.filter(r=>Object.hasOwn(boxNames,r.role)&&r.binding&&r.enabled&&r.scope==='all'))
+        const eligible=rows.filter(r=>Object.hasOwn(boxNames,r.role)&&r.binding&&r.enabled&&r.scope==='all')
+        // With every existing device online, the scan action is for a new
+        // device. Never start pairing until the user confirms its scope.
+        const allConnected=eligible.every(r=>connections.rows.some(c=>c.account===r.code))
+        setRows(direct&&allConnected?[]:eligible)
         return
       }
       // A completed device.stop may still be visible until the next device.list poll.
@@ -2832,7 +2836,7 @@ export function Chat(props) {
   const [web,setWeb]=useState(false)
   const lastWeb=useRef('')
   useLayoutEffect(()=>{setWeb(false)},[props.target])
-  if(window.nexusWorkbenchMode==='direct'&&!props.demo&&!trial)return <ChatInbox {...props} direct/>
+  if(window.nexusWorkbenchMode==='direct'&&!trial)return <ChatInbox {...props} direct/>
   if(props.chromeChat)return props.active?<ChromeWorkspace {...props}/>:null
   if(!props.legacyWeb || !window.nexusWhatsAppWeb || props.demo || trial)return <ChatInbox {...props}/>
   const enabled=web&&props.active
@@ -3002,6 +3006,7 @@ function ChatInbox(props) {
       showUnread(target.unreadRole)
     }else if(target?.threadId) {
       setOverview(false)
+      if(props.direct)setUnified(true)
       // A link to a specific thread takes precedence over the saved account filter.
       const destination=contacts.find(c=>c.threadId===target.threadId)
       if(!filters.allUnread&&(!destination||destination.role!==role||filters.account&&filters.account!==destination.account))resetFeed()
@@ -3077,12 +3082,13 @@ function ChatInbox(props) {
       if(e.key!=='Escape'||e.isComposing||e.keyCode===229||e.defaultPrevented||document.querySelector('dialog[open],.drawer-on')) return
       if(e.target.type==='search'&&e.target.value)return
       if(drawer)setDrawer('')
+      else if(props.direct&&overview)changeMode('unified')
       else if(unified)clearSelection()
       else setPaused(true)
     }
     window.addEventListener('keydown',escape)
     return ()=>window.removeEventListener('keydown',escape)
-  },[active,drawer,unified])
+  },[active,drawer,unified,overview])
   useLayoutEffect(()=>{
     const host=panels.current
     if(!drawer||!host)return
@@ -3147,18 +3153,22 @@ function ChatInbox(props) {
   }
   function changeMode(value){
     if(value===(unified?'unified':overview))return
-    clearSelection();setPaused(false)
+    // The direct board is temporary. Preserve the active thread and filters
+    // until the user explicitly opens a different row.
+    if(props.direct){setDrawer('');searchBoard('')}
+    else clearSelection()
+    setPaused(false)
     setOverview(value===true);setUnified(value==='unified')
   }
   const directTools=props.direct?{
     connect:()=>connect(true),add:()=>connect('new'),sync:()=>setSyncOpen(true),
-    allUnread:filters.allUnread,
+    demo:props.demo,allUnread:filters.allUnread,overview:()=>changeMode(true),
     manage:()=>props.go('accounts',{role,tab:'accounts'})
   }:null
-  const inboxBar=<>{props.direct&&<AccountTabs rows={devices} role={role} account={visibleAccount}
+  const inboxBar=<>{props.direct&&!overview&&<AccountTabs rows={devices} role={role} account={visibleAccount}
     counts={props.accountUnread} select={switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
     channel={key=>switchTo(key,'')} showUnread={()=>showUnread()} add={directTools.add}/>}
-    {!props.direct&&<InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
+    {(!props.direct||overview)&&<InboxBar direct={props.direct} connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
     filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
     connections={props.connections} toggle={changeMode} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
@@ -3197,7 +3207,7 @@ function ChatInbox(props) {
   const workspace='chat-workspace'+(unified?' is-unified':'')+(props.direct?' direct-desk':'')
   const firstLogin=directTools&&role==='assistant'&&!filters.account&&props.accounts&&!props.accounts.some(a=>a.name!=='监控号')&&
     <AddWhatsApp {...props} fromChat defaultRole="assistant" onRegistered={device=>setLogin({device})} other={directTools.add}/>
-  const emptyFeed=directTools?<DirectWelcome {...{showList,role,firstLogin}} connections={props.connections} account={filters.account}
+  const emptyFeed=directTools?<DirectWelcome demo={props.demo} {...{showList,role,firstLogin}} connections={props.connections} account={filters.account}
     allUnread={filters.allUnread} unread={unreadTotal(props.chatUnread)}
     manage={directTools.manage} sync={directTools.sync} login={()=>connect({role,account:filters.account})}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}

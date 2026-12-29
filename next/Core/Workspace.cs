@@ -1222,14 +1222,18 @@ public static partial class Workspace
                     else Append(thread,true,"欢迎参加本周的交流会。","",date+" 08:30");
                 }
             }
+            // The sample conversations end at 09:31. Before then, place them
+            // yesterday so a new local reply always follows the sample history.
+            var now=DateTime.Now;
+            var chatDay=Day(now.TimeOfDay<new TimeSpan(9,32,0)?now.AddDays(-1):now);
             for (int i=people.Length-1; i>=0; i--)
             {
                 int thread = threads[i];
                 var p = people[i];
                 if (i == 2)
                 {
-                    int q=Append(thread,true,"What do you do?","你的工作是什么？",day+" 09:10");
-                    int a=Append(thread,false,"I'm an accountant.","我是会计师。",day+" 09:11");
+                    int q=Append(thread,true,"What do you do?","你的工作是什么？",chatDay+" 09:10");
+                    int a=Append(thread,false,"I'm an accountant.","我是会计师。",chatDay+" 09:11");
                     RunSql("""
                         INSERT INTO ws_review(thread,field,suggestion,keyword,question,answer,original,result,decision_version)
                         VALUES($p0,'job','会计师','accountant',$p1,$p2,'','accept',1)
@@ -1237,13 +1241,13 @@ public static partial class Workspace
                 }
                 if (i == 0)
                 {
-                    Append(thread,false,"Hi, good morning!","早上好！",day+" 09:27");
-                    Append(thread,true,"Good morning, Riya!","早上好，Riya！",day+" 09:28");
+                    Append(thread,false,"Hi, good morning!","早上好！",chatDay+" 09:27");
+                    Append(thread,true,"Good morning, Riya!","早上好，Riya！",chatDay+" 09:28");
                 }
                 string asked = DateTime.ParseExact(p.time, "HH:mm", CultureInfo.InvariantCulture)
                     .AddMinutes(-1).ToString("HH:mm", CultureInfo.InvariantCulture);
-                int question = Append(thread,true,p.q,p.qt,day+" "+asked);
-                int answer = Append(thread,false,p.a,p.at,day+" "+p.time);
+                int question = Append(thread,true,p.q,p.qt,chatDay+" "+asked);
+                int answer = Append(thread,false,p.a,p.at,chatDay+" "+p.time);
                 if (p.field != "")
                     RunSql("""
                         INSERT INTO ws_review(thread,field,suggestion,keyword,question,answer)
@@ -1251,9 +1255,9 @@ public static partial class Workspace
                         """, thread,p.field,p.value,p.keyword,question,answer);
                 if (i is not (1 or 2 or 4)) RunSql("UPDATE ws_thread SET unread=0 WHERE id=$p0; UPDATE as_pref SET unread_count=0 WHERE thread=$p0",thread);
             }
-            Event(threads[3],"Aarav Patel 加入群组",bangalore,"group",day+" 09:12");
-            Event(threads[0],"Riya Shah 提到搬家","新德里 → 孟买","message",day+" 09:31");
-            Event(threads[2],"补录 Neha Singh 的职业","会计师 · 来自助理 B 的对话","enriched",day+" 09:42");
+            Event(threads[3],"Aarav Patel 加入群组",bangalore,"group",chatDay+" 09:12");
+            Event(threads[0],"Riya Shah 提到搬家","新德里 → 孟买","message",chatDay+" 09:31");
+            Event(threads[2],"补录 Neha Singh 的职业","会计师 · 来自助理 B 的对话","enriched",chatDay+" 09:42");
             Event(null,"新建 7 份客户档案","今日示例名单","operation",day+" 10:08");
             Event(null,"助理 B 恢复连接","09:58 至 10:10 的记录待补回","connection",day+" 10:10");
 

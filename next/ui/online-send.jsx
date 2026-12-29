@@ -142,7 +142,8 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
   const [checked,setChecked]=useState(false)
   const [files,setFiles]=useState(false)
   const title=upgrade?'开启附件发送':'开启在线回复'
-  const quick=direct&&previewText&&!requireFiles&&!upgrade&&!files
+  const textOnly=direct&&!requireFiles&&!upgrade&&!files
+  const quick=textOnly&&previewText
   return <Modal title={title} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?
@@ -151,7 +152,7 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
       <p>{quick?'开启本次文字回复后会预览当前草稿。每条消息都要你确认才会发出。':
         direct?'授权不会发送现有草稿。点击发送或按回车先预览，核对后再发送。':
         '授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。'}</p>
-      {upgrade?<small>文字回复已开启。</small>:!quick&&<label><input type="checkbox" checked={checked} disabled={busy}
+      {upgrade?<small>文字回复已开启。</small>:!textOnly&&<label><input type="checkbox" checked={checked} disabled={busy}
         onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>}
       {direct&&media&&<>
         <label><input type="checkbox" checked={files} disabled={busy}
@@ -161,8 +162,8 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
       {error&&<small role="alert">{error}</small>}
       <div class="form-actions">
         <button class="btn" disabled={busy} onClick={close}>返回会话</button>
-        <button class="btn primary" disabled={busy||!quick&&!upgrade&&!checked||requireFiles&&!files}
-          onClick={()=>submit(direct&&media&&files)}>{quick?'开启本次回复并预览':title}</button>
+        <button class="btn primary" disabled={busy||!textOnly&&!upgrade&&!checked||requireFiles&&!files}
+          onClick={()=>submit(direct&&media&&files)}>{quick?'开启本次回复并预览':textOnly?'确认开启本次文字回复':title}</button>
       </div>
     </div>
   </Modal>

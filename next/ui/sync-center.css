@@ -2,6 +2,11 @@
 .wa-settings { display:grid; gap:15px; color:var(--body); --accent:light-dark(#00785d,#55dab6) }
 .wa-settings p { font-size:14px; line-height:1.7; color:var(--quiet) }
 .wa-settings [role=alert] { color:var(--alert) }
+.wa-auto { border-block:1px solid var(--rule) }
+.wa-auto summary { cursor:pointer; color:var(--accent); font-weight:600; padding-block:13px }
+.wa-auto summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.wa-auto .wa-setting,.wa-auto .find { margin-top:14px }
+.wa-auto .wa-setting:last-child { border-bottom:0 }
 .wa-setting { display:grid; gap:9px; border-bottom:1px solid var(--rule); padding-bottom:14px }
 .wa-setting-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
 .wa-setting-row strong { color:var(--ink); overflow-wrap:anywhere }

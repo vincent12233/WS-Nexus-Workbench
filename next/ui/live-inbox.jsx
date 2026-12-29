@@ -47,11 +47,16 @@ function BoardSearch({value,change}){
   </div>
 }
 
-export function InboxBar({overview,unified,filterRole,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync,boardQuery,searchBoard}){
+export function InboxBar({direct,overview,unified,filterRole,toggle,role,switchTo,localThird,switchThird,chatUnread={},connections,go,webSwitch,connect,replies,showWaiting,openSync,boardQuery,searchBoard}){
   const total=Object.values(chatUnread).reduce((a,b)=>a+b,0)
   const warning=channels.some(([key])=>receptionState(connections,key).alert)
   return <>
-    <header class="live-tools">
+    {direct?<header class="live-tools">
+      <div class="live-mode"><button class="unified-toggle" onClick={()=>toggle('unified')}><Messages/>返回聊天</button></div>
+      <strong>四栏总览</strong>
+      <span class="live-total">未读 <b>{total}</b> 条</span>
+      <BoardSearch value={boardQuery} change={searchBoard}/>
+    </header>:<header class="live-tools">
       <div class="live-mode">
         <button aria-pressed={unified} class="unified-toggle" onClick={()=>toggle('unified')}>统一收件箱</button>
         <button aria-pressed={overview} onClick={()=>toggle(true)}><Columns/>四栏总览</button>
@@ -65,7 +70,7 @@ export function InboxBar({overview,unified,filterRole,toggle,role,switchTo,local
       {connect&&<button class="link" title="关联设备" aria-label="关联设备" onClick={connect}><Radio/><span>关联设备</span></button>}
       {webSwitch}
       <button class="link" title="管理账号" onClick={()=>go('accounts',{role,tab:'accounts'})}><Settings/><span>管理账号</span></button>
-    </header>
+    </header>}
     <div class="inbox-bar live-channels" role="group" aria-label="收件箱快捷切换">
       {channels.map(([key,name],i)=>{
         const Icon=icons[key]

@@ -1,6 +1,6 @@
 # WS Nexus Windows 桌面入口
 
-本分支的消息工作台使用方式、验证范围和回退步骤见[第一阶段验证记录](../../docs/next/workbench-baseline.md)。
+本分支默认使用内置双栏聊天。操作说明见[消息工作台使用指南](../../docs/next/workbench-media.md)，验证范围和回退步骤见[第一阶段验证记录](../../docs/next/workbench-baseline.md)。点「打开示例工作区」可先试用聊天和模拟发送，无需关联手机。
 
 ## 升级到最新正式版
 

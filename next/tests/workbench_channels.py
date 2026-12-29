@@ -94,6 +94,13 @@ def check(context, home, runtime):
         for i, role in enumerate(ROLES):
             pair(role, "+1202555021" + str(i))
         expect(desk.locator(".direct-online")).to_have_text("在线 4 / 4")
+        # Scanning when everyone is online skips a list of disabled accounts.
+        button("关联设备").click()
+        wizard = page.get_by_role("dialog", name="添加 WhatsApp")
+        expect(wizard.get_by_role("button", name="扫码登录 WhatsApp", exact=True)).to_be_visible()
+        expect(wizard.get_by_role("textbox")).to_have_count(0)
+        page.keyboard.press("Escape")
+        expect(wizard).to_have_count(0)
         # A second login from the top bar must inherit the displayed role.
         button("添加VIP账号").click()
         wizard = page.get_by_role("dialog", name="添加 WhatsApp")

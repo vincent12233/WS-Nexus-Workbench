@@ -39,6 +39,15 @@ internal sealed partial class DesktopApp
                 return true;
             })()
             """;
+        const string checkChat = """
+            (() => {
+                const desk = document.querySelector('[data-screen=chat]:not([hidden]) .direct-desk');
+                const home = document.querySelector('nav [data-page=home]');
+                if (!desk?.querySelector('.direct-channels') || !desk.querySelector('.unified-list') || !home) return false;
+                home.click();
+                return true;
+            })()
+            """;
         const string rendered = """
             Boolean(window.nexusWorkbenchMode==='direct' && !window.nexusWhatsAppWeb && !window.nexusChromeChat
                  && document.querySelector('.bar .page-switch span')?.getClientRects().length
@@ -71,6 +80,7 @@ internal sealed partial class DesktopApp
             Version.TryParse(core.Environment.BrowserVersionString.Split(' ')[0], out checkedWebView);
             await WaitFor(openDemo);
             Environment.ExitCode = 74;
+            await WaitFor(checkChat, requireMount:true);
             await WaitFor(rendered, requireMount:true);
             Environment.ExitCode = 83;
             await OpenTargetAsync("""{"dueDay":"today"}""");

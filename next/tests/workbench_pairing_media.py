@@ -164,6 +164,7 @@ def reconnect(browser, home, runtime):
         button.click()
         expect(dialog).to_have_count(0)
         page.get_by_role("button", name="消息设置", exact=True).click()
+        dialog.locator(".wa-auto summary").click(timeout=14000)
         expect(dialog.get_by_role("switch", name="A 自动恢复接收")).to_be_checked(timeout=14000)
         expect(dialog).to_contain_text("指定号码")
         assert page.evaluate("window.operations") == ["device.resume"]
