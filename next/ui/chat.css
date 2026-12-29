@@ -569,3 +569,16 @@ dialog:has(.chat-actions) header { cursor:move; touch-action:none; user-select:n
 .phrase-targets { display:flex; flex-wrap:wrap; gap:8px 18px; margin:8px 0 }
 .phrase-gap .link { margin-inline-start:6px }
 @media(max-width:560px) { .phrase-bar { flex-wrap:wrap } .phrase-bar>:first-child { flex-basis:100% } .phrase-list>div { flex-wrap:wrap } }
+
+.chat .compose[data-direct] .live-route {
+  flex-wrap:wrap; padding:0 0 6px; gap:4px 8px; user-select:text;
+}
+.chat .compose[data-direct] .live-route bdi { max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.chat .compose[data-direct] .live-route bdi:first-child { font-weight:600 }
+.direct-confirm { display:grid; gap:8px }
+.direct-confirm strong { color:var(--accent) }
+.direct-confirm summary { color:var(--quiet); font-size:13px; cursor:pointer }
+.direct-confirm p {
+  background:var(--selected); padding:8px 12px; margin:6px 0 0; max-height:16vh;
+  overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; border-radius:8px;
+}

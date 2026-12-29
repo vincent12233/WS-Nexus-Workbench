@@ -11,6 +11,8 @@ import './device-sync.css'
 import './quick-login.css'
 
 const chromeChat=window.nexusChromeChat===true
+const workbench=window.nexusWorkbenchMode==='direct'
+const receiveOnly=chromeChat||workbench
 const actions={create:'创建并启动',start:'启动会话',restart:'重启会话',stop:'停止会话',logout:'退出登录',forget:'清除本机配对'}
 const changed=()=>window.dispatchEvent(new Event('nexus-devices'))
 const roleName=role=>role==='vip'?'VIP':role==='support'?'客服':role==='third'?'三方':'助理'
@@ -37,9 +39,9 @@ export function DeviceImport(props) {
 export function QuickSummary({role,bound=false}){
   return <div class="wa-grants">
     <strong>扫码后自动识别本人号码{bound?'，并核对原绑定':''}</strong>
-    <p>{seatRole(role)?'接收全部群聊的文字和附件，包含归档及新加入的群。'+(chromeChat?'':'可手动发送文字和附件。'):'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
+    <p>{seatRole(role)?'接收全部群聊的文字和附件，包含归档及新加入的群。'+(receiveOnly?'':'可手动发送文字和附件。'):'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
       后台接收，下次解锁自动恢复接收。</p>
-    {chromeChat?<p>此连接只在本机采集，消息发送和已读由 Chrome 中的 WhatsApp 处理。</p>:<p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>}
+    {workbench?<p>{role==='assistant'?'扫码只开启接收。进入已关联客户的会话后单独授权文字回复。':'当前账号仅接收。'}不会自动发送消息或回传已读。</p>:chromeChat?<p>此连接只在本机采集，消息发送和已读由 Chrome 中的 WhatsApp 处理。</p>:<p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>}
     <small>{seatRole(role)?'不拉取成员名册，不自动建档。':'不开启附件。'}不开启 AI、自动回复或群管理。</small>
   </div>
 }
@@ -256,8 +258,8 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     const grants=job.quick
     job.quick=null
     show({...data,phase:'syncing'})
-    return step(job,'start',{...grants,ticket:job.ticket,confirm:true,interval:0,background:true,resume:true,send:!chromeChat,autoRead:!chromeChat,
-      ...(seat?{allRooms:true,allRoomMedia:true,sendFiles:!chromeChat}:{})})
+    return step(job,'start',{...grants,ticket:job.ticket,confirm:true,interval:0,background:true,resume:true,send:!receiveOnly,autoRead:!receiveOnly,
+      ...(seat?{allRooms:true,allRoomMedia:true,sendFiles:!receiveOnly}:{})})
   }
   function probe(event){
     event.preventDefault()
@@ -317,7 +319,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     show({...progress,phase:'syncing'})
     step(job,'start',{ticket:job.ticket,confirm,...(webLogin?{webPhone:me}:{}),...scope,interval,background,profileNames:names,resume:canResume&&resume,...(canCollect?{portraits}:{}),
       ...(seat&&direct&&allRooms?{allRooms:true,allRoomMedia:!backup}:{}),
-      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send:!chromeChat&&send,...(!chromeChat&&autoRead&&send&&direct&&!simple&&(!seat||!backup)&&background?{autoRead:true}:{}),sendFiles:!chromeChat&&!backup&&seat&&send&&sendFiles})
+      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send:!receiveOnly&&send,...(!receiveOnly&&autoRead&&send&&direct&&!simple&&(!seat||!backup)&&background?{autoRead:true}:{}),sendFiles:!receiveOnly&&!backup&&seat&&send&&sendFiles})
   }
   function chooseConnection(choice){
     const transport=choice==='waha'?'waha':'device'
@@ -472,12 +474,12 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
-        {!chromeChat&&!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setAutoRead(false);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 点击发送或回车直接发出</label>}
-        {!chromeChat&&!simple&&direct&&(!seat||!backup)&&background&&send&&<label>
+        {!receiveOnly&&!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setAutoRead(false);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 点击发送或回车直接发出</label>}
+        {!receiveOnly&&!simple&&direct&&(!seat||!backup)&&background&&send&&<label>
           <input type="checkbox" checked={autoRead} onChange={e=>{setAutoRead(e.currentTarget.checked);approve(false)}}/> 本次连接自动回传{seat?'群聊':'私聊'}已读
           <br/><span class="mt-hint">仅回传本次连接收到、前台读到底时可见的新来信。对方可能看到蓝钩。锁定、断线或停止后关闭。</span>
         </label>}
-        {!chromeChat&&!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向{direct&&allRooms?'全部群':'已选群'}逐件发送附件，接收范围单独设置</label>}
+        {!receiveOnly&&!backup&&seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向{direct&&allRooms?'全部群':'已选群'}逐件发送附件，接收范围单独设置</label>}
         {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）{seat?(allRooms?'，含新加入的群':'，只恢复已授权且群编号核对一致的群'):range==='known'?'，不增加新会话':''}</label>}
         {row.role==='assistant'&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
           <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
@@ -486,7 +488,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           onChange={e=>{setFillWhenLinked(e.currentTarget.checked);approve(false)}}/> 匹配后自动补空
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
-        {simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
+        {workbench?<p class="mt-hint">本次仅授权接收。{row.role==='assistant'&&!backup&&direct?'已关联客户可在会话内另行授权文字回复。':''}不会自动回传已读。</p>:simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?(direct&&allRooms?'群目录以及全部现有和新加入群聊的消息':'群目录'):follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{names?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
@@ -665,7 +667,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {!chromeChat&&!compact&&direct&&r.account&&<small title="仅统计本次接收期间确实改变本机未读的消息。手机上的手工未读标记不计入。">本人已读同步 {r.readSynced||0} 条
             {r.readSubmitted>0&&<span title="设备已提交，手机显示以实际为准"> · 已自动回传 {r.readSubmitted} 条</span>}</small>}
           {r.unresolvedLids>0&&<small role="status" class="sync-issue">本轮有 {r.unresolvedLids} 个会话未核实号码，下一轮将重新检查。</small>}
-          {!chromeChat&&direct&&r.account&&r.phase==='online'&&!r.autoRead&&!backupDevice(r)&&<button class="link" type="button"
+          {!receiveOnly&&direct&&r.account&&r.phase==='online'&&!r.autoRead&&!backupDevice(r)&&<button class="link" type="button"
             disabled={busy||verifying} onClick={()=>run(r,'enableMessaging')}>启用手动发送{r.allRoomMedia?'（含附件）':''}和手机已读同步（对方可能看到蓝勾）</button>}
           {r.autoRead&&<small>已开启{seat?'群聊':'私聊'}已读回传。停止连接可关闭。</small>}
           {seat&&!compact&&<AllRoomAccess row={r} compact/>}

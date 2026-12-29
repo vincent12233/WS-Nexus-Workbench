@@ -1,17 +1,8 @@
+import {receiverOnly,resumeReceiver} from './receiver-sessions.js'
+export {resumeReceiver} from './receiver-sessions.js'
 export const eligible=r=>r.role==='assistant'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted
 export const chromeRoles={assistant:'助理',third:'三方',support:'客服',vip:'VIP'}
 export const chromeEligible=r=>Object.hasOwn(chromeRoles,r.role)&&r.enabled&&!!r.binding&&r.scope==='all'&&!r.deleted&&r.generation>0
-// Background capture authorization is separate from the browser session.
-const receiverOnly=r=>['third','support','vip','monitor'].includes(r.role)&&r.enabled&&r.binding&&
-  r.scope==='all'&&!r.deleted&&r.phoneTail&&(r.transport==='device'||r.role!=='third')
-export async function resumeReceiver(send,row,engine){
-  const monitor=row.role==='monitor'
-  const {started}=await send(monitor?'groupSync.resume':'device.resume',{
-    account:row.code,generation:row.generation,...(row.role==='assistant'?{}:{role:row.role}),
-    ...(engine?{engine}:{})
-  })
-  return started
-}
 const key=r=>JSON.stringify([r.code,r.generation])
 
 // Honor pinned and manually ordered accounts during startup as well as display.
@@ -54,7 +45,7 @@ export function captureStatus(page,receiver,error) {
 
 // One registry per unlocked workspace. Placement is independent of the lifetime
 // of each browser, including when the user closes the chat module itself.
-export function createWebSessions(send,render,options,chrome=false) {
+export function createWebSessions(send,render,options,chrome=false,receiveOnly=false) {
   const canBrowse=chrome?chromeEligible:eligible
   const pages=new Map(),views=new Map()
   const recovery=new Map(),pendingReceivers=new Set()
@@ -112,7 +103,7 @@ export function createWebSessions(send,render,options,chrome=false) {
     render()
   }
   function start({code,generation},attempt=0,background=false) {
-    if(!current({code,generation}))return
+    if(receiveOnly||!current({code,generation}))return
     drop(pages.get(code))
     const identity={account:code,generation,view:crypto.randomUUID()}
     const entry={code,generation,identity,attempt,state:'loading',login:0}
@@ -245,7 +236,7 @@ export function createWebSessions(send,render,options,chrome=false) {
     await Promise.all([worker(),worker()])
   }
   function restore(openWeb=true) {
-    return restoring??=discover(openWeb).catch(error=>{restoring=null;throw error})
+    return restoring??=discover(!receiveOnly&&openWeb).catch(error=>{restoring=null;throw error})
   }
   function foreground(){
     return Promise.race([opened,restore()])

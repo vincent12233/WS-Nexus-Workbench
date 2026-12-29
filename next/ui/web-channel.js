@@ -25,7 +25,7 @@ function placement(node) {
 export function useWebSessions(enabled,options,desktop=enabled) {
   const [sessions]=useState(()=>{
     const listeners=new Set()
-    const registry=createWebSessions(call,()=>{for(const update of listeners)update()},options,window.nexusChromeChat===true)
+    const registry=createWebSessions(call,()=>{for(const update of listeners)update()},options,window.nexusChromeChat===true,window.nexusWorkbenchMode==='direct')
     registry.subscribe=update=>{
       listeners.add(update)
       return ()=>listeners.delete(update)

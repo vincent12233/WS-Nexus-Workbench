@@ -1,3 +1,4 @@
+import { WorkbenchMode } from './workbench-mode.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useState, useRef } from 'preact/hooks'
 import { Review, Lock, Search, ArrowUpRight, ChevronRight, UserPlus, Pin, Float, X, Check, Settings, Keyboard, Sun, Moon, Layout, Bell, CalendarCheck, Radio, Files, Users, Contacts, History, Shield, Vault, ArrowsOut, ArrowDown, ArrowUp, Clipboard, Message } from './icons.js'
@@ -398,7 +399,8 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
             : check('tray','关闭窗口时保留在菜单栏')}</div>
         </>}
       </div>
-      {webAvailable&&window.nexusChromeChat&&<p>聊天在独立的 Google Chrome 窗口打开。前往消息工作台编辑个人布局和客户工具。</p>}
+      {!demo&&window.nexusWorkbenchMode&&<WorkbenchMode/>}
+      {webAvailable&&window.nexusChromeChat&&!window.nexusWorkbenchMode&&<p>聊天在独立的 Google Chrome 窗口打开。前往消息工作台编辑个人布局和客户工具。</p>}
       {webAvailable&&!window.nexusChromeChat&&<div class="field">
         {check('legacyWeb','旧版网页窗口')}
         <small>兼容旧版 WhatsApp 网页工作台。开启后，解锁时会自动打开已保存的网页账号。此设置不影响设备直连接收。保存后锁定并重新解锁即可生效。</small>

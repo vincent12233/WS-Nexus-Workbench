@@ -1,0 +1,5 @@
+.workbench-mode {padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--rail);display:grid;gap:8px;margin-block:12px}
+.workbench-mode p {font-size:13px;color:var(--body);margin:0;line-height:1.65}
+.workbench-mode .wb-mode-head,.workbench-mode .wb-mode-actions {display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.workbench-mode .wb-mode-actions {justify-content:flex-end}
+.workbench-mode p[role=alert] {color:var(--danger,#bc383d)}

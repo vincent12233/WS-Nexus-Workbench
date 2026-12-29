@@ -1,4 +1,6 @@
 import {ChromeWorkspace} from './chrome-workspace.jsx'
+import {useBilingualComposer} from './bilingual-composer.jsx'
+import {activeSender,checkPreview,selectedText} from './workbench-state.mjs'
 import { backupDevice, deviceName } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -271,7 +273,7 @@ function ContactCards({codes,seat,busy,open,error,warn,connections}) {
 }
 
 
-function Directory({accounts,seat,close,go,enter,connections,activeDraft}) {
+function Directory({accounts,seat,close,go,enter,connections,activeDraft,direct}) {
   const codes=accounts.filter(a=>a.name.startsWith('助理 ')).map(a=>a.name.slice(3))
   const [filter,setFilter]=useState({view:'contacts',query:'',account:seat,offset:0})
   const [page,setPage]=useState(null)
@@ -389,7 +391,7 @@ function Directory({accounts,seat,close,go,enter,connections,activeDraft}) {
           disabled={busy} placeholder={exact?'含区号的完整号码':history?'原文、译文、文件名、来源编号、客户或号码':view==='drafts'?'草稿内容、文件名、客户或号码':'姓名、原始号码、群名或 #客户编号'}
           onInput={e=>change({query:e.currentTarget.value})}/></label>
         <button class="link" onClick={()=>change({offset})} disabled={busy}>刷新</button>
-        {(creating||view==='contacts')&&<label class="btn chat-card-input" title="PDF、TXT 或 XLSX，最多 8 MiB"><FileUp/>{file?'更换文档':'选择文档'}
+        {!direct&&(creating||view==='contacts')&&<label class="btn chat-card-input" title="PDF、TXT 或 XLSX，最多 8 MiB"><FileUp/>{file?'更换文档':'选择文档'}
           <input type="file" aria-label="选择文档" accept=".pdf,.txt,.xlsx" disabled={busy} onChange={chooseFile}/>
         </label>}
       </div>
@@ -579,7 +581,7 @@ function SyncSummary({role,account,connections,login,notify,go,expandScope}) {
 }
 
 const privateLabel=role=>role==='third'?'三方':'助理'
-function People({role,firstPage,pendingReplies,login,expandScope,connections,demo,target,contacts,total,unreadCount,chatUnread,privateCounts=[],person,openChat,unlinked,openWaiting,notify,accounts,go,choose,account,setAccount,directory,translate,translation,listView,refresh}) {
+function People({direct,role,firstPage,pendingReplies,login,expandScope,connections,demo,target,contacts,total,unreadCount,chatUnread,privateCounts=[],person,openChat,unlinked,openWaiting,notify,accounts,go,choose,account,setAccount,directory,translate,translation,listView,refresh}) {
   const pane = useRef()
   // Remember only view controls for this unlocked tab. Re-read messages on return.
   const saved=listView.current.role===role&&listView.current.account===account?listView.current:{}
@@ -595,7 +597,7 @@ function People({role,firstPage,pendingReplies,login,expandScope,connections,dem
   const waitingCount=counters.reduce((n,row)=>n+row.waiting,0)
   const directoryOnlyCount=counters.reduce((n,row)=>n+row.directory,0)
   const shownUnread=account||role==='third'?counters.reduce((n,row)=>n+row.unread,0):chatUnread?.[role]??unreadCount
-  const canPin=menu&&accounts.some(a=>a.name===label+' '+menu.contact.account)
+  const canPin=!direct&&menu&&accounts.some(a=>a.name===label+' '+menu.contact.account)
   const cursors=useRef(saved.cursors||[[0,0]])
   const restore=useRef(saved.top||0)
   // Both the device login and the account manager can deep-link a mailbox.
@@ -729,7 +731,7 @@ function People({role,firstPage,pendingReplies,login,expandScope,connections,dem
         {c.unlinked?button:portraits.row(c,button)}
         {!c.unlinked&&<button class="icon chat-row-more" aria-haspopup="dialog" tabIndex={-1} aria-label={'会话操作 · '+c.name+' · '+label+' '+c.account}
           title="会话操作 · Shift+F10" onClick={e=>actions(e,c)}><ChevronDown/></button>}
-        {!c.hasDraft&&!!c.lastId&&c.preview&&c.change!=='revoke'&&<button class="icon chat-row-translate" data-translated={translated?'true':null} title={translated?'查看最新译文':'翻译最新消息'}
+        {!direct&&!c.hasDraft&&!!c.lastId&&c.preview&&c.change!=='revoke'&&<button class="icon chat-row-translate" data-translated={translated?'true':null} title={translated?'查看最新译文':'翻译最新消息'}
           aria-label={'翻译最新消息 · '+c.name+' · '+label+' '+c.account}
           onClick={()=>translate({contact:c,messageId:c.lastId,latest:true})}><Languages/></button>}
       </div>
@@ -908,7 +910,7 @@ function RecoveryCopies({recover,canRestore,restored,notify,version}) {
 
 // The first failed compare-and-set stores its text in the same transaction. During a conflict
 // every later edit targets only that window's copy, including flushes before unmount and lock.
-function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion) {
+function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion,preserveRejected=false) {
   const [draft,setDraft]=useState('')
   const [file,setFile]=useState(null)
   const [conflict,setConflict]=useState(null)
@@ -972,18 +974,24 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion) {
       refresh?.(!!text!==!!expectedDraft)
       return true
     }).catch(error=>{
-      if(state.saving===saving)state.base=expectedDraft
+      if(state.saving===saving){
+        state.base=expectedDraft
+        if(preserveRejected&&state.pending===null)state.pending=text
+      }
       notify('草稿未保存。'+error.message)
-      onRejected()
+      if(!preserveRejected)onRejected()
       return false
     }).finally(()=>{if(state.saving===saving)state.saving=null})
     state.saving=saving
     return saving
   }
   useLayoutEffect(()=>{
+    const saveBeforeSwitch=e=>e.detail.push(flush())
+    window.addEventListener('nexus-flush-workbench',saveBeforeSwitch)
     window.addEventListener('nexus-lock',flush)
     window.addEventListener('pagehide',flush)
     return ()=>{
+      window.removeEventListener('nexus-flush-workbench',saveBeforeSwitch)
       window.removeEventListener('nexus-lock',flush)
       window.removeEventListener('pagehide',flush)
       flush()
@@ -1031,9 +1039,9 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion) {
   return {draft,type,flush,record,load,clearDelivered,notice,dialog,copies,file,setAttachment}
 }
 
-function ReadOnlyDraft({draft,incoming,deleted=false}) {
+function ReadOnlyDraft({draft,incoming,deleted=false,reason}) {
   return <div class="compose">
-    <p role="status">{deleted?'账号已删除':'账号已停用或撤权'}，仅可查看历史。{(incoming || draft) && '下方文字仍可复制。'}</p>
+    <p role="status">{reason||(deleted?'账号已删除':'账号已停用或撤权')+'，仅可查看历史。'}{(incoming || draft) && '下方文字仍可复制。'}</p>
     {incoming && <textarea aria-label="客户来信" value={incoming} readOnly/>}
     {draft && <textarea aria-label="回复草稿" value={draft} readOnly/>}
   </div>
@@ -1160,7 +1168,7 @@ function ReplyBar({message,name,disabled,locate,cancel}) {
   </div>
 }
 
-function Thread({positions,contact, transfers, demo, connections, refresh, notify, go, openChat, setDrawer, setCollapsed, options={}, configure, panel, drawer,revision,onChatCustomer,jump,consumed,translate,applied,translation,setTranslation,activeDraft,notes,quotes}) {
+function Thread({positions,contact, transfers, demo, direct, active, connections, refresh, notify, go, openChat, setDrawer, setCollapsed, options={}, configure, panel, drawer,revision,onChatCustomer,jump,consumed,translate,applied,translation,setTranslation,activeDraft,notes,quotes}) {
   const frame=useChatWindow()
   const {threadId, reviewId, version, unread} = contact
   const role=contact.role||'assistant'
@@ -1173,15 +1181,20 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
   const historySearch=useRef({})
   const [restore,setRestore]=useState('')
   const [history,setHistory] = useState(null)
+  // The unmount flush must use the binding that opened this editor, even
+  // when a later device poll has already reported a different binding.
+  const binding=useRef()
+  const reloadDraft=useRef(false)
   // Selection belongs to the loaded history. Paging and receipt updates only merge rows.
   function replaceHistory(data,ids=[]){
+    if(direct)binding.current??=data.generation
     setHistory(data)
     if(quoted&&data.messages.some(m=>m.id===quoted.id&&!m.canQuote))setQuoted(null)
     setMulti(ids)
     setPreviewId(0)
   }
   const [failure,setFailure] = useState('')
-  const tasks=useTranslationTasks(contact,extra.model&&!history?.readOnly&&extra.mode!=='关闭',revision,notify)
+  const tasks=useTranslationTasks(contact,!direct&&extra.model&&!history?.readOnly&&extra.mode!=='关闭',revision,notify)
   useLayoutEffect(()=>{
     if(!history||applied?.threadId!==threadId||!applied.messageId)return
     const pane=scroller.current
@@ -1189,9 +1202,9 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     const update=m=>m.id===applied.messageId?{...m,translation:applied.value}:m
     setHistory({...history,messages:history.messages.map(update),evidence:history.evidence.map(update)})
   },[applied])
-  const drafts=useSharedDraft(args=>request('draft',args),notify,load,changed=>{
+  const drafts=useSharedDraft(args=>request('draft',direct?{...args,generation:binding.current}:args),notify,load,changed=>{
     if(changed&&mounted.current)refresh().catch(e=>notify(e.message))
-  },identity)
+  },identity,undefined,direct)
   const [fileOpen,setFileOpen]=useState(false)
   const [previewId,setPreviewId]=useState(0)
   const [quoted,setQuoted]=useState(null)
@@ -1243,23 +1256,50 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
       scroll.current='bottom';setExcerpt(false);replaceHistory(data)
     })
   }
-  const waiting = !history || busy || history.readOnly
   const device=!demo&&!trial&&contact.phone&&!history?.readOnly&&connections.rows.find(r=>
     r.role===role&&r.account===contact.account&&r.phone!==contact.phone&&(!r.peer||r.peer===contact.phone))
+  const rebound=direct&&!!history&&(binding.current!==history.generation||
+    device?.generation!=null&&device.generation!==binding.current)
+  const unbound=direct&&!!history&&!history.readOnly&&role==='assistant'&&!history.generation
+  const restricted=direct&&(role!=='assistant'||rebound||unbound)
+  const waiting = !history || busy || history.readOnly || restricted
   const backfill=useDeviceHistory(device,{...identity,phone:contact.phone,version},contact.name,load)
   const pause=device?.phase==='reconnecting'?'正在重连':device?.archiveWaiting?'核对接收范围':''
-  const connection=pause||(!device?'未连接':device.recovering?'正在补收':device.autoRead?'已连接 · 自动回传已读':device.send?'已连接 · 可发送':'已连接 · 仅接收')
+  const connection=pause||(!device?'未连接':device.recovering?'正在补收':!direct&&device.autoRead?'已连接 · 自动回传已读':device.send?'已连接 · 可发送':'已连接 · 仅接收')
   const sendTicket=device?.send&&!pause?device.ticket+'/'+device.approval:''
   // The open thread can refresh before its inbox row. Require both to show the same recipient context.
   const canReview=!waiting&&!drafts.notice&&!failure&&!history.anchor&&!excerpt&&contact.lastId===last&&!unread&&!!contact.phone
   const replying=incoming===null
-  const canAttach=!backupDevice(device)&&replying&&canReview&&!drafts.file&&!quoted
+  const canAttach=!direct&&!backupDevice(device)&&replying&&canReview&&!drafts.file&&!quoted
   const draftLength=draft.trim().length
   const hasReply=replying&&!!(draftLength||drafts.file)
-  const online=replying&&!demo&&!trial
+  const online=replying&&!demo&&!trial&&!restricted
+  const reconciling=!!(direct&&history?.pendingReply)
+  const generation=history?.generation
+  const threadRef={role,account:contact.account,generation,kind:'thread',target:threadId}
+  const directSender=direct&&activeSender(threadRef,device)
+  const [awaitingGrant,waitForGrant]=useState('')
+  useEffect(()=>{
+    if(!awaitingGrant)return
+    if(device?.send||device?.ticket!==awaitingGrant){waitForGrant('');return}
+    const timer=setTimeout(()=>{
+      waitForGrant('')
+      notify('发送授权尚未同步，请核对连接状态。')
+    },8000)
+    return ()=>clearTimeout(timer)
+  },[awaitingGrant,device?.send,device?.ticket])
+  const bilingualActive=direct&&active!==false&&!restricted&&!!generation&&!history.readOnly
+  const bilingual=useBilingualComposer({
+    enabled:bilingualActive,identity:{...identity,generation,phone:contact.phone},contact,
+    draft,flush,quoted,file:drafts.file,go,pendingReply:history?.pendingReply,
+    disabled:!!(busy||tool||panel||drawer||drafts.notice||drafts.file||!replying)
+  })
+  const choice=bilingualActive?bilingual.choice:null
+  const outgoing=direct?selectedText(draft,choice):''
   const tooLong=!!drafts.file&&draftLength>1024
   // An old pending send must still be reviewable, even if its caption predates the limit.
-  const canPrepare=online&&!transfer&&hasReply&&canReview&&!pause&&(!tooLong||!!history.deliveryWarning)
+  const canPrepare=online&&!transfer&&hasReply&&canReview&&!pause&&(!tooLong||!!history.deliveryWarning)&&
+    (!direct||active!==false&&directSender&&!awaitingGrant&&!drafts.file&&!!outgoing)
   // The directory may target the open composer before its debounce timer has saved a change.
   useLayoutEffect(()=>{
     activeDraft.current={threadId,async check(){
@@ -1364,7 +1404,10 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
       if(original?.canQuote)setQuoted(original)
       else if(saved)notify('草稿或原消息已变化，引用已取消。')
       setExtra({...opts,photoVersion:contact.version})
-      if(!history||jump?.withDocument)drafts.load(data.draft,data.draftFile)
+      if(!history||jump?.withDocument||reloadDraft.current){
+        drafts.load(data.draft,data.draftFile)
+        reloadDraft.current=false
+      }
       if(anchor||jump?.withDocument){
         scroll.current=anchor?'anchor':'bottom';setExcerpt(false);setSelected(null)
       }
@@ -1395,7 +1438,9 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         scroll.current='bottom'
         replaceHistory(data)
       }else if(history)setHistory(h=>({...h,deliveryWarning:data.deliveryWarning,pendingReply:data.pendingReply}))
-    }).catch(e=>{if(current)setFailure(e.message)}).finally(()=>{if(current)setSyncDraft(false)})
+    }).catch(e=>{
+      if(current){reloadDraft.current=!!direct;setFailure(e.message)}
+    }).finally(()=>{if(current)setSyncDraft(false)})
     return ()=>{current=false}
   },[sending])
   // A connected device can interleave historical batches with live messages.
@@ -1439,7 +1484,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     const pane=scroller.current
     if(!last||busy||updated||!unread||tool||backfill.active||drawer||panel||excerpt||history.anchor||
         reading.current===history.latestInsert) return
-    const payload=readPayload(device,pane,contact.phone)
+    const payload=direct?{generation:binding.current}:readPayload(device,pane,contact.phone)
     if(unreadAcrossPages||!payload||!atReadingEnd(pane))return
     reading.current=history.latestInsert
     request('read',{lastId:last,latestInsert:history.latestInsert,...payload}).then(refresh).catch(e=>{reading.current=null;notify(e.message)})
@@ -1471,10 +1516,10 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
     if(atBottom.current&&!history?.anchor&&!excerpt)scroller.current.scrollTop=scroller.current.scrollHeight
   },[sending,busy])
   useEffect(()=>{
-    if(!unread){reading.current=null;return}
+    if(!unread||restricted||direct&&active===false){reading.current=null;return}
     if(newer||busy)return
     return watchReading(markRead,scroller.current)
-  },[unread,unreadAcrossPages,history,excerpt,newer,busy,tool,backfill.active,panel,drawer,device?.approval,device?.ticket,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
+  },[unread,unreadAcrossPages,direct&&active,restricted,history,excerpt,newer,busy,tool,backfill.active,panel,drawer,device?.approval,device?.ticket,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
 
   const acting=useRef(false)
   async function run(action) {
@@ -1574,43 +1619,107 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
   }
   // Reject stale async previews even if a reconnect restores the same number.
   const sendEpoch=useRef(0)
-  useLayoutEffect(()=>{sendEpoch.current++},[sendTicket,contact.phone,contact.account,contact.lastId,version,quoted?.id,
-    history?.generation,history?.readOnly,draft,drafts.file?.token,!!drafts.notice,replying,drawer,panel])
+  const approval=useRef()
+  function cancelApproval(){
+    approval.current?.cancel()
+    approval.current=null
+  }
+  useLayoutEffect(()=>{
+    if(!direct)return
+    const stop=()=>{
+      sendEpoch.current++
+      cancelApproval()
+      setTool(null)
+    }
+    window.addEventListener('nexus-lock',stop)
+    window.addEventListener('nexus-flush-workbench',stop)
+    return ()=>{
+      window.removeEventListener('nexus-lock',stop)
+      window.removeEventListener('nexus-flush-workbench',stop)
+      cancelApproval()
+    }
+  },[])
+  useLayoutEffect(()=>{
+    sendEpoch.current++
+    if(direct&&(approval.current||tool?.enable)){
+      cancelApproval()
+      if((tool?.enable||tool?.online)&&!busy){
+        setTool(null)
+        notify('发件账号、会话或草稿已变化，请重新核对。')
+      }
+    }
+  },[sendTicket,contact.phone,contact.account,contact.lastId,version,quoted?.id,
+    history?.generation,history?.readOnly,draft,drafts.file?.token,!!drafts.notice,replying,drawer,panel,
+    directSender,direct&&active,direct&&device?.ticket,direct&&device?.approval,direct&&device?.phone,
+    direct&&history?.pendingReply,choice?.mode,choice?.language,outgoing])
   function prepareOnline() {
     if(!canPrepare||tool)return
     const epoch=sendEpoch.current
     if(device&&!device.send){
       const {ticket,approval,account,phone}=device
-      setTool({enable:{role,ticket,approval,account,phone,peer:contact.phone}})
+      setTool({epoch,enable:{role,ticket,approval,account,phone,peer:contact.phone}})
       return
     }
     run(async()=>{
-      if(await flush()===false||!mounted.current)return
-      const proof={...replyProof(),quoteId:quoted?.id}
-      const {available,reason,phone:sender}=await call('send.available',{role:proof.role,account:proof.account,peer:proof.phone})
-      if(available&&(!device?.send||device.phone!==sender))throw Error('发件账号已变化，请刷新连接后重新发送。')
-      const preview=available?await prepareReply(proof,sender,quoted):null
-      if(!mounted.current)return
-      if(epoch!==sendEpoch.current)throw Error('连接、会话或草稿已变化，未发送。')
-      local.clear()
-      const item={proof,preview,reason,sendTicket}
-      if(!preview||preview.unconfirmedAt||preview.repeatAt)setTool({online:item})
-      else await submitReply(item)
+      const lease=transfers.coordinator?.reserve({...threadRef,epoch})
+      approval.current=lease
+      let held=false
+      try{
+        if(await flush()===false||!mounted.current)return
+        lease?.check({...threadRef,epoch:sendEpoch.current})
+        const proof={...replyProof(),quoteId:quoted?.id,...(choice?.mode==='translated'?{outgoingText:outgoing}:{})}
+        const {available,reason,phone:sender}=await call('send.available',{role:proof.role,account:proof.account,peer:proof.phone})
+        if(available&&(!device?.send||device.phone!==sender))throw Error('发件账号已变化，请刷新连接后重新发送。')
+        lease?.check({...threadRef,epoch:sendEpoch.current})
+        const preview=available?await prepareReply(proof,sender,quoted):null
+        if(!mounted.current)return
+        if(epoch!==sendEpoch.current)throw Error('连接、会话或草稿已变化，未发送。')
+        if(direct&&preview)checkPreview(proof,preview,sender,reconciling)
+        local.clear()
+        const item={proof,preview,reason,sendTicket,approval:lease,language:choice?.language}
+        if(direct||!preview||preview.unconfirmedAt||preview.repeatAt){
+          setTool({online:item})
+          held=!!lease&&!!preview
+        }else await submitReply(item)
+      }finally{
+        if(!held&&approval.current===lease)cancelApproval()
+      }
     })
   }
   function submitOnline(verified,repeat) {
     run(async()=>{
       const item=tool.online
+      function submit(action){
+        if(!direct)return action()
+        if(!mounted.current||!canPrepare||!device?.send||item.sendTicket!==sendTicket||
+            item.approval!==approval.current||item.proof.expectedDraft!==draft||item.preview.text!==outgoing)
+          throw Error('发送授权或外发内容已改变，请重新核对。')
+        checkPreview(item.proof,item.preview,device.phone,reconciling)
+        return item.approval.submitPrivate({...threadRef,epoch:sendEpoch.current},action)
+      }
       if(!item.preview.unconfirmedAt){
         try{
-          await submitReply(item,repeat)
+          await submit(()=>submitReply(item,repeat))
           if(mounted.current)setTool(null)
         }catch(e){
+          // The bridge may have persisted the reviewed translation before the
+          // renderer lost its response. Never revert it or retry automatically.
+          if(direct&&mounted.current){
+            try{
+              const data=await request('thread')
+              if(!mounted.current)return
+              drafts.load(data.draft,data.draftFile)
+              replaceHistory(data)
+            }catch{if(mounted.current){reloadDraft.current=true;setFailure('无法核实提交结果，请先刷新会话。')}}
+          }
           if(mounted.current)setTool({online:{...item,outcome:e.message}})
-        }
+        }finally{cancelApproval()}
         return
       }
-      const result=await sendOnce(item,verified).catch(e=>({error:e.message}))
+      let result
+      try{result=await submit(()=>sendOnce(item,verified))}
+      catch(e){result={error:e.message}}
+      finally{cancelApproval()}
       if(!mounted.current)return
       if(result.phase==='resolved'){
         if(verified==='sent')setQuoted(null)
@@ -1621,7 +1730,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
           if(!mounted.current)return
           drafts.load(data.draft,data.draftFile)
           scroll.current='bottom';replaceHistory(data)
-        }catch{setFailure('操作已完成，暂时无法刷新会话。')}
+        }catch{reloadDraft.current=!!direct;setFailure('操作已完成，暂时无法刷新会话。')}
       }else{
         const outcome='核对结果未能保存。'
         setTool({online:{...item,outcome:outcome+(result.error||'')}})
@@ -1631,6 +1740,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
   }
   function send(e,proof) {
     e.preventDefault()
+    if(direct)return
     if(quoted&&incoming===null)return prepareOnline()
     const outgoing = incoming===null
     const text = (incoming ?? draft).trim()
@@ -1666,7 +1776,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
   }
   const names={customer:contact.name,assistant:extra.assistantName}
   const picking=usePhrasePicker({draft,phrases:extra.phrases,names,insert:type,editor,
-    enabled:replying&&!waiting&&!drafts.notice&&!drafts.file&&!history?.readOnly})
+    enabled:replying&&!reconciling&&!waiting&&!drafts.notice&&!drafts.file&&!history?.readOnly})
   function openTranslation(message){
     run(async()=>{
       if(!message&&await flush()===false)throw Error('请先核对草稿。')
@@ -1714,7 +1824,7 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         <button class="icon profile-toggle" onClick={showProfile} aria-label="客户资料"><User/></button>
       </header>
       {unreadAcrossPages&&!excerpt&&!history.anchor&&<button class="link older" disabled={busy} onClick={()=>moreHistory(false)}>还有未加载的未读消息 · 加载更早消息</button>}
-      {unread&&device?.autoRead&&!unreadAcrossPages&&!excerpt&&!history?.anchor&&<ReadingGuide pane={scroller}/>}
+      {!direct&&unread&&device?.autoRead&&!unreadAcrossPages&&!excerpt&&!history?.anchor&&<ReadingGuide pane={scroller}/>}
       {!!multi.length&&<div class="chat-selection"><span>已选 {multi.length} 条</span>
         <button class="link" onClick={()=>setTool({items:multi})}>批量操作</button>
         <button class="link" onClick={()=>setMulti([])}>取消</button></div>}
@@ -1731,10 +1841,12 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
             {message.day!==messages[i-1]?.day && <div class="date-rule">{dayLabel(message.day)}</div>}
             <div ref={evidence?proof:null} class={evidence?'evidence':''} tabIndex={evidence?-1:null}>
               <Message contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
-                notify={notify} task={tasks[message.id]} translate={!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
+                notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
                 toggle={()=>setMulti(selectedIds.includes(message.id)?selectedIds.filter(id=>id!==message.id):[...selectedIds,message.id])}
-                suggest={!history.readOnly && !message.outgoing && !message.preserved && canSuggest ? ()=>setSelected(message.id) : null}>
+                suggest={!restricted && !history.readOnly && !message.outgoing && !message.preserved && canSuggest ? ()=>setSelected(message.id) : null}>
+                {bilingualActive&&translation&&!message.translation&&!message.outgoing&&!message.filename&&
+                  !message.preserved&&message.change!=='revoke'&&bilingual.bubble(message)}
                 {!multi.length&&message.filename&&fileMime(message.filename)&&<>
                   <button class="link chat-inline" aria-expanded={previewId===message.id}
                     onClick={()=>setPreviewId(previewId===message.id?0:message.id)}>
@@ -1748,9 +1860,9 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
               onSave={suggest} busy={busy} cancel={()=>setSelected(null)}/>}
           </div>
         })}
-        {sending&&!excerpt&&!history?.anchor&&<SendingBubble account={privateLabel(contact.role)+' '+contact.account} body={draft} file={drafts.file?.filename}/>}
+        {sending&&!excerpt&&!history?.anchor&&<SendingBubble account={privateLabel(contact.role)+' '+contact.account} body={transfer.translated?'正在提交已核对的译文':draft} file={drafts.file?.filename}/>}
         {!excerpt&&history?.hasNext&&<button class="link older" disabled={busy} onClick={()=>moreHistory(true)}>较新的消息</button>}
-        {messages?.length===0 && <p class="empty">{device?'此会话暂未收到消息记录，可以先发送消息。':'还没有消息。可记录客户来信或'+privateLabel(role)+'回复。'}</p>}
+        {messages?.length===0 && <p class="empty">{direct?'暂无消息记录。':device?'此会话暂未收到消息记录，可以先发送消息。':'还没有消息。可记录客户来信或'+privateLabel(role)+'回复。'}</p>}
         {!canSuggest && <button class="link review-mobile" onClick={showProfile}><CircleAlert/>{contact.label}待核对<ArrowRight/></button>}
       </div>
       {!updated&&!excerpt&&!history?.anchor&&<div class="chat-jump">
@@ -1767,16 +1879,22 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         <button class="link chat-pending-file" title={drafts.file.filename} onClick={()=>setFileOpen(true)}>
           <Paperclip/>草稿附件 · <span>{drafts.file.filename}</span>
         </button>
-        {!history?.readOnly&&<button class="icon" disabled={waiting||!!drafts.notice} aria-label="移除草稿附件"
+        {!direct&&!history?.readOnly&&<button class="icon" disabled={waiting||!!drafts.notice} aria-label="移除草稿附件"
           title="移除草稿附件" onClick={removeAttachment}><X/></button>}
-        {online&&<small class={tooLong?'attention':''} role="status">附言 {draftLength} / 1024
+        {online&&!direct&&<small class={tooLong?'attention':''} role="status">附言 {draftLength} / 1024
           {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
       </div>}
-      {history?.readOnly ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history.deleted}/> : <form class="compose" onSubmit={send}>
-        {online&&device?.send&&<SendRoute from={privateLabel(contact.role)+' '+contact.account} to={contact.name+' · '+contact.phone}/>}
+      {history?.readOnly||restricted ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history?.deleted}
+        reason={rebound?'发件账号绑定已改变，请复制保留文字并重新打开会话。':
+          unbound?'尚未登记助理账号绑定，当前只可查看历史。':
+          restricted?'三方私聊当前只读，可查找和复制历史。':null}/> : <form class="compose" onSubmit={send} data-direct={direct?'':null}>
+        {direct?<SendRoute from={'助理 '+contact.account+(device?.phone?' · '+device.phone:'')} to={contact.name+' · '+(contact.phone||'尚无号码')}/>:
+          online&&device?.send&&<SendRoute from={privateLabel(contact.role)+' '+contact.account} to={contact.name+' · '+contact.phone}/>}
         {local.statusLine(send)}
-        {replying&&!busy&&history?.deliveryWarning&&<div class="seat-warning" role="status">{history.deliveryWarning}</div>}
-        {history&&replying&&drafts.copies()}
+        {replying&&!busy&&history?.deliveryWarning&&<div class="seat-warning" role="status">
+          {reconciling?'上次发送结果尚未确认，请先在手机核对。相同内容已禁止重发。':history.deliveryWarning}
+        </div>}
+        {history&&replying&&!reconciling&&drafts.copies()}
         {replying && drafts.notice}
         {online&&canReview&&!draft&&!drafts.file&&!history.deliveryWarning&&
           <ReplyShortcuts phrases={extra.phrases} {...{names,editor}} insert={type} manage={extra.phrases?.length?()=>setTool({phrases:true}):null}/>}
@@ -1784,9 +1902,9 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         {replying&&<PhraseGap {...{draft,editor}}/>}
         <textarea ref={editor} {...picking.field} rows="2" maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
           placeholder={replying?'以'+privateLabel(contact.role)+' '+contact.account+' 回复…':'记录客户来信原文…'}
-          value={incoming ?? draft} disabled={!history} readOnly={busy}
+          value={incoming ?? draft} disabled={!history} readOnly={busy||reconciling||reloadDraft.current}
           onInput={e=>type(e.currentTarget.value)} onBlur={flush}
-          onPaste={trial?null:pasteFiles(stageFiles)}
+          onPaste={trial||direct?null:pasteFiles(stageFiles)}
           style={{height:options.composeHeight?options.composeHeight+'px':null}}
           onPointerDown={e=>resizeStart.current=e.currentTarget.offsetHeight}
           onPointerUp={e=>{if(e.currentTarget.offsetHeight!==resizeStart.current)configure({composeHeight:e.currentTarget.offsetHeight})}}
@@ -1795,7 +1913,8 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
             if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
               e.preventDefault()
               if(e.repeat)return
-              if(!online)send(e)
+              if(direct)prepareOnline()
+              else if(!online)send(e)
               else if(device||e.ctrlKey||e.metaKey)prepareOnline()
               else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
             }
@@ -1805,7 +1924,8 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
               configure({composeHeight:Math.max(40,Math.min(height,Math.floor(innerHeight/4)))})
             }
           }}/>
-        <div>
+        {bilingualActive&&bilingual.composer}
+        {!direct&&<div>
           {!trial&&!backupDevice(device)&&replying&&!drafts.file&&!quoted&&<>
             <input type="file" hidden ref={picker} accept={fileTypes} aria-label="选择草稿附件"
               onChange={e=>{stageFiles(e.currentTarget.files);e.currentTarget.value=''}}/>
@@ -1829,25 +1949,34 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
           </button>
           {hasReply&&!quoted&&<button class="link" type="button"
             disabled={!canReview} title={contact.phone?'阅读最新消息后，可复制文字或导出附件':'请先补充客户号码'} onClick={handoff}>复制或导出</button>}
-        </div>
+        </div>}
         <footer class="chat-reply-actions">
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
+          direct?<small>{drafts.file?'已有附件草稿，当前仅支持纯文字回复':
+            !contact.phone?'客户尚未绑定号码，暂不可发送':
+            !device?'尚未连接此会话的发件账号 · 仅保存草稿':
+            !directSender?'当前连接仅接收 · 请核对 Baileys 助理账号':
+            awaitingGrant?'正在核对发送授权…':
+            !device.send?'仅接收 · 可开启本次文字回复':
+            reconciling?'仅登记手机核对结果，不会重新发送':
+            unread||newer||history?.anchor||excerpt?'请先阅读最新消息':
+            '回车预览 · 核对后发送 · Shift + 回车换行'}</small>:
           <small>{replying&&extra.block&&'拦截中文 · '}{trial?'云端临时记录，不外发':demo?'仅本地模拟':!replying?'仅本机记录来信，不外发':
             device?.send?'回车发送 · Shift + 回车换行':device?'仅接收 · 可开启发送':'未连接 · 回车不发送'}
           </small>}
-          {(!quoted||!replying)&&<button class="btn" type="submit" title="仅保存记录，不会发给对方" disabled={waiting||!(hasReply||incoming?.trim())}>
+          {!direct&&(!quoted||!replying)&&<button class="btn" type="submit" title="仅保存记录，不会发给对方" disabled={waiting||!(hasReply||incoming?.trim())}>
             <Check/>{!replying?'保存来信':demo?'模拟发送':'记录回复'}</button>}
-          {online&&hasReply&&<button class="btn primary" type="button" aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送"
-            disabled={!canPrepare} title={pause?'恢复连接后请重新发送':device?.send?'以'+privateLabel(contact.role)+' '+contact.account+' 发送至 '+contact.phone:'核对发送权限'} onClick={prepareOnline}><Send/>{device?.send?'发送':'在线发送'}</button>}
+          {online&&hasReply&&(!direct||directSender)&&<button class="btn primary" type="button" aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送"
+            disabled={!canPrepare} title={pause?'恢复连接后请重新发送':device?.send?'以'+privateLabel(contact.role)+' '+contact.account+' 发送至 '+contact.phone:'核对发送权限'} onClick={prepareOnline}><Send/>{direct?(!device.send?'开启回复':reconciling?'核对上次发送':'预览发送'):device?.send?'发送':'在线发送'}</button>}
         </footer>
       </form>}
     </section>
     {drafts.dialog}
     {fileOpen&&drafts.file&&<Modal title={drafts.file.filename} close={()=>setFileOpen(false)}>
       <Attachment {...identity} expectedFile={drafts.file.token}/>
-      {!waiting&&<div class="form-actions"><button class="btn" disabled={!!drafts.notice} onClick={removeAttachment}>从草稿移除附件</button></div>}
+      {!direct&&!waiting&&<div class="form-actions"><button class="btn" disabled={!!drafts.notice} onClick={removeAttachment}>从草稿移除附件</button></div>}
     </Modal>}
     {backfill.dialog}
     {tool?.reply?<ChatReply contact={{...contact,generation:history.generation}} {...{go,notify,refresh}}
@@ -1857,21 +1986,24 @@ function Thread({positions,contact, transfers, demo, connections, refresh, notif
         refresh().catch(e=>notify(e.message))
       }}
       authorized={async()=>{setExtra(await call('assistant.tools',identity));await refresh()}} close={()=>setTool(null)}/>:
-    tool?.enable?<EnableReplies connection={tool.enable} busy={busy} close={()=>setTool(null)}
+    tool?.enable?<EnableReplies direct={direct} connection={tool.enable} busy={busy} close={()=>setTool(null)}
       submit={()=>run(async()=>{
+        if(direct&&(!canPrepare||device?.send||tool.epoch!==sendEpoch.current))
+          throw Error('接收账号或会话已变化，请重新开启回复。')
         await call('device.enableSend',{...tool.enable,confirm:true})
+        if(direct&&mounted.current)waitForGrant(tool.enable.ticket)
         window.dispatchEvent(new Event('nexus-devices'))
         setTool(null)
-        notify('已开启回复，草稿未发送。点击发送或按回车直接发送。',true)
+        notify(direct?'已开启文字回复，草稿未发送。请先预览并核对。':'已开启回复，草稿未发送。点击发送或按回车直接发送。',true)
       })}/>:
-    tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>setTool(null)}
-      manage={()=>{setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}/>:
+    tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>{cancelApproval();setTool(null)}}
+      manage={()=>{cancelApproval();setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}/>:
     tool?.handoff?<ReplyHandoff item={tool.handoff} request={request} save={send} saving={busy} saveError={local.error}
       close={()=>{local.clear();setTool(null)}}/>:tool?.phrases?<PhraseManager account={contact.account} role={contact.role} close={()=>setTool(null)}
-      changed={next=>setExtra(prev=>({...prev,phrases:next.phrases,assistantName:next.name}))}/>:tool&&<ChatTools managePhrases={()=>setTool({phrases:true})} names={names} {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={history?.readOnly}
+      changed={next=>setExtra(prev=>({...prev,phrases:next.phrases,assistantName:next.name}))}/>:tool&&<ChatTools managePhrases={()=>setTool({phrases:true})} names={names} {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={direct||history?.readOnly}
       textOnlyDevice={backupDevice(device)} contactsPaused={device?.archiveWaiting||device?.archiveLimited}
-      generation={history?.generation} sendTicket={sendTicket} attachDraft={canAttach?attachDraft:null} backfill={backfill.start}
-      quote={online&&!drafts.file?message=>{
+      generation={history?.generation} sendTicket={direct?'':sendTicket} attachDraft={canAttach?attachDraft:null} backfill={backfill.start}
+      quote={online&&!reconciling&&!history?.readOnly&&!drafts.file?message=>{
         setQuoted(message);setTool(null);setMulti([])
         requestAnimationFrame(()=>editor.current?.focus())
       }:null}
@@ -2050,7 +2182,7 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
   </>
 }
 
-function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo}) {
+function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct}) {
   const frame=useChatWindow()
   const online=!demo&&!trial&&connections.rows.find(r=>r.role===role&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
@@ -2092,7 +2224,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   }
   const linked=page?.linkedThread
   const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction
-  const compose=page?.composer&&!page.deleted&&!demo&&!trial
+  const compose=!direct&&page?.composer&&!page.deleted&&!demo&&!trial
   const sending=transfers.pending.some(t=>t.account===account&&t.phone===phone&&!t.threadId)
   useReadingPosition(positions,readingKey,scroller,!!page?.rows&&!offset&&!page.loading&&!text&&!direction,bottom,boundary.current)
   useLayoutEffect(()=>{
@@ -2169,7 +2301,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       {linked?<p class="empty" role="status">此会话已关联客户中心的同号档案。</p>:
         !page?.rows?.length&&<p class="empty" role="status">{page?.error||(!page?'正在读取消息…':
           text||direction?'没有匹配的消息':page.directoryOnly?
-            (device&&!device.archiveWaiting?'已收到 WhatsApp 会话，历史消息尚未返回。可以先发消息。':'历史消息尚未返回。连接'+privateLabel(role)+'后可以收发消息。'):
+            direct?'已收到 WhatsApp 会话，历史消息尚未返回。':(device&&!device.archiveWaiting?'已收到 WhatsApp 会话，历史消息尚未返回。可以先发消息。':'历史消息尚未返回。连接'+privateLabel(role)+'后可以收发消息。'):
             '这组消息已移出待关联列表，请重新选择会话。')}</p>}
       {offset>0&&<button class="link older" onClick={()=>move(-pendingSize)}>较新的消息</button>}
     </div>
@@ -2181,6 +2313,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       <button class="btn primary" onClick={()=>openChat(linked)}>打开已关联会话<ArrowRight/></button>
     </div>:
     page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
+    direct?<ReadOnlyDraft reason="待关联私聊当前只读。请先在客户中心核对号码。" draft={page?.composer?.draft}/>:
     compose?<WaitingComposer key={page.composer.generation}
       {...{role,account,phone,lastPendingId,directoryGeneration,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
       page?.latestPendingId?<div class="chat-waiting">请在桌面工作区连接{privateLabel(role)}后回复</div>:null}
@@ -2190,7 +2323,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   </section>
 }
 
-function ChatLogin({role='assistant',account,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
+function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
   const [rows,setRows]=useState(null)
   const [device,setDevice]=useState(null)
   const [error,setError]=useState('')
@@ -2213,7 +2346,7 @@ function ChatLogin({role='assistant',account,stoppedTicket,connections,close,go,
   if(device)return <DeviceImport fromChat stayOnBoard={overview} row={device} {...{close,go,refresh,notify}}/>
   if(allRoles)return <Modal title="关联设备" close={close}>
     <div class="mt-stack inbox-connect">
-      <p>选择要接收消息的账号。每个账号只用一种连接，回复沿用收信账号。</p>
+      <p>{direct?'选择要接收消息的账号。登录后默认仅接收，可在已关联的助理私聊单独开启文字回复。':'选择要接收消息的账号。每个账号只用一种连接，回复沿用收信账号。'}</p>
       {error?<p role="alert">{error}</p>:!rows?<p>正在读取账号…</p>:!rows.length?
         <p>请先在账号管理中绑定账号并授权接收。</p>:
         Object.entries(boxNames).map(([key,title])=>{
@@ -2237,7 +2370,7 @@ function ChatLogin({role='assistant',account,stoppedTicket,connections,close,go,
   </Modal>
 }
 
-function InboxStatus({role='assistant',account,connections,go,notify,demo,login,expandScope,showList,choose,hasChats}) {
+function InboxStatus({direct,role='assistant',account,connections,go,notify,demo,login,expandScope,showList,choose,hasChats}) {
   const matches=r=>r.role===role&&(!account||r.account===account)
   const rows=connections.rows.filter(matches),errors=connections.errors.filter(matches)
   return <section class="chat-center">
@@ -2252,6 +2385,7 @@ function InboxStatus({role='assistant',account,connections,go,notify,demo,login,
         <h3>{rows.length?'等待 WhatsApp 私聊消息':'还没有私聊消息'}</h3>}
       {!demo&&!trial&&<>
         <p>{rows.some(r=>r.knownOnly||r.followCustomers||r.peer)?'要同步范围外的号码，请在对应账号下选择「切换到全部私聊」，重新核对身份和接收范围。':
+          direct?'待关联号码、三方私聊和群聊仅供查阅。已关联客户的助理私聊支持文字回复。':
           '确认账号和接收范围后，手机或 WAHA 返回的私聊会显示在会话列表中。按号码对照客户中心，未匹配号码也能在线回复，后续同号自动关联，不新建客户。'}</p>
         <ActiveConnections inChat connections={{rows,errors}} go={go} notify={notify} expandScope={expandScope}/>
         {!rows.length&&<button class="btn primary" onClick={login}>登录 WhatsApp 并同步私聊</button>}
@@ -2295,6 +2429,7 @@ export function Chat(props) {
   const [web,setWeb]=useState(false)
   const lastWeb=useRef('')
   useLayoutEffect(()=>{setWeb(false)},[props.target])
+  if(window.nexusWorkbenchMode==='direct'&&!props.demo&&!trial)return <ChatInbox {...props} direct/>
   if(props.chromeChat)return props.active?<ChromeWorkspace {...props}/>:null
   if(!props.legacyWeb || !window.nexusWhatsAppWeb || props.demo || trial)return <ChatInbox {...props}/>
   const enabled=web&&props.active
@@ -2515,7 +2650,7 @@ function ChatInbox(props) {
     else (list.querySelector('.person')||list.querySelector('.find input'))?.focus()
   }
   const directory=()=>{setChoose(false);setBook(true)}
-  const bookModal=book&&<Directory activeDraft={activeDraft} connections={!props.demo&&!trial?props.connections:null} accounts={props.accounts} seat={seats.assistant} close={()=>setBook(false)} go={props.go}
+  const bookModal=book&&<Directory direct={props.direct} activeDraft={activeDraft} connections={!props.demo&&!trial?props.connections:null} accounts={props.accounts} seat={seats.assistant} close={()=>setBook(false)} go={props.go}
     enter={row=>{
       if(seats.assistant&&seats.assistant!==row.account)switchTo('assistant',row.account)
       setBook(false);setPaused(false);setDrawer('');setJump(row)
@@ -2602,9 +2737,9 @@ function ChatInbox(props) {
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
-    {unlinked&&unlinked.role===role&&!paused?<WaitingThread positions={positions} active={active&&!drawer&&!login&&!choose&&!book} key={unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&unlinked.role===role&&!paused?<WaitingThread positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
-      current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={current.threadId+'/'+current.id} contact={current}
+      current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
       emptyFeed||<InboxStatus {...props} role={role} account={seat.account} hasChats={!!(contacts.length||props.waitingCount||props.directoryOnlyCount)}
         login={()=>setLogin(true)} expandScope={setLogin} showList={showList} choose={()=>setChoose(true)}/>}
@@ -2977,7 +3112,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   const heading={onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
   return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!changing||!busy)close()}} wide={tab==='history'}>
     <div class="as-form chat-actions" ref={toolsPane}>
-      {readOnly?<small>会话只读，可查找历史和复制消息。</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
+      {readOnly?<small>{quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
         {Object.entries({home:'常用工具',history:'查找历史',phrases:'常用语和附件',status:third?'接收状态':'接收与翻译状态'}).map(([key,label])=>
           <button key={key} class="link" aria-pressed={key===tab} onClick={()=>show(key)}>{label}</button>)}
       </div>}
@@ -3067,8 +3202,8 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
           <button onClick={()=>copy(items.map(m=>m.text).join('\n'))}><Copy/>复制原文</button>
           {message&&!cleared&&<button onClick={()=>locate(message.id)}><MapPin/>定位原消息</button>}
           {message?.translation&&<button onClick={()=>copy(message.translation)}><Copy/>复制译文</button>}
+          {!cleared&&quote&&message?.canQuote&&<button onClick={()=>quote(message)}><Undo/>在线引用回复</button>}
           {readOnly||cleared?<button onClick={()=>show('history')}><Search/>查找历史</button>:<>
-          {quote&&message?.canQuote&&<button onClick={()=>quote(message)}><Undo/>在线引用回复</button>}
           {!!body&&<button disabled={!!incoming} onClick={()=>put('> '+body.replaceAll('\n','\n> ')+'\n')}><Clipboard/>{message?.canQuote?'把原文插入草稿':'引用回复'}</button>}
           {message?.filename?<button disabled={!!transferIssue} onClick={()=>show('forwardFile')}><Paperclip/>转存附件为草稿</button>:
             <button disabled={!body} onClick={()=>show('forward')}><ArrowUpRight/>转发为草稿</button>}
@@ -3174,7 +3309,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   </Modal>
 }
 
-function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
+function RoomDesk({direct,unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId,switchTo,chatUnread,refresh:refreshAll,notes,quotes,panels,drawer,setDrawer,role,target,choose,notify,go,revision,account:selected,setAccount,active,connections,demo}) {
   const [members,showMembers]=useState(null)
   const [hideInfo,collapseInfo]=useState(false)
   const [name,setName]=useState(null)
@@ -3243,7 +3378,7 @@ function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId
         {data&&!seat&&account&&<option value={account}>{account}（不可用）</option>}
         {data?.accounts.map(a=><option key={a.code} value={a.code}>{a.nickname?a.nickname+' · ':''}{a.code}{a.deleted?'（已删除，仅历史）':!a.enabled?'（已停用）':''}</option>)}
       </select></div>
-      {online&&seat?.enabled&&<div class="seat-access">
+      {!direct&&online&&seat?.enabled&&<div class="seat-access">
         <span>{!row?'仅本机':pending||row.watching.length+' 个群接收中'}</span>
         {row?<button class="link" onClick={()=>directory('')}><Users/>在线群目录</button>:
           <button class="link" onClick={manage}>连接账号<ArrowRight/></button>}
@@ -3276,7 +3411,7 @@ function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId
         <button class="link" disabled={!data.more} onClick={()=>setOffset(offset+200)}>下一页</button>
       </footer>}
       </div>
-      {seat?.enabled&&<footer><button class="link" onClick={()=>{setName(query);setError('')}}>新建{roomType}</button></footer>}
+      {!direct&&seat?.enabled&&<footer><button class="link" onClick={()=>{setName(query);setError('')}}>新建{roomType}</button></footer>}
       {name!==null&&<Modal title={'新建本地'+roomType} close={()=>setName(null)}>
         <form class="as-form" onSubmit={async e=>{
           e.preventDefault()
@@ -3294,9 +3429,9 @@ function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId
     </aside>}
     {catalog&&active&&seat?.enabled&&row?.ticket===catalog.ticket&&<SeatDirectory row={row} initial={catalog.initial} open={open} close={()=>setCatalog(null)}/>}
     {id&&seat?<RoomThread go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id+'-'+roomAnchor} {...{role,account,id,roomAnchor,notify,refresh,reload,setDrawer,row,directory,manage,revision,showMembers,hideInfo,collapseInfo}}
-      liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled} deleted={seat.deleted}/>:
+      liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} direct={direct} enabled={seat.enabled&&!direct} deleted={seat.deleted}/>:
       emptyFeed||<div class="empty-chat"><MessageIcon/><h2>{boxNames[role]}</h2>
-        <p>{row?.allRooms?'已自动接收全部群聊，选择群后查看消息。':row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
+        <p>{direct?'选择已接收的会话查看消息。当前渠道只读。':row?.allRooms?'已自动接收全部群聊，选择群后查看消息。':row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
         <button class="btn" onClick={()=>go('accounts',{role,tab:'accounts'})}>管理{boxNames[role]}账号</button>
       </div>}
     {!!id&&seat&&!hideInfo&&<aside class="live-info">
@@ -3305,7 +3440,7 @@ function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId
         <small>{boxNames[role]} · {account}</small></div>
       <dl>
         <dt>接收状态</dt><dd>{!seat.enabled?'已停用':row?.watching.includes(id)?pending||'接收中':'仅本机'}</dd>
-        <dt>发送权限</dt><dd>{seat.enabled&&row?.watching.includes(id)&&row.send&&!pending?'已授权':'仅本地记录'}</dd>
+        <dt>发送权限</dt><dd>{direct?'当前只读':seat.enabled&&row?.watching.includes(id)&&row.send&&!pending?'已授权':'仅本地记录'}</dd>
       </dl>
       {!privateChat&&members?.id===id&&members.rows.length>0&&<details class="room-speakers" open>
         <summary>本页发言成员 · {members.rows.length}</summary>
@@ -3317,7 +3452,7 @@ function RoomDesk({unifiedList,emptyFeed,thirdLink,positions,id,roomAnchor,setId
   </div>
 }
 
-function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread,showMembers,hideInfo,collapseInfo}) {
+function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread,showMembers,hideInfo,collapseInfo}) {
   const frame=useChatWindow()
   // Load a task directly at its source. Never render a live page first,
   // even if the question is on the most recent page.
@@ -3351,7 +3486,7 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
   const quoteKey='room:'+id
   const ticket=watching&&row.send&&enabled&&page?.enabled?row.ticket:null
   const [selection,select]=useState(null)
-  const fileGrant=watching&&row.send&&row.sendFiles?row.ticket:null
+  const fileGrant=!direct&&watching&&row.send&&row.sendFiles?row.ticket:null
   const attachment=fileGrant&&selection?.ticket===fileGrant?selection.file:null
   useEffect(()=>{
     if(selection&&selection.ticket!==fileGrant)select(null)
@@ -3726,7 +3861,8 @@ function RoomThread({go,positions,notes,quotes,role,account,id,roomAnchor,notify
           <Send/>{page.needsFileReview?'发送':page.needsReview?'核对上次发送':page.deliveryWarning?'重新发送':'发送'}
         </button>}
       </div>}
-    </form>:<ReadOnlyDraft draft={drafts.draft} incoming={incoming} deleted={deleted}/>)}
+    </form>:<ReadOnlyDraft draft={drafts.draft} incoming={incoming} deleted={deleted}
+      reason={direct?(role==='third'?'三方历史当前只读，可查找和复制消息。':'群聊当前只读，可查找历史和查看成员。'):null}/>)}
     {review&&active&&review.row.ticket===row?.ticket&&<SeatSend {...{busy,submit}} item={review} close={()=>setReview(null)}>
       {review.proof.file&&!/\.(pdf|xlsx)$/i.test(review.proof.file.filename)&&<Attachment content={review.proof.file}/>}
     </SeatSend>}

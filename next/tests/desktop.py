@@ -30,7 +30,7 @@ def account_action(page, accounts, code, label):
     more_action(accounts, label, "更多操作 · " + (code or "监控号"))
 
 
-def connect(context, tmp, secure=False):
+def connect(context, tmp, secure=False, *, test_command=None):
     page = context.new_page()
     if secure:
         # Windows serves the embedded document on this synthetic secure origin.
@@ -42,7 +42,7 @@ def connect(context, tmp, secure=False):
     page.on("request", lambda r: errors.append(r.url[:80]))
     page.on("console", lambda m: errors.append(m.text) if m.type in ("warning","error") else None)
     env = {**os.environ, "HOME": tmp, "XDG_DATA_HOME": tmp}
-    process = subprocess.Popen(["dotnet", str(bridge)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    process = subprocess.Popen(test_command or ["dotnet", str(bridge)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                env=env, cwd=tmp, encoding="utf8")
     def dispatch(request):
         print(request, file=process.stdin, flush=True)

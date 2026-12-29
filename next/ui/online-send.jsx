@@ -3,6 +3,8 @@ import { FileUp, Send } from './icons.js'
 import { Modal } from './modules.jsx'
 import { call } from './api.js'
 import { fillPhrase } from './phrases.js'
+import {createSendCoordinator} from './send-coordinator.mjs'
+import {checkReceipt} from './workbench-state.mjs'
 
 // Only offer shortcuts on an empty draft. A selection still goes through
 // the regular editor, draft conflict handling and send action.
@@ -84,11 +86,13 @@ async function begin({proof,preview},verified,confirmRepeat=false) {
   return call(preview.change?'send.changeStart':'send.start',args)
 }
 
-async function follow({account,role},start) {
+async function follow({account,role},start,watch) {
   let status=start
   while(status.phase==='sending'){
     await new Promise(resolve=>setTimeout(resolve,220))
+    if(watch&&!watch())return {phase:'unknown'}
     status=await call('send.poll',{account,role,ticket:start.ticket})
+    if(watch)checkReceipt({account,role},start.ticket,status)
   }
   return status
 }
@@ -99,18 +103,27 @@ export async function sendOnce(item,verified) {
 
 // Keep the receipt watcher in the inbox, independent of the selected conversation.
 // Only routing identifiers survive a switch. The bridge owns delivery and draft clearing.
-export function useReplyTransfers({refresh,notify},quotes) {
+export function useReplyTransfers({refresh,notify,direct},quotes) {
   const [pending,setPending]=useState([])
+  const [coordinator]=useState(()=>direct?createSendCoordinator():null)
   const alive=useRef(true)
-  useLayoutEffect(()=>()=>{alive.current=false},[])
+  useLayoutEffect(()=>{
+    const stop=()=>{alive.current=false;coordinator?.lock()}
+    if(direct)window.addEventListener('nexus-lock',stop)
+    return ()=>{
+      if(direct)window.removeEventListener('nexus-lock',stop)
+      stop()
+    }
+  },[])
   async function submit(item,confirmRepeat) {
     const {threadId,account,customerId}=item.proof
     const name=item.proof.waiting?'待关联号码 · 尾号 '+item.proof.phone.slice(-4):item.preview.name
     const start=await begin(item,undefined,confirmRepeat)
-    const transfer={threadId,account,customerId,phone:item.proof.phone}
+    if(direct)checkReceipt(item.proof,item.preview.operation,start)
+    const transfer={threadId,account,customerId,phone:item.proof.phone,translated:!!item.proof.outgoingText}
     if(!alive.current)return
     setPending(list=>[...list,transfer])
-    follow(item.proof,start).catch(e=>({error:e.message})).then(result=>{
+    follow(item.proof,start,direct?()=>alive.current:null).catch(e=>({error:e.message})).then(result=>{
       if(!alive.current)return
       const sent=result.phase==='sent'
       if(sent)quotes.delete(threadId)
@@ -121,15 +134,15 @@ export function useReplyTransfers({refresh,notify},quotes) {
       refresh().catch(e=>notify(e.message))
     })
   }
-  return {pending,submit}
+  return {pending,submit,coordinator}
 }
 
-export function EnableReplies({connection,busy,close,submit}) {
+export function EnableReplies({connection,busy,close,submit,direct=false}) {
   const [checked,setChecked]=useState(false)
   return <Modal title="开启在线回复" close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
-      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。授权适用于本次连接范围内的私聊，包括待关联号码，锁定或断开后失效。</p>
-      <p>授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。</p>
+      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?'本次只允许向接收范围内已关联的客户发送文字，不开启附件或已读回传。':'授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
+      <p>授权不会发送现有草稿。{direct?'点击发送或按回车先预览，核对后再发送。':'点击发送或按回车直接发出，Shift + 回车换行。'}</p>
       <label><input type="checkbox" checked={checked} disabled={busy}
         onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>
       <div class="form-actions">
@@ -150,7 +163,8 @@ export function OnlineSend({item,busy,close,manage,submit}) {
   return <Modal title={previous?'核对上次发送':'在线发送一条回复'} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       {!preview?<><p role="status">{reason}</p>
-        <small>在「账号管理」为{label} {proof.account} 开启「在线连接」，核对账号和接收范围，勾选「允许逐条发送」。草稿会保留。</small>
+        {item.approval?<small>请核对助理 {proof.account} 的登录状态和接收范围。再次预览前会保留草稿。</small>:
+          <small>在「账号管理」为{label} {proof.account} 开启「在线连接」，核对账号和接收范围，勾选「允许逐条发送」。草稿会保留。</small>}
         <div class="form-actions">
           <button class="btn" onClick={close}>返回会话</button>
           <button class="btn primary" onClick={manage}>管理{label}</button>
@@ -163,7 +177,11 @@ export function OnlineSend({item,busy,close,manage,submit}) {
         {preview.quote&&<div class="chat-quote" aria-label="引用原消息">
           <strong>{preview.quote.outgoing?'我':preview.name}</strong>{'\n'}{preview.quote.text}
         </div>}
-        {preview.text&&<textarea rows="5" readOnly aria-label="待发送内容" value={preview.text}/>}
+        {item.approval&&<div class="direct-confirm">
+          {proof.outgoingText&&<details><summary>核对原稿</summary><p dir="auto">{proof.expectedDraft}</p></details>}
+          <strong>{previous?'上次提交内容':proof.outgoingText?'仅发送译文'+(item.language?' · '+item.language:''):'仅发送原文'}</strong>
+        </div>}
+        {preview.text&&<textarea rows="5" dir="auto" readOnly aria-label="待发送内容" value={preview.text}/>}
         {preview.filename&&<span><FileUp/> {preview.filename} · {Math.ceil(preview.size/1024)} KiB</span>}
         {preview.text&&/\.(wav|mp3)$/i.test(preview.filename)&&<small>附有文字的音频将按文件发送。</small>}
         {outcome?<p role="alert">{outcome}</p>:<>

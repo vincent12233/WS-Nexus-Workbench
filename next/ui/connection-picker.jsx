@@ -37,7 +37,7 @@ export function consumePairing(task){
 export function ConnectionPicker({config,choose,binding=false}){
   const external=config.transport==='waha'
   const value=external?'waha':!binding&&backupDevice(config)?'whatsmeow':'device'
-  return <div class="connection-picker">
+  const controls=<div class="connection-picker">
     <label class="field">{binding?'接入偏好':'接入方式'}
       <select value={value} onChange={e=>choose(e.currentTarget.value)}>
         <option value="device">{binding?'内置扫码 · 登录时选择连接方式':'设备直连'}</option>
@@ -50,4 +50,9 @@ export function ConnectionPicker({config,choose,binding=false}){
       <button type="button" class="link" onClick={()=>choose('waha')}>使用本机 WAHA</button>
     </details>}
   </div>
+  if(window.nexusWorkbenchMode!=='direct'||external||backupDevice(config))return controls
+  return <details class="connection-picker">
+    <summary>{binding?'内置扫码':'设备直连'} · 高级连接选项</summary>
+    {controls}
+  </details>
 }
