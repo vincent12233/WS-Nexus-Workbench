@@ -133,7 +133,7 @@ public static partial class Workspace
     internal sealed record Quote(string Id,bool Outgoing,string Text);
     internal sealed record Outbound(int ThreadId,string Account,long Generation,string Phone,string Text,
         string Filename,byte[]? Bytes,string Operation,string Name,int CustomerId,string Draft,string FileToken,
-        Quote? ReplyTo,string? UnconfirmedAt=null,string? RepeatAt=null)
+        Quote? ReplyTo,string? UnconfirmedAt=null,string? RepeatAt=null,string? OriginalDraft=null)
     {
         internal bool MatchesRecipient(ModuleDb sql)=>ThreadId==0?
             WaitingRecipient(sql,Account,Phone,Generation,Bytes!=null):sql.Id("""
@@ -195,6 +195,7 @@ public static partial class Workspace
         var sql=new ModuleDb(db,tx);
         var operation=begin?approval!.Operation:Guid.NewGuid().ToString("N");
         bool waiting=args.Flag("waiting");
+        if(waiting && args.TryGetProperty("outgoingText",out _))throw Changed();
         var item=waiting?CheckWaiting(sql,args,operation):new Session(db,tx).CheckSend(args,operation);
         var digest=Digest(item.Text,item.Bytes);
         var prior=sql.Rows(waiting?"""
@@ -255,9 +256,20 @@ public static partial class Workspace
             else if(waiting)sql.Exec("""
                 INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
                 """,item.Operation,item.Account,item.Phone,item.Generation,digest);
-            else sql.Exec("""
-                INSERT INTO wa_delivery(operation,thread,account,peer,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
-                """,item.Operation,item.ThreadId,item.Account,item.Phone,digest);
+            else
+            {
+                // Preview never mutates the source draft. On confirmed submission keep the
+                // exact reviewed text for phone reconciliation, even after an interrupted send.
+                if(args.TryGetProperty("outgoingText",out _) && item.Draft!=item.Text)
+                {
+                    if(sql.Exec("UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft=$p2",
+                        item.ThreadId,item.Text,item.Draft)!=1)throw Changed();
+                    item=item with {OriginalDraft=item.Draft,Draft=item.Text};
+                }
+                sql.Exec("""
+                    INSERT INTO wa_delivery(operation,thread,account,peer,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
+                    """,item.Operation,item.ThreadId,item.Account,item.Phone,digest);
+            }
         }
         tx.Commit();
         if(!begin) Approvals.Add(db,new(item.Operation,fingerprint,Environment.TickCount64+120_000));
@@ -321,7 +333,8 @@ public static partial class Workspace
         public Outbound CheckSend(JsonElement args,string operation)
         {
             var scope=DraftScope.Check(data,args);
-            string text=CheckHandoff(args,scope);
+            var outgoing=args.TryGetProperty("outgoingText",out _)?Text(args,"outgoingText",16000,multiline:true):null;
+            string text=CheckHandoff(args,scope,outgoingText:outgoing);
             var phone=Text(args,"phone",40);
             if(phone.Length is <8 or >16 || phone[0]!='+' || phone[1]=='0' || !phone[1..].All(char.IsAsciiDigit))
                 throw new InvalidOperationException("请先在客户档案核实带 + 及国家区号的完整号码。");
@@ -503,6 +516,11 @@ public static partial class Workspace
                 ConfirmEcho(sql,item.Account,item.Phone,echo,submission);
             if(confirmed>0)outcome="sent";
         }
+        if(outcome=="failed" && item.OriginalDraft!=null && item.MatchesRecipient(sql))
+            sql.Exec("""
+                UPDATE ws_thread SET draft=$p2 WHERE id=$p0 AND draft=$p1 AND NOT EXISTS
+                    (SELECT 1 FROM as_draft_file WHERE thread=$p0)
+                """,item.ThreadId,item.Draft,item.OriginalDraft);
         if(waiting && outcome!="unknown")sql.Exec("DELETE FROM wa_waiting_delivery WHERE operation=$p0",item.Operation);
         sql.Log("单条在线回复",outcome switch {
             "sent"=>"已提交，送达及阅读以平台回执为准", "failed"=>"未发出，保留草稿", _=>"结果未确认，已阻止重复发送"

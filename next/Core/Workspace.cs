@@ -981,7 +981,7 @@ public static partial class Workspace
         // A successful export alone never clears the draft or creates a message.
         string CheckHandoff(JsonElement args,bool addingFile=false) => CheckHandoff(args,DraftScope.Check(data,args),addingFile);
 
-        string CheckHandoff(JsonElement args,DraftScope scope,bool addingFile=false)
+        string CheckHandoff(JsonElement args,DraftScope scope,bool addingFile=false,string? outgoingText=null)
         {
             var phone=Text(args,"phone",80);
             string draft=Text(args,"expectedDraft",16000,multiline:true);
@@ -997,6 +997,14 @@ public static partial class Workspace
                     """,scope.Target,Number(args,"version"),phone,Number(args,"lastId"),draft,token)!=1)
                 throw new InvalidOperationException("客户、账号、消息或草稿已变化，请回到最新会话重新核对。");
             var text=draft.Trim();
+            if(outgoingText!=null)
+            {
+                if(text=="" || token!="" || string.IsNullOrWhiteSpace(outgoingText) ||
+                    args.Text("role",20,"assistant")!="assistant")
+                    throw new InvalidOperationException("译文仅适用于助理私聊文字草稿，请重新核对。");
+                Assistant.CheckFilled(text);
+                text=outgoingText.Trim();
+            }
             if(!addingFile && text=="" && token=="")throw new ArgumentException("请先填写回复或添加附件。");
             CheckReply(data,scope.Target,text);
             Assistant.CheckFilled(text);
