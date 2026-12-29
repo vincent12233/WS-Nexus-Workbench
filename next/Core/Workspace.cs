@@ -109,7 +109,7 @@ public static partial class Workspace
         var work = new Session(db, tx);
         object response = action switch
         {
-            "chat.unread" => work.ChatUnread(),
+            "chat.unread" => work.ChatUnread(args.Flag("byAccount")),
             "workspace.snapshot" => work.Snapshot(args),
             "workspace.directory" => work.Directory(args),
             "workspace.cards" => work.Cards(args),
@@ -388,18 +388,32 @@ public static partial class Workspace
                 FROM counts q LEFT JOIN maintenance_account a ON a.code=q.account GROUP BY q.account ORDER BY q.account
                 """,r=>new PrivateCount(r.GetString(0),r.GetString(1),r.GetInt32(2),r.GetInt32(3),r.GetInt32(4)));
         }
-        public object ChatUnread()=>ChannelCounts(PrivateCounts(false));
-        object ChannelCounts(List<PrivateCount> counts)
+        sealed record AccountUnread(string account,string role,int unread);
+        List<AccountUnread> AccountCounts(List<PrivateCount> counts)
         {
-            int PrivateUnread(string role)=>counts.Where(c=>c.role==role).Sum(c=>c.unread);
-            var assistant=PrivateUnread("assistant");
+            // Count groups per account before rolling up the channel totals.
+            // A third-party account can have both private and room history.
             var rooms=Rows($"""
-                SELECT a.role,sum({SeatOnline.Unread})
+                SELECT r.account,a.role,sum({SeatOnline.Unread})
                 FROM as_room r JOIN maintenance_account a ON a.code=r.account
-                WHERE a.transport<>'deleted' GROUP BY a.role
-                """,r=>(role:r.GetString(0),count:r.GetInt32(1))).ToDictionary(x=>x.role,x=>x.count);
-            return new {assistant,support=rooms.GetValueOrDefault("support"),vip=rooms.GetValueOrDefault("vip"),
-                third=rooms.GetValueOrDefault("third")+PrivateUnread("third")};
+                WHERE a.transport<>'deleted' GROUP BY r.account,a.role
+                """,r=>new AccountUnread(r.GetString(0),r.GetString(1),r.GetInt32(2)));
+            return rooms.Concat(counts.Select(c=>new AccountUnread(c.account,c.role,c.unread)))
+                .GroupBy(c=>(c.account,c.role))
+                .Select(g=>new AccountUnread(g.Key.account,g.Key.role,g.Sum(c=>c.unread)))
+                .Where(c=>c.unread>0).ToList();
+        }
+
+        public object ChatUnread(bool byAccount)
+        {
+            var accountUnread=AccountCounts(PrivateCounts(false));
+            var chatUnread=ChannelCounts(accountUnread);
+            return byAccount?new {chatUnread,accountUnread}:chatUnread;
+        }
+        static object ChannelCounts(List<AccountUnread> counts)
+        {
+            int Total(string role)=>counts.Where(c=>c.role==role).Sum(c=>c.unread);
+            return new {assistant=Total("assistant"),support=Total("support"),vip=Total("vip"),third=Total("third")};
         }
 
         public object Snapshot(JsonElement args)
@@ -556,6 +570,7 @@ public static partial class Workspace
                 r => (day:r.GetString(0), count:r.GetInt32(1)), since).ToDictionary(x => x.day, x => x.count);
             // The day buckets already include every recent active customer. Count only the older range.
             var privateCounts=PrivateCounts(true);
+            var accountUnread=AccountCounts(privateCounts);
             int customerCount = created.Values.Sum() + Int(
                 "SELECT count(*) FROM ws_customer INDEXED BY ws_active_day WHERE archived=0 AND created_day<$p0",since);
             var enriched = Rows("SELECT substr(stamp,1,10),count(*) FROM ws_activity WHERE category='enriched' AND stamp >= $p0 GROUP BY 1",
@@ -568,7 +583,7 @@ public static partial class Workspace
                 thirdAccounts=Rows("SELECT code,nickname,EXISTS(SELECT 1 FROM as_auth WHERE account=code AND archive=1) FROM maintenance_account WHERE role='third' AND transport<>'deleted' ORDER BY code",
                     r=>new {code=r.GetString(0),nickname=r.GetString(1),authorized=r.GetBoolean(2)}),
                 customerCount, privateCounts, waitingCount = privateCounts.Sum(c=>c.waiting),
-                directoryOnlyCount = privateCounts.Sum(c=>c.directory), chatUnread = ChannelCounts(privateCounts),
+                directoryOnlyCount = privateCounts.Sum(c=>c.directory), accountUnread, chatUnread = ChannelCounts(accountUnread),
                 // Counts cover the whole inbox, including unlinked chats beyond the first page.
                 unreadByAssistant = Rows("""
                     SELECT account,count(*) FROM (

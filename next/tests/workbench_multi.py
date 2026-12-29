@@ -1,0 +1,186 @@
+"""Two linked assistants share a customer but keep independent live device sessions."""
+from shutil import which
+from tempfile import TemporaryDirectory
+from time import time
+
+from playwright.sync_api import expect, sync_playwright
+
+from capture import PASSWORD, group_customer, workspace
+from desktop import shots
+from device import CONTACT
+from device_direct import temporary_device, until
+from device_history import HistoryDevice
+from direct_groups import bind
+from quick_pairing import SCRIPT
+from workbench_modes import workbench
+
+OWNERS = {"A": "+12025550201", "B": "+12025550202"}
+HISTORY = {"A": "请问样品什么时候能到？", "B": "想了解一下批量订单。"}
+INCOMING = {"A": "收到样品后我会联系您。", "B": "还需要一份报价单，谢谢。"}
+DRAFT = {"A": "样品已经寄出，预计周五送达。", "B": "请问您计划订购多少件？"}
+# Count actual launches as well as probe requests. Only fixture PIDs are logged.
+MULTI = SCRIPT.replace("const sourceIdentity=", "appendFileSync(path('starts'),process.pid+'\\n')\nconst sourceIdentity=")
+
+
+def check(context, home, runtime):
+    with workspace(home, create=True) as call:
+        customer = group_customer(call, "共同联系人", CONTACT)
+        targets = {}
+        for code in OWNERS:
+            bind(call, code, "assistant")
+            call("assistant.authorize", account=code, archive=True)
+            chat = call("workspace.start", account=code, customerId=customer["id"])
+            targets[code] = dict(account=code, customerId=customer["id"], threadId=chat["threadId"])
+            call("workspace.record", **targets[code], text=HISTORY[code], outgoing=False)
+        assert targets["A"]["threadId"] != targets["B"]["threadId"]
+        call("desk.save", revision=0, options={"start": "chat"})
+
+    page, process, errors = workbench(context, home, device=True)
+    expect.set_options(timeout=18000)
+    page.set_default_timeout(18000)
+    desk = page.locator(".direct-desk")
+    account = desk.get_by_label("收件箱账号", exact=True)
+    thread = desk.locator(".direct-thread")
+    draft = thread.get_by_label("回复草稿", exact=True)
+    devices = {}
+    tickets = {}
+
+    def links():
+        result = page.evaluate("() => window.inspectInbox('device.list')")
+        assert not result["errors"], result["errors"]
+        return {item["account"]: item for item in result["rows"]}
+
+    def verify_links():
+        rows = links()
+        assert set(rows) == set(tickets)
+        for code, ticket in tickets.items():
+            row = rows[code]
+            assert row["ticket"] == ticket and row["phone"] == OWNERS[code]
+            assert row["phase"] == "online" and row["background"] and row["autoResume"]
+            assert not row["send"] and not row["autoRead"] and not row["readSubmitted"]
+
+    def pair(code):
+        device = devices[code] = HistoryDevice(runtime).profile(OWNERS[code], qr=True)
+        desk.get_by_role("button", name="关联设备", exact=True).click()
+        if code == "B":
+            expect(page.locator('[data-connect-account="A"]')).to_be_disabled()
+        page.locator('[data-connect-account="' + code + '"]').click()
+        setup = page.locator("dialog[open]").last
+        setup.get_by_role("button", name="扫码登录 WhatsApp", exact=True).click()
+        expect(setup.get_by_alt_text("本机会话配对码")).to_be_visible()
+        device.emit("online")
+        expect(setup).to_have_count(0)
+        until(lambda: device.commands("sync-settings"))
+        device.emit("archive-ready")
+        tickets[code] = links()[code]["ticket"]
+        verify_links()
+
+    def tab(code):
+        return desk.get_by_role("button", name="切换到助理 " + code, exact=True)
+
+    def switch(code, first=False, dropdown=False):
+        if dropdown:
+            account.select_option("assistant/" + code)
+        else:
+            tab(code).click()
+        expect(tab(code)).to_have_attribute("aria-pressed", "true")
+        expect(desk.locator(".direct-online")).to_have_text("在线 2 / 2")
+        expect(account).to_have_value("assistant/" + code)
+        row = desk.locator('.live-rows[aria-busy=false] .live-row')
+        expect(row).to_have_count(1)
+        expect(row).to_have_attribute("title", "共同联系人 · 助理 " + code)
+        if first:
+            expect(thread).to_have_count(0)
+            row.click()
+        # A revisit must restore the active chat without a click in the conversation list.
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(thread.locator(".message").filter(has_text=HISTORY[code])).to_have_count(1)
+        other = "B" if code == "A" else "A"
+        expect(thread.locator(".message").filter(has_text=HISTORY[other])).to_have_count(0)
+        verify_links()
+
+    def unread(count):
+        page.wait_for_function("async count => (await window.inspectInbox('chat.unread')).assistant === count", arg=count)
+
+    try:
+        # Use the real host RPC for inspection. Never stop, reconnect or mark a chat read via this helper.
+        page.evaluate("""() => {
+            const dispatch = window.dispatch
+            let session
+            window.linkOperations = []
+            window.dispatch = async req => {
+                if (['device.probe','device.start','device.stop','device.forget','device.control','device.resume'].includes(req.action))
+                    window.linkOperations.push(req.action)
+                const result = await dispatch(req)
+                if (req.action==='session.unlock') session = result.result.session
+                return result
+            }
+            window.inspectInbox = async (action,args={}) => {
+                const response = await dispatch({id:900001,session,action,args})
+                if (response.error) throw Error(response.error)
+                return response.result
+            }
+        }""")
+        page.locator("input[name=password]").fill(PASSWORD)
+        page.get_by_role("button", name="解锁并进入").click()
+        expect(account).to_be_visible()
+        pair("A")
+        pair("B")
+        assert tickets["A"] != tickets["B"]
+        for code in "AB":
+            switch(code, first=True)
+            draft.fill(DRAFT[code])
+        unread(0)
+
+        # Use the same peer, external message ID and timestamp for both accounts.
+        # Each message must arrive while its account is in the background.
+        stamp = int(time())
+        for code in "AB":
+            other = "B" if code == "A" else "A"
+            expect(account).to_have_value("assistant/" + other)
+            text = INCOMING[code]
+            devices[code].private(text, key="SHARED", at=stamp)
+            unread(1)
+            verify_links()
+            saved = page.evaluate("target => window.inspectInbox('workspace.thread',target)", targets[code])
+            assert [m["text"] for m in saved["messages"]].count(text) == 1
+            expect(thread.locator(".message").filter(has_text=text)).to_have_count(0)
+            expect(draft).to_have_value(DRAFT[other])
+            expect(tab(code).get_by_label("1 条未读")).to_be_visible()
+            if shots and code == "B":
+                page.screenshot(animations="disabled", path=str(shots / "accounts.png"))
+            switch(code)
+            expect(thread.locator(".message").filter(has_text=text)).to_have_count(1)
+            expect(draft).to_have_value(DRAFT[code])
+            unread(0)
+
+        for index, code in enumerate("ABAB"):
+            switch(code, dropdown=index >= 2)
+            expect(draft).to_have_value(DRAFT[code])
+            assert [m["text"] for m in page.evaluate(
+                "target => window.inspectInbox('workspace.thread',target)", targets[code])["messages"]] == [
+                    HISTORY[code], INCOMING[code]]
+        verify_links()
+        assert page.evaluate("window.linkOperations") == ["device.probe", "device.start"] * 2
+        for device in devices.values():
+            assert len((device.run / "starts").read_text().splitlines()) == 1
+            assert len(device.commands("sync-settings")) == 1
+            assert not device.commands("desktop-read") and not device.commands("send")
+        assert not page.evaluate("window.testWebCalls") and len(context.pages) == 1
+        assert not errors, errors
+    except Exception:
+        print(page.locator("body").inner_text()[-1250:])
+        print("operations", page.evaluate("window.linkOperations"), "errors", errors)
+        raise
+    finally:
+        page.close()
+        process.stdin.close()
+        process.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    with temporary_device(MULTI) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=which("chromium"))
+        check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime)
+        browser.close()
+    print("PASS two direct assistant logins, independent live messages and drafts, no reconnect or phone read")

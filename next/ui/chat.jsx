@@ -1,4 +1,4 @@
-import {DirectWelcome} from './direct-desk.jsx'
+import {AccountTabs,accountViewKey,DirectWelcome} from './direct-desk.jsx'
 import {AddWhatsApp} from './maintenance.jsx'
 import {ChromeWorkspace} from './chrome-workspace.jsx'
 import {useBilingualComposer} from './bilingual-composer.jsx'
@@ -2655,7 +2655,54 @@ function ChatInbox(props) {
   const requested=useRef()
   const selected=contacts.find(c=>c.threadId===person)
   const current=privateBox&&!unlinked&&selected?.role===role&&(!seats[role]||selected.account===seats[role])?selected:null
+  // Retain each device's last explicitly opened conversation, never its
+  // editor instance, a send approval or an implicit first unread selection.
+  const accountViews=useRef(new Map())
+  const restoringView=useRef(null)
+  useLayoutEffect(()=>()=>{restoringView.current=null},[active,target])
+  const devices=props.direct?props.connections.rows.filter(r=>r.background&&Object.hasOwn(boxNames,r.role)):[]
+  const visibleAccount=unlinked?.account||current?.account||(!privateBox&&roomId?seats[role]:'')||filters.account
+  useLayoutEffect(()=>{
+    if(!props.direct)return
+    const keys=new Set(devices.map(accountViewKey))
+    const views=accountViews.current
+    if(restoringView.current&&!keys.has(restoringView.current.key))restoringView.current=null
+    for(const key of views.keys())if(!keys.has(key))views.delete(key)
+    const device=devices.find(row=>row.role===role&&row.account===visibleAccount)
+    if(!device||paused)return
+    const key=accountViewKey(device)
+    if(current)views.set(key,{threadId:current.threadId,customer:current.id,phone:current.phone})
+    else if(unlinked)views.set(key,{waiting:{role,account:unlinked.account,phone:unlinked.phone,
+      directoryGeneration:unlinked.directoryGeneration,lastPendingId:unlinked.lastPendingId}})
+    else if(!privateBox&&roomId)views.set(key,{roomId})
+  },[props.connections.rows,visibleAccount,role,current,unlinked,roomId,paused,privateBox])
+  function switchAccount(row){
+    if(row.role===role&&filters.account===row.account){
+      setDrawer('')
+      return
+    }
+    const saved=accountViews.current.get(accountViewKey(row))
+    switchTo(row.role,row.account)
+    if(!saved)return
+    if(row.role==='third'){setLocalThird(!!saved.roomId);thirdLink.current=null}
+    if(saved.waiting)setUnlinked(saved.waiting)
+    else if(saved.roomId)selectRoom(saved.roomId)
+    else {
+      const matches=c=>c.threadId===saved.threadId&&c.account===row.account&&c.role===row.role&&
+        c.id===saved.customer&&c.phone===saved.phone
+      if(contacts.some(matches))openChat(saved.threadId)
+      else {
+        // The active thread may have fallen outside the 60-row desktop snapshot.
+        const pending=restoringView.current={key:accountViewKey(row)}
+        call('workspace.snapshot',{threadId:saved.threadId,contactsOnly:true}).then(result=>{
+          if(restoringView.current===pending&&result.contacts.some(matches))openChat(saved.threadId,true)
+        }).catch(e=>{if(restoringView.current===pending)props.notify(e.message)})
+          .finally(()=>{if(restoringView.current===pending)restoringView.current=null})
+      }
+    }
+  }
   function clearSelection(){
+    restoringView.current=null
     requested.current=null
     props.clearChat()
     selectRoom(0)
@@ -2816,6 +2863,10 @@ function ChatInbox(props) {
     setOverview(true);redraw(n=>n+1)
   }
   function patchFeed(change){
+    if(props.direct&&!change.role&&change.account){
+      const row=devices.find(r=>r.role===role&&r.account===change.account)
+      if(row)return switchAccount(row)
+    }
     if(change.role){
       if(change.role!==role)switchTo(change.role,'',true)
       return
@@ -2835,7 +2886,9 @@ function ChatInbox(props) {
     connect:()=>connect(true),add:()=>connect('new'),sync:()=>setSyncOpen(true),
     manage:()=>props.go('accounts',{role,tab:'accounts'})
   }:null
-  const inboxBar=<>{!props.direct&&<InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
+  const inboxBar=<>{props.direct&&<AccountTabs rows={devices} role={role} account={visibleAccount}
+    counts={props.accountUnread} select={switchAccount}/>}
+    {!props.direct&&<InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
     filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
     connections={props.connections} toggle={changeMode} localThird={localThird}
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}

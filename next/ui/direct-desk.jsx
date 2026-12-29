@@ -53,3 +53,29 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
     <small><Lock/>聊天记录保存在本机加密工作区</small>
   </section>
 }
+
+// An account tab changes only the visible inbox. The workspace owns all
+// authenticated device jobs, including those without a mounted conversation.
+export const accountViewKey=row=>JSON.stringify([row.role,row.account,row.generation,row.ticket])
+
+export function AccountTabs({rows,counts=[],role,account,select}){
+  if(rows.length<2)return null
+  const names={assistant:'助理',support:'客服',vip:'VIP',third:'三方'}
+  const activeCount=rows.filter(r=>r.phase==='online').length
+  return <nav class="direct-accounts" aria-label="已连接的聊天账号">
+    <span class="direct-online" role="status">在线 {activeCount} / {rows.length}</span>
+    <div>
+      {rows.map(row=>{
+        const active=role===row.role&&account===row.account
+        const status=row.phase==='online'?'在线':row.phase==='reconnecting'?'正在重新连接':row.phase==='offline'?'离线':'连接中'
+        const label=names[row.role]+' '+row.account
+        const unread=counts.find(c=>c.role===row.role&&c.account===row.account)?.unread||0
+        return <button key={accountViewKey(row)} type="button" aria-pressed={active} aria-label={'切换到'+label}
+          title={label+' · '+status+(unread?' · '+unread+' 条未读':'')} onClick={()=>select(row)}>
+          <i data-live={row.phase==='online'} aria-label={status}/><bdi>{label}</bdi>
+          {unread>0&&<strong aria-label={unread+' 条未读'}>{unread>99?'99+':unread}</strong>}
+        </button>
+      })}
+    </div>
+  </nav>
+}

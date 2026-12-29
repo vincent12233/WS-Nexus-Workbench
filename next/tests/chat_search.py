@@ -53,6 +53,11 @@ def check(home, browser):
         }""")
         with workspace(home) as call:
             unread = call("chat.unread")
+            def by_account():
+                state = call("chat.unread", byAccount=True)
+                assert state["chatUnread"] == call("chat.unread")
+                return {row["account"]: row["unread"] for row in state["accountUnread"]}
+            before = by_account()
             col = page.locator(".live-column[data-role=support]")
             rows = col.locator(".live-row")
             field = col.locator("input")
@@ -69,6 +74,9 @@ def check(home, browser):
             expect(rows).to_have_count(1)
             expect(rows).to_contain_text("另一账号")
             assert call("chat.unread")["support"] == unread["support"]+1
+            after = by_account()
+            assert after["S"] == before.get("S", 0) + 1
+            assert after.get("S2") == before.get("S2")
 
             page.locator(".live-focus").click()
             people = page.locator(".chat-private .people")

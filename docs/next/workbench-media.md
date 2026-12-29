@@ -15,6 +15,12 @@ Windows 版只使用 WS Nexus 内置聊天界面。已有的网页偏好和登�
 
 快捷扫码的「接收私聊附件」默认关闭。若主动勾选，会在本机保存全部获准私聊中的受支持附件，包含归档、待关联号码和手机返回的历史附件。恢复接收时会沿用接收范围。只需测试单一客户时，请使用手动设置。
 
+## 多账号同时在线
+
+依次通过「关联设备」登录不同账号。两个以上的聊天账号启用持续接收后，工作台顶部显示在线数量、账号和未读数。点击账号可切换会话列表。原账号继续接收，切回时会恢复此前打开的会话和草稿。这里只恢复当前连接下已核对的会话，发送确认不会跨账号复用。
+
+需要离开桌面时可最小化，或启用关闭到托盘。完全退出、主动断开、手机解除关联或网络中断都会影响在线状态。断网恢复后程序会按已授权范围尝试重连。锁定后只保留已允许的后台接收。
+
 ## 查找会话
 
 左侧按账号、聊天类型和未读状态筛选，也可搜索姓名、号码和群名。点会话查看消息，点聊天标题旁的「客户资料」图标展开或收起档案。未关联号码可以从「核对客户」进入客户中心。点聊天列表右上角的菜单添加账号或检查发送异常。
@@ -35,6 +41,7 @@ Windows 版只使用 WS Nexus 内置聊天界面。已有的网页偏好和登�
 ```sh
 python -X utf8 next/tests/workbench_modes.py
 python -X utf8 next/tests/workbench_desk.py
+python -X utf8 next/tests/workbench_multi.py
 python -X utf8 next/tests/workbench_pairing_media.py
 python -X utf8 next/tests/workbench_media_core.py
 python -X utf8 next/tests/workbench_media.py

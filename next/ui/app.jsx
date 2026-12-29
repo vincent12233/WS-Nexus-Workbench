@@ -387,10 +387,10 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     async function counts(stamp){
       if(counted===stamp)return
       const index=sequence.current
-      const chatUnread=await call('chat.unread')
+      const counters=directChat?await call('chat.unread',{byAccount:true}):{chatUnread:await call('chat.unread')}
       if(live&&sequence.current===index){
         counted=stamp
-        setData(old=>({...old,chatUnread}))
+        setData(old=>({...old,...counters}))
       }
     }
     const poll=async(initial=false)=>{
