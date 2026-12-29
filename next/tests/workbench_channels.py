@@ -121,14 +121,21 @@ def check(context, home, runtime):
         for width in (1030, 390, 1500):
             page.set_viewport_size({"width": width, "height": 950})
             assert bar.evaluate("el=>el.scrollWidth<=el.clientWidth+1"), width
-            if width == 390:
+            # At intermediate widths the desktop navigation and actual label
+            # widths decide whether all four chips fit alongside the channels.
+            overflow = desk.locator(".direct-strip").evaluate(
+                "el=>el.querySelector('.direct-seat-items').offsetWidth>el.clientWidth+1")
+            if width in (390, 1500):
+                assert overflow == (width == 390), width
+            if overflow:
                 button("向右查看账号").click()
                 expect(button("向左查看账号")).to_be_enabled()
                 button("向左查看账号").click()
                 expect(button("向左查看账号")).to_be_disabled()
-                shot("channels-small")
             else:
                 expect(button("向右查看账号")).to_have_count(0)
+            if width < 1500:
+                shot("channels-" + str(width))
         expect(total).to_have_text("4")
         rows.filter(has_text="明天的分享会").click()
         thread = desk.locator(".direct-thread")
