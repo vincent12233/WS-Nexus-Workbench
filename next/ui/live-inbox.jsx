@@ -188,16 +188,16 @@ export function intakeStamp(connections,role,account){
 
 export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnread,accounts,thirdAccounts,connections,
   loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory,directTools}){
-  const {role,account,query,filter,limit}=params
+  const {role,account,query,filter,limit,allUnread}=params
   const [result,setResult]=useState(null)
   const [options,setOptions]=useState([])
   const select=useRef(),list=useRef(),refresh=useRef(),anchor=useRef()
   const ready=result?.params===params
-  const visible=result&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
+  const visible=result&&result.params.allUnread===allUnread&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
   const waiting=filter==='waiting',unreadOnly=filter==='unread',pinnedOnly=filter==='pinned'
-  // All accounts within one channel. Never request a second private inbox.
+  // Only the explicit all-unread view merges the four independently scoped queues.
   const personalChannel=role==='assistant'||role==='third'
-  const scope=[role]
+  const scope=allUnread?Object.keys(boxNames):[role]
   const stamp=[revision,peerRevision,JSON.stringify(chatUnread),...scope.map(key=>intakeStamp(connections,key,account))].join('/')
   select.current=ready?onSelect:()=>{}
   useLayoutEffect(()=>{
@@ -267,16 +267,16 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     move(e)
   }}>
     {directTools&&<DirectHeader {...directTools} role={role} directory={directory} sends={openSync}
-      warning={receptionState(connections,role).alert}/>}
+      warning={receptionState(connections,allUnread?undefined:role).alert}/>}
     <div class="unified-head">
       <div class="find"><Search/><SearchInput {...field} class="chat-find" type="search" value={query} maxLength={120}
         title="按 ↓ 聚焦结果，再按回车打开" placeholder={directTools?'搜索聊天或电话号码':'搜索姓名、号码或群名'} aria-label="搜索全部会话" onInput={e=>patch({query:e.currentTarget.value})}/>
         {!directTools&&role==='assistant'&&<button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>}
       </div>
-      <div class="unified-scope">
-        <select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
+      {!allUnread&&<><div class="unified-scope">
+        {!directTools&&<select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
           {channels.map(([key,name])=><option key={key} value={key}>{name}</option>)}
-        </select>
+        </select>}
         <select aria-label="收件箱账号" value={account?role+'/'+account:''} onChange={e=>{
           const selected=codes.get(e.currentTarget.value)
           patch({account:selected?.[1]||''})
@@ -288,13 +288,13 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
         {Object.entries({all:'全部',unread:'未读',waiting:'待回复',...(personalChannel?{pinned:'置顶'}:{})}).map(([key,label])=>
           <button key={key} aria-pressed={key===filter} title={key==='pinned'?'置顶私聊':label} onClick={()=>patch({filter:key})}>{label}</button>)}
         {!directTools&&openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
-      </div>
+      </div></>}
     </div>
     {visible?.errors.map(e=><div class="unified-error" role="alert" key={e.role}>{labels[e.role]} · {e.error}
       <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
     <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
       {visible?.rows.map(c=><Conversation key={feedKey(c)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
-      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':'暂无符合条件的会话'}
+      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':'暂无符合条件的会话'}
         {personalChannel&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
       {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
     </div>

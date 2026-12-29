@@ -745,7 +745,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         <div class="device-id">
           <strong>{label(r)}</strong>　<span class="sync-status" data-live={!retry&&!verifying&&(push||r.phase==='online')}>{state}</span>
           {r.liveStatus&&!push&&<small>{r.liveStatus==='unavailable'?'实时通知不可用':r.liveStatus==='retrying'?'通知重连中':'正在连接通知'}，每 {r.interval} 秒检查一次</small>}
-          <small>{direct?deviceName(r):r.engine?'WAHA · '+r.engine:'WAHA'} · {r.account?scope+(r.sendFiles?' · 可发送文字和附件':r.send?' · 可直接发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
+          <small>{direct?deviceName(r):r.engine?'WAHA · '+r.engine:'WAHA'} · {r.account?scope+(r.sendFiles?' · 可发送文字和附件':r.textRooms?.length?' · 已授权 '+r.textRooms.length+' 个群回复文字':r.send?' · 可发送文字':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
           {!chromeChat&&!compact&&direct&&r.account&&<small title="仅统计本次接收期间确实改变本机未读的消息。手机上的手工未读标记不计入。">本人已读同步 {r.readSynced||0} 条
             {r.readSubmitted>0&&<span title="设备已提交，手机显示以实际为准"> · 已自动回传 {r.readSubmitted} 条</span>}</small>}
           {r.unresolvedLids>0&&<small role="status" class="sync-issue">本轮有 {r.unresolvedLids} 个会话未核实号码，下一轮将重新检查。</small>}

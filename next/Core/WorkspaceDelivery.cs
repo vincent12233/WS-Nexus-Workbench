@@ -198,6 +198,7 @@ public static partial class Workspace
         var operation=begin?approval!.Operation:Guid.NewGuid().ToString("N");
         bool waiting=args.Flag("waiting");
         if(waiting && args.TryGetProperty("outgoingText",out _))throw Changed();
+        if(workbench && args.Text("role",20)=="third")RequireThirdRecipient(sql,args,args.Text("phone",24));
         var item=waiting?CheckWaiting(sql,args,operation):new Session(db,tx).CheckSend(args,operation);
         if(workbench && item.Bytes!=null)CheckDirectFile(item.Filename,item.Bytes);
         var digest=Digest(item.Text,item.Bytes);

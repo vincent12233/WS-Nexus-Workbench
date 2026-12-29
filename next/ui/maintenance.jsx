@@ -865,7 +865,7 @@ function AccountRows(props) {
       <button class={local?'btn primary':'btn'} disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
       {!local&&<button class="btn primary" disabled={busy} onClick={()=>props.chromeChat?props.go('chat',{addChrome:true}):props.add(true)}><Radio/>添加 WhatsApp</button>}
     </div>
-    <p class="mt-hint">{local?'示例工作区不连接设备。':window.nexusWorkbenchMode==='direct'?'添加 WhatsApp 后先用手机扫码。助理号可在已关联客户的会话内授权回复及附件发送，其他账号仅接收。':props.chromeChat?'「添加 WhatsApp」使用 Chrome 独立扫码。后台采集单独授权，关闭采集不影响聊天。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊。客服和 VIP 快捷登录默认接收全部群聊，已有连接保留原范围。'}</p>
+    <p class="mt-hint">{local?'示例工作区不连接设备。':window.nexusWorkbenchMode==='direct'?'扫码后自动接收消息。助理和三方用于私聊，客服和 VIP 用于群聊。在对应会话中开启文字回复，助理可另行授权发送附件。':props.chromeChat?'「添加 WhatsApp」使用 Chrome 独立扫码。后台采集单独授权，关闭采集不影响聊天。':'首次登录选「添加 WhatsApp」，手动登记或添加监控号选「新增账号」。普通助理和三方账号分别接收私聊。客服和 VIP 快捷登录默认接收全部群聊，已有连接保留原范围。'}</p>
     {!local&&<details class="wa-explain"><summary>配对、锁定与发送权限</summary>
       {window.nexusWorkbenchMode==='direct'?<p>使用已有设备配对。首次在此设备登录时请使用手机扫码。锁定后只保留获准的接收，回复需重新授权。</p>:props.chromeChat?<p>消息收发与已读交给 Chrome 中的 WhatsApp。采集使用单独的关联设备，锁定后仅保留已授权接收，完全退出后断开。</p>:<p>设备直连和内置备用需分别配对。授权后按回车或点击发送即可发出。锁定后仅保留已开启的后台接收。解锁后，在线的主直连可重新授权发送和已读回传，其他连接请按提示重新授权或连接。完全退出应用后断开。</p>}
       <button class="link" onClick={()=>props.go('chat',{syncCenter:true})}>{props.chromeChat?'查看采集中心':'查看消息同步中心'}</button>

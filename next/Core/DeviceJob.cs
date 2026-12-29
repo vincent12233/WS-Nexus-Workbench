@@ -77,7 +77,7 @@ internal sealed partial class DeviceImport
             engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,
             allRooms,allRoomMedia,watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),groupGap=direct?.GroupGap??false,
             notice=direct?.GroupGap==true?"部分群消息未确认写入，请对照手机。"+rooms?.Notice:rooms?.Notice,
-            mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
+            textRooms=GrantedTextRooms(),mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
             excluded,rounds,lastComplete,added,replayed,replayDuplicates,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
             includeArchived,archivedReceived,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
@@ -88,7 +88,8 @@ internal sealed partial class DeviceImport
             archiveWaiting=direct?.ArchiveWaiting==true,archiveLimited=direct?.ArchiveLimited??false,
             autoRead=AutoRead,readPause=ReadPause,readIssue=readFailure!="",readFailure,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
             readPending=Volatile.Read(ref readPending),readUnconfirmed=Interlocked.Read(ref readUnconfirmed),
-            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,
+            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,
+            send=send && (thirdGrant==null || ThirdGranted),
             sendFiles=sendFiles || PrivateFilesGranted,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
@@ -1127,6 +1128,11 @@ internal sealed partial class DeviceImport
         {
             var token=cancelSend.Token;
             int? requiredApproval=null;
+            if(workbench && Role=="third")
+            {
+                if(!ThirdGranted || item.Bytes!=null || item.ReplyTo!=null)throw Changed();
+                requiredApproval=thirdGrant!.Value.Approval;
+            }
             if(workbench && item.Bytes!=null)
             {
                 if(!PrivateFilesGranted)throw new InvalidOperationException(NeedFiles);
@@ -1158,6 +1164,7 @@ internal sealed partial class DeviceImport
             readConnection="";
             send=sendFiles=false;
             privateFiles=null;
+            thirdGrant=null;
             if(rooms!=null)
             {
                 rooms.Approval="";

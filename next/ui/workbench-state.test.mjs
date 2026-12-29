@@ -23,7 +23,7 @@ test('conversation binding includes account, role, binding generation, kind and 
   assert.equal(acceptResult(ref,{...ref,generation:undefined},7),false)
 })
 
-test('only the active linked Baileys assistant can grant or submit a reply',()=>{
+test('a Baileys assistant can only reply in the currently linked conversation',()=>{
   assert.ok(activeSender(ref,sender))
   for(const change of [{generation:4},{account:'B'},{ticket:''},{approval:null},{role:'third'},{engine:'whatsmeow'},
     {transport:'waha'},{phase:'reconnecting'},{archiveWaiting:true},{phone:''},{approval:-1}]){
@@ -32,6 +32,41 @@ test('only the active linked Baileys assistant can grant or submit a reply',()=>
   for(const change of [{role:'third'},{kind:'waiting'},{target:0},{generation:0}]){
     assert.equal(activeSender({...ref,...change},sender),false)
   }
+})
+
+test('third-party senders are isolated by role, binding and exact waiting peer',()=>{
+  const third={...ref,role:'third'}
+  const device={...sender,role:'third',background:true}
+  const waiting={...third,kind:'waiting',target:proof.phone}
+  assert.ok(activeSender(third,device))
+  assert.ok(activeSender(waiting,device))
+  assert.ok(activeSender(waiting,{...device,peer:proof.phone}))
+  for(const change of [{generation:3},{role:'assistant'},{account:'T'},{background:false},{autoRead:true},
+    {engine:'whatsmeow'},{transport:'waha'},{phase:'reconnecting'},{archiveWaiting:true},{ticket:''},{approval:-1}]){
+    assert.equal(activeSender(third,{...device,...change}),false)
+    assert.equal(activeSender(waiting,{...device,...change}),false)
+  }
+  for(const change of [{peer:'+12025550120'},{knownOnly:true},{phone:proof.phone}])
+    assert.equal(activeSender(waiting,{...device,...change}),false)
+  for(const target of ['',0,73,'+12','+12025550119@g.us'])
+    assert.equal(activeSender({...waiting,target},device),false)
+})
+
+test('third-party waiting previews never become linked, quoted, translated or attachment sends',()=>{
+  const input={role:'third',account:'T',phone:proof.phone,generation:2,waiting:true,latestPendingId:55,replyHead:54,
+    connection:'session',approval:3,expectedDraft:' OK ',expectedFile:''}
+  const display={...preview,account:'T',role:'third',threadId:0,text:'OK'}
+  const linked={...input,waiting:false,threadId:8,customerId:6}
+  assert.doesNotThrow(()=>checkPreview(input,display,sender.phone))
+  assert.doesNotThrow(()=>checkPreview(linked,{...display,threadId:8},sender.phone))
+  assert.throws(()=>checkPreview({...linked,customerId:0},{...display,threadId:8},sender.phone))
+  for(const change of [{quoteId:8},{outgoingText:'OK'},{connection:''},{approval:undefined},{expectedFile:'token'},
+    {threadId:8},{customerId:6},{replyHead:0},{replyHead:56},{latestPendingId:0},{role:'assistant'}])
+    assert.throws(()=>checkPreview({...input,...change},display,sender.phone))
+  for(const change of [{quote:{}},{threadId:8},{role:'assistant'},{change:'edit'},{filename:'test.pdf'},{text:'other'}])
+    assert.throws(()=>checkPreview(input,{...display,...change},sender.phone))
+  assert.throws(()=>checkPreview(input,display,sender.phone,true))
+  assert.doesNotThrow(()=>checkPreview(input,{...display,unconfirmedAt:'recent'},sender.phone,true))
 })
 
 test('an unready or invalid choice never falls back to the original draft',()=>{

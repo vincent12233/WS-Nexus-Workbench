@@ -43,7 +43,8 @@ public static partial class Workspace
         """,account,phone);
 
     sealed record DraftFile(string filename,string token,int size);
-    sealed record WaitingState(long Generation,string Draft,DraftFile? DraftFile,string? DeliveryWarning,bool CanSend);
+    sealed record WaitingState(long Generation,string Draft,DraftFile? DraftFile,string? DeliveryWarning,bool CanSend,
+        bool CanReplyText,bool PendingReply);
 
     internal static object WaitingComposer(ModuleDb sql,string account,string phone,bool deleted=false)
     {
@@ -56,9 +57,10 @@ public static partial class Workspace
             SELECT stamp FROM wa_waiting_delivery WHERE account=$p0 AND peer=$p1 AND generation=$p2
               AND phase IN ('sending','unknown') ORDER BY stamp DESC LIMIT 1
             """,account,phone,generation) as string;
+        bool unmatched=!deleted && Assistant.UnmatchedNumber(sql,phone);
         return new WaitingState(generation,draft.text??"",draft.file,
             warning==null?null:warning+" 的发送结果未确认。请先在手机核对，原内容已禁止重发。",
-            !deleted && Assistant.UnmatchedNumber(sql,phone));
+            unmatched,unmatched && draft.file==null && ThirdIncoming(sql,account,phone,generation),warning!=null);
     }
 
     // Reading is local. A delayed UI request cannot mark a newer arrival as seen.

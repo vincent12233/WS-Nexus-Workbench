@@ -9,7 +9,7 @@ internal sealed class DesktopNotices(Action<string> onOpen) : IDisposable
     const string Group = "ws-nexus-next";
     readonly AppNotificationManager manager = AppNotificationManager.Default;
     public NoticeRoutes Routes { get; } = new();
-    bool registered;
+    bool registered, enabled;
 
     public void Register()
     {
@@ -37,13 +37,14 @@ internal sealed class DesktopNotices(Action<string> onOpen) : IDisposable
 
     public async Task UpdateAsync(JsonElement data)
     {
-        var previous = Routes.Current;
+        var previous = enabled ? Routes.Current : null;
+        enabled = data.GetProperty("notifications").GetBoolean();
         Routes.Update(data);
         var current = Routes.Current!;
         if (!registered) return;
         if (previous == null)
         {
-            // The first snapshot after unlock is a baseline, never a burst of old alerts.
+            // Establish a baseline after unlock or enabling notices without replaying old alerts.
             foreach (var item in await manager.GetAllAsync())
                 if (item.Group == Group && !current.ContainsKey(item.Tag))
                     await manager.RemoveByIdAsync(item.Id);
@@ -51,7 +52,7 @@ internal sealed class DesktopNotices(Action<string> onOpen) : IDisposable
         }
         foreach (var tag in previous.Keys.Except(current.Keys))
             await manager.RemoveByTagAndGroupAsync(tag, Group);
-        var arrivals = current.Where(pair => !previous.ContainsKey(pair.Key)).DistinctBy(pair => pair.Value.Title);
+        var arrivals = current.Where(pair => NoticeRoutes.Arrived(previous,pair)).DistinctBy(pair => pair.Value.Title);
         foreach (var (tag, route) in arrivals)
         {
             if (manager.Setting != AppNotificationSetting.Enabled)

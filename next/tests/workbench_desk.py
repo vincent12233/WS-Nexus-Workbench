@@ -69,6 +69,16 @@ def run(browser, home, fresh, shots):
             expect(wizard.get_by_role("checkbox", name="接收私聊附件")).not_to_be_checked()
             page.keyboard.press("Escape")
             expect(page.locator("dialog[open]")).to_have_count(0)
+            for role, label, purpose in (("三方", "私聊", "独立私聊"), ("客服", "群聊", "自动接收全部群"),
+                                         ("VIP", "群聊", "自动接收全部群")):
+                desk.get_by_role("button", name="查看" + role + "消息", exact=True).click()
+                expect(desk.get_by_role("heading", name="登录" + role + "账号")).to_be_visible()
+                desk.get_by_role("button", name="登录 WhatsApp 并同步" + label).click()
+                expect(wizard.locator("summary")).to_contain_text(purpose)
+                wizard.locator("summary").click()
+                expect(wizard.locator(".wa-roles [aria-pressed=true]")).to_contain_text(role)
+                page.keyboard.press("Escape")
+                expect(wizard).to_have_count(0)
         else:
             rows = desk.locator(".unified-list .live-row")
             expect(rows).to_have_count(len(conversations))

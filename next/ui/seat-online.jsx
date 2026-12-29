@@ -210,7 +210,46 @@ function Directory({row,initial,open,close}) {
   </Modal>
 }
 
-export function SeatStatus({row,page,id,watching,directory,manage,notify,backfill}) {
+function RoomTextAccess({row,page,proof,notify}) {
+  const [open,ask]=useState(false)
+  const [busy,lock]=useState(false)
+  const [error,warn]=useState('')
+  async function grant(){
+    if(busy)return
+    lock(true)
+    try {
+      await call('seat.enableText',{...connection(row),...proof,confirm:true})
+      changed()
+      ask(false)
+      notify('已开启本群文字回复，发送前请逐条确认。',true)
+    }catch(e){warn(e.message)}
+    finally{lock(false)}
+  }
+  return <div class="compose">
+    <div class="chat-reply-actions">
+      <small>正在接收本群消息</small>
+      <button type="button" class="btn primary" onClick={()=>{warn('');ask(true)}}>开启本群文字回复</button>
+    </div>
+    {open&&<Modal title="开启本群文字回复" close={()=>{if(!busy)ask(false)}}>
+      <div class="as-form chat-handoff">
+        <Destination row={row} room={page}/>
+        <p>仅允许此账号在本次连接中向上方群聊发送文字，每条都需要你确认。不会自动回复、回传已读或发送附件。锁定或重连后需重新授权。</p>
+        {error&&<p role="alert">{error}</p>}
+        <div class="form-actions">
+          <button type="button" class="btn" disabled={busy} onClick={()=>ask(false)}>取消</button>
+          <button type="button" class="btn primary" disabled={busy} onClick={grant}>允许本次连接回复此群</button>
+        </div>
+      </div>
+    </Modal>}
+  </div>
+}
+
+export function SeatStatus({row,page,id,watching,directory,manage,notify,backfill,textProof}) {
+  if(textProof)return <RoomTextAccess row={row} page={page} proof={textProof} notify={notify}/>
+  return <SeatReception {...{row,page,id,watching,directory,manage,notify,backfill}}/>
+}
+
+function SeatReception({row,page,id,watching,directory,manage,notify,backfill}) {
   const [confirm,ask]=useState(false)
   const [busy,lock]=useState(false)
   const [error,warn]=useState('')

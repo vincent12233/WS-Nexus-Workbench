@@ -195,7 +195,7 @@ def verify(call, runtime):
     assert call("assistant.file", **remove())["removed"]
 
 
-def check(binary):
+def check(binary, scenario=verify, after=None):
     with TemporaryDirectory() as home:
         path = Path(home)
         (path / ".workbench-fixture").touch()
@@ -218,18 +218,24 @@ def check(binary):
                 return response["result"]
 
             call("session.create", password=PASSWORD)
-            verify(call, binary.parent / "Device")
+            scenario(call, binary.parent / "Device")
+        if after:
+            after(home, binary, env)
 
 
-if __name__ == "__main__":
+def run_fixture(scenario, source=HELD, after=None):
     with TemporaryDirectory() as temp:
         path = Path(temp)
-        (path / "login.mjs").write_text(HELD.replace("__PNG__", solid_png()), encoding="utf8")
+        (path / "login.mjs").write_text(source.replace("__PNG__", solid_png()), encoding="utf8")
         (path / "LICENSES.txt").write_text("fixture")
         subprocess.run(["dotnet", "build", str(Path(__file__).resolve().parents[1] / "Checks"), "-c", "Release",
                         "--artifacts-path", str(path / "artifacts"), "-p:DeviceRuntime=" + temp,
                         "-p:NuGetAudit=false", "-p:UseSharedCompilation=false"], check=True)
         app = path / "artifacts/bin/Nexus.Checks/release"
         (app / "Device/node").symlink_to(which("node"))
-        check(app / "Nexus.Checks.dll")
+        check(app / "Nexus.Checks.dll", scenario, after)
+
+
+if __name__ == "__main__":
+    run_fixture(verify)
     print("PASS direct private media grants, receive, draft ownership, forwarding and reconciliation")

@@ -5,7 +5,41 @@ namespace Nexus;
 
 internal sealed partial class DeviceImport
 {
-    object SeatAction(SqliteConnection db,string action,JsonElement args)
+    internal WorkbenchCapabilities RoomTextStatus(SqliteConnection db,JsonElement chat,bool restarting)
+    {
+        string account=chat.Text("account",30),role=chat.Text("role",20);
+        var job=jobs.Values.FirstOrDefault(j=>j.Account==account && j.Role==role && j.Background);
+        try
+        {
+            if(job==null)throw Changed();
+            job.CheckAccess(db);
+            return job.RoomTextStatus(db,chat,restarting);
+        }
+        catch(InvalidOperationException)
+        {
+            return new("direct","",["请使用设备直连，确认当前账号正在接收此群。"]);
+        }
+    }
+
+    internal object WorkbenchRoom(SqliteConnection db,string action,JsonElement args)
+    {
+        if(!jobs.TryGetValue(args.Text("ticket",40),out var job) || job.Role is not ("support" or "vip") ||
+           job.Account!=args.Text("account",30) || job.Role!=args.Text("role",20) ||
+           args.Flag("sendFiles") || args.Flag("autoRead") || args.Int("quoteId")!=0 ||
+           args.TryGetProperty("file",out _) || args.TryGetProperty("data",out _) ||
+           args.TryGetProperty("filename",out _))throw Changed();
+        job.CheckAccess(db);
+        job.RequireRoomText(db,args,action=="seat.enableText");
+        if(action=="seat.enableText")
+        {
+            revision++;
+            return job.Progress();
+        }
+        if(action=="assistant.room")return Assistant.Run(db,action,args);
+        return SeatAction(db,action,args,workbenchText:true);
+    }
+
+    object SeatAction(SqliteConnection db,string action,JsonElement args,bool workbenchText=false)
     {
         string role=args.Text("role",20),account=args.Text("account",30);
         if(role is not ("support" or "vip"))throw Changed();
@@ -40,13 +74,13 @@ internal sealed partial class DeviceImport
                 var result=job.Subscribe(db,args,action=="seat.watch",serial);
                 revision++;
                 return result;
-            case "seat.prepare": return job.Review(db,args,action).Preview();
+            case "seat.prepare": return job.Review(db,args,action,workbenchText).Preview();
             case "seat.resolve":
-                var resolved=job.Review(db,args,action);
+                var resolved=job.Review(db,args,action,workbenchText);
                 revision++;
                 return new {operation=resolved.Operation,phase="checked_"+args.Text("verified"),error=""};
             case "seat.send":
-                var item=job.Review(db,args,action);
+                var item=job.Review(db,args,action,workbenchText);
                 StartTransfer(job,item.Operation,()=>job.Send(item,serial,db),(connection,phase,sent)=>
                     SeatOnline.Finish(connection,item,phase,sent),item.Id);
                 return new {operation=item.Operation,phase="sending",error=""};
@@ -66,6 +100,9 @@ internal sealed partial class DeviceImport
             // Stable across socket rotation only. A new authorization gets a new queue.
             public string QueueId {get;init;}=Guid.NewGuid().ToString("N");
             public readonly string Token=Guid.NewGuid().ToString("N");
+            // This subscription is replaced on reconnect or a new watch. Its grant
+            // never enters a saved receive plan or the account-wide send switch.
+            public (string Ticket,int Approval,string Connection)? TextGrant;
             public SeatOnline.Link? Link;
             public readonly PageScan Pages=new();
             public int Position;
@@ -239,18 +276,64 @@ internal sealed partial class DeviceImport
             return new {id};
         }
 
-        public SeatOnline.Outbound Review(SqliteConnection db,JsonElement args,string action)
+        bool RoomOnline(Subscription grant)=>Primary && Background && !Restoring && phase=="online" &&
+            direct is {Status:"WORKING"} && direct.Me==Phone && access.Phone==Phone &&
+            rooms is {} state && Ready(state) && ReferenceEquals(state.ByGroup.GetValueOrDefault(grant.Group.group),grant) &&
+            state.Catalog.ContainsKey(grant.Group.group);
+
+        bool HasRoomText(Subscription grant)=>grant.TextGrant!=null && RoomOnline(grant) &&
+            grant.TextGrant==(Ticket,ApprovalVersion,rooms!.Connection);
+
+        int[] GrantedTextRooms()=>rooms?.Watching.Values.Where(HasRoomText).Select(g=>g.Id).ToArray()??[];
+
+        internal WorkbenchCapabilities RoomTextStatus(SqliteConnection db,JsonElement chat,bool restarting)
+        {
+            if(rooms is not {} state || chat.Int("generation",-1)!=access.Generation ||
+                !state.Watching.TryGetValue(chat.Int("target"),out var grant) || !RoomOnline(grant))throw Changed();
+            var link=SeatOnline.Read(new ModuleDb(db),state.Seat,grant.Id);
+            if(link.Jid!=grant.Group.group || link.Title!=grant.Group.title ||
+                chat.Text("jid",64,link.Jid)!=link.Jid)throw Changed();
+            string reason=restarting?DirectWorkbench.Restart:!HasRoomText(grant)?"请先为本群开启文字回复。":
+                Sending!=null?"此账号正在发送，请稍候。":"";
+            return new("direct",DirectClient.Primary,reason==""?[]:[reason],CanReceive:true,CanSend:reason=="");
+        }
+
+        public void RequireRoomText(SqliteConnection db,JsonElement args,bool enable)
+        {
+            int approval=args.Int("approval",-1);
+            if(rooms is not {} state || !state.Watching.TryGetValue(args.Int("id"),out var grant) || !RoomOnline(grant) ||
+                args.Int("generation",-1)!=access.Generation || args.Text("expectedSender",24)!=Phone ||
+                approval!=ApprovalVersion || args.Text("jid",64)!=grant.Group.group ||
+                args.Text("title",120)!=grant.Group.title)throw Changed();
+            var sql=new ModuleDb(db);
+            var link=SeatOnline.Read(sql,state.Seat,grant.Id);
+            if(link.Jid!=grant.Group.group || link.Title!=grant.Group.title)throw Changed();
+            if(enable)
+            {
+                if(!args.Flag("confirm") || Sending!=null || HasRoomText(grant))throw Changed();
+                sql.Log("授权逐条发送群文字",Account+" · 群 #"+grant.Id+" · 当前在线连接");
+                // Lock cancelled the old sender. Renew only the cancellation
+                // source here, never the account-wide text or file grant.
+                if(cancelSend.IsCancellationRequested){cancelSend.Dispose();cancelSend=new();}
+                grant.TextGrant=(Ticket,approval,state.Connection);
+                return;
+            }
+            if(!HasRoomText(grant))throw new InvalidOperationException("请先为当前连接的这个群开启文字回复。");
+        }
+
+        public SeatOnline.Outbound Review(SqliteConnection db,JsonElement args,string action,bool workbenchText)
         {
             var state=rooms??throw Changed();
             int version=ApprovalVersion;
-            if(!send)throw new InvalidOperationException("本次连接只允许接收，请重新连接并勾选允许逐条发送。");
+            if(!workbenchText && !send)throw new InvalidOperationException("本次连接只允许接收，请重新连接并勾选允许逐条发送。");
             if(Sending!=null)throw new InvalidOperationException("此账号有一条消息正在发送，请等待结果。");
             bool begin=action!="seat.prepare";
             if(!Ready(state) || phase is not ("waiting" or "syncing" or "online") ||
                 !state.Watching.TryGetValue(args.Int("id"),out var grant) || grant.Group.group!=args.Text("jid",64) ||
+                workbenchText && (version!=args.Int("approval",-1) || !HasRoomText(grant)) ||
                 begin && (state.ApprovedVersion!=version || state.Approval=="" || state.Approval!=args.Text("operation",32)))throw Changed();
             state.Approval="";
-            var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",sendFiles,direct!=null);
+            var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",!workbenchText && sendFiles,direct!=null);
             if(!begin){state.Approval=item.Operation;state.ApprovedVersion=version;}
             return item;
         }

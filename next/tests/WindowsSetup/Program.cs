@@ -313,6 +313,24 @@ foreach (var pair in all)
 }
 Console.WriteLine("通知冷启动等待、三类目标、撤回、锁定清理、账号和工作区隔离通过。");
 
+static JsonElement ChatAlerts(int third=1,int support=2,bool notifications=true,string origin="local") =>
+    JsonSerializer.SerializeToElement(new {origin,notifications,inboxUnread=new {assistant=1,third,support,vip=2},
+        chats=new[]{new {threadId=99,account="PRIVATE"}},events=Array.Empty<object>(),due=0});
+var inbox=NoticeRoutes.Read(ChatAlerts());
+Require(inbox.Count==4 && inbox.Values.All(r=>!r.Detail.Contains("PRIVATE")&&!r.Detail.Contains("threadId")));
+Require(!inbox.Any(item=>NoticeRoutes.Arrived(inbox,item)));
+var increased=NoticeRoutes.Read(ChatAlerts(2,1)).Single(item=>NoticeRoutes.Arrived(inbox,item));
+Require(increased.Value.Detail=="""{"unreadRole":"third"}""");
+routes.Lock();
+routes.Update(ChatAlerts());
+Require(routes.Resolve(increased.Key,true)==increased.Value.Detail);
+foreach(var cleared in new[]{ChatAlerts(0),ChatAlerts(notifications:false),ChatAlerts(origin:"other")})
+{
+    routes.Update(cleared);
+    Require(routes.Resolve(increased.Key)==null);
+}
+Console.WriteLine("四类未读消息提醒、增量通知、停用与工作区隔离通过。");
+
 static async Task CheckCatalogPipe()
 {
     const string title="合成目录群",jid="123456789-123456@g.us";

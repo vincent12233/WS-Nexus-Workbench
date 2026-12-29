@@ -121,7 +121,7 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
     const name=item.proof.waiting?'待关联号码 · 尾号 '+item.proof.phone.slice(-4):item.preview.name
     const start=await begin(item,undefined,confirmRepeat)
     if(direct)checkReceipt(item.proof,item.preview.operation,start)
-    const transfer={threadId,account,customerId,phone:item.proof.phone,translated:!!item.proof.outgoingText}
+    const transfer={threadId,account,customerId,role:item.proof.role,phone:item.proof.phone,translated:!!item.proof.outgoingText}
     if(!alive.current)return
     setPending(list=>[...list,transfer])
     follow(item.proof,start,direct?()=>alive.current:null).catch(e=>({error:e.message})).then(result=>{
@@ -145,7 +145,9 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
   const quick=direct&&previewText&&!requireFiles&&!upgrade&&!files
   return <Modal title={title} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
-      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?'仅限本次接收范围内已关联的客户，不会回传已读。':'授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
+      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?
+        connection.role==='third'?'本次连接仅可向接收范围内的已关联客户及有来信的待关联号码回复文字，不会回传已读。':'仅限本次接收范围内已关联的客户，不会回传已读。':
+        '授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
       <p>{quick?'开启本次文字回复后会预览当前草稿。每条消息都要你确认才会发出。':
         direct?'授权不会发送现有草稿。点击发送或按回车先预览，核对后再发送。':
         '授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。'}</p>
@@ -181,7 +183,7 @@ export function OnlineSend({item,busy,close,manage,submit,children}) {
   return <Modal title={previous?'核对上次发送':'在线发送一条回复'} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       {!preview?<><p role="status">{reason}</p>
-        {item.approval?<small>请核对助理 {proof.account} 的登录状态和接收范围。再次预览前会保留草稿。</small>:
+        {item.approval?<small>请核对{label} {proof.account} 的登录状态和接收范围。再次预览前会保留草稿。</small>:
           <small>在「账号管理」为{label} {proof.account} 开启「在线连接」，核对账号和接收范围，勾选「允许逐条发送」。草稿会保留。</small>}
         <div class="form-actions">
           <button class="btn" onClick={close}>返回会话</button>

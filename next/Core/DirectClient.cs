@@ -476,7 +476,7 @@ internal sealed partial class DirectClient : IDisposable
             // A reconnect or archive change can occur while serializing a large attachment.
             if(submission?.RequiredApproval is {} required &&
                 (connection!=Connection || required!=ApprovalVersion || archiveWaiting))
-                throw new InvalidOperationException("附件发送授权已变化，请重新核对。");
+                throw new InvalidOperationException(submission.Control=="send"?"文字回复授权已变化，请重新核对。":"附件发送授权已变化，请重新核对。");
             if(submission!=null && PrivateSocket && (submission.Result.Task.IsCompleted || !Includes(submission.Target)))
                 throw new InvalidOperationException("未发送，请重新核对联系人授权。");
             await child.StandardInput.WriteLineAsync(line.AsMemory(),writing??token).ConfigureAwait(false);

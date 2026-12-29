@@ -250,8 +250,9 @@ function AccountSetting({item,setup,inspect,details}){
   </article>
 }
 
-export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup}){
+export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup,desktopAlerts,setDesktopAlerts}){
   const [advanced,expand]=useState(sends||!setup)
+  const [savingAlerts,saveAlerts]=useState(false)
   const [snapshot,update]=useState(null)
   const [filter,choose]=useState(sends?'sends':'all')
   const withFailures=filter==='sends'
@@ -288,6 +289,18 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
   if(!advanced)return <Modal title="消息设置" close={close}>
     <section class="wa-settings">
       <p>切换账号时，其他账号会继续接收消息。开启自动恢复后，下次解锁会沿用原接收范围，发送仍需确认。</p>
+      <div class="wa-setting-row">
+        <small>{setDesktopAlerts?'消息、群组和跟进提醒，不显示聊天内容':'由管理后台统一设置'}</small>
+        <label>桌面通知<input type="checkbox" role="switch" checked={desktopAlerts} disabled={savingAlerts||!setDesktopAlerts}
+          onChange={async e=>{
+            const enabled=e.currentTarget.checked
+            saveAlerts(true)
+            try{
+              if(await setDesktopAlerts(enabled))await call('desk.alerts',{inboxSignals:true})
+            }catch(error){notify(error.message)}
+            finally{saveAlerts(false)}
+          }}/></label>
+      </div>
       {error?<p role="alert">{error} <button class="link" onClick={()=>reload(n=>n+1)}>重试</button></p>:
         loading?<p role="status">正在读取账号…</p>:
         !all.length?<p>登录后可在这里管理每个账号。</p>:<>

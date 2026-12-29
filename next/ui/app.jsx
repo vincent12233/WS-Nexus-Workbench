@@ -111,8 +111,10 @@ function Account({accounts, account, contacts, openChat, go, connections}) {
   </>
 }
 
+const readAlerts=()=>call('desk.alerts',window.nexusWorkbenchMode==='direct'?{inboxSignals:true}:{})
+
 async function snapshot(selected) {
-  const [data,alerts] = await Promise.all([call('workspace.snapshot',{limit:60}),call('desk.alerts')])
+  const [data,alerts] = await Promise.all([call('workspace.snapshot',{limit:60}),readAlerts()])
   const people = data.contacts
   let queue = people.filter(c=>c.reviewId && !c.result)
   if (queue.length < Math.min(3,data.pendingCount)) {
@@ -200,6 +202,19 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     return refresh
   })
   const managed=webAdmin.state?.connected===true&&!webAdmin.state.graceEnded
+  // A hidden window or modal pauses full snapshots. Keep the opt-in Windows
+  // notice routes up to date without replacing the editor, or reading a chat.
+  useEffect(()=>{
+    if(!directChat||!options.notifications)return
+    let busy=false
+    async function update(){
+      if(busy||canSynchronize())return
+      busy=true
+      try{await readAlerts()}catch{}finally{busy=false}
+    }
+    const timer=setInterval(update,4000)
+    return ()=>clearInterval(timer)
+  },[directChat,options.notifications])
   const change=async patch=>{
     const followSystem=patch.followSystem??(patch.dark==null&&appearance.followSystem===true)
     const next={...appearance,...patch,followSystem}
@@ -456,7 +471,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     pollNow.current=poll
     const schedule=setInterval(tick,60000)
     const activate=({detail})=>{
-      if(detail.dueDay) actions.current.go('tasks',{tab:'已到期'})
+      if(directChat&&['assistant','third','support','vip'].includes(detail.unreadRole))
+        actions.current.go('chat',{unreadRole:detail.unreadRole})
+      else if(detail.dueDay) actions.current.go('tasks',{tab:'已到期'})
       else if(detail.customerId) actions.current.go('customers',{customerId:detail.customerId})
       else if(detail.threadId) actions.current.openChat(detail.threadId,true)
       else if(detail.eventId) actions.current.go('groups',{...detail,tab:'events'})
@@ -588,6 +605,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         {page!=='home'&&page!=='phone'&&<button class="icon dock-button" aria-pressed={!!options.dock} title="客户资料分屏" aria-label="客户资料分屏" onClick={toggleDock}><Layout/></button>}
         {modelAccount&&<button class="device-indicator" title="AI 任务运行中 · 查看或暂停" aria-label="查看运行中的 AI 任务"
           onClick={()=>go('automation',{tab:'ai',account:modelAccount})}><Robot/>AI</button>}
+        {directChat&&page!=='chat'&&Object.values(data.chatUnread||{}).some(n=>n>0)&&
+          <button class="device-indicator" aria-label="查看全部未读" title="查看四类账号的未读会话" onClick={()=>go('chat',{allUnread:true})}>
+            <Bell/>{Object.values(data.chatUnread).reduce((n,v)=>n+v,0)} 条未读</button>}
         {(connections.rows.length>0||connections.errors.length>0)&&
           <button class={'device-indicator'+(health.alert?' attention':'')} aria-label="查看在线连接"
             aria-description={health.description||undefined} title={health.description?health.description+' · 查看在线连接':'查看在线连接'}

@@ -59,7 +59,7 @@ public static class Desk
                 r=>new { options=JsonSerializer.Deserialize<JsonElement>(r.GetString(0)), revision=r.GetInt64(1) }).Single(),
             "desk.save" => Save(db,args),
             "desk.reviews" => Reviews(sql,args),
-            "desk.alerts" => Alerts(sql),
+            "desk.alerts" => Alerts(sql,db,args.Flag("inboxSignals")),
             "desk.notices" => new {rows=Notices(sql,args.Int("offset"))},
             _ => throw new ArgumentException("没有这项操作。")
         };
@@ -162,14 +162,16 @@ public static class Desk
         return new {total,rows};
     }
 
-    static object Alerts(ModuleDb sql)
+    static object Alerts(ModuleDb sql,SqliteConnection db,bool inboxSignals)
     {
         const string open=" FROM ws_task t LEFT JOIN ws_customer c ON c.id=t.customer WHERE t.status='待跟进' AND coalesce(c.archived,0)=0";
+        bool notifications=sql.Id("SELECT json_extract(options,'$.notifications') FROM desk_options WHERE id=1")==1;
         return new {
             origin=sql.Scalar("SELECT origin FROM maintenance_state WHERE id=1"),
             windowsCloseToTray=sql.Id("SELECT coalesce(json_extract(options,'$.windowsCloseToTray'),1) FROM desk_options WHERE id=1")==1,
             tray=sql.Id("SELECT json_extract(options,'$.tray') FROM desk_options WHERE id=1")==1,
-            notifications=sql.Id("SELECT json_extract(options,'$.notifications') FROM desk_options WHERE id=1")==1,
+            notifications,
+            inboxUnread=notifications&&inboxSignals?Workspace.Run(db,"chat.unread",JsonSerializer.SerializeToElement(new {})):null,
             dueDay=sql.Scalar("""
                 SELECT date('now','localtime') FROM desk_options WHERE id=1
                 AND coalesce(json_extract(options,'$.deferDue'),0)<=$p0

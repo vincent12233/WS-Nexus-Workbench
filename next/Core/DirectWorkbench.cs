@@ -3,11 +3,10 @@ using System.Text.Json;
 
 namespace Nexus;
 
-// Send only in linked assistant conversations. The monitor and other
-// receive jobs keep their existing scopes.
+// Keep each role's interactive send grants separate from receive-only jobs.
 internal static class DirectWorkbench
 {
-    internal const string Restricted="当前工作台仅支持已关联客户的助理私聊。请检查账号、连接和会话。";
+    internal const string Restricted="当前工作台不支持此操作。请检查账号、连接和会话。";
     internal const string Restart="已选择新的聊天方式。请完全退出后重新打开，或在工作区设置中取消切换。";
     internal const string NoChrome="当前工作台不使用 Chrome 聊天窗口。";
 
@@ -15,10 +14,29 @@ internal static class DirectWorkbench
     {
         if(action.StartsWith("web.",StringComparison.Ordinal) || action.StartsWith("cache.",StringComparison.Ordinal))
             throw new InvalidOperationException(NoChrome);
+        if(action=="assistant.room" && args.Text("op")=="read" ||
+            action=="assistant.waitingRead" && args.Text("role")=="assistant")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return ReadInboxPage(db,action,args);
+        }
+        if(action is "seat.enableText" or "seat.prepare" or "seat.send" or "seat.resolve" ||
+            action=="assistant.room" && args.Text("op")=="draft" && args.Text("role") is "support" or "vip")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.WorkbenchRoom(db,action,args);
+        }
         if(action=="workbench.fileContact")
         {
             if(restarting)throw new InvalidOperationException(Restart);
             return device.FileContact(db,args);
+        }
+        if(action is "send.prepare" or "send.start" or "send.resolve" or "send.available" or "device.enableSend"
+            or "workspace.draft" or "workspace.read" or "assistant.waitingDraft" or "assistant.waitingRead"
+            && args.Text("role",20)=="third")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.WorkbenchThird(db,action,args);
         }
         if(action=="assistant.file" && args.Flag("draft"))
         {
@@ -77,6 +95,44 @@ internal static class DirectWorkbench
         // Keep legacy chat mutation commands closed until explicitly supported.
         args=ChromeCapture.Enforce(action,args,Restricted);
         return null;
+    }
+
+    // A local unread badge is independent of permission to send or submit phone receipts.
+    // Never enter the device path, even if a caller supplied a stale ticket.
+    static object ReadInboxPage(SqliteConnection db,string action,JsonElement args)
+    {
+        if(args.TryGetProperty("readTicket",out _) || !args.TryGetProperty("visible",out var visible) ||
+            visible.ValueKind!=JsonValueKind.Array || visible.GetArrayLength() is <1 or >50 ||
+            visible.EnumerateArray().Any(n=>n.ValueKind!=JsonValueKind.Number || !n.TryGetInt32(out int i) || i<=0))
+            throw new InvalidOperationException(Restricted);
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        string account=args.Text("account",30),role=args.Text("role");
+        int generation=args.Int("generation",-1);
+        if(sql.Id("""
+            SELECT 1 FROM maintenance_account WHERE code=$p0 AND role=$p1 AND generation=$p2
+              AND enabled=1 AND binding<>'' AND transport<>'deleted'
+            """,account,role,generation)!=1)throw new InvalidOperationException(Restricted);
+        if(action=="assistant.waitingRead")
+        {
+            var result=Workspace.WaitingRead(sql,args);
+            tx.Commit();
+            return result;
+        }
+        // A room has a single arrival-order cursor. A partial or stale page must
+        // never advance it past a message absent from the displayed page.
+        var ids=visible.EnumerateArray().Select(v=>v.GetInt32()).Order().ToArray();
+        int room=args.Int("id"),last=args.Int("last");
+        var pending=sql.Rows("""
+            SELECT m.id FROM as_room r JOIN as_room_message m ON m.room=r.id
+            LEFT JOIN seat_seen s ON s.message=m.id
+            WHERE r.id=$p0 AND r.account=$p1 AND r.generation=$p2 AND m.id>r.last_read AND m.id<=$p3
+              AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
+            """,r=>r.GetInt32(0),room,account,generation,last);
+        if(last!=ids[^1] || !ids.SequenceEqual(pending))throw new InvalidOperationException(Restricted);
+        var marked=Assistant.Room(sql,args);
+        tx.Commit();
+        return marked;
     }
 }
 

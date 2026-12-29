@@ -1,0 +1,161 @@
+"""Windows direct third-party replies in a disposable database with a synthetic device."""
+from capture import PASSWORD
+from device import CONTACT, OTHER, SELF, grant, poll
+from device_direct import until
+from device_history import HistoryDevice
+from direct_groups import bind
+from seat_online import wait
+from third_online import THIRD, PEER, pending
+from workbench_media_core import run_fixture
+
+
+def verify(call, runtime):
+    bind(call, "T", "third")
+    auth = grant(call, "T")
+    call("assistant.authorize", **THIRD, generation=auth["generation"], archive=True, media=True)
+    device = HistoryDevice(runtime).profile(SELF)
+
+    def connection():
+        row, = call("device.list")["rows"]
+        return row
+
+    def reject(action, proof, *changes):
+        for change in changes:
+            call(action, **(proof | change), reject=True)
+
+    def grant_for(target):
+        row = connection()
+        return dict(target, ticket=row["ticket"], approval=row["approval"], phone=SELF, peer=CONTACT, confirm=True)
+
+    def payload(target, draft):
+        row = connection()
+        return dict(target, expectedSender=SELF, expectedDraft=draft, expectedFile="",
+                    connection=row["ticket"], approval=row["approval"])
+
+    def send(proof, unknown=False):
+        count = len(device.commands("send"))
+        preview = call("send.prepare", **proof, allowReview=True)
+        for key in ("account", "generation", "phone"):
+            assert preview[key] == proof[key]
+        assert preview["sender"] == SELF and preview["text"] == proof["expectedDraft"]
+        assert not preview.get("filename") and len(device.commands("send")) == count
+        request = dict(proof, operation=preview["operation"], confirm=True)
+        reject("send.start", request, {"confirm": False}, {"connection": "stale"}, {"phone": OTHER})
+        assert len(device.commands("send")) == count
+        # A failed recipient check consumes the original single-use preview.
+        request["operation"] = call("send.prepare", **proof)["operation"]
+        result = call("send.start", **request)
+        command = until(lambda: device.commands("send")[count:])[0]
+        assert command["phone"] == CONTACT and command["text"] == proof["expectedDraft"]
+        assert not command.get("quote")
+        reject("send.start", request, {})
+        call("send.poll", account="T", role="assistant", ticket=result["ticket"], reject=True)
+        if not unknown:
+            device.private(command["text"], outgoing=True, key=command["id"], ack=2)
+        device.emit("private-sent", id=command["id"])
+        done = wait(lambda: call("send.poll", **THIRD, ticket=result["ticket"]), lambda r: r["phase"] != "sending")
+        assert done["phase"] == ("unknown" if unknown else "sent"), done
+        assert len(device.commands("send")) == count + 1
+
+    def waiting():
+        page = pending(call)
+        return dict(PEER, generation=auth["generation"], waiting=True,
+                    latestPendingId=page["latestPendingId"], replyHead=page["replyHead"])
+
+    scope = dict(scope="all", role="third")
+    ticket = call("device.probe", **grant(call, "T"), **scope, me=SELF, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    result = call("device.start", **scope, ticket=ticket, confirm=True, background=True,
+                  autoRead=True, send=True, sendFiles=True)
+    assert not any(result[key] for key in ("send", "sendFiles", "autoRead"))
+    until(lambda: device.commands("sync-settings"))
+    device.emit("archive-ready")
+    device.private("outgoing only", outgoing=True, key="OLD")
+    page = wait(lambda: pending(call), lambda p: p["total"] == 1)
+    assert not page["composer"]["canReplyText"]
+    reject("device.enableSend", grant_for(waiting()), {})
+    device.private("inbound", key="FIRST")
+    page = wait(lambda: pending(call), lambda p: p["total"] == 2)
+    assert page["composer"]["canReplyText"] and not page["composer"]["pendingReply"]
+    target = waiting()
+    wrong = [dict(role="assistant"), dict(role="support"), dict(account="A"), dict(generation=999),
+             dict(phone=OTHER), dict(autoRead=True), dict(sendFiles=True), dict(quoteId=1)]
+    local = dict(target, visible=[r["id"] for r in page["rows"]])
+    reject("assistant.waitingRead", local, *wrong, dict(readTicket=ticket), dict(visible=[]))
+    assert not call("assistant.waitingRead", **local)["stale"]
+    reject("assistant.waitingDraft", dict(target, text="wrong"), *wrong, dict(file={"data": "aGk="}))
+    call("assistant.waitingDraft", **target, text="first reply")
+    reject("send.prepare", payload(target, "first reply"), {})
+    request = grant_for(target)
+    reject("device.enableSend", request, *wrong, dict(ticket="invalid"), dict(confirm=False),
+           dict(approval=-1), dict(latestPendingId=0), dict(replyHead=0), dict(peer=OTHER))
+    assert call("device.enableSend", **request)["send"]
+    assert call("send.available", **THIRD, peer=CONTACT)["available"]
+    assert not call("send.available", **THIRD, peer=OTHER)["available"]
+    proof = payload(target, "first reply")
+    reject("send.prepare", proof, *wrong, dict(outgoingText="different"), dict(expectedFile="file"),
+           dict(expectedSender=OTHER), dict(approval=-1), dict(connection="invalid"), dict(waiting=False))
+    preview = call("send.prepare", **proof)
+    device.private("more", key="SECOND")
+    wait(lambda: pending(call), lambda p: p["total"] == 3)
+    reject("send.start", dict(proof, operation=preview["operation"], confirm=True), {})
+    assert not device.commands("send")
+    send(payload(waiting(), "first reply"))
+    assert not pending(call)["composer"]["draft"] and not call("workspace.snapshot")["customerCount"]
+
+    # A manual link changes the routing proof. Neither the last pending
+    # approval nor its draft API may target the newly linked conversation.
+    before = waiting()
+    call("assistant.waitingDraft", **before, text="linked reply")
+    old = payload(before, "linked reply")
+    pending_preview = call("send.prepare", **old)
+    customer = call("customers.save", name="联络人", phone=CONTACT)
+    reject("send.start", dict(old, operation=pending_preview["operation"], confirm=True), {})
+    reject("assistant.waitingDraft", dict(before, expectedDraft="linked reply", text="overwritten"), {})
+    contact, = call("workspace.snapshot", role="third", inboxPage=True)["contacts"]
+    linked = dict(PEER, threadId=contact["threadId"], customerId=customer["id"],
+                  generation=auth["generation"], version=contact["version"])
+    page = call("workspace.thread", **linked)
+    assert page["draft"] == "linked reply"
+    call("workspace.read", **linked, lastId=page["lastId"], latestInsert=page["latestInsert"])
+    caps = call("workbench.capabilities", **linked, kind="thread", target=linked["threadId"])
+    assert caps["canSend"] and not any(caps[k] for k in ("canQuote", "canSendFiles", "canTranslate", "canMarkRead"))
+    changed = dict(linked, lastId=page["lastId"])
+    reject("workspace.draft", dict(changed, text="no", expectedDraft=page["draft"]), *wrong)
+    call("workspace.draft", **changed, text="new text", expectedDraft=page["draft"])
+    send(payload(changed, "new text"))
+    page = call("workspace.thread", **linked)
+    assert not page["draft"] and page["messages"][-1]["text"] == "new text"
+    changed = dict(linked, lastId=page["lastId"])
+    call("workspace.draft", **changed, text="uncertain")
+    proof = payload(changed, "uncertain")
+    send(proof, unknown=True)
+    reject("workspace.draft", dict(changed, text="replacement", expectedDraft="uncertain"), {})
+    preview = call("send.prepare", **proof, allowReview=True)
+    assert preview["unconfirmedAt"]
+    call("send.resolve", **proof, confirm=True, operation=preview["operation"], verified="sent")
+    assert not call("workspace.thread", **linked)["draft"]
+    assert not device.commands("desktop-read") and not device.commands("media-send")
+    assert len(device.commands("send")) == 3
+
+    call("session.lock")
+    call("session.unlock", password=PASSWORD)
+    assert not connection()["send"]
+    reject("device.enableSend", request, {})
+    reject("send.prepare", proof, {})
+    regrant = grant_for(linked)
+    reject("device.enableSend", regrant, dict(customerId=0), dict(threadId=0), dict(peer=OTHER))
+    assert call("device.enableSend", **regrant)["send"]
+    device.emit("reconnecting")
+    assert not wait(connection, lambda r: r["phase"] == "reconnecting")["send"]
+    device.emit("online")
+    wait(connection, lambda r: r["approval"] != regrant["approval"])
+    device.emit("archive-ready")
+    assert not wait(connection, lambda r: r["phase"] == "online" and not r["archiveWaiting"])["send"]
+    reject("device.enableSend", regrant, {})
+    assert len(device.commands("send")) == 3
+
+
+if __name__ == "__main__":
+    run_fixture(verify)
+    print("PASS direct third-party text replies, sender and peer checks, stale previews, lock and reconnect")

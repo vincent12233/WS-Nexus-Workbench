@@ -10,7 +10,11 @@ export function acceptResult(active,incoming,epoch) {
 }
 
 export function activeSender(ref,device) {
-  return ref.role==='assistant' && ref.kind==='thread' && Number.isSafeInteger(ref.target) && ref.target>0 &&
+  const thread=ref.kind==='thread' && Number.isSafeInteger(ref.target) && ref.target>0
+  const waiting=ref.role==='third' && ref.kind==='waiting' && typeof ref.target==='string' &&
+    /^\+[1-9]\d{6,14}$/.test(ref.target) && !device?.knownOnly && device?.phone!==ref.target &&
+    (!device?.peer||device.peer===ref.target)
+  return (ref.role==='assistant'||ref.role==='third'&&device?.background===true&&!device.autoRead) && (thread||waiting) &&
     Number.isSafeInteger(ref.generation) && ref.generation>0 && device?.generation===ref.generation &&
     device.account===ref.account && device.role===ref.role && device.transport==='device' &&
     device.engine==='baileys' && device.phase==='online' && !device.archiveWaiting &&
@@ -41,8 +45,18 @@ function matchesPayload(proof,preview,file,pending) {
 export function checkPreview(proof,preview,sender,pending=false,file=null) {
   if(pending&&!preview?.unconfirmedAt)
     throw Error('这份草稿与上次未确认的消息不一致，已阻止发送。请先在手机核对。')
+  if(proof.role==='third'&&(file||proof.quoteId||preview?.quote||preview?.change||proof.outgoingText!==undefined||
+     !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
+     !proof.waiting&&(!Number.isSafeInteger(proof.threadId)||proof.threadId<1||
+       !Number.isSafeInteger(proof.customerId)||proof.customerId<1)))
+    throw Error('三方私聊仅可使用当前连接手动回复文字。')
+  if(proof.waiting&&(proof.role!=='third'||proof.threadId||proof.customerId||
+     !Number.isSafeInteger(proof.latestPendingId)||proof.latestPendingId<1||
+     !Number.isSafeInteger(proof.replyHead)||proof.replyHead<1||proof.replyHead>proof.latestPendingId))
+    throw Error('待关联会话已变化，请重新打开后核对。')
   if(!preview?.operation || !sender || preview.sender!==sender || preview.account!==proof.account ||
-     preview.generation!==proof.generation || preview.phone!==proof.phone || preview.threadId!==proof.threadId ||
+     preview.role!==undefined && preview.role!==proof.role ||
+     preview.generation!==proof.generation || preview.phone!==proof.phone || preview.threadId!==(proof.waiting?0:proof.threadId) ||
      !matchesPayload(proof,preview,file,pending))
     throw Error('发送预览与当前账号、收件人或外发内容不一致，已取消。请重新核对。')
 }

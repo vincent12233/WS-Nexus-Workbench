@@ -23,6 +23,10 @@ internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode>? save,boo
     {
         if(Current==ChatMode.Chrome)return new("chrome","",[ChromeCapture.ReadOnly]);
         var chat=args.TryGetProperty("conversation",out var value)?value:args;
+        if(chat.ValueKind==JsonValueKind.Object && chat.Text("kind")=="room" && chat.Text("role") is "support" or "vip")
+            return device.RoomTextStatus(db,chat,RestartRequired);
+        if(chat.ValueKind==JsonValueKind.Object && chat.Text("kind")=="thread" && chat.Text("role")=="third")
+            return device.ThirdStatus(db,chat,RestartRequired);
         if(chat.ValueKind!=JsonValueKind.Object || chat.Text("kind")!="thread" || chat.Text("role")!="assistant")
             return new("direct","",[DirectWorkbench.Restricted]);
         var account=chat.Text("account",30);
