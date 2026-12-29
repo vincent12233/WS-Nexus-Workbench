@@ -6,8 +6,6 @@ internal static class WorkbenchMode
 {
     internal static WorkbenchSettings Open()=>new(ChatMode.Direct,save:null);
 
-    internal const string Script="""
-        Object.defineProperty(window,'nexusBackupPicker',{value:true});
-        Object.defineProperty(window,'nexusWorkbenchMode',{value:'direct'});
-        """;
+    internal const string DirectScript="Object.defineProperty(window,'nexusWorkbenchMode',{value:'direct'});";
+    internal const string Script="Object.defineProperty(window,'nexusBackupPicker',{value:true});"+DirectScript;
 }

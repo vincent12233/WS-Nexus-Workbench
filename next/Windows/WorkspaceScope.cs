@@ -6,7 +6,7 @@ namespace Nexus.Windows;
 internal sealed record WorkspaceScope(string Key, string? Folder)
 {
     // QA workspaces use an isolated test session with no production profile.
-    internal WorkbenchSettings? Workbench { get; }=Folder==null?WorkbenchMode.Open():null;
+    internal WorkbenchSettings Workbench { get; }=WorkbenchMode.Open();
     public bool StartupCheck => Key.StartsWith("check-", StringComparison.Ordinal);
 
     public static WorkspaceScope Parse(string[] args)
@@ -37,13 +37,13 @@ internal sealed record WorkspaceScope(string Key, string? Folder)
     public DesktopSession OpenSession()
     {
         if (Folder == null) return new DesktopSession { Workbench = Workbench };
-        if (StartupCheck) return new DesktopSession(Folder);
+        if (StartupCheck) return new DesktopSession(Folder) { Workbench = Workbench };
         // WebView initialization can take several seconds after the command line is parsed.
         ValidateDirectory(Folder,Key[3..]);
         return new DesktopSession(Folder,title=>{
             ValidateDirectory(Folder,Key[3..]);
             return new ChromeCatalog(title);
-        });
+        }) { Workbench = Workbench };
     }
 
     static void ValidateDirectory(string path, string key)

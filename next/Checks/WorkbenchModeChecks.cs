@@ -8,7 +8,12 @@ internal static class WorkbenchModeChecks
     // script, permissions and encrypted workspace as the native WebView host.
     internal static void Fixture(string kind)
     {
-        if(!File.Exists(".workbench-fixture") || Path.GetDirectoryName(DesktopSession.DefaultFolder)!=Environment.CurrentDirectory ||
+        var root=new DirectoryInfo(Environment.CurrentDirectory);
+        var windowsTemp=OperatingSystem.IsWindows() && string.Equals(root.Parent?.FullName,
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase)
+            && Environment.GetEnvironmentVariable("HOME")==root.FullName && !root.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        if(!File.Exists(".workbench-fixture") ||
+           !(OperatingSystem.IsWindows()?windowsTemp:Path.GetDirectoryName(DesktopSession.DefaultFolder)==root.FullName) ||
            Path.GetFullPath(Environment.GetEnvironmentVariable("XDG_DATA_HOME")??".missing")!=Environment.CurrentDirectory)
             throw new InvalidOperationException("An isolated test workspace is required.");
         var mode=WorkbenchMode.Open();
@@ -19,7 +24,7 @@ internal static class WorkbenchModeChecks
             return;
         }
         if(kind!="pipe")throw new ArgumentException(nameof(kind));
-        using var session=new DesktopSession {Workbench=mode};
+        using var session=new DesktopSession(Path.Combine(root.FullName,"WSNexus-Next")) {Workbench=mode};
         while(Console.ReadLine() is {} line)
         {
             using var doc=JsonDocument.Parse(line);

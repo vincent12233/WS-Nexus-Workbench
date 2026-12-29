@@ -40,7 +40,8 @@ internal sealed partial class DesktopApp
             })()
             """;
         const string rendered = """
-            Boolean(document.querySelector('.bar .page-switch span')?.getClientRects().length
+            Boolean(window.nexusWorkbenchMode==='direct' && !window.nexusWhatsAppWeb && !window.nexusChromeChat
+                 && document.querySelector('.bar .page-switch span')?.getClientRects().length
                  && document.querySelector('.stage [data-screen=home]:not([hidden]) .overview h1')?.innerText.trim())
             """;
         // Exercise the actual route listener after mount without registering with the OS.

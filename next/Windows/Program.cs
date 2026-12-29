@@ -217,8 +217,8 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
             var core = browser.CoreWebView2;
             RestrictBrowser(core, environment);
-            if (scope.Workbench!=null)
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(WorkbenchMode.Script);
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(scope.Folder==null
+                ? WorkbenchMode.Script : WorkbenchMode.DirectScript);
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                 (() => {
                   Object.defineProperty(window, 'nexusAvatarWindow', {value: true});
