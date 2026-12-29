@@ -217,7 +217,7 @@ public sealed class DesktopSession : IDisposable
             var result = Invoke(action, args, key, gesture);
             // These successful writes retire the account's approval. A mere
             // reconnect checks the binding and does not rotate its revision.
-            if(action=="assistant.authorize")model.RevokeTranslations(args.Text("account",30));
+            if(action is "assistant.authorize" or "desk.allowPrivateLogin")model.RevokeTranslations(args.Text("account",30));
             if(action=="maintenance.account" && args.Text("operation",20)!="reconnect")
                 model.RevokeTranslations(args.Text("code",30));
             return JsonSerializer.Serialize(new { id, result }, Json);
@@ -396,6 +396,8 @@ public sealed class DesktopSession : IDisposable
             case "desk.adminUsage": return DeviceImport.AdminUsage(db);
             case "desk.newWhatsApp": return usage!=null ? Maintenance.NewWhatsApp(db,args) :
                 throw new InvalidOperationException("请在本机加密工作区添加账号。");
+            case "desk.allowPrivateLogin" when usage!=null && Workbench?.Current==ChatMode.Direct:
+                return device.AllowPrivateLogin(db,args);
             case "desk.version" when usage!=null:
                 // This poll must not queue behind a file that another program holds.
                 if(storage.Notice=="")lastVersion=new ModuleDb(db).Id("PRAGMA data_version");

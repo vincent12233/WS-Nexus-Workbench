@@ -13,20 +13,21 @@ export function DirectHeader({role,directory,connect,add,manage,sync,sends,warni
     <h2>{assistant||role==='third'?'聊天':'群聊'}</h2>
     {assistant&&<button class="icon" title="通讯录和聊天记录" aria-label="助理通讯录" onClick={directory}><NewChat/></button>}
     <button class="icon" title="关联设备" aria-label="关联设备" onClick={connect}><Scan/></button>
-    <button class="icon" data-warning={warning} title="消息同步中心" aria-label="消息同步中心" onClick={sync}><RotateCcw/></button>
+    <button class="icon" data-warning={warning} title="消息设置" aria-label="消息设置" onClick={sync}><Settings/></button>
     <MoreActions label="聊天菜单" items={[
       ['add','添加 WhatsApp',UserPlus,add],['accounts','管理账号',Settings,manage],
-      null,['sync','同步与连接',Radio,sync],['sends','发送异常',FileUp,sends]
+      null,['sync','消息设置',Radio,sync],['sends','发送异常',FileUp,sends]
     ]}/>
   </header>
 }
 
-export function DirectWelcome({connections,login,showList,manage,sync,role,account}){
+export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin}){
   const linked=connections.rows.filter(row=>row.role===role&&(!account||row.account===account))
   const online=linked.filter(row=>row.phase==='online')
   const error=connections.errors.some(row=>row.role===role&&(!account||row.account===account))
   const connecting=linked.length&&!online.length
   const live=!!online.length
+  const first=!live&&!error&&!connecting&&firstLogin
   const privateChat=role==='assistant'||role==='third'
   const heading=live?'选择会话开始聊天':error?'检查设备连接':connecting?'正在连接手机':'使用手机登录 WhatsApp'
   return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
@@ -36,7 +37,7 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
         <span><Messages/></span>
       </div>
       <h2>{heading}</h2>
-      {live?<p>{online.length} 个账号在线，{privateChat?'联系人和私聊':'群组消息'}会显示在左侧。</p>:
+      {first||<>{live?<p>{online.length} 个账号在线，{privateChat?'联系人和私聊':'群组消息'}会显示在左侧。</p>:
         error||connecting?<p>在同步中心查看连接状态和需要处理的账号。</p>:
         <ol>
           <li>打开手机上的 WhatsApp。</li>
@@ -48,7 +49,8 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
          error||connecting?<button class="btn primary" onClick={sync}><RotateCcw/>查看连接</button>:
          <button class="btn primary" aria-label={privateChat?'登录 WhatsApp 并同步私聊':'登录 WhatsApp 并同步群聊'} onClick={login}><Scan/>扫码登录</button>}
         <button class="link" onClick={manage}>管理账号</button>
-      </div>
+      </div></>
+      }
     </div>
     <small><Lock/>聊天记录保存在本机加密工作区</small>
   </section>

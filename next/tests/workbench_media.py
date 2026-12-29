@@ -56,10 +56,15 @@ def check(context, home, runtime, shots):
             page.wait_for_timeout(50)
         raise AssertionError((action, count))
 
-    def confirm():
+    def confirm(*, attachment=False):
         send = button("确认发送这一条", modal)
-        expect(send).to_be_disabled()
-        modal.get_by_label("我已核对发件账号、收件号码和内容").check()
+        checked = modal.get_by_label("我已核对发件账号、收件号码和内容")
+        if attachment:
+            expect(send).to_be_disabled()
+            checked.check()
+        else:
+            expect(checked).to_have_count(0)
+        expect(send).to_be_enabled()
         send.click()
 
     def transfer(event):
@@ -79,6 +84,8 @@ def check(context, home, runtime, shots):
             page.locator(".live-focus").click()
         chat.get_by_title("测试联系人 · 助理 A", exact=True).click()
         expect(chat.locator(".message")).to_contain_text("上次咨询了样品。")
+        # Restoring the conversation can finish before the device has subscribed.
+        command("add")
         question = "Can I see a sample?"
         device.private(question, key="QUESTION")
         incoming = chat.locator(".message").filter(has_text=question)
@@ -87,14 +94,17 @@ def check(context, home, runtime, shots):
         draft.fill("Yes, I will send a picture.")
         draft.press("Enter")
         expect(modal.get_by_label(files)).not_to_be_checked()
-        modal.get_by_label("允许本次连接逐条发送").check()
-        button("开启在线回复", modal).click()
-        expect(modal).not_to_be_visible()
-        button("在线发送").click()
+        expect(modal.get_by_label("允许本次连接逐条发送")).to_have_count(0)
+        button("开启本次回复并预览", modal).click()
         expect(modal.get_by_label("引用原消息")).to_contain_text(question)
         expect(modal.get_by_label("待发送内容")).to_have_value("Yes, I will send a picture.")
         assert not device.commands("send")
         shot("quote")
+        button("保留草稿", modal).click()
+        expect(draft).to_have_value("Yes, I will send a picture.")
+        button("在线发送").click()
+        expect(modal.get_by_label("引用原消息")).to_contain_text(question)
+        assert not device.commands("send")
         confirm()
         sent = command("send")
         assert sent["phone"] == CONTACT and sent["text"] == "Yes, I will send a picture."
@@ -103,6 +113,19 @@ def check(context, home, runtime, shots):
         device.emit("private-sent", id=sent["id"])
         expect(draft).to_have_value("")
         expect(button("取消在线引用")).to_have_count(0)
+
+        # Repeating the same text still requires both independent checks.
+        draft.fill(sent["text"])
+        button("在线发送").click()
+        again = button("确认发送这一条", modal)
+        expect(again).to_be_disabled()
+        modal.get_by_label("我已核对聊天记录，仍需重复发送").check()
+        expect(again).to_be_disabled()
+        modal.get_by_label("我已核对发件账号、收件号码和内容").check()
+        expect(again).to_be_enabled()
+        button("保留草稿", modal).click()
+        assert len(device.commands("send")) == 1
+        draft.fill("")
 
         device.emit("private-media-offer", phone=CONTACT, key="PHOTO", token="image")
         fetch = command("media-fetch")
@@ -114,6 +137,7 @@ def check(context, home, runtime, shots):
         button("就地预览", photo).click()
         expect(photo.get_by_alt_text("sample.png")).to_be_visible()
         assert photo.locator("img").evaluate("img=>img.decode().then(()=>img.naturalWidth>0)")
+        button("收起预览", photo).click()
         button("添加草稿附件").click()
         expect(modal.get_by_label(files)).not_to_be_checked()
         expect(button("开启附件发送", modal)).to_be_disabled()
@@ -154,7 +178,7 @@ def check(context, home, runtime, shots):
         assert not device.commands("media-send")
         approve.check()
         button("在线发送").click()
-        confirm()
+        confirm(attachment=True)
         media = command("media-send")
         assert media["phone"] == CONTACT and media["name"] == "product.png" and media["kind"] == "image"
         assert media["text"] == "Sample no. 2" and media["mime"] == "image/png" and not media.get("quote")
@@ -170,7 +194,7 @@ def check(context, home, runtime, shots):
         button("在线发送").click()
         expect(modal).to_contain_text("仅发送附件")
         expect(modal.get_by_label("待发送内容")).to_have_count(0)
-        confirm()
+        confirm(attachment=True)
         document = command("media-send", count=2)
         assert document["phone"] == CONTACT and document["name"] == "price.txt" and document["kind"] == "document"
         assert document["text"] == "" and b64decode(document["data"]) == b"sample price"

@@ -19,6 +19,14 @@ public static partial class Maintenance
         };
         using var tx=db.BeginTransaction();
         var sql=new ModuleDb(db,tx);
+        if(args.Flag("firstAssistant") && (role!="assistant" || sql.Id("""
+            SELECT 1 FROM maintenance_account WHERE role='assistant' AND enabled=1 AND binding<>''
+            AND transport<>'deleted' LIMIT 1
+            """)!=0))
+            throw new InvalidOperationException("已有助理账号，请从「关联设备」继续登录。");
+        // Only the explicit file option on a new private account applies here.
+        // Generic account preferences must not grant model, media or send access.
+        bool files=role=="assistant" && args.Flag("receivePrivateFiles");
         var used=sql.Rows("SELECT code FROM ws_account UNION ALL SELECT binding FROM maintenance_account",
             r=>r.GetString(0)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int n=1;
@@ -30,7 +38,7 @@ public static partial class Maintenance
         Account(sql,JsonSerializer.SerializeToElement(new {
             code,binding,role,operation="bind",scope="all",transport="device",revision=0
         }));
-        if(role is "assistant" or "third")Assistant.AllowNewPrivate(sql,code,role);
+        if(role is "assistant" or "third")Assistant.AllowNewPrivate(sql,code,role,files);
         long revision=sql.Id("SELECT revision FROM maintenance_account WHERE code=$p0",code);
         tx.Commit();
         return new {code,role,binding,revision,generation=1,scope="all",transport="device",enabled=true};
@@ -39,12 +47,47 @@ public static partial class Maintenance
 
 public static partial class Assistant
 {
-    internal static void AllowNewPrivate(ModuleDb sql,string code,string role)=>
-        Authorize(sql,JsonSerializer.SerializeToElement(new {account=code,role,generation=1,archive=true}));
+    internal static void AllowNewPrivate(ModuleDb sql,string code,string role,bool files)=>
+        Authorize(sql,JsonSerializer.SerializeToElement(new {account=code,role,generation=1,archive=true,media=files}));
+
+    // Update only the requested receiving grants, leaving all other preferences intact.
+    internal static void AllowPrivateLogin(ModuleDb sql,string account,bool files)
+    {
+        Maintenance.RequireReceiver(sql,account,"assistant");
+        sql.Exec("""
+            INSERT INTO as_auth(account,archive,media) VALUES($p0,1,$p1)
+            ON CONFLICT(account) DO UPDATE SET archive=1,media=max(media,$p1)
+            """,account,files);
+        sql.Exec("UPDATE maintenance_account SET revision=revision+1 WHERE code=$p0",account);
+        Relink(sql,account);
+        sql.Log("更新助理授权","助理 "+account);
+    }
 }
 
 internal sealed partial class DeviceImport
 {
+    // Only a foreground, not-yet-paired assistant may use the inline login grant.
+    // Never replace a saved scope or modify a running job while connecting another account.
+    internal object AllowPrivateLogin(SqliteConnection db,JsonElement args)
+    {
+        string account=args.Text("account",30);
+        bool files=args.Flag("receivePrivateFiles");
+        if(!args.Flag("confirm") || !args.Flag("archive") || args.Text("role")!="assistant" ||
+            args.Text("engine")!=DirectClient.Primary || jobs.Values.Any(j=>j.Account==account))throw Changed();
+        using var lease=Claim(db.DataSource,"account/"+account);
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        var a=Read(sql,account);
+        if(a.Role!="assistant" || a.Paused || a.Transport!="device" || a.Phone!="" ||
+           a.Generation!=args.Int("generation",-1) || a.Revision!=args.Int("revision",-1) ||
+           a.Archive && (a.Media || !files) || !DirectClient.Available(DirectClient.Primary) ||
+           DirectClient.HasSession(db,account,a.Generation) || DirectClient.HasSession(db,account,a.Generation,DirectClient.Native))
+            throw Changed();
+        Assistant.AllowPrivateLogin(sql,account,files);
+        tx.Commit();
+        return new {revision=a.Revision+1};
+    }
+
     // Refresh these aggregates on demand, independently from connection polling.
     // Linked private imports also have an as_pending row; count them just once.
     internal static object AdminUsage(SqliteConnection db)

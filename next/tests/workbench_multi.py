@@ -171,6 +171,32 @@ def check(context, home, runtime):
                 "target => window.inspectInbox('workspace.thread',target)", targets[code])["messages"]] == [
                     HISTORY[code], INCOMING[code]]
         verify_links()
+        desk.get_by_role("button", name="消息设置", exact=True).click()
+        settings = page.get_by_role("dialog", name="消息设置")
+        a = settings.get_by_role("switch", name="A 自动恢复接收")
+        b = settings.get_by_role("switch", name="B 自动恢复接收")
+        expect(a).to_be_checked()
+        expect(b).to_be_checked()
+        expect(settings.get_by_role("textbox")).to_have_count(0)
+        if shots:
+            page.screenshot(animations="disabled", path=str(shots / "settings.png"))
+        a.click()
+        until(lambda: not links()["A"]["autoResume"])
+        expect(a).not_to_be_checked()
+        expect(b).to_be_checked()
+        assert links()["B"]["autoResume"]
+        a.click()
+        until(lambda: links()["A"]["autoResume"])
+        expect(a).to_be_checked()
+        settings.get_by_role("button", name="同步详情与排查").click()
+        center = page.get_by_role("dialog", name="消息同步中心")
+        expect(center).to_be_visible()
+        center.get_by_role("button", name="返回消息设置").click()
+        expect(settings).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(settings).not_to_be_visible()
+        expect(draft).to_have_value(DRAFT["B"])
+        verify_links()
         assert page.evaluate("window.linkOperations") == ["device.probe", "device.start"] * 2
         for device in devices.values():
             assert len((device.run / "starts").read_text().splitlines()) == 1

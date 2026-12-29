@@ -8,6 +8,23 @@
 .wa-grants small { white-space:normal }
 .wa-fast { display:grid; gap:12px }
 .wa-fast .btn.primary { justify-content:center; min-height:42px }
+.wa-summary { display:grid; gap:6px; color:var(--body); line-height:1.65 }
+.wa-summary small,.wa-files small { color:var(--quiet); font-size:13px; line-height:1.65; white-space:normal }
+.wa-files { display:flex; align-items:flex-start; gap:10px; cursor:pointer; text-align:left; line-height:1.55 }
+.wa-files input { width:17px; height:17px; flex:none; margin:3px 0 0; accent-color:#007f67 }
+.wa-files small { display:block; margin-top:2px }
+.wa-first { width:min(446px,100%); gap:20px; text-align:left }
+.direct-desk .wa-first .wa-summary p,.direct-desk .wa-first .wa-files { color:var(--chat-ink); font-size:15px }
+.wa-first .wa-summary small,.wa-first .wa-files small { color:var(--chat-muted) }
+.wa-first .wa-files { background:var(--paper); padding:13px 16px; border:1px solid var(--chat-line); border-radius:14px }
+.wa-more { color:var(--body) }
+.wa-more summary { cursor:pointer; font-weight:500 }
+.wa-more[open] summary,.wa-more .wa-roles { margin-bottom:12px }
+.wa-setup { --accent:light-dark(#00785d,#55dab6); --selected:light-dark(#eaf9f3,#163e35) }
+.wa-setup .btn.primary { background:#007f67; color:white; justify-content:center; border-radius:24px; min-height:42px; padding-inline:20px }
+.wa-setup .btn.primary:hover { background:#006853 }
+.wa-setup .form-actions .btn.primary { width:100% }
+.wa-setup .wa-files { border-block:1px solid var(--rule); padding-block:14px }
 .wa-explain { margin:6px 0 14px; color:var(--quiet); font-size:13px }
 .wa-explain summary { cursor:pointer }
 .wa-explain p { margin:6px 0 }

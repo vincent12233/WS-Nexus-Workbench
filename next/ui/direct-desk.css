@@ -62,6 +62,13 @@
 .direct-intro .direct-cta .btn.primary { height:44px; background:#007f67; color:white; padding-inline:24px; border:0; border-radius:24px; font-size:15px }
 .direct-intro .direct-cta .btn.primary:hover { background:#006853 }
 .direct-intro .direct-cta .link { font-size:14px; color:var(--chat-green) }
+@media(max-height:780px) {
+  .direct-welcome .direct-intro { gap:16px; padding-block:8px }
+  .direct-intro .direct-art { width:122px; height:83px }
+  .direct-art>svg { width:83px; height:83px }
+  .direct-art>span { width:34px; height:34px; right:5px }
+  .direct-art>span svg { width:18px; height:18px }
+}
 .direct-desk .direct-welcome>small { display:flex; align-items:center; justify-content:center; color:var(--chat-muted); gap:6px; font-size:13px }
 .direct-welcome>small svg { width:15px; height:15px }
 @container chat-screen (width < 900px) {

@@ -5,6 +5,7 @@ import { call } from './api.js'
 import { fillPhrase } from './phrases.js'
 import {createSendCoordinator} from './send-coordinator.mjs'
 import {checkReceipt} from './workbench-state.mjs'
+import {translationIssues} from './translation-check.js'
 
 // Only offer shortcuts on an empty draft. A selection still goes through
 // the regular editor, draft conflict handling and send action.
@@ -137,15 +138,18 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
   return {pending,submit,coordinator}
 }
 
-export function EnableReplies({connection,busy,close,submit,direct=false,media=false,upgrade=false,requireFiles=false,error}) {
+export function EnableReplies({connection,busy,close,submit,direct=false,media=false,upgrade=false,requireFiles=false,previewText=false,error}) {
   const [checked,setChecked]=useState(false)
   const [files,setFiles]=useState(false)
   const title=upgrade?'开启附件发送':'开启在线回复'
+  const quick=direct&&previewText&&!requireFiles&&!upgrade&&!files
   return <Modal title={title} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?'仅限本次接收范围内已关联的客户，不会回传已读。':'授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
-      <p>授权不会发送现有草稿。{direct?'点击发送或按回车先预览，核对后再发送。':'点击发送或按回车直接发出，Shift + 回车换行。'}</p>
-      {upgrade?<small>文字回复已开启。</small>:<label><input type="checkbox" checked={checked} disabled={busy}
+      <p>{quick?'开启本次文字回复后会预览当前草稿。每条消息都要你确认才会发出。':
+        direct?'授权不会发送现有草稿。点击发送或按回车先预览，核对后再发送。':
+        '授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。'}</p>
+      {upgrade?<small>文字回复已开启。</small>:!quick&&<label><input type="checkbox" checked={checked} disabled={busy}
         onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>}
       {direct&&media&&<>
         <label><input type="checkbox" checked={files} disabled={busy}
@@ -155,8 +159,8 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
       {error&&<small role="alert">{error}</small>}
       <div class="form-actions">
         <button class="btn" disabled={busy} onClick={close}>返回会话</button>
-        <button class="btn primary" disabled={busy||!upgrade&&!checked||requireFiles&&!files}
-          onClick={()=>submit(direct&&media&&files)}>{title}</button>
+        <button class="btn primary" disabled={busy||!quick&&!upgrade&&!checked||requireFiles&&!files}
+          onClick={()=>submit(direct&&media&&files)}>{quick?'开启本次回复并预览':title}</button>
       </div>
     </div>
   </Modal>
@@ -169,6 +173,11 @@ export function OnlineSend({item,busy,close,manage,submit,children}) {
   const {proof,preview,reason,outcome}=item
   const label=proof.role==='third'?'三方账号':'助理'
   const previous=preview?.unconfirmedAt
+  // Only an ordinary direct text preview can use its final action as the
+  // acknowledgment. A warning, repeat, file or phone reconciliation stays explicit.
+  const simple=item.directText&&item.approval&&preview&&!previous&&!preview.repeatAt&&
+    !preview.change&&!preview.filename&&!proof.expectedFile&&
+    (!proof.outgoingText||!translationIssues(proof.expectedDraft,proof.outgoingText).length)
   return <Modal title={previous?'核对上次发送':'在线发送一条回复'} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       {!preview?<><p role="status">{reason}</p>
@@ -208,13 +217,13 @@ export function OnlineSend({item,busy,close,manage,submit,children}) {
             <label><input type="checkbox" disabled={busy} checked={repeat}
               onChange={e=>setRepeat(e.currentTarget.checked)}/>我已核对聊天记录，仍需重复发送</label>
           </div>}
-          <label><input type="checkbox" disabled={busy||previous&&!verified} checked={checked}
-            onChange={e=>setChecked(e.currentTarget.checked)}/>我已核对发件账号、收件号码和内容</label>
+          {!simple&&<label><input type="checkbox" disabled={busy||previous&&!verified} checked={checked}
+            onChange={e=>setChecked(e.currentTarget.checked)}/>我已核对发件账号、收件号码和内容</label>}
           <small role="status">{previous?'不确定时请保留草稿，稍后再核对。':busy?'正在向平台提交，请勿重复操作。':'确认后，这条回复将发给对方。送达及已读状态以平台回执为准。'}</small>
         </>}
         <div class="form-actions">
           <button class="btn" disabled={busy} onClick={close}>{outcome?'返回会话':'保留草稿'}</button>
-          {!outcome&&<button class="btn primary" disabled={busy||!checked||!!preview.repeatAt&&!repeat} onClick={()=>submit(verified,repeat)}>
+          {!outcome&&<button class="btn primary" disabled={busy||!simple&&!checked||!!preview.repeatAt&&!repeat} onClick={()=>submit(verified,repeat)}>
             {!previous&&<Send/>}{previous?'登记结果':busy?'发送中…':'确认发送这一条'}
           </button>}
         </div>

@@ -107,6 +107,7 @@ def check(context, server, home, runtime, shots=None):
             reply.fill("请确认 1,200。")
             expect(preview).to_have_value(server.answer)
             expect(chat.get_by_text("请核对数字和链接", exact=True)).to_be_visible()
+            expect(chat.get_by_role("button", name="在线发送", exact=True)).to_be_disabled()
             server.answer = "Confirme 1,200."
             language.select_option("西班牙语")
             expect(preview).to_have_value(server.answer)
@@ -129,16 +130,13 @@ def check(context, server, home, runtime, shots=None):
         reply.dispatch_event("keydown", dict(key="Enter", code="Enter", isComposing=True, bubbles=True))
         expect(modal).not_to_be_visible()
         click("在线发送")
-        modal.get_by_label("允许本次连接逐条发送").check()
-        click("开启在线回复",modal)
-        expect(modal).not_to_be_visible()
-        assert not dev.commands("send")
-        click("在线发送")
+        expect(modal.get_by_label("允许本次连接逐条发送")).to_have_count(0)
+        click("开启本次回复并预览",modal)
         expect(modal.get_by_label("待发送内容")).to_have_value(expected)
         assert not dev.commands("send")
         if shots:
             page.screenshot(animations="disabled", path=str(shots / "workbench-confirm.png"))
-        modal.get_by_label("我已核对发件账号、收件号码和内容").check()
+        expect(modal.get_by_label("我已核对发件账号、收件号码和内容")).to_have_count(0)
         click("确认发送这一条",modal)
         # Let Playwright continue to serve the bridge while waiting for the helper.
         for _ in range(120):

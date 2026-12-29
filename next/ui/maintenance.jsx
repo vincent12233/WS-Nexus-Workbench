@@ -10,11 +10,12 @@ import { MoreActions } from './library/more-actions.jsx'
 import { Files, Vault, Radio, Search, Lock, History, RotateCcw, UserPlus, Monitor, Messages, Support, Crown, Partner,
   Shield, Review, FileUp } from './icons.js'
 import Pencil from '~icons/tabler/pencil'
+import Scan from '~icons/tabler/qrcode'
 import Pause from '~icons/tabler/player-pause'
 import Trash from '~icons/tabler/trash'
 import FileDown from '~icons/tabler/file-download'
 import { call, trial } from './api.js'
-import { ActiveConnections, DeviceImport, QuickSummary } from './device.jsx'
+import { ActiveConnections, DeviceImport, QuickSummary, PrivateFiles } from './device.jsx'
 import { pairingVisible } from './connection-picker.jsx'
 import { fileData } from './customers.jsx'
 import { ConnectionCheck } from './connection-check.jsx'
@@ -685,8 +686,10 @@ function Retention(props) {
 const quickRoles=[['assistant','普通助理','客户私聊'],['support','客服群聊','自动接收全部群'],['vip','VIP 群聊','自动接收全部群'],['third','三方','独立私聊']]
 
 export function AddWhatsApp(props){
-  const {close,go,refresh,notify,demo}=props
+  const {close,go,refresh,notify,demo,onRegistered}=props
+  const direct=window.nexusWorkbenchMode==='direct'&&!window.nexusChromeChat
   const [role,choose]=useState(quickRoles.some(([id])=>id===props.defaultRole)?props.defaultRole:'assistant')
+  const [files,setFiles]=useState(false)
   const [device,open]=useState(null)
   const [problem,warn]=useState('')
   const [busy,working]=useState(false)
@@ -706,31 +709,52 @@ export function AddWhatsApp(props){
     const job=attempt.current={visible:true}
     working(true);warn('')
     try{
-      const row=await call('desk.newWhatsApp',{role,confirm:true})
+      const receivePrivateFiles=direct&&role==='assistant'&&files
+      const row=await call('desk.newWhatsApp',{role,confirm:true,...onRegistered&&{firstAssistant:true},
+        ...receivePrivateFiles&&{receivePrivateFiles:true}})
       if(attempt.current!==job)return
-      open({...row,quickStart:job.visible&&pairingVisible()})
+      const quickStart=job.visible&&pairingVisible()
+      const device={...row,quickStart,quickFiles:quickStart&&receivePrivateFiles}
+      if(onRegistered)onRegistered(device)
+      else open(device)
       refresh().catch(e=>notify(e.message))
     }catch(e){if(attempt.current===job)warn(e.message)}
     finally{if(attempt.current===job){working(false);attempt.current=null}}
   }
   if(demo||trial)return null
   if(device)return <DeviceImport {...props} row={device}/>
-  return <Modal title="添加 WhatsApp" close={()=>{if(!busy)close()}}>
-    <div class="mt-stack">
-      <strong>选择账号用途</strong>
-      <div class="wa-roles" role="group" aria-label="WhatsApp 账号用途">
+  const roles=<div class="wa-roles" role="group" aria-label="WhatsApp 账号用途">
         {quickRoles.map(([value,label,note])=>{
           const Icon=roleIcons[value]
           return <button key={value} aria-pressed={role===value} aria-label={label} disabled={busy}
-            onClick={()=>{choose(value);warn('')}}><Icon/><span>{label}<small>{note}</small></span></button>
+            onClick={()=>{choose(value);setFiles(false);warn('')}}><Icon/><span>{label}<small>{note}</small></span></button>
         })}
       </div>
-      <QuickSummary role={role}/>
-      <p class="mt-hint">点击扫码即同意上述范围，系统将登记独立编号。取消扫码后可在账号管理继续登录或删除该编号。</p>
-      {problem&&error(problem)}
+  const manual=<button class="link" disabled={busy} onClick={()=>{close();go('accounts',{tab:'accounts',newAccount:true,role})}}>手动登记或添加监控号</button>
+  const options=<>
+    <QuickSummary role={role} media={files}/>
+    {direct&&role==='assistant'&&<PrivateFiles checked={files} change={setFiles} disabled={busy}/>}
+    {problem&&error(problem)}
+  </>
+  if(onRegistered)return <div class="wa-fast wa-first">
+    {options}
+    <div class="direct-cta">
+      <button class="btn primary" aria-label="登录 WhatsApp 并同步私聊" disabled={busy} onClick={add}>
+        <Scan/>{busy?'正在准备…':'扫码登录'}</button>
+      <button class="link" disabled={busy} onClick={props.other}>其他账号</button>
+    </div>
+  </div>
+  return <Modal title="添加 WhatsApp" close={()=>{if(!busy)close()}}>
+    <div class={direct?'mt-stack wa-setup':'mt-stack'}>
+      {direct?<details class="wa-more">
+        <summary>账号用途 · {quickRoles.find(([id])=>id===role)[2]}</summary>
+        {roles}{manual}
+      </details>:<><strong>选择账号用途</strong>{roles}</>}
+      {options}
+      {!direct&&<p class="mt-hint">点击扫码即同意上述范围，系统将登记独立编号。取消扫码后可在账号管理继续登录或删除该编号。</p>}
       <div class="form-actions">
-        <button class="link" disabled={busy} onClick={()=>{close();go('accounts',{tab:'accounts',newAccount:true,role})}}>手动登记或添加监控号</button>
-        <button class="btn primary" disabled={busy} onClick={add}>{busy?'正在登记…':'扫码登录 WhatsApp'}</button>
+        {!direct&&manual}
+        <button class="btn primary" disabled={busy} onClick={add}>{direct&&<Scan/>}{busy?'正在登记…':'扫码登录 WhatsApp'}</button>
       </div>
     </div>
   </Modal>

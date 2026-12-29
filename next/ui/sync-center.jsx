@@ -215,7 +215,43 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
   </article>
 }
 
-export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false}){
+function AccountSetting({item,setup,inspect,details}){
+  const {device,account,generation,role,room,status,connected,outgoing,alert}=item
+  const [saving,save]=useState(false)
+  const [error,warn]=useState('')
+  const resume=device?.transport==='device'&&device.background&&device.phase==='online'
+  const range=!device?'':room?device.allRooms?'全部群聊':'指定群聊':
+    device.peer?'指定号码':device.followCustomers?'客户中心':device.knownOnly?'已有会话':
+      device.includeArchived?'全部私聊':'未归档私聊'
+  async function change(enabled){
+    if(!resume||saving||enabled===!!device.autoResume)return
+    save(true);warn('')
+    try{
+      await call('device.autoResume',{account,role,generation,ticket:device.ticket,enabled,confirm:true})
+      window.dispatchEvent(new Event('nexus-devices'))
+    }catch(e){warn(e.message)}
+    finally{save(false)}
+  }
+  return <article class="wa-setting" data-sync-account={account}>
+    <div class="wa-setting-row">
+      <strong><bdi>{boxNames[role]} · {account}</bdi></strong>
+      <span data-online={connected}>{status}</span>
+      {device?<button class="link" onClick={()=>inspect(role,account)}>查看聊天</button>:
+        <button class="link" onClick={()=>setup({role,account,generation})}>继续登录</button>}
+    </div>
+    {device&&<div class="wa-setting-row">
+      <small>{range}{!room&&(device.media?' · 含附件':' · 仅文字')}</small>
+      {resume&&<label>自动恢复接收<input type="checkbox" role="switch" aria-label={account+' 自动恢复接收'}
+        checked={!!device.autoResume} disabled={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
+    </div>}
+    {(alert||outgoing)&&<button type="button" class="link" onClick={details}>
+      {outgoing||item.health.description||'有消息需要核对'} · 查看详情</button>}
+    {error&&<small role="alert">{error}</small>}
+  </article>
+}
+
+export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup}){
+  const [advanced,expand]=useState(sends||!setup)
   const [snapshot,update]=useState(null)
   const [filter,choose]=useState(sends?'sends':'all')
   const withFailures=filter==='sends'
@@ -249,8 +285,28 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
   }
   const rows=all.filter(a=>matchesSyncFilter(a,filter)&&
     (!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term)))
+  if(!advanced)return <Modal title="消息设置" close={close}>
+    <section class="wa-settings">
+      <p>切换账号时，其他账号会继续接收消息。开启自动恢复后，下次解锁会沿用原接收范围，发送仍需确认。</p>
+      {error?<p role="alert">{error} <button class="link" onClick={()=>reload(n=>n+1)}>重试</button></p>:
+        loading?<p role="status">正在读取账号…</p>:
+        !all.length?<p>登录后可在这里管理每个账号。</p>:<>
+          {all.length>5&&<label class="find"><Search/><SearchInput type="search" aria-label="搜索账号"
+            placeholder="搜索账号" value={query} onInput={e=>search(e.currentTarget.value)}/></label>}
+          {all.filter(a=>all.length<=5||!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term))
+            .map(item=><AccountSetting key={JSON.stringify([item.role,item.account,item.generation,item.device?.ticket])}
+              {...{item,setup,inspect}} details={()=>{choose('all');search(item.account);expand(true)}}/>)}
+          {all.length>5&&!rows.length&&<p role="status">未找到匹配账号</p>}
+        </>}
+      <div class="wa-setting-row">
+        <button class="link" onClick={()=>{choose('all');search('');expand(true)}}>同步详情与排查</button>
+        <button class="btn primary" onClick={()=>setup('new')}>添加账号</button>
+      </div>
+    </section>
+  </Modal>
   return <Modal title="消息同步中心" wide close={close}>
     <section class="sync-hub">
+      {setup&&<button class="link" onClick={()=>{choose('all');search('');expand(false)}}>返回消息设置</button>}
       <div class="sync-head">
         {accounts&&<><strong><Radio/>{all.filter(a=>a.connected).length} / {all.length} 已连接</strong>
           <span>{all.filter(a=>a.ready).length} 个接收就绪</span>

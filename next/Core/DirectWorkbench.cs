@@ -15,6 +15,11 @@ internal static class DirectWorkbench
     {
         if(action.StartsWith("web.",StringComparison.Ordinal) || action.StartsWith("cache.",StringComparison.Ordinal))
             throw new InvalidOperationException(NoChrome);
+        if(action=="workbench.fileContact")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.FileContact(db,args);
+        }
         if(action=="assistant.file" && args.Flag("draft"))
         {
             if(args.Flag("remove") && restarting)throw new InvalidOperationException(Restart);

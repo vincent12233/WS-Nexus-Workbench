@@ -1299,20 +1299,11 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const threadRef={role,account:contact.account,generation,kind:'thread',target:threadId}
   const directSender=direct&&activeSender(threadRef,device)
   const [awaitingGrant,waitForGrant]=useState(null)
-  useEffect(()=>{
-    if(!awaitingGrant)return
-    if(device?.ticket!==awaitingGrant.ticket||device?.send&&(!awaitingGrant.files||device.sendFiles)){
-      waitForGrant(null);return
-    }
-    const timer=setTimeout(()=>{
-      waitForGrant(null)
-      notify('发送授权尚未同步，请核对连接状态。')
-    },8000)
-    return ()=>clearTimeout(timer)
-  },[awaitingGrant,device?.send,device?.sendFiles,device?.ticket])
-  const directReady=directSender&&active!==false&&!awaitingGrant&&!drawer&&!panel&&!transfer
+  const grantReady=awaitingGrant&&device?.ticket===awaitingGrant.ticket&&device.send&&(!awaitingGrant.files||device.sendFiles)
+  const directReady=directSender&&active!==false&&(!awaitingGrant||grantReady)&&!drawer&&!panel&&!transfer
   const fileGrant=directReady&&device.media&&device.send&&device.sendFiles
   const fileDraft=direct&&drafts.file
+  const directText=directSender&&!fileDraft&&!reconciling&&!history?.deliveryWarning
   const fileScope=direct?{role,generation,phone:contact.phone}:null
   const canSelect=directReady&&canReview&&!tool&&!fileOpen&&!drafts.file&&!quoted&&!reconciling
   const canAttach=direct?canSelect&&fileGrant:!backupDevice(device)&&replying&&canReview&&!drafts.file&&!quoted
@@ -1629,7 +1620,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   }
   function openGrant(requireFiles=false){
     const {ticket,approval,account,phone}=device
-    setTool({epoch:sendEpoch.current,requireFiles,upgrade:direct&&!!device.send,
+    setTool({epoch:sendEpoch.current,requireFiles,upgrade:direct&&!!device.send,previewText:directText&&!requireFiles&&canPrepare,
       enable:{role,ticket,approval,account,phone,peer:contact.phone,...direct&&{generation,threadId,customerId:contact.id}}})
   }
   function needFileGrant(){
@@ -1723,6 +1714,13 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       cancelApproval()
     }
   },[])
+  // The only expected change during text authorization is sendTicket becoming
+  // available. Even a draft edit followed by Undo invalidates this identity.
+  const sendContext=useMemo(()=>({}),[contact.phone,contact.account,contact.lastId,version,quoted?.id,
+    history?.generation,history?.readOnly,draft,drafts.file?.token,!!drafts.notice,replying,drawer,panel,
+    directSender,direct&&active,direct&&device?.ticket,direct&&device?.approval,direct&&device?.phone,
+    direct&&device?.sendFiles,direct&&device?.media,captionApproved,direct&&history?.deliveryWarning,
+    direct&&history?.pendingReply,choice?.mode,choice?.language,outgoing])
   useLayoutEffect(()=>{
     sendEpoch.current++
     if(direct&&(approval.current||tool?.enable)){
@@ -1732,11 +1730,28 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         notify('发件账号、会话或草稿已变化，请重新核对。')
       }
     }
-  },[sendTicket,contact.phone,contact.account,contact.lastId,version,quoted?.id,
-    history?.generation,history?.readOnly,draft,drafts.file?.token,!!drafts.notice,replying,drawer,panel,
-    directSender,direct&&active,direct&&device?.ticket,direct&&device?.approval,direct&&device?.phone,
-    direct&&device?.sendFiles,direct&&device?.media,captionApproved,
-    direct&&history?.pendingReply,choice?.mode,choice?.language,outgoing])
+  },[sendTicket,sendContext])
+  useLayoutEffect(()=>{
+    if(!awaitingGrant)return
+    const {ticket,context,epoch,expires}=awaitingGrant
+    if(device?.ticket!==ticket||context&&context!==sendContext){
+      waitForGrant(null)
+      return
+    }
+    if(grantReady&&!busy){
+      waitForGrant(null)
+      // Both the grant response and the refreshed device list must agree.
+      // Consume this once, with no queued retry and no call to send.start.
+      if(context&&directText&&canPrepare&&!tool&&sendEpoch.current===epoch+1&&
+          Date.now()<expires&&!document.hidden)prepareOnline()
+      return
+    }
+    const timer=setTimeout(()=>{
+      waitForGrant(null)
+      notify('发送授权尚未同步，请核对连接状态。')
+    },Math.max(0,expires-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[awaitingGrant,grantReady,device?.ticket,sendContext,busy])
   function enableReplies(files){
     run(async()=>{
       if(direct&&(!directReady||!canReview||tool.epoch!==sendEpoch.current||
@@ -1744,8 +1759,13 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         setTool(null)
         throw Error('接收账号或会话已变化，请重新开启回复。')
       }
+      const previewText=tool.previewText&&!files
+      const expires=Date.now()+8000
       try{
-        await call('device.enableSend',{...tool.enable,...files&&{sendFiles:true},confirm:true})
+        const granted=await call('device.enableSend',{...tool.enable,...files&&{sendFiles:true},confirm:true})
+        if(previewText&&(!activeSender(threadRef,granted)||!granted.send||granted.sendFiles||
+            granted.ticket!==device.ticket||granted.phone!==device.phone||granted.approval!==device.approval))
+          throw Error('发送授权与当前账号不一致，请重新核对。')
       }catch(error){
         if(!direct)throw error
         if(mounted.current)setTool(current=>current===tool?{...tool,error:error.message}:current)
@@ -1753,8 +1773,9 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       }
       window.dispatchEvent(new Event('nexus-devices'))
       if(direct&&!mounted.current)return
-      if(direct)waitForGrant({ticket:tool.enable.ticket,files})
+      if(direct)waitForGrant({ticket:tool.enable.ticket,files,expires,epoch:tool.epoch,context:previewText?sendContext:null})
       setTool(null)
+      if(previewText)return
       notify(files?'已开启附件发送，草稿未发送。请先预览并核对。':
         direct?'已开启文字回复，草稿未发送。请先预览并核对。':'已开启回复，草稿未发送。点击发送或按回车直接发送。',true)
     })
@@ -1783,7 +1804,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         if(epoch!==sendEpoch.current)throw Error('连接、会话或草稿已变化，未发送。')
         if(direct&&preview)checkPreview(proof,preview,sender,reconciling,drafts.file)
         local.clear()
-        const item={proof,preview,reason,sendTicket,approval:lease,language:choice?.language}
+        const item={proof,preview,reason,sendTicket,approval:lease,language:choice?.language,directText}
         if(direct||!preview||preview.unconfirmedAt||preview.repeatAt){
           setTool({online:item})
           held=!!lease&&!!preview
@@ -2129,7 +2150,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         refresh().catch(e=>notify(e.message))
       }}
       authorized={async()=>{setExtra(await call('assistant.tools',identity));await refresh()}} close={()=>setTool(null)}/>:
-    tool?.enable?<EnableReplies direct={direct} connection={tool.enable} busy={busy} close={()=>setTool(null)}
+    tool?.enable?<EnableReplies direct={direct} connection={tool.enable} busy={busy} close={()=>setTool(null)} previewText={tool.previewText}
       submit={enableReplies} media={direct&&device?.media} requireFiles={tool.requireFiles} upgrade={tool.upgrade} error={tool.error}/>:
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>{cancelApproval();setTool(null)}}
       manage={()=>{cancelApproval();setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}>
@@ -2361,6 +2382,38 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction
   const compose=!direct&&page?.composer&&!page.deleted&&!demo&&!trial
   const sending=transfers.pending.some(t=>t.account===account&&t.phone===phone&&!t.threadId)
+  const [review,setReview]=useState(null)
+  const filing=useRef(null)
+  const source=direct&&role==='assistant'&&active&&latest&&!linked&&!preview&&!sending&&
+    page?.composer?.canSend&&!page.deleted&&device?.background&&device.transport==='device'&&
+    device.engine==='baileys'&&device.phase==='online'&&!device.archiveWaiting&&
+    device.generation===page.composer.generation&&device.phone&&device.ticket&&
+    page.rows.findLast(row=>!row.outgoing&&!row.threadId&&!row.cleared&&row.external.startsWith('wa:'))
+  const proof=source&&{account,role,phone,sourceId:source.id,latestPendingId:page.latestPendingId,
+    ticket:device.ticket,approval:device.approval,generation:device.generation,expectedSender:device.phone}
+  const filingKey=proof?JSON.stringify(proof):''
+  useLayoutEffect(()=>{
+    function discard(){filing.current=null;setReview(null)}
+    discard()
+    if(!filingKey)return
+    window.addEventListener('nexus-lock',discard)
+    return ()=>{filing.current=null;window.removeEventListener('nexus-lock',discard)}
+  },[filingKey])
+  function closeReview(){if(!filing.current)setReview(null)}
+  async function fileContact(){
+    if(!proof||!review||review.key!==filingKey||filing.current||stop.current)return
+    filing.current=review
+    setReview({...review,saving:true})
+    try{
+      const result=await call('workbench.fileContact',{...proof,name:review.name.trim(),confirm:true})
+      if(stop.current||filing.current!==review)return
+      openChat(result.threadId)
+    }catch(e){
+      if(stop.current||filing.current!==review)return
+      setReview(null)
+      notify(e.message)
+    }finally{if(filing.current===review)filing.current=null}
+  }
   useReadingPosition(positions,readingKey,scroller,!!page?.rows&&!offset&&!page.loading&&!text&&!direction,bottom,boundary.current)
   useLayoutEffect(()=>{
     if(sending&&latest){
@@ -2449,19 +2502,33 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     </div>:
     page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
     direct?<div class="direct-pending">
-      <ReadOnlyDraft reason="此号码尚未关联客户，当前仅可查阅。" draft={page?.composer?.draft}/>
+      {page?.composer?.draft?<div style={{flexBasis:'100%'}}><ReadOnlyDraft reason="此号码尚未关联客户，当前仅可查阅。" draft={page.composer.draft}/></div>:
+        <span role="status">此号码尚未关联客户，当前仅可查阅。</span>}
+      {proof&&<button type="button" class="btn" onClick={()=>setReview({key:filingKey,name:''})}>建档并打开会话<ArrowRight/></button>}
       <button class="btn" onClick={()=>go('customers',{q:phone,tab:'主档'})}>核对客户<ArrowRight/></button>
     </div>:
     compose?<WaitingComposer key={page.composer.generation}
       {...{role,account,phone,lastPendingId,directoryGeneration,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
       page?.latestPendingId?<div class="chat-waiting">请在桌面工作区连接{privateLabel(role)}后回复</div>:null}
+    {proof&&review?.key===filingKey&&<Modal title="核对号码并建档" close={closeReview}>
+      <div class="mt-stack">
+        <div>助理 <bdi>{account}</bdi>（<bdi dir="ltr">{device.phone}</bdi>）收到来自 <strong><bdi dir="ltr">{phone}</bdi></strong> 的私聊。</div>
+        <div>确认后将新建客户档案，关联并打开此会话。不会发送消息。</div>
+        <label class="field">客户姓名（可选）<input maxLength={120} placeholder="留空使用来信号码" disabled={review.saving}
+          value={review.name} onInput={e=>setReview({...review,name:e.currentTarget.value})}/></label>
+        <div class="form-actions">
+          <button type="button" class="btn" disabled={review.saving} onClick={closeReview}>取消</button>
+          <button type="button" class="btn primary" disabled={review.saving} onClick={fileContact}>{review.saving?'正在建档…':'确认建档并打开会话'}</button>
+        </div>
+      </div>
+    </Modal>}
     {preview&&<Modal title={preview.filename} close={()=>setPreview(null)}>
       <Attachment waiting={{account,phone}} id={preview.id}/>
     </Modal>}
   </section>
 }
 
-function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
+function ChatLogin({direct,role='assistant',account,generation,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
   const [rows,setRows]=useState(null)
   const [adding,add]=useState(false)
   const [device,setDevice]=useState(null)
@@ -2477,7 +2544,8 @@ function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,cl
       // A completed device.stop may still be visible until the next device.list poll.
       const available=rows.filter(r=>r.role===role&&r.binding&&r.enabled&&r.scope==='all'&&
         (!account||r.code===account)&&!connections.rows.some(c=>c.account===r.code&&c.ticket!==stoppedTicket))
-      if(available.length===1)setDevice(available[0])
+      if(generation&&(available.length!==1||available[0].generation!==generation))setError('账号或连接已变化，请重新查看消息设置。')
+      else if(available.length===1)setDevice(available[0])
       else setRows(available)
     }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
@@ -2486,7 +2554,7 @@ function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,cl
   if(direct&&(adding||(!account&&rows?.length===0&&!error)))return <AddWhatsApp fromChat defaultRole={role} {...{close,go,refresh,notify}}/>
   if(allRoles)return <Modal title="关联设备" close={close}>
     <div class="mt-stack inbox-connect">
-      <p>{direct?'选择要接收消息的账号。登录后默认仅接收，可在已关联的助理私聊单独开启回复和附件发送。':'选择要接收消息的账号。每个账号只用一种连接，回复沿用收信账号。'}</p>
+      <p>{direct?'选择账号继续登录。已连接的账号会保持在线。':'选择要接收消息的账号。每个账号只用一种连接，回复沿用收信账号。'}</p>
       {error?<p role="alert">{error}</p>:!rows?<p>正在读取账号…</p>:!rows.length?
         <p>请先在账号管理中绑定账号并授权接收。</p>:
         Object.entries(boxNames).map(([key,title])=>{
@@ -2495,7 +2563,7 @@ function ChatLogin({direct,role='assistant',account,stoppedTicket,connections,cl
             const current=connections.rows.find(c=>c.account===r.code)
             return <button key={r.code} class="row" data-connect-account={r.code} disabled={!!current} onClick={()=>setDevice(r)}>
               <bdi>{r.nickname||r.binding} · {r.code}</bdi>
-              <small>{current?'已有连接':r.transport==='device'?'内置扫码':'本机 WAHA'}</small>
+              <small>{current?'已有连接':r.transport==='device'?r.phoneTail?'继续登录 · 尾号 '+r.phoneTail:'扫码登录':'本机 WAHA'}</small>
             </button>
           })}</section>
         })}
@@ -2894,13 +2962,14 @@ function ChatInbox(props) {
     switchThird={()=>{setDrawer('');setUnlinked(null);setLocalThird(!localThird);setPaused(false);switchTo('third','')}}
     chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>}
     {syncOpen&&active&&<SyncCenter sends={syncOpen==='sends'} connections={props.connections} notify={props.notify} close={()=>setSyncOpen(false)}
+      setup={props.direct?target=>{setSyncOpen(false);connect(target)}:null}
       openThread={(id,messageId,customerId,account)=>{
         setSyncOpen(false);setJump(messageId?{threadId:id,messageId,customerId,account}:null);openChat(id,true)
       }}
       go={(...args)=>{setSyncOpen(false);props.go(...args)}} connect={()=>{setSyncOpen(false);connect(true)}}
       inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
     {connecting&&active&&(connecting==='new'?<AddWhatsApp {...props} fromChat defaultRole={role} close={()=>connect(false)}/>:
-      <ChatLogin {...props} allRoles overview={overview} close={()=>connect(false)}/>)}</>
+      <ChatLogin {...props} allRoles={connecting===true} {...(connecting===true?{}:connecting)} overview={overview} close={()=>connect(false)}/>)}</>
   function openRow(key,row,account){
       setDrawer('');setJump(null)
       if(key==='assistant'||key==='third'&&!row?.local){
@@ -2922,7 +2991,9 @@ function ChatInbox(props) {
     isCurrent={c=>c.role===role&&!paused&&(c.unlinked?unlinked?.account===c.account&&unlinked.phone===c.phone:
       c.threadId?current?.threadId===c.threadId:!privateBox&&roomId===c.id&&seat.account===c.account)}/>
   const workspace='chat-workspace'+(unified?' is-unified':'')+(props.direct?' direct-desk':'')
-  const emptyFeed=directTools?<DirectWelcome {...{showList,role}} connections={props.connections} account={filters.account}
+  const firstLogin=directTools&&role==='assistant'&&!filters.account&&props.accounts&&!props.accounts.some(a=>a.name!=='监控号')&&
+    <AddWhatsApp {...props} fromChat defaultRole="assistant" onRegistered={device=>setLogin({device})} other={directTools.add}/>
+  const emptyFeed=directTools?<DirectWelcome {...{showList,role,firstLogin}} connections={props.connections} account={filters.account}
     manage={directTools.manage} sync={directTools.sync} login={()=>privateBox?setLogin({account:filters.account}):connect(true)}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}
     <RoomDesk {...{unifiedList,emptyFeed,positions,thirdLink,notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
@@ -2935,7 +3006,8 @@ function ChatInbox(props) {
     {current&&!paused&&!collapsed&&<Divider key={'profile/'+current.threadId+'/'+current.id} side="profile" label="客户资料宽度" configure={configure}/>}
     {drawer && <button class="chat-scrim" onClick={()=>setDrawer('')} aria-label="关闭浮层"/>}
     {translator&&<InlineTranslation item={translator} close={()=>translate(null)} saved={saved} go={props.go} notify={props.notify}/>}
-    {login&&<ChatLogin {...props} role={role} account={login.account??seat.account} stoppedTicket={login.stoppedTicket} close={()=>setLogin(false)}/>}
+    {login?.device?<DeviceImport {...props} fromChat row={login.device} close={()=>setLogin(false)}/>:
+      login&&<ChatLogin {...props} role={role} account={login.account??seat.account} stoppedTicket={login.stoppedTicket} close={()=>setLogin(false)}/>}
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
