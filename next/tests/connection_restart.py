@@ -10,7 +10,6 @@ from device import CONTACT, SELF as PERSONAL, grant, poll, rejected
 from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
 from direct_groups import FAKE, Fixture, bind, open_seat
-from embedded_engine_ui import NATIVE
 from group_monitor_order import Monitor
 from group_sync import FIRST, GRANT, SELF as MONITOR
 from seat_online import SELF, wait, watch
@@ -163,7 +162,8 @@ CASES = dict(monitoring=monitoring, private=private, rooms=rooms, unapproved=una
 
 
 def run(name):
-    with temporary_device(STOPS, native=NATIVE) as runtime, TemporaryDirectory() as home:
+    # These scenarios use the primary direct connection, including the monitor.
+    with temporary_device(STOPS) as runtime, TemporaryDirectory() as home:
         if name == "slow_unlock":
             slow_unlock(home, runtime)
         else:

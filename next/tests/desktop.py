@@ -1,4 +1,4 @@
-"""Linux smoke test of the desktop UI + actual .NET pipe and SQLCipher. Uses disposable data only."""
+"""Desktop UI + actual .NET pipe and SQLCipher. Uses disposable data only."""
 import os
 import shutil
 import subprocess
@@ -52,6 +52,7 @@ def connect(context, tmp, secure=False, *, test_command=None):
     page.evaluate("""() => {
       window.dispatch = request => window.bridgeLine(JSON.stringify(request)).then(JSON.parse)
       let reply
+      window.chrome ??= {}
       window.chrome.webview = {
         addEventListener: (name, receive) => {reply=receive},
         postMessage: request => window.dispatch(request).then(data => reply({data}))
@@ -205,8 +206,17 @@ def check(context, tmp, first):
         process.stdin.close()
         process.wait(timeout=10)
 
-if not sys.platform.startswith("linux"):
-    raise SystemExit("This test isolates Linux HOME and XDG_DATA_HOME. Use the platform-specific checks elsewhere.")
+if sys.platform == "win32":
+    # Refuse stale Windows builds that would ignore XDG_DATA_HOME. No workspace
+    # command may be sent to the pipe until the test-only launcher identifies itself.
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = subprocess.run(
+            ["dotnet", str(bridge), "--check-test-home"], input="", capture_output=True,
+            env={**os.environ, "HOME": tmp, "XDG_DATA_HOME": tmp}, cwd=tmp, encoding="utf8", timeout=15)
+        if probe.returncode or probe.stdout.strip() != "WSNexus isolated Windows Bridge/1":
+            raise SystemExit("Build the isolated Windows test Bridge before running desktop tests.")
+elif not sys.platform.startswith("linux"):
+    raise SystemExit("Use the platform-specific checks on this system.")
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))

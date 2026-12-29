@@ -1,4 +1,5 @@
 """Exercise the linked-device pipe with a synthetic local process in a disposable Bridge copy."""
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from shutil import copyfile, copytree, ignore_patterns, which
@@ -284,7 +285,9 @@ def fake_launcher(base, bridge, source=FAKE, native=None):
     copyfile(build / bridge.name, bridge)
     runtime = bridge.parent / 'Device'
     copytree(build / 'Device', runtime)
-    (runtime / 'node').symlink_to(which('node'))
+    # The launcher only uses this symlink on Linux.
+    if sys.platform.startswith('linux'):
+        (runtime / 'node').symlink_to(which('node'))
     return runtime
 
 

@@ -9,10 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
-if not sys.platform.startswith("linux"):
-    raise SystemExit("Only Linux HOME/XDG isolation is supported for this test.")
-
-bridge = Path(__file__).resolve().parents[1] / "Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
+if sys.platform == "win32":
+    from desktop import bridge  # Verifies that this build enforces temporary workspaces.
+elif sys.platform.startswith("linux"):
+    bridge = Path(__file__).resolve().parents[1] / "Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
+else:
+    raise SystemExit("Use the platform-specific checks on this system.")
 
 
 class Window:

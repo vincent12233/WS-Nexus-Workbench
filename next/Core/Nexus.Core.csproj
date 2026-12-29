@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup><InternalsVisibleTo Include="Nexus.Checks" /><InternalsVisibleTo Include="Nexus.Windows" /></ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Nexus.Checks" />
+    <InternalsVisibleTo Include="Nexus.Windows" />
+    <InternalsVisibleTo Include="Nexus.Bridge" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../Assets/ReleaseSigner.cer" LogicalName="Nexus.ReleaseSigner" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
