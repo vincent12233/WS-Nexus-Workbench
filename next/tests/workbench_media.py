@@ -1,0 +1,203 @@
+"""Real workbench, private workspace and device protocol, with synthetic messages only."""
+from argparse import ArgumentParser
+from base64 import b64decode, b64encode
+from pathlib import Path
+from shutil import which
+from tempfile import TemporaryDirectory
+from time import time
+
+from playwright.sync_api import expect, sync_playwright
+from capture import PASSWORD, workspace
+from device import CONTACT, SELF, grant, poll
+from device_direct import temporary_device
+from device_history import HistoryDevice, seed_private
+from private_submission import HELD
+from workbench_modes import workbench
+
+PNG = (Path(__file__).resolve().parents[2] / "Assets/NotificationLogo.png").read_bytes()
+
+
+def check(context, home, runtime, shots):
+    with workspace(home, create=True) as call:
+        target = seed_private(call)
+        call("assistant.authorize", account="A", archive=True, media=True)
+        call("workspace.record", threadId=target["threadId"], text="上次咨询了样品。", outgoing=False)
+        HistoryDevice(runtime).profile(SELF)
+        scope = dict(scope="single", peer=CONTACT, media=True)
+        ticket = call("device.probe", **grant(call), **scope, me=SELF, consent=True)["ticket"]
+        assert poll(call, ticket)["phase"] == "ready"
+        call("device.start", **scope, ticket=ticket, confirm=True, background=True, resume=True)
+        call("desk.save", revision=0, options={"start": "chat"})
+    device = HistoryDevice(runtime).profile(SELF)
+    page, process, errors = workbench(context, home, device=True)
+    page.set_default_timeout(16000)
+    expect.set_options(timeout=16000)
+    chat = page.locator('[data-screen="chat"]')
+    modal = page.locator("dialog[open]").last
+    draft = chat.get_by_label("回复草稿", exact=True)
+    staged = chat.get_by_label("预览草稿附件", exact=True)
+    approve = chat.get_by_label("确认使用原文说明", exact=True)
+    files = "允许本次连接发送附件"
+
+    def shot(name):
+        if shots:
+            page.screenshot(animations="disabled", path=str(shots / (name + ".png")))
+
+    def button(label, area=chat):
+        return area.get_by_role("button", name=label, exact=True)
+
+    def command(action, count=1):
+        # Continue servicing IPC while waiting for the helper to consume the command.
+        for _ in range(200):
+            rows = device.commands(action)
+            if len(rows) >= count:
+                assert len(rows) == count, rows
+                return rows[-1]
+            page.wait_for_timeout(50)
+        raise AssertionError((action, count))
+
+    def confirm():
+        send = button("确认发送这一条", modal)
+        expect(send).to_be_disabled()
+        modal.get_by_label("我已核对发件账号、收件号码和内容").check()
+        send.click()
+
+    def transfer(event):
+        draft.evaluate("""(el, event) => {
+            const dt = new DataTransfer()
+            dt.items.add(new File(['sample price'], 'price.txt', {type:'text/plain'}))
+            el.dispatchEvent(event === 'paste'
+              ? new ClipboardEvent(event, {clipboardData:dt,bubbles:true,cancelable:true})
+              : new DragEvent(event, {dataTransfer:dt,bubbles:true,cancelable:true}))
+        }""", event)
+
+    try:
+        page.locator("input[name=password]").fill(PASSWORD)
+        button("解锁并进入", page).click()
+        expect(chat).to_be_visible()
+        if page.locator(".live-focus").is_visible():
+            page.locator(".live-focus").click()
+        chat.get_by_title("测试联系人 · 助理 A", exact=True).click()
+        expect(chat.locator(".message")).to_contain_text("上次咨询了样品。")
+        question = "Can I see a sample?"
+        device.private(question, key="QUESTION")
+        incoming = chat.locator(".message").filter(has_text=question)
+        button("引用回复", incoming).click()
+        expect(button("取消在线引用")).to_be_visible()
+        draft.fill("Yes, I will send a picture.")
+        draft.press("Enter")
+        expect(modal.get_by_label(files)).not_to_be_checked()
+        modal.get_by_label("允许本次连接逐条发送").check()
+        button("开启在线回复", modal).click()
+        expect(modal).not_to_be_visible()
+        button("在线发送").click()
+        expect(modal.get_by_label("引用原消息")).to_contain_text(question)
+        expect(modal.get_by_label("待发送内容")).to_have_value("Yes, I will send a picture.")
+        assert not device.commands("send")
+        shot("quote")
+        confirm()
+        sent = command("send")
+        assert sent["phone"] == CONTACT and sent["text"] == "Yes, I will send a picture."
+        assert sent["quote"] == dict(id="QUESTION", text=question, outgoing=False), sent
+        device.private(sent["text"], key=sent["id"], outgoing=True, ack=2)
+        device.emit("private-sent", id=sent["id"])
+        expect(draft).to_have_value("")
+        expect(button("取消在线引用")).to_have_count(0)
+
+        device.emit("private-media-offer", phone=CONTACT, key="PHOTO", token="image")
+        fetch = command("media-fetch")
+        assert fetch["token"] == "image" and fetch["allow"]
+        device.emit("private-media", phone=CONTACT, key="PHOTO", at=int(time()), outgoing=False,
+                    caption="Like this one.", notify=True, mime="image/png", name="sample.png",
+                    data=b64encode(PNG).decode())
+        photo = chat.locator(".message").filter(has_text="Like this one.")
+        button("就地预览", photo).click()
+        expect(photo.get_by_alt_text("sample.png")).to_be_visible()
+        assert photo.locator("img").evaluate("img=>img.decode().then(()=>img.naturalWidth>0)")
+        button("添加草稿附件").click()
+        expect(modal.get_by_label(files)).not_to_be_checked()
+        expect(button("开启附件发送", modal)).to_be_disabled()
+        modal.get_by_label(files).check()
+        button("开启附件发送", modal).click()
+        expect(modal).not_to_be_visible()
+        assert not device.commands("media-send")
+        expect(button("添加草稿图片")).to_be_enabled()
+        draft.fill("Sample no. 1")
+        transfer("paste")
+        expect(staged).to_contain_text("price.txt")
+        staged.click()
+        expect(modal.locator("pre")).to_have_text("sample price")
+        page.keyboard.press("Escape")
+        expect(modal).not_to_be_visible()
+        button("移除草稿附件").click()
+        expect(staged).to_have_count(0)
+        expect(draft).to_have_value("Sample no. 1")
+
+        chat.get_by_label("选择草稿附件").set_input_files(
+            dict(name="product.png", mimeType="image/png", buffer=PNG))
+        expect(staged).to_contain_text("product.png")
+        expect(button("在线发送")).to_be_disabled()
+        approve.check()
+        draft.fill("Sample no. 2")
+        expect(approve).not_to_be_checked()
+        expect(button("在线发送")).to_be_disabled()
+        approve.check()
+        shot("composer")
+        button("在线发送").click()
+        expect(modal.get_by_label("待发送内容")).to_have_value("Sample no. 2")
+        expect(modal.locator(".chat-send-filename")).to_contain_text("product.png")
+        expect(modal.get_by_label("引用原消息")).to_have_count(0)
+        shot("attachment")
+        button("保留草稿", modal).click()
+        expect(modal).not_to_be_visible()
+        expect(staged).to_contain_text("product.png")
+        assert not device.commands("media-send")
+        approve.check()
+        button("在线发送").click()
+        confirm()
+        media = command("media-send")
+        assert media["phone"] == CONTACT and media["name"] == "product.png" and media["kind"] == "image"
+        assert media["text"] == "Sample no. 2" and media["mime"] == "image/png" and not media.get("quote")
+        assert b64decode(media["data"]) == PNG
+        device.emit("private-uploaded", id=media["id"], at=int(time()))
+        expect(draft).to_have_value("")
+        expect(staged).to_have_count(0)
+        expect(chat.locator(".message.outgoing").filter(has_text="product.png")).to_contain_text("Sample no. 2")
+
+        transfer("drop")
+        expect(staged).to_contain_text("price.txt")
+        expect(approve).to_have_count(0)
+        button("在线发送").click()
+        expect(modal).to_contain_text("仅发送附件")
+        expect(modal.get_by_label("待发送内容")).to_have_count(0)
+        confirm()
+        document = command("media-send", count=2)
+        assert document["phone"] == CONTACT and document["name"] == "price.txt" and document["kind"] == "document"
+        assert document["text"] == "" and b64decode(document["data"]) == b"sample price"
+        device.emit("private-command-error", id=document["id"], dispatched=False)
+        expect(modal).not_to_be_visible()
+        expect(button("移除草稿附件")).to_be_enabled()
+        expect(staged).to_contain_text("price.txt")
+        assert len(device.commands("send")) == 1 and len(device.commands("media-send")) == 2
+        assert not errors, errors
+    except Exception:
+        print("page errors", errors, page.locator("body").inner_text()[-1400:])
+        shot("error")
+        raise
+    finally:
+        page.close()
+        process.stdin.close()
+        process.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser()
+    parser.add_argument("shots", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.shots:
+        args.shots.mkdir(parents=True, exist_ok=True)
+    with temporary_device(HELD) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=which("chromium"))
+        check(browser.new_context(viewport=dict(width=1500, height=950)), home, runtime, args.shots)
+        browser.close()
+    print("PASS workbench quote, image receipt, attachment review, caption binding and failed document retention")

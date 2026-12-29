@@ -137,23 +137,32 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
   return {pending,submit,coordinator}
 }
 
-export function EnableReplies({connection,busy,close,submit,direct=false}) {
+export function EnableReplies({connection,busy,close,submit,direct=false,media=false,upgrade=false,requireFiles=false,error}) {
   const [checked,setChecked]=useState(false)
-  return <Modal title="开启在线回复" close={()=>{if(!busy)close()}}>
+  const [files,setFiles]=useState(false)
+  const title=upgrade?'开启附件发送':'开启在线回复'
+  return <Modal title={title} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
-      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?'本次只允许向接收范围内已关联的客户发送文字，不开启附件或已读回传。':'授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
+      <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?'仅限本次接收范围内已关联的客户，不会回传已读。':'授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
       <p>授权不会发送现有草稿。{direct?'点击发送或按回车先预览，核对后再发送。':'点击发送或按回车直接发出，Shift + 回车换行。'}</p>
-      <label><input type="checkbox" checked={checked} disabled={busy}
-        onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>
+      {upgrade?<small>文字回复已开启。</small>:<label><input type="checkbox" checked={checked} disabled={busy}
+        onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>}
+      {direct&&media&&<>
+        <label><input type="checkbox" checked={files} disabled={busy}
+          onChange={e=>setFiles(e.currentTarget.checked)}/>允许本次连接发送附件</label>
+        <small>{requireFiles?'开启后可选择、粘贴或拖入附件。':'不勾选则只开启文字回复。'}每条限 1 个附件，最大 8 MiB。说明仅发送原文。</small>
+      </>}
+      {error&&<small role="alert">{error}</small>}
       <div class="form-actions">
         <button class="btn" disabled={busy} onClick={close}>返回会话</button>
-        <button class="btn primary" disabled={busy||!checked} onClick={submit}>开启在线回复</button>
+        <button class="btn primary" disabled={busy||!upgrade&&!checked||requireFiles&&!files}
+          onClick={()=>submit(direct&&media&&files)}>{title}</button>
       </div>
     </div>
   </Modal>
 }
 
-export function OnlineSend({item,busy,close,manage,submit}) {
+export function OnlineSend({item,busy,close,manage,submit,children}) {
   const [checked,setChecked]=useState(false)
   const [verified,setVerified]=useState('')
   const [repeat,setRepeat]=useState(false)
@@ -179,10 +188,12 @@ export function OnlineSend({item,busy,close,manage,submit}) {
         </div>}
         {item.approval&&<div class="direct-confirm">
           {proof.outgoingText&&<details><summary>核对原稿</summary><p dir="auto">{proof.expectedDraft}</p></details>}
-          <strong>{previous?'上次提交内容':proof.outgoingText?'仅发送译文'+(item.language?' · '+item.language:''):'仅发送原文'}</strong>
+          <strong>{previous?'上次提交内容':preview.filename?(preview.text?'发送附件和原文说明':'仅发送附件'):
+            proof.outgoingText?'仅发送译文'+(item.language?' · '+item.language:''):'仅发送原文'}</strong>
         </div>}
         {preview.text&&<textarea rows="5" dir="auto" readOnly aria-label="待发送内容" value={preview.text}/>}
-        {preview.filename&&<span><FileUp/> {preview.filename} · {Math.ceil(preview.size/1024)} KiB</span>}
+        {preview.filename&&<span class="chat-send-filename"><FileUp/> <bdi dir="auto">{preview.filename}</bdi> · {Math.ceil(preview.size/1024)} KiB</span>}
+        {children}
         {preview.text&&/\.(wav|mp3)$/i.test(preview.filename)&&<small>附有文字的音频将按文件发送。</small>}
         {outcome?<p role="alert">{outcome}</p>:<>
           {previous&&<>

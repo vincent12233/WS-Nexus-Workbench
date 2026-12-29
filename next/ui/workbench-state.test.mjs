@@ -100,3 +100,35 @@ test('receipts from another operation, account or role cannot complete or contin
     assert.throws(()=>checkReceipt(proof,'abc',{...receipt,...change}))
   assert.throws(()=>checkReceipt(proof,'abc',null))
 })
+
+test('direct media preview binds the exact draft, caption and file even for a receipt review',()=>{
+  const file={filename:'发货清单.pdf',size:2201,token:'7f'.repeat(16)}
+  const payload={...proof,expectedFile:file.token,expectedDraft:'  Order 450  ',outgoingText:undefined}
+  const screen={...preview,text:'Order 450',fileToken:file.token,filename:file.filename,size:file.size}
+  const verify=(input,display,attachment=file,pending=false)=>
+    checkPreview(input,display,sender.phone,pending,attachment)
+  assert.doesNotThrow(()=>verify(payload,screen))
+  assert.doesNotThrow(()=>verify({...payload,expectedDraft:''},{...screen,text:''}))
+  for(const change of [{text:''},{text:'Order 45'},{fileToken:'8f'.repeat(16)},{fileToken:''},{filename:'other.pdf'},
+    {size:2200},{size:'2201'},{account:'B'},{phone:sender.phone},{quote:{outgoing:true,text:'x'}}]){
+    assert.throws(()=>verify(payload,{...screen,...change}))
+    assert.throws(()=>verify(payload,{...screen,...change,unconfirmedAt:'now'},file,true))
+  }
+  for(const change of [{outgoingText:'Order 450'},{expectedFile:''},{quoteId:42},{expectedFile:'11'.repeat(16)}])
+    assert.throws(()=>verify({...payload,...change},screen))
+  assert.throws(()=>verify(payload,screen,null))
+  assert.throws(()=>verify(proof,preview))
+  assert.throws(()=>verify(proof,{...preview,fileToken:file.token},null))
+})
+
+test('attachment bounds are checked before a new send while old long captions can be reconciled',()=>{
+  const token='ab'.repeat(16),filename='image.png',max=8*1024*1024
+  const testFile=(size,caption='',pending=false)=>checkPreview(
+    {...proof,outgoingText:undefined,expectedFile:token,expectedDraft:caption},
+    {...preview,fileToken:token,filename,size,text:caption,unconfirmedAt:pending?'yesterday':''},
+    sender.phone,pending,{token,filename,size})
+  assert.doesNotThrow(()=>testFile(max,'x'.repeat(1024)))
+  for(const size of [0,1.5,NaN,-1,max+1])assert.throws(()=>testFile(size))
+  assert.throws(()=>testFile(1,'x'.repeat(1025)))
+  assert.doesNotThrow(()=>testFile(1,'x'.repeat(1025),true))
+})

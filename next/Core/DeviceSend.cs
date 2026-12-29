@@ -25,7 +25,7 @@ internal sealed partial class DeviceImport
         return job;
     }
 
-    object SendAction(SqliteConnection db,string action,JsonElement args)
+    object SendAction(SqliteConnection db,string action,JsonElement args,bool workbench=false)
     {
         var account=args.Text("account",30);
         var role=args.Text("role",20,"assistant");
@@ -52,6 +52,10 @@ internal sealed partial class DeviceImport
         if(action.StartsWith("send.change",StringComparison.Ordinal))return ChangeAction(db,job,action,args);
         changeApproval=default;
         var approval=(job.Ticket,job.ApprovalVersion,job.Phone);
+        bool file=workbench && args.Text("expectedFile",32)!="";
+        if(file && (!job.PrivateFilesGranted || args.Text("role")!="assistant" ||
+            !Assistant.CanReceiveMedia(new ModuleDb(db),account,args.Text("phone",24))))
+            throw new InvalidOperationException(NeedFiles);
         if(args.TryGetProperty("expectedSender",out _) && args.Text("expectedSender",24)!=job.Phone)
         {
             approvedConnection=null;
@@ -60,22 +64,22 @@ internal sealed partial class DeviceImport
         job.CheckPayload(args);
         if(action=="send.prepare")
         {
-            var preview=Workspace.PrepareSend(db,args);
+            var preview=Workspace.PrepareSend(db,args,workbench:workbench);
             approvedConnection=approval;
-            return preview.Preview(job.Phone);
+            return file?preview.FilePreview(job.Phone):preview.Preview(job.Phone);
         }
         if(action is not ("send.start" or "send.resolve") || !args.Flag("confirm") || approvedConnection!=approval)
             throw new InvalidOperationException("当前连接或发送确认已变化，请重新核对。");
         approvedConnection=null;
         if(action=="send.resolve")
         {
-            Workspace.PrepareSend(db,args,true,resolve:true);
+            Workspace.PrepareSend(db,args,true,resolve:true,workbench:workbench);
             revision++;
             return new {phase="resolved"};
         }
-        var item=Workspace.PrepareSend(db,args,true);
+        var item=Workspace.PrepareSend(db,args,true,workbench:workbench);
         var previous=job.Submission;
-        return StartTransfer(job,item.Operation,()=>job.Send(item,serial,db),(connection,phase,result)=>{
+        return StartTransfer(job,item.Operation,()=>job.Send(item,serial,db,workbench),(connection,phase,result)=>{
             var key=Workspace.FinishSend(connection,item,phase,result?.Id??"",result?.At??0,result?.Ack,
                 job.Submission==previous?null:job.Submission,
                 (sql,external)=>job.ApplyEarlyChange(sql,item.Phone,external,result!.Id),

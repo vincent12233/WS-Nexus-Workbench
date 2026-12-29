@@ -8,7 +8,7 @@ internal enum ChatMode { Chrome, Direct }
 // Snapshot only. A positive flag is never a ticket or an outbound grant.
 internal sealed record WorkbenchCapabilities(string Mode,string Engine,string[] Reasons,
     bool CanReceive=false,bool CanSend=false,bool CanSendFiles=false,bool CanMarkRead=false,
-    bool CanHistory=false,bool CanTranslate=false,bool CanProfile=false);
+    bool CanHistory=false,bool CanTranslate=false,bool CanProfile=false,bool CanQuote=false);
 
 // Only the Windows host creates this object. The current mode is immutable for
 // the lifetime of the process, including across lock/unlock and view reloads.

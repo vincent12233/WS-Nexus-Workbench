@@ -159,9 +159,10 @@ internal sealed partial class DirectClient : IDisposable
 
     sealed class Pending(string target,string grant="",string text="",string originalId="",string control="",bool outgoing=true,
         string sendConnection="",bool recoverText=false,string? submission=null,int sendApproval=-1,
-        CancellationToken sendToken=default)
+        CancellationToken sendToken=default,int? requiredApproval=null)
     {
         internal readonly string Control=control;
+        internal readonly int? RequiredApproval=requiredApproval;
         internal readonly bool Outgoing=outgoing;
         internal readonly string Target=target, Grant=grant, Text=text, OriginalId=originalId,
             Id=submission??Guid.NewGuid().ToString("N").ToUpperInvariant();
@@ -472,6 +473,10 @@ internal sealed partial class DirectClient : IDisposable
             if(connection=="" || state.Connection!=connection || !active)throw new InvalidOperationException("连接已改变，请重新核对账号。");
             var line=JsonSerializer.Serialize(command);
             token.ThrowIfCancellationRequested();
+            // A reconnect or archive change can occur while serializing a large attachment.
+            if(submission?.RequiredApproval is {} required &&
+                (connection!=Connection || required!=ApprovalVersion || archiveWaiting))
+                throw new InvalidOperationException("附件发送授权已变化，请重新核对。");
             if(submission!=null && PrivateSocket && (submission.Result.Task.IsCompleted || !Includes(submission.Target)))
                 throw new InvalidOperationException("未发送，请重新核对联系人授权。");
             await child.StandardInput.WriteLineAsync(line.AsMemory(),writing??token).ConfigureAwait(false);
@@ -962,7 +967,7 @@ internal sealed partial class DirectClient : IDisposable
     }
 
     internal Task<WahaClient.Sent> Send(string expectedMe,string peer,string text,string filename,
-        byte[]? attachment,bool confirm,CancellationToken token,Workspace.Quote? replyTo=null)
+        byte[]? attachment,bool confirm,CancellationToken token,Workspace.Quote? replyTo=null,int? requiredApproval=null)
     {
         var connection=state.Connection;
         if(!PrivateSocket || !confirm || !active || connection=="" || expectedMe!=self || !Includes(peer))
@@ -970,7 +975,8 @@ internal sealed partial class DirectClient : IDisposable
         if(attachment!=null && !media)throw new InvalidOperationException("请先授权媒体并重新连接。");
         if(attachment==null && string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("请填写回复。");
         var pending=new Pending(peer,text:text,control:attachment==null?"send":"media-send",
-            sendConnection:connection,recoverText:attachment==null && replyTo==null,sendApproval:ApprovalVersion,sendToken:token);
+            sendConnection:connection,recoverText:attachment==null && replyTo==null,sendApproval:ApprovalVersion,
+            sendToken:token,requiredApproval:requiredApproval);
         string mime=attachment==null?"":WahaClient.Mime(filename);
         string kind=WahaClient.MediaKind(mime,text);
         var quote=replyTo==null?null:new {id=replyTo.Id,outgoing=replyTo.Outgoing,text=replyTo.Text};

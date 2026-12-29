@@ -88,7 +88,8 @@ internal sealed partial class DeviceImport
             archiveWaiting=direct?.ArchiveWaiting==true,archiveLimited=direct?.ArchiveLimited??false,
             autoRead=AutoRead,readPause=ReadPause,readIssue=readFailure!="",readFailure,readSynced,readSubmitted=Interlocked.Read(ref readSubmitted),
             readPending=Volatile.Read(ref readPending),readUnconfirmed=Interlocked.Read(ref readUnconfirmed),
-            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
+            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,
+            sendFiles=sendFiles || PrivateFilesGranted,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
 
@@ -1080,6 +1081,11 @@ internal sealed partial class DeviceImport
                 throw new InvalidOperationException("请重新核对当前账号连接并确认发送授权。");
             CheckPeer(db,args.Text("peer",24),false);
             new ModuleDb(db).Log("授权逐条发送",(Role=="third"?"三方 ":"助理 ")+Account+" · 当前在线连接");
+            AllowSending();
+        }
+
+        void AllowSending()
+        {
             if(cancelSend.IsCancellationRequested)
             {
                 cancelSend.Dispose();
@@ -1117,10 +1123,16 @@ internal sealed partial class DeviceImport
             if(!receiveMedia)throw new InvalidOperationException("请先在本次连接中开启媒体权限。");
         }
 
-        public Task<WahaClient.Sent> Send(Workspace.Outbound item,object serial,SqliteConnection db)
+        public Task<WahaClient.Sent> Send(Workspace.Outbound item,object serial,SqliteConnection db,bool workbench=false)
         {
             var token=cancelSend.Token;
-            if(direct!=null)return direct.Send(phone,item.Phone,item.Text,item.Filename,item.Bytes,true,token,item.ReplyTo);
+            int? requiredApproval=null;
+            if(workbench && item.Bytes!=null)
+            {
+                if(!PrivateFilesGranted)throw new InvalidOperationException(NeedFiles);
+                requiredApproval=privateFiles!.Value.Approval;
+            }
+            if(direct!=null)return direct.Send(phone,item.Phone,item.Text,item.Filename,item.Bytes,true,token,item.ReplyTo,requiredApproval);
             // Excluding one recipient need not change the all-chat grant.
             return client!.Send(phone,item.Phone,item.Text,item.Filename,item.Bytes,true,token,()=>{
                 lock(serial)
@@ -1145,6 +1157,7 @@ internal sealed partial class DeviceImport
             readLocked|=readConnection!="";
             readConnection="";
             send=sendFiles=false;
+            privateFiles=null;
             if(rooms!=null)
             {
                 rooms.Approval="";

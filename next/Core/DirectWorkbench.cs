@@ -3,11 +3,11 @@ using System.Text.Json;
 
 namespace Nexus;
 
-// The first direct workspace opens only linked assistant text conversations
-// for sending. The monitor and all receive jobs keep their existing scopes.
+// Send only in linked assistant conversations. The monitor and other
+// receive jobs keep their existing scopes.
 internal static class DirectWorkbench
 {
-    internal const string Restricted="当前工作台仅支持已关联客户的助理文字私聊。请检查账号、连接和会话。";
+    internal const string Restricted="当前工作台仅支持已关联客户的助理私聊。请检查账号、连接和会话。";
     internal const string Restart="已选择新的聊天方式。请完全退出后重新打开，或在工作区设置中取消切换。";
     internal const string NoChrome="当前工作台不使用 Chrome 聊天窗口。";
 
@@ -15,6 +15,17 @@ internal static class DirectWorkbench
     {
         if(action.StartsWith("web.",StringComparison.Ordinal) || action.StartsWith("cache.",StringComparison.Ordinal))
             throw new InvalidOperationException(NoChrome);
+        if(action=="assistant.file" && args.Flag("draft"))
+        {
+            if(args.Flag("remove") && restarting)throw new InvalidOperationException(Restart);
+            return Workspace.DirectDraftFile(db,args,attach:false);
+        }
+        if(action=="assistant.file" && args.Flag("remove"))throw new InvalidOperationException(Restricted);
+        if(action=="workspace.attachDraft" || action=="device.enableSend" && args.Flag("sendFiles"))
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.WorkbenchFiles(db,args,grant:action=="device.enableSend");
+        }
         if(action is "send.prepare" or "send.start" or "send.resolve" or "send.available" or "device.enableSend")
         {
             bool check=action=="send.available";
@@ -22,14 +33,15 @@ internal static class DirectWorkbench
             var account=args.Text("account",30);
             var peer=args.Text(grant || check?"peer":"phone",24);
             bool permitted=!restarting && args.Text("role",20,"assistant")=="assistant" && !args.Flag("waiting") &&
-                args.Text("expectedFile",32)=="" && !args.Flag("sendFiles") && !args.Flag("autoRead") &&
+                (!(check || grant) || args.Text("expectedFile",32)=="") && !args.Flag("sendFiles") && !args.Flag("autoRead") &&
+                !args.TryGetProperty("data",out _) && !args.TryGetProperty("filename",out _) &&
                 (grant || check || args.Int("threadId")>0 && args.Int("customerId")>0 && args.Text("expectedSender",24)!="") &&
                 device.HasDirectAssistant(account,grant?args.Text("ticket",40):null) &&
                 new ModuleDb(db).Id("""
                   SELECT 1 FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
                   WHERE t.account=$p0 AND c.phone=$p1 AND c.archived=0 LIMIT 1
                   """,account,peer)==1;
-            if(permitted)return null; // The device and transaction still verify the actual grant and draft.
+            if(permitted)return grant || check?null:device.WorkbenchSend(db,action,args);
             var reason=restarting?Restart:Restricted;
             if(check)return new {available=false,phone="",reason};
             throw new InvalidOperationException(reason);
@@ -52,12 +64,80 @@ internal static class DirectWorkbench
                 tx.Commit();
                 return local;
             }
+            if(args.Text("expectedFile",32) is {Length:>0} token)
+                Workspace.RequireMutableFile(new ModuleDb(db),args.Int("threadId"),token);
             return null;
         }
         if(action is "workspace.recovery" or "assistant.inlineTranslation")return null;
         // Keep legacy chat mutation commands closed until explicitly supported.
         args=ChromeCapture.Enforce(action,args,Restricted);
         return null;
+    }
+}
+
+public static partial class Workspace
+{
+    internal static bool DirectFileOwner(ModuleDb sql,JsonElement args,string peer)=>sql.Id("""
+        SELECT 1 FROM ws_thread t JOIN ws_customer c ON t.customer=c.id
+        JOIN maintenance_account a ON a.code=t.account
+        WHERE t.id=$p0 AND t.customer=$p1 AND t.account=$p2 AND a.generation=$p3 AND c.phone=$p4
+          AND a.role='assistant' AND a.enabled=1 AND a.binding<>'' AND c.archived=0
+        """,args.Int("threadId"),args.Int("customerId"),args.Text("account",30),args.Int("generation",-1),peer)==1;
+
+    internal static void CheckDirectFile(string name,byte[]? bytes)
+    {
+        if(bytes is not {Length:>0 and <=8388608} || !WahaClient.ValidMedia(bytes,name.ToLowerInvariant()))
+            throw new ArgumentException("请检查附件格式和内容，单个文件最大 8 MiB。");
+        WahaClient.Mime(name);
+    }
+
+    internal static void RequireMutableFile(ModuleDb sql,int thread,string token)
+    {
+        // A caption edit would change the duplicate digest. Keep the exact
+        // file and caption available until the original operation is resolved.
+        var pending=sql.Rows("""
+            SELECT operation,digest FROM wa_delivery WHERE thread=$p0 AND phase IN ('sending','unknown')
+                AND digest NOT GLOB 'change:*'
+            """,r=>(operation:r.GetString(0),digest:r.GetString(1)),thread);
+        if(pending.Count==0)return;
+        // Interrupted submissions may still have their original GUID instead
+        // of a device operation containing the file token.
+        var digest=sql.Rows("""
+            SELECT draft,attachment FROM ws_thread t JOIN as_draft_file f ON f.thread=t.id
+            WHERE t.id=$p0 AND f.token=$p1
+            """,r=>Digest(r.GetString(0).Trim(),(byte[])r[1]),thread,token).SingleOrDefault();
+        if(pending.Any(p=>p.operation.EndsWith(":"+token,StringComparison.Ordinal) || p.digest==digest))
+            throw new InvalidOperationException("附件发送结果未确认，请先到手机核对。");
+    }
+
+    internal static object DirectDraftFile(SqliteConnection db,JsonElement args,bool attach)
+    {
+        bool remove=args.Flag("remove");
+        using var tx=db.BeginTransaction(deferred:!attach && !remove);
+        var sql=new ModuleDb(db,tx);
+        string peer=args.Text("phone",24),token=args.Text("expectedFile",32);
+        int thread=args.Int("threadId");
+        if(args.Text("role")!="assistant" || !DirectFileOwner(sql,args,peer) || args.Int("id")!=0 ||
+            args.Flag("waiting") || (attach?remove || !Assistant.CanReceiveMedia(sql,args.Text("account",30),peer):
+            !Guid.TryParseExact(token,"N",out _)))throw Changed();
+        object result;
+        if(attach)result=new Session(db,tx).AttachDraft(args,workbench:true);
+        else if(remove)
+        {
+            RequireWritable(sql,thread);
+            RequireMutableFile(sql,thread,token);
+            if(sql.Exec("""
+                DELETE FROM as_draft_file WHERE thread=$p0 AND token=$p1 AND EXISTS(
+                  SELECT 1 FROM ws_thread t JOIN ws_customer c ON t.customer=c.id WHERE t.id=$p0
+                    AND c.version=$p2 AND coalesce(t.last_message,0)=$p3 AND t.draft=$p4)
+                """,thread,token,args.Int("version",-1),args.Int("lastId",-1),Text(args,"expectedDraft",16000,multiline:true))!=1)
+                throw new InvalidOperationException("草稿已改变或发送结果未确认，请重新核对。");
+            result=new {removed=true};
+        }
+        else result=sql.Rows("SELECT filename,attachment FROM as_draft_file WHERE thread=$p0 AND token=$p1",
+            r=>new {filename=r.GetString(0),data=(byte[])r[1]},thread,token).SingleOrDefault()??throw Changed();
+        tx.Commit();
+        return result;
     }
 }
 
@@ -68,6 +148,30 @@ internal sealed partial class DeviceImport
     internal bool HasDirectAssistant(string account,string? ticket)=>jobs.Values.Any(j=>
         j.Account==account && j.Role=="assistant" && j.Primary && j.Background &&
         (ticket==null || j.Ticket==ticket));
+
+    internal object WorkbenchFiles(SqliteConnection db,JsonElement args,bool grant)
+    {
+        var account=args.Text("account",30);
+        var peer=args.Text(grant?"peer":"phone",24);
+        var sql=new ModuleDb(db);
+        if(args.Text("role")!="assistant" || args.Flag("waiting") || args.Flag("autoRead") ||
+            args.Text("expectedFile",32)!="" || args.Int("quoteId")!=0 || args.TryGetProperty("outgoingText",out _) ||
+            !Workspace.DirectFileOwner(sql,args,peer) || !Assistant.CanReceiveMedia(sql,account,peer))throw Changed();
+        var job=Online(db,account,"assistant",peer,!grant);
+        if(grant)
+        {
+            job.EnablePrivateFiles(db,args);
+            approvedConnection=null;
+            revision++;
+            return job.Progress();
+        }
+        if(args.Flag("sendFiles") || !job.PrivateFilesGranted || args.Text("expectedSender",24,job.Phone)!=job.Phone)
+            throw new InvalidOperationException(NeedFiles);
+        return Workspace.DirectDraftFile(db,args,attach:true);
+    }
+
+    const string NeedFiles="请核对本人号码和媒体接收权限，并为本次连接单独开启附件发送。";
+    internal object WorkbenchSend(SqliteConnection db,string action,JsonElement args)=>SendAction(db,action,args,workbench:true);
 
     internal WorkbenchCapabilities WorkbenchStatus(SqliteConnection db,string account,string peer,bool translate,bool restarting)
     {
@@ -82,7 +186,8 @@ internal sealed partial class DeviceImport
                 catch(InvalidOperationException e) { reason=e.Message; }
             }
             return new("direct",engine,reason==""?[]:[reason],CanReceive:true,CanSend:reason=="",
-                CanHistory:job.Primary,CanTranslate:translate,CanProfile:!job.Native);
+                CanHistory:job.Primary,CanTranslate:translate,CanProfile:!job.Native,CanQuote:reason=="",
+                CanSendFiles:reason=="" && job.PrivateFilesGranted && Assistant.CanReceiveMedia(new ModuleDb(db),account,peer));
         }
         catch(InvalidOperationException e)
         {
@@ -93,5 +198,24 @@ internal sealed partial class DeviceImport
     sealed partial class Job
     {
         internal bool Primary=>direct?.Engine==DirectClient.Primary;
+        // Independent of the seat file grant. It is never persisted in a resume plan.
+        (string Ticket,int Approval,string Connection,string Owner)? privateFiles;
+        bool CanGrantFiles=>Primary && Role=="assistant" && Background && !Restoring && phase=="online" &&
+            receiveMedia && access.Media && access.Archive && !access.Paused && access.Phone==Phone &&
+            direct is {Status:"WORKING",ArchiveWaiting:false,Connection.Length:>0} && direct.Me==Phone;
+        internal bool PrivateFilesGranted=>privateFiles!=null && send && CanGrantFiles &&
+            privateFiles==(Ticket,ApprovalVersion,direct!.Connection,Phone);
+
+        internal void EnablePrivateFiles(SqliteConnection db,JsonElement args)
+        {
+            int approval=args.Int("approval",-1);
+            if(!args.Flag("confirm") || args.Text("ticket",40)!=Ticket || args.Text("phone",24)!=Phone ||
+                args.Int("generation",-1)!=access.Generation || !CanGrantFiles || approval!=ApprovalVersion ||
+                PrivateFilesGranted || Sending!=null)throw new InvalidOperationException(NeedFiles);
+            string connection=direct!.Connection;
+            new ModuleDb(db).Log("授权逐条发送文字和附件","助理 "+Account+" · 当前在线连接");
+            AllowSending();
+            privateFiles=(Ticket,approval,connection,Phone);
+        }
     }
 }

@@ -42,15 +42,15 @@ public static partial class Workspace
         ORDER BY stamp DESC,id DESC LIMIT 1
         """,account,phone);
 
-    sealed record DraftFile(string filename,string token);
+    sealed record DraftFile(string filename,string token,int size);
     sealed record WaitingState(long Generation,string Draft,DraftFile? DraftFile,string? DeliveryWarning,bool CanSend);
 
     internal static object WaitingComposer(ModuleDb sql,string account,string phone,bool deleted=false)
     {
         var generation=Maintenance.Generation(sql,account);
         var draft=sql.Rows("""
-            SELECT body,filename,token FROM wa_waiting_draft WHERE account=$p0 AND peer=$p1 AND generation=$p2
-            """,r=>(text:r.GetString(0),file:r.GetString(2)==""?null:new DraftFile(r.GetString(1),r.GetString(2))),
+            SELECT body,filename,token,length(attachment) FROM wa_waiting_draft WHERE account=$p0 AND peer=$p1 AND generation=$p2
+            """,r=>(text:r.GetString(0),file:r.GetString(2)==""?null:new DraftFile(r.GetString(1),r.GetString(2),r.GetInt32(3))),
             account,phone,generation).SingleOrDefault();
         var warning=sql.Scalar("""
             SELECT stamp FROM wa_waiting_delivery WHERE account=$p0 AND peer=$p1 AND generation=$p2

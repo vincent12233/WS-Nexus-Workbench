@@ -144,6 +144,8 @@ public static partial class Workspace
             """,ThreadId,CustomerId,Account,Phone,Generation,Bytes!=null)==1;
         public object Preview(string sender)=>new {ThreadId,Account,Generation,Phone,sender,Text,Filename,Operation,Name,UnconfirmedAt,RepeatAt,size=Bytes?.Length??0,
             quote=ReplyTo==null || UnconfirmedAt!=null?null:new {ReplyTo.Text,ReplyTo.Outgoing}};
+        internal object FilePreview(string sender)=>new {ThreadId,Account,Generation,Phone,sender,Text,Filename,FileToken,
+            Operation,Name,UnconfirmedAt,RepeatAt,size=Bytes!.Length,quote=(object?)null};
         public override string ToString()=>"单条回复";
     }
 
@@ -184,7 +186,7 @@ public static partial class Workspace
     sealed record Approval(string Operation,string Fingerprint,long Expires);
     static readonly ConditionalWeakTable<SqliteConnection,Approval> Approvals=new();
 
-    internal static Outbound PrepareSend(SqliteConnection db,JsonElement args,bool begin=false,bool resolve=false)
+    internal static Outbound PrepareSend(SqliteConnection db,JsonElement args,bool begin=false,bool resolve=false,bool workbench=false)
     {
         Approvals.TryGetValue(db,out var approval);
         Approvals.Remove(db);
@@ -197,6 +199,7 @@ public static partial class Workspace
         bool waiting=args.Flag("waiting");
         if(waiting && args.TryGetProperty("outgoingText",out _))throw Changed();
         var item=waiting?CheckWaiting(sql,args,operation):new Session(db,tx).CheckSend(args,operation);
+        if(workbench && item.Bytes!=null)CheckDirectFile(item.Filename,item.Bytes);
         var digest=Digest(item.Text,item.Bytes);
         var prior=sql.Rows(waiting?"""
             SELECT operation,0,stamp FROM wa_waiting_delivery

@@ -36,13 +36,13 @@ export function DeviceImport(props) {
     switched={next=>reload({original:props.row,row:next})}/>
 }
 
-export function QuickSummary({role,bound=false}){
+export function QuickSummary({role,bound=false,media=false}){
   return <div class="wa-grants">
     <strong>扫码后自动识别本人号码{bound?'，并核对原绑定':''}</strong>
     <p>{seatRole(role)?'接收全部群聊的文字和附件，包含归档及新加入的群。'+(receiveOnly?'':'可手动发送文字和附件。'):'在本机保存全部私聊文字（含归档），并向手机请求历史。'}
       后台接收，下次解锁自动恢复接收。</p>
     {workbench?<p>{role==='assistant'?'扫码只开启接收。进入已关联客户的会话后单独授权文字回复。':'当前账号仅接收。'}不会自动发送消息或回传已读。</p>:chromeChat?<p>此连接只在本机采集，消息发送和已读由 Chrome 中的 WhatsApp 处理。</p>:<p>本次允许手动发送，前台读到底时回传已读，对方可能看到蓝勾。锁定后仅接收。</p>}
-    <small>{seatRole(role)?'不拉取成员名册，不自动建档。':'不开启附件。'}不开启 AI、自动回复或群管理。</small>
+    <small>{seatRole(role)?'不拉取成员名册，不自动建档。':media?'':'不开启附件。'}不开启 AI、自动回复或群管理。</small>
   </div>
 }
 
@@ -103,6 +103,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
   const [suggestFill,setSuggestFill]=useState(row.role==='assistant')
   const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
   const [operation,ask]=useState('')
+  const [quickMedia,setQuickMedia]=useState(false)
   const [manual,setManual]=useState(false)
   const quickOnce=useRef(!!row.quickStart)
   const direct=config?.transport==='device'
@@ -240,13 +241,15 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     }catch(e){if(op.current===job)fail(e)}
   }
   // One foreground action grants the advertised defaults, never web pairing,
-  // unconfirmed credentials, media, contact enrichment or an unselected group.
+  // unconfirmed credentials, implicit private media, contact enrichment or an unselected group.
   const quickAvailable=direct&&!backup&&config.installed&&!webLogin&&!simple&&!config.remembered&&
     (seat||row.role==='assistant'||row.role==='third')
+  const privateQuick=quickAvailable&&workbench&&!chromeChat&&row.role==='assistant'&&config.engine==='baileys'
+  const canQuickMedia=privateQuick&&config.media===true
   function quickLogin(){
     if(!quickAvailable||blocked||op.current||!pairingVisible())return
     const defaults=seat?{role:row.role,scope:'rooms'}:
-      {role:row.role,scope:'all',includeArchived:true,requestHistory:true}
+      {role:row.role,scope:'all',includeArchived:true,requestHistory:true,...(canQuickMedia&&quickMedia?{media:true}:{})}
     const job=op.current={showPairing:true,quick:defaults,scanLogin:true}
     warn('');show({phase:'checking'})
     step(job,'probe',{...connection,...defaults,manage:true,consent:true,me:config.phone||'',identifyOwner:!config.phone})
@@ -332,6 +335,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     reset(transport,engine)
   }
   function reset(transport=config.transport,engine=deviceEngine(config)){
+    setQuickMedia(false)
     setLiveEvents(false)
     ask('');setMedia(false);setSend(false);setAutoRead(false);setSendFiles(false);keep(fromChat||seat||direct);stop();frequency(0);permitPair(false);warn('');allow(false);approve(false)
     if(direct||transport!==config.transport){
@@ -382,7 +386,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
     if(phase!=='setup')return
     if(quickOnce.current){
       quickOnce.current=false
-      if(!config.phone&&quickAvailable&&!blocked)quickLogin()
+      if(!config.phone&&quickAvailable&&!blocked&&!canQuickMedia)quickLogin()
       return
     }
     if(!reconnectOnce.current)return
@@ -409,13 +413,17 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           <button class="btn" onClick={authorize}>检查{label}授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
         {quickAvailable&&!manual&&<div class="wa-fast">
-          <QuickSummary role={row.role} bound={!!config.phone}/>
+          <QuickSummary role={row.role} bound={!!config.phone} media={canQuickMedia&&quickMedia}/>
+          {canQuickMedia?<label><input type="checkbox" autoComplete="off" checked={quickMedia} onChange={e=>setQuickMedia(e.currentTarget.checked)}/> 接收私聊附件
+            <br/><span class="mt-hint">在本机保存全部私聊中支持的附件，含归档、待关联号码及手机返回的历史附件。单件最多 8 MiB，自动恢复接收时沿用。</span>
+          </label>:privateQuick&&<p class="mt-hint">需要附件时，先在助理授权中开启「允许接收私聊附件」，再返回勾选。<button type="button" class="link" onClick={authorize}>检查助理授权</button></p>}
           <button class="btn primary" type="button" onClick={quickLogin}>扫码登录 WhatsApp</button>
         </div>}
+        {paired&&workbench&&!chromeChat&&row.role==='assistant'&&config.engine==='baileys'&&<p class="mt-hint">重新连接沿用原接收范围。要新增附件，请先确认助理授权，再在下方勾选「本次允许媒体附件」并核对账号。</p>}
         {paired&&<button type="button" class="btn primary" onClick={reconnect}>重新连接</button>}
         <ConnectionPicker config={config} choose={chooseConnection}/>
         {quickAvailable&&<button type="button" class="link" aria-expanded={manual}
-          onClick={()=>{setManual(!manual);allow(false);approve(false)}}>{manual?'返回快捷扫码':'手动设置（可选）'}</button>}
+          onClick={()=>{setManual(!manual);setQuickMedia(false);allow(false);approve(false)}}>{manual?'返回快捷扫码':'手动设置（可选）'}</button>}
         {(!quickAvailable||manual)&&<>
         {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>通过电脑网络连接 WhatsApp。请用手机的“已关联设备”扫码。{seat?'核对本人号码后，可接收全部群聊或手动选群。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">{backup?'此安装包缺少 Whatsmeow 组件，请安装完整版或改用设备直连。':'设备直连暂不可用。请安装含设备组件的完整程序，或选择内置备用。'}</p>:<>
@@ -669,6 +677,8 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {r.unresolvedLids>0&&<small role="status" class="sync-issue">本轮有 {r.unresolvedLids} 个会话未核实号码，下一轮将重新检查。</small>}
           {!receiveOnly&&direct&&r.account&&r.phase==='online'&&!r.autoRead&&!backupDevice(r)&&<button class="link" type="button"
             disabled={busy||verifying} onClick={()=>run(r,'enableMessaging')}>启用手动发送{r.allRoomMedia?'（含附件）':''}和手机已读同步（对方可能看到蓝勾）</button>}
+          {workbench&&!chromeChat&&!compact&&direct&&r.role==='assistant'&&r.engine==='baileys'&&!r.media&&
+            <small>要接收附件，请先停止此连接，在消息工作台「关联设备」选择该助理，核对助理授权后勾选「本次允许媒体附件」并核对身份。</small>}
           {r.autoRead&&<small>已开启{seat?'群聊':'私聊'}已读回传。停止连接可关闭。</small>}
           {seat&&!compact&&<AllRoomAccess row={r} compact/>}
           {!chromeChat&&(r.readIssue||readGuidance(r))&&<small role="status" class="sync-issue">{readGuidance(r)||'部分已读回传未确认，请核对手机。'}</small>}

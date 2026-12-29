@@ -301,9 +301,10 @@ public static partial class Workspace
         if(op=="count")return new {total=sql.Id("SELECT count(*)"+source,scope.Values())};
         if(op=="list"){
             var rows=sql.Rows("""
-                SELECT token,body,stamp,(SELECT filename FROM wa_waiting_copy WHERE recovery=ws_recovered_draft.id)
+                SELECT token,body,stamp,(SELECT filename FROM wa_waiting_copy WHERE recovery=ws_recovered_draft.id),
+                    coalesce((SELECT length(attachment) FROM wa_waiting_copy WHERE recovery=ws_recovered_draft.id),0)
                 """+source+" ORDER BY id DESC LIMIT 10 OFFSET $p5",
-                r=>new{token=r.GetString(0),text=r.GetString(1),stamp=r.GetString(2),filename=r.IsDBNull(3)?null:r.GetString(3)},
+                r=>new{token=r.GetString(0),text=r.GetString(1),stamp=r.GetString(2),filename=r.IsDBNull(3)?null:r.GetString(3),size=r.GetInt32(4)},
                 scope.Values(Number(args,"offset")));
             return new {rows,total=sql.Id("SELECT count(*)"+source,scope.Values())};
         }
@@ -319,8 +320,8 @@ public static partial class Workspace
         if(op=="restore" && scope.Kind=="assistant")
         {
             draftFile=sql.Rows("""
-                SELECT filename,token FROM wa_waiting_copy WHERE recovery=$p0
-                """,r=>new DraftFile(r.GetString(0),r.GetString(1)),copy).SingleOrDefault();
+                SELECT filename,token,length(attachment) FROM wa_waiting_copy WHERE recovery=$p0
+                """,r=>new DraftFile(r.GetString(0),r.GetString(1),r.GetInt32(2)),copy).SingleOrDefault();
             if(draftFile!=null && sql.Exec("""
                 INSERT INTO as_draft_file(thread,filename,attachment,token)
                 SELECT $p0,f.filename,f.attachment,f.token FROM wa_waiting_copy f JOIN ws_customer c ON c.phone=f.peer
@@ -595,8 +596,8 @@ public static partial class Workspace
                 r => new ThreadState(r.GetString(0),r.GetInt32(1)), threadId)
                 .SingleOrDefault() ?? throw Missing();
 
-        DraftFile? FileFor(int threadId) => Rows("SELECT filename,token FROM as_draft_file WHERE thread=$p0",
-            r=>new DraftFile(r.GetString(0),r.GetString(1)),threadId).SingleOrDefault();
+        DraftFile? FileFor(int threadId) => Rows("SELECT filename,token,length(attachment) FROM as_draft_file WHERE thread=$p0",
+            r=>new DraftFile(r.GetString(0),r.GetString(1),r.GetInt32(2)),threadId).SingleOrDefault();
 
         // Fetch only the latest related records. No history is inferred from the phone or the group name.
         public object Summary(JsonElement args)
@@ -1011,12 +1012,12 @@ public static partial class Workspace
             return text;
         }
 
-        public object AttachDraft(JsonElement args)
+        public object AttachDraft(JsonElement args,bool workbench=false)
         {
             CheckHandoff(args,addingFile:true);
             if(Text(args,"expectedFile",32)!="")throw new InvalidOperationException("请先核对并移除现有草稿附件。");
             int threadId=Number(args,"threadId");
-            Assistant.AttachDraftFile(data,threadId,args);
+            Assistant.AttachDraftFile(data,threadId,args,workbench);
             return new {draftFile=FileFor(threadId)};
         }
 

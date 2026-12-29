@@ -45,7 +45,7 @@ export function WorkbenchMode(){
     </div>
     {info?.invalidPreference&&<p role="alert">无法读取上次的工作台设置，本次已使用 Chrome 网页模式。请重新选择需要的模式。</p>}
     {info?.restartRequired?<p role="status">已安排切换到{titles[info.nextMode]}，新发送已暂停。请在系统托盘右键完全退出 WS Nexus，再重新打开。</p>:
-      <p>自研工作台支持助理号已关联私聊、文字回复和本机双语预览。待关联、三方和群聊仅供查阅。</p>}
+      <p>自研工作台支持助理号与已关联客户私聊，可引用回复、收发图片和文件、预览双语消息。待关联、三方和群聊仅供查阅。</p>}
     {confirm&&<>
       <p>本工作区有 {info.drafts} 份草稿，{info.unknown} 条发送结果待核对。{info.unknown>0&&'请在手机上核对，避免重复发送。'}</p>
       {!info.restartRequired&&<p>整个工作区下次启动时切换，确认后暂停新发送。保留原窗口配置和已授权接收。{target==='direct'?'只有网页登录的账号需要在手机上另行配对，发送要重新授权。':'网页版和设备连接分别登录，网页内的收发由 WhatsApp 管理。'}</p>}

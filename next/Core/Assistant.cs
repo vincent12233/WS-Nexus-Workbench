@@ -1537,9 +1537,10 @@ public static partial class Assistant
         sql.Exec("DELETE FROM as_draft_file WHERE thread=$p0",thread);
     }
 
-    internal static void AttachDraftFile(ModuleDb sql,int thread,JsonElement file)
+    internal static void AttachDraftFile(ModuleDb sql,int thread,JsonElement file,bool workbench=false)
     {
         var (name,bytes)=Attachment(file);
+        if(workbench)Workspace.CheckDirectFile(name,bytes);
         sql.Exec("""
             INSERT INTO as_draft_file(thread,filename,attachment,token)
             VALUES($p0,$p1,$p2,lower(hex(randomblob(16))))

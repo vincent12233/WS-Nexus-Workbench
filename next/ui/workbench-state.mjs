@@ -24,13 +24,26 @@ export function selectedText(draft,choice) {
   return choice.mode==='translated'?choice.text.trim():''
 }
 
-export function checkPreview(proof,preview,sender,pending=false) {
+// Compare the stored file identity, not just the visible name. The same name
+// and byte count can belong to a different attachment after a draft edit.
+function matchesPayload(proof,preview,file,pending) {
+  const caption=proof.expectedDraft.trim()
+  if(!file)return !proof.expectedFile&&!preview.fileToken&&!preview.filename&&!preview.size&&
+    !!preview.text&&preview.text===(proof.outgoingText??caption)
+  return !proof.quoteId&&!preview.quote&&proof.outgoingText===undefined&&
+    typeof file.token==='string'&&/^[0-9a-f]{32}$/i.test(file.token)&&
+    proof.expectedFile===file.token&&preview.fileToken===file.token&&
+    typeof file.filename==='string'&&!!file.filename.trim()&&file.filename===preview.filename&&
+    Number.isSafeInteger(file.size)&&file.size>0&&file.size<=8*1024*1024&&preview.size===file.size&&
+    preview.text===caption&&(caption.length<=1024||pending)
+}
+
+export function checkPreview(proof,preview,sender,pending=false,file=null) {
   if(pending&&!preview?.unconfirmedAt)
     throw Error('这份草稿与上次未确认的消息不一致，已阻止发送。请先在手机核对。')
-  const text=proof.outgoingText??proof.expectedDraft.trim()
-  if(!text || !preview?.operation || !sender || preview.sender!==sender || preview.account!==proof.account ||
+  if(!preview?.operation || !sender || preview.sender!==sender || preview.account!==proof.account ||
      preview.generation!==proof.generation || preview.phone!==proof.phone || preview.threadId!==proof.threadId ||
-     preview.text!==text || preview.filename || preview.size || proof.expectedFile)
+     !matchesPayload(proof,preview,file,pending))
     throw Error('发送预览与当前账号、收件人或外发内容不一致，已取消。请重新核对。')
 }
 
