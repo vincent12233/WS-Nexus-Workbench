@@ -1,6 +1,12 @@
 using System.Text.Json;
 using Nexus;
 
+if(args is ["--workbench-fixture",var kind])
+{
+    WorkbenchModeChecks.Fixture(kind);
+    return;
+}
+
 var root = Directory.CreateTempSubdirectory("ws-nexus-check-").FullName;
 var secret = Guid.NewGuid().ToString("N");
 try

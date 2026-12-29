@@ -128,7 +128,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         var surface = new Grid();
         surface.Children.Add(browser);
         window = new Window { Title = Title, Content = surface };
-        if (scope.Folder == null)
+        if (scope.Workbench?.Current == ChatMode.Chrome)
         {
             webChat = new ChromeChat(browser, window, WebEventAsync, DropChromeLink);
             window.Activated += (_, e) =>
@@ -230,13 +230,8 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
             var core = browser.CoreWebView2;
             RestrictBrowser(core, environment);
-            if (scope.Folder == null)
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("""
-                    Object.defineProperty(window,'nexusBackupPicker',{value:true});
-                    Object.defineProperty(window,'nexusWhatsAppWeb',{value:true});
-                    Object.defineProperty(window,'nexusChromeChat',{value:true});
-                    Object.defineProperty(window,'nexusWebCache',{value:true});
-                    """);
+            if (scope.Workbench is {} workbench)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(WorkbenchMode.Script(workbench.Current));
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                 (() => {
                   Object.defineProperty(window, 'nexusAvatarWindow', {value: true});
@@ -441,7 +436,8 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             var layout = webChat?.LayoutVersion;
             await previous;
             if (failed) return;
-            var reply = await DispatchWebAsync(json, epoch, layout) ?? await Task.Run(() => session!.Dispatch(json));
+            var reply = await DispatchModeAsync(json, epoch) ?? await DispatchWebAsync(json, epoch, layout)
+                ?? await Task.Run(() => session!.Dispatch(json));
             if (!closing && browser.CoreWebView2.Source == Address)
             {
                 browser.CoreWebView2.PostWebMessageAsJson(reply);
@@ -483,7 +479,15 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 workspaceOpen = localSession = false;
                 StopCache();
                 ClearWindows();
-                try { webChat?.ForgetAll(); }
+                try
+                {
+                    if(webChat!=null)webChat.ForgetAll();
+                    else if(scope.Workbench!=null)
+                    {
+                        ChromeChat.Profiles().ForgetAll();
+                        new WebChatProfiles().ForgetAll();
+                    }
+                }
                 catch (Exception) { window.Title = Title + " · 网页缓存清理失败，请在手机上检查关联设备"; }
                 if (notices != null) await notices.ClearAsync();
             }

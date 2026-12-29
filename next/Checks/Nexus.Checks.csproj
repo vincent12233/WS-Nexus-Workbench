@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Windows/NoticeRoutes.cs" Link="NoticeRoutes.cs" />
+    <Compile Include="../Windows/WorkbenchMode.cs" Link="WorkbenchMode.cs" />
     <ProjectReference Include="../Core/Nexus.Core.csproj" />
   </ItemGroup>
+  <Import Project="../Device/Device.targets" Condition="'$(DeviceRuntime)' != ''" />
 </Project>

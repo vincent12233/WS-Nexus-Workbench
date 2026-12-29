@@ -7,7 +7,8 @@ namespace Nexus;
 public sealed class DesktopSession : IDisposable
 {
     // Native host capability. A web request cannot turn the legacy sender back on.
-    public bool ChromeChat { get; init; }
+    internal WorkbenchSettings? Workbench { get; init; }
+    public bool ChromeChat { get=>Workbench==null ? field : Workbench.Current==ChatMode.Chrome; init; }
     public const int SchemaVersion = 15;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
@@ -74,9 +75,11 @@ public sealed class DesktopSession : IDisposable
     readonly Assistant.LocalModel model = new();
     bool mustLock;
 
-    public DesktopSession() : this(Path.Combine(
+    internal static string DefaultFolder=>Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
-        "WSNexus-Next")) { }
+        "WSNexus-Next");
+
+    public DesktopSession() : this(DefaultFolder) { }
 
     internal DesktopSession(string folder,Func<string,ICatalogReader>? catalogReader=null,HttpClient? webTransport=null)
     {
@@ -131,14 +134,25 @@ public sealed class DesktopSession : IDisposable
         lock(serial) return DispatchSerial(json);
     }
 
+    internal string DispatchWithModeGesture(string json,string gesture)
+    {
+        lock(serial) return DispatchSerial(json,gesture);
+    }
+
     // Only the native host can select a browser profile. Its key is never a web RPC result.
+    void RequireWebProfiles(string session)
+    {
+        if(db==null || token==null || token!=session || mustLock || usage==null)
+            throw new InvalidOperationException("请先解锁桌面版加密工作区。");
+        if(Workbench?.Current==ChatMode.Direct)throw new InvalidOperationException(DirectWorkbench.NoChrome);
+    }
+
     internal string WebProfile(string session,string account,long generation)
     {
         lock(serial)
         {
-            if(db==null || token==null || token!=session || mustLock || usage==null)
-                throw new InvalidOperationException("请先解锁桌面版加密工作区。");
-            return WhatsAppWeb.Profile(db,account,generation,ChromeChat)??throw WhatsAppWeb.Changed();
+            RequireWebProfiles(session);
+            return WhatsAppWeb.Profile(db!,account,generation,ChromeChat)??throw WhatsAppWeb.Changed();
         }
     }
 
@@ -146,9 +160,8 @@ public sealed class DesktopSession : IDisposable
     {
         lock(serial)
         {
-            if(db==null || token==null || token!=session || mustLock || usage==null)
-                throw new InvalidOperationException("请先解锁桌面版加密工作区。");
-            return WhatsAppWeb.Profiles(db,accounts,ChromeChat);
+            RequireWebProfiles(session);
+            return WhatsAppWeb.Profiles(db!,accounts,ChromeChat);
         }
     }
 
@@ -157,12 +170,11 @@ public sealed class DesktopSession : IDisposable
     {
         lock(serial)
         {
-            if(db==null || token==null || token!=session || mustLock || usage==null)
-                throw new InvalidOperationException("请先解锁桌面版加密工作区。");
-            var accounts=new ModuleDb(db).Rows(ChromeChat
+            RequireWebProfiles(session);
+            var accounts=new ModuleDb(db!).Rows(ChromeChat
                 ? "SELECT code FROM maintenance_account WHERE role IN ('assistant','third','support','vip')"
                 : "SELECT code FROM maintenance_account WHERE role='assistant'",r=>r.GetString(0));
-            return WhatsAppWeb.Profiles(db,accounts.ToArray(),ChromeChat);
+            return WhatsAppWeb.Profiles(db!,accounts.ToArray(),ChromeChat);
         }
     }
 
@@ -171,7 +183,7 @@ public sealed class DesktopSession : IDisposable
         if(!Monitor.TryEnter(serial))return false;
         try
         {
-            return db!=null && token!=null && token==session && !mustLock && usage!=null &&
+            return Workbench?.Current!=ChatMode.Direct && db!=null && token!=null && token==session && !mustLock && usage!=null &&
                 !storage.Waiting && !device.CacheBusy(account) &&
                 WhatsAppWeb.Profiles(db,[account],ChromeChat).GetValueOrDefault(account)==profile;
         }
@@ -185,11 +197,11 @@ public sealed class DesktopSession : IDisposable
         lock(serial)
         {
             if(db==null || token==null || token!=session || mustLock || usage==null)return null;
-            return WhatsAppWeb.Profile(db,account,null,ChromeChat && !legacy);
+            return WhatsAppWeb.Profile(db,account,null,(ChromeChat || Workbench!=null) && !legacy);
         }
     }
 
-    string DispatchSerial(string json)
+    string DispatchSerial(string json,string? gesture=null)
     {
         long id = 0;
         string name="";
@@ -201,7 +213,7 @@ public sealed class DesktopSession : IDisposable
             var action = root.GetProperty("action").GetString()!;
             name=action;
             var key = root.TryGetProperty("session", out var value) ? value.GetString() : null;
-            var result = Invoke(action, root.GetProperty("args"), key);
+            var result = Invoke(action, root.GetProperty("args"), key, gesture);
             return JsonSerializer.Serialize(new { id, result }, Json);
         }
         catch (Exception e)
@@ -222,7 +234,7 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
-    object Invoke(string action, JsonElement args, string? key)
+    object Invoke(string action, JsonElement args, string? key, string? gesture)
     {
         if (db==null && action is "maintenance.resetPreview" or "maintenance.reset" or "maintenance.resetCancel")
             return reset.Run(file,action,args);
@@ -256,9 +268,17 @@ public sealed class DesktopSession : IDisposable
         if (db == null || token == null || token != key) throw new InvalidOperationException("工作区已锁定，请重新打开。");
         if (mustLock && action!="session.lock")
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
+        if(action is "workbench.mode" or "workbench.setMode" or "workbench.capabilities")
+        {
+            if(usage==null || Workbench==null)throw new InvalidOperationException("仅可在已解锁的 Windows 本机工作区设置聊天方式。");
+            if(action=="workbench.capabilities")return Workbench.Capabilities(db,device,model,args);
+            return Workbench.Status(db,device,args,action=="workbench.setMode",gesture);
+        }
+        if(usage!=null && (ChromeChat || Workbench!=null) && action=="chrome.history")return ChromeHistory.Read(db,args);
+        if(usage!=null && Workbench is {Current:ChatMode.Direct} direct &&
+            DirectWorkbench.Enforce(db,device,action,ref args,direct.RestartRequired) is {} blocked)return blocked;
         if(ChromeChat && usage!=null)
         {
-            if(action=="chrome.history")return ChromeHistory.Read(db,args);
             if(action=="send.available")return new {available=false,phone="",reason=ChromeCapture.ReadOnly};
             args=ChromeCapture.Enforce(action,args);
         }
@@ -343,6 +363,9 @@ public sealed class DesktopSession : IDisposable
                 }
             case "appearance.save":
                 return Desk.SaveAppearance(db,args);
+            case "workbench.translation":
+                if(ChromeChat || usage==null)throw new InvalidOperationException("本机双语预览仅限自研桌面工作台。");
+                return model.WorkbenchTranslation(db,args);
             case "model.inbox":
             case "model.auto":
                 if(usage==null)throw new InvalidOperationException("多语言自动补档和来信助手仅限桌面版加密工作区。");

@@ -8,15 +8,16 @@ internal static class ChromeCapture
 {
     internal const string ReadOnly="采集记录只供查阅。请在 Google Chrome 的 WhatsApp 窗口中收发和阅读消息。";
 
-    internal static JsonElement Enforce(string action,JsonElement args)
+    // Old pages may submit a combined grant during QR pairing. Both Windows
+    // modes preserve the receive scope, never outbound or visible-read grants.
+    internal static JsonElement ReceiveOnly(JsonElement args)=>
+        JsonSerializer.SerializeToElement(args.EnumerateObject()
+            .Where(p=>p.Name is not ("send" or "sendFiles" or "autoRead"))
+            .ToDictionary(p=>p.Name,p=>p.Value));
+
+    internal static JsonElement Enforce(string action,JsonElement args,string reason=ReadOnly)
     {
-        // An older page can submit a combined grant when completing QR pairing.
-        // Keep the authorized receive scope and media, but never arm an outbound
-        // job or a visible-read queue. Sealed resume plans are receive-only already.
-        if(action is "device.start" or "seat.watchAll")
-            return JsonSerializer.SerializeToElement(args.EnumerateObject()
-                .Where(p=>p.Name is not ("send" or "sendFiles" or "autoRead"))
-                .ToDictionary(p=>p.Name,p=>p.Value));
+        if(action is "device.start" or "seat.watchAll")return ReceiveOnly(args);
 
         bool blocked=action switch
         {
@@ -34,7 +35,7 @@ internal static class ChromeCapture
             "assistant.replyFile" => args.Text("op") is "apply" or "restore" || args.TryGetProperty("append",out _),
             _ => action.StartsWith("send.",StringComparison.Ordinal) && action!="send.poll"
         };
-        if(blocked)throw new InvalidOperationException(ReadOnly);
+        if(blocked)throw new InvalidOperationException(reason);
         return args;
     }
 }

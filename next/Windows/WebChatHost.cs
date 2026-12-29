@@ -46,11 +46,35 @@ internal sealed partial class DesktopApp
         }
     }
 
+    // Mode changes only take effect after normal shutdown. Do not disconnect
+    // receivers here: explicit disconnect would also delete their checkpoints.
+    async Task<string?> DispatchModeAsync(string json,int epoch)
+    {
+        if(scope.Workbench==null || json.Length>4096 || !json.Contains("\"workbench.setMode\"",StringComparison.Ordinal))
+            return null;
+        using var request=JsonDocument.Parse(json);
+        if(request.RootElement.ValueKind!=JsonValueKind.Object || !request.RootElement.TryGetProperty("action",out var action) ||
+            action.ValueKind!=JsonValueKind.String || !action.ValueEquals("workbench.setMode"))
+            return null;
+        bool Allowed()=>workspaceOpen && localSession && !closeRequested && !failed && epoch==workspaceEpoch &&
+            window.AppWindow.IsVisible && browser.CoreWebView2.Source==Address;
+        if(!Allowed())return null;
+        var gesture=await browser.CoreWebView2.ExecuteScriptAsync("window.nexusTakeModeGesture()");
+        if(!Allowed() || gesture is not ("\"chrome\"" or "\"direct\""))return null;
+        var reply=await Task.Run(()=>session!.DispatchWithModeGesture(json,gesture[1..^1]));
+        if(scope.Workbench.RestartRequired && webChat!=null)
+        {
+            webChat.Close(notify:true);
+            await webChat.FinishClosingAsync();
+        }
+        return reply;
+    }
+
     // Runs on the same serialized queue as workspace calls. The remote control
     // has neither a web-message handler nor a reference to this dispatcher.
     async Task<string?> DispatchWebAsync(string json,int epoch,long? layout)
     {
-        if(webChat==null || json.Length>4096 ||
+        if(scope.Workbench==null || json.Length>4096 ||
            !json.Contains("\"web.",StringComparison.Ordinal) && !json.Contains("\"maintenance.account\"",StringComparison.Ordinal)
            && !json.Contains("\"cache.",StringComparison.Ordinal))
             return null;
@@ -87,16 +111,25 @@ internal sealed partial class DesktopApp
             using var result=JsonDocument.Parse(reply);
             if(result.RootElement.TryGetProperty("result",out _))
             {
-                webChat.CloseAccount(code);
+                webChat?.CloseAccount(code);
                 if(key!=null)
                 {
-                    try { webChat.Forget(key,legacy); }
+                    try
+                    {
+                        if(webChat!=null)webChat.Forget(key,legacy);
+                        else
+                        {
+                            ChromeChat.Profiles().Forget(key);
+                            if(legacy!=null)new WebChatProfiles().Forget(legacy);
+                        }
+                    }
                     catch (Exception) { window.Title=Title+" · 请在手机上解除对应的网页版关联"; }
                 }
             }
             return reply;
         }
 
+        if(webChat==null)return null; // Direct mode: no web, extension or cache commands.
         string view=Field("view");
         string Reject(string error)=>JsonSerializer.Serialize(new {id,error});
         string Ok(object result)=>JsonSerializer.Serialize(new {id,result});
@@ -167,6 +200,7 @@ internal sealed partial class DesktopApp
             // cover a different chat, a dialog or a workspace restored from the tray.
             if(action=="web.open")
             {
+                if(scope.Workbench.RestartRequired)return Reject(DirectWorkbench.Restart);
                 webChat.Open(account,key,view,args.Flag("background"),accounts=>session!.WebProfiles(token,accounts));
                 return Ok(new {ok=true});
             }

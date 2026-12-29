@@ -139,6 +139,7 @@ internal static class ChromeCaptureChecks
         Call("session.lock",new {});
         Check(!host.CacheReady(token,accounts["assistant"],profiles[accounts["assistant"]]),"锁定释放访问");
         Check(File.ReadAllText(plan)=="test-plan" && File.ReadAllText(checkpoint)=="test-checkpoint","保留后台补收");
+        WorkbenchModeChecks.Run(folder,password,thread,accounts["assistant"],plan,checkpoint);
         Console.WriteLine("Chrome · 四类账号隔离、只读历史、后台采集与权限检查通过");
     }
 }

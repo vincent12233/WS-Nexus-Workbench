@@ -5,6 +5,9 @@ namespace Nexus.Windows;
 
 internal sealed record WorkspaceScope(string Key, string? Folder)
 {
+    // Read only once per process. Receiver permissions are owned by the
+    // encrypted workspace, never copied into this display preference.
+    internal WorkbenchSettings? Workbench { get; }=Folder==null?WorkbenchMode.Open(DesktopSession.DefaultFolder):null;
     public bool StartupCheck => Key.StartsWith("check-", StringComparison.Ordinal);
 
     public static WorkspaceScope Parse(string[] args)
@@ -34,7 +37,7 @@ internal sealed record WorkspaceScope(string Key, string? Folder)
 
     public DesktopSession OpenSession()
     {
-        if (Folder == null) return new DesktopSession { ChromeChat = true };
+        if (Folder == null) return new DesktopSession { Workbench = Workbench };
         if (StartupCheck) return new DesktopSession(Folder);
         // WebView initialization can take several seconds after the command line is parsed.
         ValidateDirectory(Folder,Key[3..]);

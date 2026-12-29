@@ -16,9 +16,8 @@ internal sealed class ChromeChat
     readonly Window owner;
     readonly Func<string,string,Task> report;
     readonly Action<string> dropLink;
-    readonly Lazy<WebChatProfiles> profiles = new(() => new WebChatProfiles(
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WSNexus-Next","WhatsAppChrome"),chrome:true));
+    internal static WebChatProfiles Profiles()=>new(Path.Combine(DesktopSession.DefaultFolder,"WhatsAppChrome"),chrome:true);
+    readonly Lazy<WebChatProfiles> profiles = new(Profiles);
     internal WebChatProfiles CacheStore => profiles.Value;
     readonly DispatcherTimer timer = new() {Interval=TimeSpan.FromSeconds(1)};
     readonly WebChatSessions<ChromeWindow> sites = new(page=>page.Hide(),_=>{});
@@ -169,10 +168,10 @@ internal sealed class ChromeChat
         foreach (var site in sites.Snapshot().Where(s=>s.Account==account)) Remove(site,"closed");
     }
 
-    internal void Close()
+    internal void Close(bool notify=false)
     {
         LayoutVersion++;
-        foreach (var site in sites.Snapshot()) Remove(site);
+        foreach (var site in sites.Snapshot()) Remove(site,notify?"closed":null);
     }
 
     internal Task FinishClosingAsync() => Task.WhenAll(closing.Values);
