@@ -1,5 +1,7 @@
 # WS Nexus Windows 桌面入口
 
+本分支的消息工作台使用方式、验证范围和回退步骤见[第一阶段验证记录](../../docs/next/workbench-baseline.md)。
+
 ## 升级到最新正式版
 
 如果安装提示「未通过本机检查（70）」，请退出旧安装器，下载 [正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 或更新的完整包。旧安装器未切换程序，不需要卸载、删除资料或安装证书。请先备份，再使用新的安装器或完整解压到独立目录，避免混用两个版本的文件。
