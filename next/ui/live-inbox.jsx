@@ -274,7 +274,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
         {!directTools&&role==='assistant'&&<button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>}
       </div>
       {!allUnread&&<><div class="unified-scope">
-        {!directTools&&<select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
+        {directTools?<span class="direct-scope">{boxNames[role]}</span>:<select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
           {channels.map(([key,name])=><option key={key} value={key}>{name}</option>)}
         </select>}
         <select aria-label="收件箱账号" value={account?role+'/'+account:''} onChange={e=>{

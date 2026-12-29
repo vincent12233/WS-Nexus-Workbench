@@ -1,5 +1,6 @@
 import {MoreActions} from './library/more-actions.jsx'
-import {Messages, Radio, Settings, RotateCcw, FileUp, UserPlus, Partner, Support, Crown} from './icons.js'
+import {useLayoutEffect, useRef, useState} from 'preact/hooks'
+import {Messages, Radio, Settings, RotateCcw, FileUp, UserPlus, Partner, Support, Crown, ChevronRight, Plus} from './icons.js'
 import Inbox from '~icons/tabler/inbox'
 import NewChat from '~icons/tabler/message-plus'
 import Scan from '~icons/tabler/qrcode'
@@ -69,7 +70,47 @@ function Badge({value}){
   return value>0?<strong aria-label={value+' 条未读'}>{value>99?'99+':value}</strong>:null
 }
 
-export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread}){
+// Keep the categories fixed. Only the connected account list scrolls.
+function AccountStrip({children,account}){
+  const host=useRef(),rail=useRef()
+  const [edges,setEdges]=useState(0)
+  function measure(){
+    const el=rail.current
+    if(!el)return
+    const width=el.firstElementChild.offsetWidth
+    setEdges(width<=host.current.clientWidth+1?0:
+      (el.scrollLeft>1?1:0)|(el.scrollLeft+el.clientWidth<width-1?2:0))
+  }
+  useLayoutEffect(()=>{
+    const observer=new ResizeObserver(measure)
+    for(const el of [host.current,rail.current,rail.current.firstElementChild])observer.observe(el)
+    measure()
+    return ()=>observer.disconnect()
+  },[])
+  useLayoutEffect(()=>{
+    const el=rail.current
+    const active=el.querySelector('[aria-pressed=true]')
+    if(active){
+      const item=active.getBoundingClientRect(),clip=el.getBoundingClientRect()
+      if(item.left<clip.left)el.scrollLeft+=item.left-clip.left
+      else if(item.right>clip.right)el.scrollLeft+=item.right-clip.right
+    }
+    measure()
+  },[account,!!edges])
+  function move(direction){
+    const el=rail.current
+    el.scrollBy({left:direction*Math.max(80,el.clientWidth-36)})
+  }
+  return <div class="direct-strip" ref={host}>
+    {!!edges&&<button class="step prev" type="button" aria-label="向左查看账号" disabled={!(edges&1)} onClick={()=>move(-1)}><ChevronRight/></button>}
+    <div class="direct-seats" ref={rail} onScroll={measure}>
+      <div class="direct-seat-items">{children}</div>
+    </div>
+    {!!edges&&<button class="step" type="button" aria-label="向右查看账号" disabled={!(edges&2)} onClick={()=>move(1)}><ChevronRight/></button>}
+  </div>
+}
+
+export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add}){
   const activeCount=rows.filter(r=>r.phase==='online').length
   const total=unreadTotal(unread)
   const visible=rows.filter(row=>allUnread||row.role===role)
@@ -91,7 +132,7 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
       </button>
     </div>
     {rows.length>0&&<span class="direct-online" role="status">在线 {activeCount} / {rows.length}</span>}
-    {visible.length>0&&<div class="direct-seats">
+    {visible.length>0&&<AccountStrip key={allUnread?'all':role} account={allUnread?'':account}>
       {visible.map(row=>{
         const active=!allUnread&&role===row.role&&account===row.account
         const status=row.phase==='online'?'在线':row.phase==='reconnecting'?'正在重新连接':row.phase==='offline'?'离线':'连接中'
@@ -103,6 +144,8 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
           <Badge value={unread}/>
         </button>
       })}
-    </div>}
+    </AccountStrip>}
+    {!allUnread&&visible.length>0&&<button class="direct-add" type="button" title={'添加'+names[role]+'账号'}
+      aria-label={'添加'+names[role]+'账号'} onClick={add}><Plus/></button>}
   </nav>
 }

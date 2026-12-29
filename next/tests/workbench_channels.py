@@ -94,6 +94,13 @@ def check(context, home, runtime):
         for i, role in enumerate(ROLES):
             pair(role, "+1202555021" + str(i))
         expect(desk.locator(".direct-online")).to_have_text("在线 4 / 4")
+        # A second login from the top bar must inherit the displayed role.
+        button("添加VIP账号").click()
+        wizard = page.get_by_role("dialog", name="添加 WhatsApp")
+        wizard.locator("summary").click()
+        expect(wizard.locator(".wa-roles [aria-pressed=true]")).to_contain_text("VIP")
+        page.keyboard.press("Escape")
+        expect(wizard).to_have_count(0)
         devices["assistant"].private("请问样品什么时候可以寄出？")
         devices["third"].private("请确认明天的会议时间。", phone=OTHER)
         devices["support"].incoming(FIRST, "请问在哪里签到？", fresh=True)
@@ -108,10 +115,20 @@ def check(context, home, runtime):
             expect(feed.locator('.live-row[data-role="' + role + '"][data-unread=true]')).to_have_count(1)
         page.wait_for_function("() => window.alerts.some(x=>x.assistant===1&&x.third===1&&x.support===1&&x.vip===1)")
         expect(desk.locator(".direct-seats button")).to_have_count(4)
+        if shots:
+            expect(page.get_by_text("正在同步全部群聊", exact=False).first).not_to_be_visible()
         shot("channels")
         for width in (1030, 390, 1500):
             page.set_viewport_size({"width": width, "height": 950})
             assert bar.evaluate("el=>el.scrollWidth<=el.clientWidth+1"), width
+            if width == 390:
+                button("向右查看账号").click()
+                expect(button("向左查看账号")).to_be_enabled()
+                button("向左查看账号").click()
+                expect(button("向左查看账号")).to_be_disabled()
+                shot("channels-small")
+            else:
+                expect(button("向右查看账号")).to_have_count(0)
         expect(total).to_have_text("4")
         rows.filter(has_text="明天的分享会").click()
         thread = desk.locator(".direct-thread")
@@ -143,6 +160,8 @@ def check(context, home, runtime):
         role_tab("third").click()
         button("切换到三方 T").click()
         expect(draft).to_have_value("明天上午十点，稍后发您链接。")
+        expect(desk.locator(".direct-scope")).to_have_text("三方私聊")
+        shot("channels-third")
         expect(desk.locator(".direct-online")).to_have_text("在线 4 / 4")
         assert all(not dev.commands(action) for dev in devices.values()
                    for action in ("group-read", "desktop-read", "send", "group-send"))

@@ -85,17 +85,16 @@
 .direct-desk .direct-pending { display:flex; padding:12px; gap:10px; flex-wrap:wrap; align-items:center; justify-content:center; background:var(--paper) }
 .direct-desk .direct-pending .btn { color:var(--chat-green); border-radius:17px }
 .direct-desk .unified-list .live-meta .draft-label { margin-right:6px; color:var(--chat-green); font-weight:600 }
-.direct-desk .direct-accounts { display:flex; align-items:center; gap:14px; min-width:0; flex:none; padding:5px 14px; background:var(--paper); border-bottom:1px solid var(--chat-line) }
-.direct-accounts .direct-online { flex:none; color:var(--chat-muted); white-space:nowrap; font-size:12px; font-variant-numeric:tabular-nums }
-.direct-accounts>div { overflow-x:auto; overscroll-behavior-x:contain; min-width:0; display:flex; gap:5px; padding-block:2px; scrollbar-width:thin }
+.direct-desk .direct-scope { color:var(--chat-muted); font-size:13px; padding-left:5px }
+.direct-desk .direct-accounts { display:flex; align-items:center; gap:0 12px; flex-wrap:wrap; min-width:0; flex:none; padding:0 14px; background:var(--paper); border-bottom:1px solid var(--chat-line) }
+.direct-accounts .direct-online { flex:none; color:var(--chat-muted); white-space:nowrap; font-size:12px; font-variant-numeric:tabular-nums; border-left:1px solid var(--chat-line); padding-left:14px }
 .direct-desk .direct-accounts button { display:inline-flex; flex:none; align-items:center; gap:7px; padding:5px 12px; min-height:32px; font-size:13px; border-radius:18px; color:var(--chat-ink); background:var(--chat-gray); white-space:nowrap }
 .direct-desk .direct-accounts button:hover { box-shadow:inset 0 0 0 1px var(--chat-green) }
 .direct-desk .direct-accounts button[aria-pressed=true] { background:var(--chat-tint); font-weight:600; color:var(--chat-green) }
 .direct-accounts button i { width:8px; height:8px; border-radius:50%; background:#d9902a }
 .direct-accounts button i[data-live=true] { background:#14ac6d }
 .direct-accounts button strong { background:#007f67; color:white; font-size:11px; line-height:19px; min-width:19px; border-radius:14px; padding-inline:5px }
-.direct-desk .direct-accounts { padding:0 14px; gap:12px; flex-wrap:wrap; row-gap:0 }
-.direct-accounts .direct-channels { padding:0; gap:2px; max-width:100%; align-items:stretch }
+.direct-accounts .direct-channels { display:flex; overflow-x:auto; gap:2px; max-width:100%; align-items:stretch }
 .direct-desk .direct-channels button { position:relative; border-radius:0; padding:0 13px; height:48px; background:transparent; font-size:14px; color:var(--chat-muted) }
 .direct-channels button svg { width:18px; height:18px }
 .direct-desk .direct-channels button[aria-pressed=true],.direct-desk .direct-channels button:hover {
@@ -105,8 +104,16 @@
   content:""; position:absolute; left:10px; right:10px; bottom:0; height:3px; border-radius:3px 3px 0 0; background:currentColor
 }
 .direct-channels button strong { background:light-dark(#dc3545,#ff747f); color:light-dark(white,#301218) }
-.direct-accounts .direct-seats { flex:1 1 120px; padding:6px 0 }
-.direct-accounts .direct-online { border-left:1px solid var(--chat-line); padding-left:14px }
+.direct-accounts .direct-strip { display:flex; flex:1 1 140px; max-width:max-content; min-width:0; align-items:center; gap:4px }
+.direct-accounts .direct-seats { overflow-x:auto; scrollbar-width:none; overscroll-behavior-x:contain; padding-block:6px; min-width:0 }
+.direct-accounts .direct-seat-items { display:flex; width:max-content; gap:5px }
+.direct-accounts .direct-seat-items bdi { max-width:135px; text-overflow:ellipsis; overflow:hidden }
+.direct-desk .direct-accounts :is(.step,.direct-add) { padding:0; justify-content:center; width:28px; min-height:28px; color:var(--chat-muted); background:transparent }
+.direct-desk .direct-accounts .step { width:21px }
+.direct-desk .direct-accounts .step:disabled { opacity:.3; box-shadow:none }
+.direct-desk .direct-accounts .prev svg { transform:rotate(180deg) }
+.direct-desk .direct-accounts .direct-add { color:var(--chat-green); border:1px solid var(--chat-line); margin-left:-5px }
+.direct-accounts :is(.step,.direct-add) svg { width:17px; height:17px }
 @container chat-screen (width < 980px) {
   .direct-desk .direct-channels button { padding:0 9px; gap:5px; font-size:13px; height:43px }
   .direct-desk .direct-accounts { gap:0 10px; padding-inline:8px }

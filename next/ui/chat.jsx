@@ -3149,7 +3149,7 @@ function ChatInbox(props) {
   }:null
   const inboxBar=<>{props.direct&&<AccountTabs rows={devices} role={role} account={visibleAccount}
     counts={props.accountUnread} select={switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
-    channel={key=>switchTo(key,'')} showUnread={()=>showUnread()}/>}
+    channel={key=>switchTo(key,'')} showUnread={()=>showUnread()} add={directTools.add}/>}
     {!props.direct&&<InboxBar connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
     filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
     connections={props.connections} toggle={changeMode} localThird={localThird}
