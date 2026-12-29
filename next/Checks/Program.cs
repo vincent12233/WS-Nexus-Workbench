@@ -12,6 +12,11 @@ var secret = Guid.NewGuid().ToString("N");
 try
 {
     using var host = new DesktopSession(root);
+    if(args is ["--device-resume-lock"])
+    {
+        DeviceResumeChecks.Run(root,secret);
+        return;
+    }
     if(args.Length==0 || args[0]=="--chrome-capture")
     {
         ChromeCaptureChecks.Run(Path.Combine(root,"chrome-capture"),secret);

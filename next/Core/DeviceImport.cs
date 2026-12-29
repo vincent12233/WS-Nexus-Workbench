@@ -51,7 +51,10 @@ internal sealed partial class DeviceImport(object serial)
     readonly Dictionary<string,(string Role,string Error)> errors=new();
     long revision;
     int nextReceiver;
-    public bool HasWork=>jobs.Values.Any(j=>j.Background||j.Restoring);
+    // A sealed receive plan was authorized before this unlock. It can still
+    // be waiting for the phone when the user locks again, unlike a new probe.
+    static bool BackgroundWork(Job job)=>job.Background||job.Restoring;
+    public bool HasWork=>jobs.Values.Any(BackgroundWork);
     public bool Holding=>jobs.Values.Any(j=>j.Holding);
 
     void Remove(SqliteConnection? db,Job job)
@@ -71,7 +74,7 @@ internal sealed partial class DeviceImport(object serial)
         StopContact(ref thumbnailLookup);
         foreach(var job in jobs.Values.ToArray())
         {
-            if(!job.Background){Remove(db,job);continue;}
+            if(!BackgroundWork(job)){Remove(db,job);continue;}
             string previous=job.Ticket;
             job.Lock();
             jobs.Remove(previous);
@@ -105,7 +108,7 @@ internal sealed partial class DeviceImport(object serial)
         bool advanced=false,live=false;
         if(manualLookup?.Cancel.IsCancellationRequested==true)StopContact(ref manualLookup);
         if(thumbnailLookup?.Cancel.IsCancellationRequested==true)StopContact(ref thumbnailLookup);
-        var active=jobs.Values.Where(j=>j.Background||j.Restoring).ToArray();
+        var active=jobs.Values.Where(BackgroundWork).ToArray();
         for(int i=0;i<active.Length;i++)
         {
             if(i>0 && Environment.TickCount64-started>=25)return 15;
@@ -169,7 +172,7 @@ internal sealed partial class DeviceImport(object serial)
         if(action=="device.syncDetails")return SyncDetails(new ModuleDb(db),args);
         if(action=="device.gapReviewed")return GapReviewed(db,args);
         if(action=="device.list") return new {
-            revision,rows=jobs.Values.Where(j=>j.Background||j.Restoring).Select(j=>j.Progress()).ToArray(),
+            revision,rows=jobs.Values.Where(BackgroundWork).Select(j=>j.Progress()).ToArray(),
             errors=errors.Select(p=>new {account=p.Key,role=p.Value.Role,error=p.Value.Error}).ToArray()
         };
         if(action=="device.dismiss") return new {removed=errors.Remove(args.Text("account",30))};
@@ -219,7 +222,7 @@ internal sealed partial class DeviceImport(object serial)
             var existing=jobs.Values.FirstOrDefault(j=>j.Account==a.Account);
             if(existing!=null)
             {
-                if(existing.Background||existing.Restoring) throw new InvalidOperationException("此账号已在后台接收，请先停止该连接。");
+                if(BackgroundWork(existing)) throw new InvalidOperationException("此账号已在后台接收，请先停止该连接。");
                 Remove(db,existing);
             }
             var newJob=new Job(db,a,args,direct);
@@ -236,7 +239,7 @@ internal sealed partial class DeviceImport(object serial)
             switch(action)
             {
                 case "device.stop":
-                    if(job.Background||job.Restoring)job.ClearPlan(db);
+                    if(BackgroundWork(job))job.ClearPlan(db);
                     Remove(db,job);
                     return new {phase="stopped"};
                 case "device.autoResume":

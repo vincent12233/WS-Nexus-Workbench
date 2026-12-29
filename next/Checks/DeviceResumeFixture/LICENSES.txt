@@ -1,0 +1,1 @@
+WS Nexus offline test fixture. No third-party dependencies.
