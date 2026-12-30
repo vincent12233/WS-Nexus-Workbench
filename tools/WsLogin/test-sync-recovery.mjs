@@ -30,7 +30,7 @@ export default function make(config){
 const doubles={
  '@whiskeysockets/baileys':socketModule,
  '@whiskeysockets/baileys/lib/Socket/socket.js':socketModule.replace('export default function make','export function makeSocket'),
- './auth.mjs':"export const inboxIdentity=()=> 'f'.repeat(64);export function openAuth(){const creds={};let last=Number(process.env.PREVIOUS_REQUEST||0);return {state:{creds},save(up){Object.assign(creds,up)},archive:()=>[],saveArchive(){},historyRequested:()=>last,markHistoryRequested(t){last=t}}}",
+ './auth.mjs':"export const inboxPhone=()=>'',inboxIdentity=()=> 'f'.repeat(64);export function openAuth(){const creds={};let last=Number(process.env.PREVIOUS_REQUEST||0);return {state:{creds},save(up){Object.assign(creds,up)},archive:()=>[],saveArchive(){},historyRequested:()=>last,markHistoryRequested(t){last=t}}}",
  './archive.mjs':"export function archiveGate(){return {ready:false,snapshot(){this.ready=true},flush(){}}} export async function archiveSnapshot(){return []}",
  './directory.mjs':"export async function joinedDirectory(){return {result:'catalog',groups:[{id:'12345@g.us',name:'合成群'}]}} export function findTargetGroup(){}",
  './members.mjs':"export async function readRoster(q,jid){return {jid,at:1,people:[],complete:true}} export function membershipNotice(){} export function liveGroupSpeech(){}",

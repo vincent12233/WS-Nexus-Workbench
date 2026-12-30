@@ -1,0 +1,33 @@
+.group-title { display:block; font:inherit; color:inherit; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:start; padding:2px 0 }
+.group-title:hover { color:var(--accent) }
+.group-info { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; color:var(--ink); font-size:14px; line-height:1.5; overflow-wrap:anywhere; white-space:normal; font-weight:400 }
+.group-info :is(small,p,.group-summary,.group-identity span,.group-perms dt) { color:var(--quiet); margin:0; font-size:13px }
+.group-info .group-identity { display:flex; gap:14px; align-items:center }
+.group-info .group-identity .group-picture { flex:none; width:62px; height:62px; border-radius:50%; background:var(--selected); color:var(--accent) }
+.group-info .group-picture svg { width:30px; height:30px }
+.group-info .group-identity div { min-width:0; flex:1 }
+.group-info h3 { font-size:19px; font-weight:600; margin:0 0 4px }
+.group-about { max-height:9em; white-space:pre-wrap; overflow:auto }
+.group-sections { display:flex; gap:14px; border-bottom:1px solid var(--rule) }
+.group-info .group-sections button { padding:6px 4px 10px; border-radius:0; font-size:15px; color:var(--quiet); border-bottom:3px solid transparent }
+.group-info .group-sections button[aria-pressed=true] { color:var(--accent); border-color:currentColor; font-weight:600 }
+.group-info .member-pane:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.group-info .group-perms+p { margin-top:14px }
+.group-perms { display:grid; margin:0 }
+.group-perms>div { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--rule); gap:12px; padding-block:12px }
+.group-perms dt { flex:none }
+.group-perms dd { margin:0; text-align:end }
+.group-lookup { display:flex; gap:8px; flex-wrap:wrap }
+.group-lookup .control { width:auto; min-width:100px; max-width:100%; font-size:13px; flex-grow:.1 }
+.group-info .member-search { flex:1 0 205px; max-width:100%; display:flex; align-items:center; gap:6px; padding:7px 10px; border:1px solid var(--rule); border-radius:10px; background:var(--paper); color:var(--quiet) }
+.group-info .member-search:focus-within { border-color:var(--accent) }
+.group-info .member-search svg { width:18px; height:18px; flex:none }
+.group-info .member-search input { flex:1; width:0; min-width:0; border:0; outline:0; background:transparent; color:var(--body); padding:3px 0; font-size:13px }
+.group-member-list { list-style:none; margin:0; padding:0; max-height:48dvh; overflow:auto }
+.group-member-list li { display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--rule) }
+.group-member-list .member-monogram { flex:none; display:grid; place-items:center; width:38px; height:38px; border-radius:50%; background:var(--rail); color:var(--quiet); font-weight:600 }
+.group-member-list li>div { flex:1; min-width:0; display:grid; gap:2px }
+.group-member-list strong { font-weight:500 }
+.group-member-list em { flex:none; font-style:normal; color:var(--quiet); font-size:12px; border-radius:6px; padding:2px 7px }
+.group-member-list li:is([data-role=owner],[data-role=admin]) :is(em,.member-monogram) { color:var(--accent); background:var(--selected) }
+.group-member-pages { display:flex; align-items:center; justify-content:space-between; gap:6px; color:var(--quiet); font-size:12px }

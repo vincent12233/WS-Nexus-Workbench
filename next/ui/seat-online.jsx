@@ -61,6 +61,8 @@ function LocalRooms({row,choose}) {
 }
 
 function BindRoom({row,room,back,open}) {
+  const mounted=useRef(true)
+  useLayoutEffect(()=>()=>{mounted.current=false},[])
   const [target,choose]=useState(room.id?room:null)
   const [media,setMedia]=useState(false)
   const [existing,select]=useState(false)
@@ -73,7 +75,8 @@ function BindRoom({row,room,back,open}) {
     try {
       const {id}=await call('seat.watch',{...connection(row),jid:room.jid,title:room.title,
         id:target?.id||0,expectedName:target?.name||'',media:!backupDevice(row)&&media,confirm:true})
-      changed();open(id)
+      changed()
+      if(mounted.current)open(id)
     }catch(e){warn(e.message);lock(false)}
   }
   return <Modal title="接收在线群消息" close={()=>{if(!busy)back()}}>

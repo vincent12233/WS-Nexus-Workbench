@@ -18,6 +18,7 @@ import {matchesSentText,privateChannel,privateContent,privateText,privateReactio
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
 import {readRoster,membershipNotice,liveGroupSpeech} from './members.mjs';
+import {groupInfoReader} from './group-info.mjs';
 
 // Keep library diagnostics off the machine-readable channel, including during session rotation.
 console.log=console.info=console.debug=(...args)=>console.error(...args);
@@ -1623,6 +1624,8 @@ function connect(restore){
     }
     const profiles=desktopGroups && !groupChat?monitorProfiles(current,{emit,selected,own:ownMember}):null;
     const pictures=desktopGroups?groupPictures(current,{emit,selected}):null;
+    // Group metadata belongs to the seat's own connection. The monitor roster is never consulted.
+    const groupInfo=desktopGroups && groupChat?groupInfoReader(current,{emit,selected,own:ownMember}):null;
     let haveDirectory=false;
 
     let identity,lastDirectoryRequest,readMembers=!desktopGroups,watchEvents=!desktopGroups;
@@ -1896,6 +1899,11 @@ function connect(restore){
             return;
         }
         if(cmd.action==='group-profile')return profiles?.lookup(cmd);
+        if(groupInfo && cmd.action==='group-info'){
+            if(cmd.cancel===true)groupInfo.cancel(cmd.request);
+            else groupInfo.read(cmd.jid,cmd.token,cmd.request);
+            return;
+        }
         if(files && cmd.action==='group-media-fetch')return files.take(cmd.request,cmd.allow===true);
         if(cmd.action==='monitor-action'){
             const {jid,id,operation,text}=cmd;
@@ -2116,6 +2124,7 @@ function connect(restore){
         if(update.connection==='close'){
             clearDiscovery();
             pictures?.close();
+            groupInfo?.close();
             finishMonitorPreview?.(false);
             pendingRead?.cancel();
             finishArchiveAttempt();

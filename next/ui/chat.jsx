@@ -3013,6 +3013,7 @@ function ChatInbox(props) {
     [k,props.direct?(k===role?filters.account:''):options['seat_'+k]||''])))
   const [choose,setChoose]=useState(false)
   const [book,setBook]=useState(false)
+  const [groupBook,showGroupBook]=useState(null)
   const [login,setLogin]=useState(false)
   const [connecting,connect]=useState(false)
   useEffect(()=>{if(!active)connect(false)},[active])
@@ -3057,6 +3058,12 @@ function ChatInbox(props) {
   const deviceKeys=JSON.stringify(devices.map(accountViewKey))
   useLayoutEffect(()=>()=>{navigation.current++},[deviceKeys])
   const visibleAccount=unlinked?.account||current?.account||(!privateBox&&roomId?seats[role]:'')||filters.account
+  const availableGroups=devices.filter(row=>row.role===role&&(role==='support'||role==='vip')&&row.phase==='online')
+  const bookEntry=groupBook&&availableGroups.find(row=>accountViewKey(row)===groupBook.key&&row.approval===groupBook.approval)
+  useLayoutEffect(()=>{
+    if(groupBook&&(!active||groupBook.role!==role||!availableGroups.length||groupBook.key&&!bookEntry))
+      showGroupBook(null)
+  },[active,role,groupBook,bookEntry,availableGroups.length])
   function selectedView(){
     if(current)return {threadId:current.threadId,customer:current.id,phone:current.phone}
     if(unlinked)return {waiting:{role,account:unlinked.account,phone:unlinked.phone,
@@ -3380,7 +3387,16 @@ function ChatInbox(props) {
     setOverview(value===true);setUnified(value==='unified')
   }
   const scanPrivate=()=>connect(folder?{folderId:folder.id}:'new')
+  function chooseDirectory(row){
+    showGroupBook({role,key:row?accountViewKey(row):'',approval:row?.approval})
+  }
+  function showDirectory(){
+    const row=availableGroups.find(r=>r.account===visibleAccount)
+    // A combined inbox never silently defaults to the first of several accounts.
+    afterDraftSave(()=>chooseDirectory(row||(!visibleAccount&&availableGroups.length===1?availableGroups[0]:null)))
+  }
   const directTools=props.direct?{
+    groupDirectory:!trial&&availableGroups.length?showDirectory:null,
     rail:privateView&&<FolderRail model={folders} {...{role,folder}} account={visibleAccount} choose={selectPrivate}
       scan={scanPrivate} counts={props.accountUnread}/>,
     editFolder:()=>folders.edit(folder),
@@ -3412,6 +3428,13 @@ function ChatInbox(props) {
       inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
     {active&&ownKey!==null&&<OwnAccount rows={devices} selected={ownKey} select={showOwn} close={()=>showOwn(null)}
       settings={()=>{showOwn(null);setSyncOpen(true)}} manage={row=>{showOwn(null);props.go('accounts',{tab:'accounts',role:row.role,code:row.account})}}/>}
+    {active&&groupBook&&groupBook.role===role&&(!groupBook.key?
+      <Modal title="选择群聊账号" close={()=>showGroupBook(null)}>
+        {availableGroups.map(r=><button type="button" class="row" key={accountViewKey(r)} onClick={()=>chooseDirectory(r)}>
+          {boxNames[role]} · {r.account}<small><bdi>{r.phone}</bdi></small>
+        </button>)}
+      </Modal>:bookEntry&&<SeatDirectory row={bookEntry} initial="" close={()=>showGroupBook(null)}
+        open={id=>{showGroupBook(null);switchTo(role,bookEntry.account);selectRoom(id)}}/>)}
     {active&&folders.dialog&&<FolderEditor model={folders} done={showFolder}/>}
     {connecting&&active&&(connecting.folderId&&folder?.id===connecting.folderId?
       <AddWhatsApp {...props} fromChat defaultRole={role} folderName={folder.name} onFolderLogin={row=>folders.assign(folder.id,row)} close={()=>connect(false)}/>:
@@ -4509,9 +4532,10 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
-      {role!=='third'&&page&&(direct?<RoomCard key={readingKey} page={page} {...{role,account,id}}/>:
-        page.picture&&<GroupPicture group={page} className=""/>)}
-      <h2 title={page?.title}>{page?.title||page?.name}</h2><span class="status">{account} · #{id}</span>{frame.control}
+      {direct&&role!=='third'&&page?<RoomCard key={readingKey} {...{page,role,account,id,row}}/>:<>
+        {role!=='third'&&page?.picture&&<GroupPicture group={page} className=""/>}
+        <h2 title={page?.title}>{page?.title||page?.name}</h2>
+      </>}<span class="status">{account} · #{id}</span>{frame.control}
       {hideInfo&&<button class="icon room-info-toggle" aria-label="展开会话资料" onClick={()=>collapseInfo(false)}><Users/></button>}
       {role!=='third'&&page&&<SeatHistory {...{role,account,id,notify}} name={page.name} readOnly={!enabled||!page.enabled}
         done={()=>{show();refresh()}}/>}

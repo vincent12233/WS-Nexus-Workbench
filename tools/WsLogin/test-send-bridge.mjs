@@ -28,7 +28,7 @@ export default function(){
 const fakeModules={
     '@whiskeysockets/baileys':fakeSocket,
     '@whiskeysockets/baileys/lib/Socket/socket.js':'export const makeSocket=()=>{throw Error("unexpected group socket")};',
-    './auth.mjs':'export const inboxIdentity=()=>String();export const openAuth=()=>({archive:()=>[],saveArchive(){},historyRequested:()=>0,markHistoryRequested(){},state:{creds:{}},save(){},revoke(){}});',
+    './auth.mjs':'export const inboxPhone=()=>String(),inboxIdentity=()=>String();export const openAuth=()=>({archive:()=>[],saveArchive(){},historyRequested:()=>0,markHistoryRequested(){},state:{creds:{}},save(){},revoke(){}});',
     // An empty archive index: every conversation is unarchived, so sends reach the fake socket.
     './archive.mjs':'export function archiveGate(){return {ready:false,snapshot(){this.ready=true},flush(){},permits:()=>true,observe(){},link(){},needsAlias:()=>false}} export async function archiveSnapshot(){return []}',
     pino:'export default ()=>({});',qrcode:'export default {};'

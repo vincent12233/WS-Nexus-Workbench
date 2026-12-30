@@ -444,7 +444,11 @@ export default function makeSocket(config){
         announce=setting==='announcement';
         mark(setting);
     },async groupMetadata(id){
-        return {id,announce};
+        mark('group-metadata');
+        return {id,subject:'fixture',desc:'fixture description',owner,ownerPn:'12025550199@s.whatsapp.net',
+            size:3,creation:1700000000,announce,restrict:false,memberAddMode:true,joinApprovalMode:false,ephemeralDuration:86400,
+            participants:[{id:owner,phoneNumber:'12025550199@s.whatsapp.net',username:'own_user',admin:'superadmin'},
+                {id:peer,admin:'admin'},{id:'12025550102@s.whatsapp.net'}]};
     },waitForMessage(id){
         return new Promise(resolve=>ws.once('TAG:'+id,resolve));
     },async sendMessage(remoteJid,{text,document,fileName,mimetype,caption,edit,delete:remove,react},{messageId,quoted}){
@@ -1597,7 +1601,7 @@ test('monitor actions require opt-in and a joined group, never repeat a send or 
     write({...request,id:'E'.repeat(32),text:'drop'});
     const unknown=await until('monitor-result');
     assert(unknown.dispatched && !unknown.ok);
-    assert.deepEqual(calls,['directory-query','send','announcement','not_announcement','send']);
+    assert.deepEqual(calls,['directory-query','send','announcement','group-metadata','not_announcement','group-metadata','send']);
     assert(!packets.some(row=>row.body || row.text || row.state==='group-text'));
 });
 
@@ -4248,4 +4252,51 @@ test('all-room reconnect holds a newly joined room across directory renewal: '+m
     if(mode==='opening')expected.unshift('before-open');
     assert.deepEqual(ids,expected);
     assert(!calls.includes('member-query') && !calls.includes('archive-query'));
+});
+
+test('seat group info uses only the paired account and its current grant, never the monitor path',{timeout:15000},async t=>{
+    const {until,write,packets,calls,watch}=await run(t,true);
+    const infoToken='c'.repeat(32),infoRequest='4'.repeat(32);
+    watch([{jid,token:infoToken}]);
+    write({action:'group-info',jid,token:infoToken,request:infoRequest});
+    const info=await until('group-info');
+    assert.equal(info.request,infoRequest);
+    assert.equal(info.jid,jid);
+    assert.equal(info.token,infoToken);
+    assert.equal(info.ok,true);
+    assert.equal(info.data.id,jid);
+    assert.equal(info.data.title,'fixture');
+    assert.equal(info.data.description,'fixture description');
+    assert.equal(info.data.owner,'4242@lid');
+    assert.equal(info.data.ownerPhone,'+12025550199');
+    assert.equal(info.data.size,3);
+    assert.equal(info.data.complete,true);
+    assert.equal(info.data.myRole,'owner');
+    assert.deepEqual(info.data.members.map(row=>row.role),['owner','admin','member']);
+    assert.equal(info.data.members[0].phone,'+12025550199');
+    assert.equal(info.data.members[0].username,'own_user');
+    assert.equal(info.data.announce,false);
+    assert.equal(info.data.restrict,false);
+    assert.equal(info.data.memberAdd,true);
+    assert.equal(info.data.joinApproval,false);
+    assert.equal(info.data.ephemeral,86400);
+    assert.equal(info.data.created,1700000000);
+    assert(!Object.hasOwn(info.data,'inviteCode') && !Object.hasOwn(info.data,'imgUrl'));
+
+    write({action:'group-info',jid,token:'d'.repeat(32),request:infoRequest});
+    watch([]);
+    write({action:'group-info',jid,token:infoToken,request:infoRequest});
+    watch([{jid,token:infoToken}]);
+    write({action:'group-info',jid,token:infoToken,request:infoRequest});
+    const again=await until('group-info');
+    assert.equal(again.token,infoToken);
+    assert.equal(packets.filter(p=>p.state==='group-info').length,2);
+    assert.equal(calls.filter(x=>x==='group-metadata').length,2);
+
+    const monitor=await run(t,false);
+    monitor.watch([{jid,token:infoToken}]);
+    monitor.write({action:'group-info',jid,token:infoToken,request:infoRequest});
+    await monitor.directory();
+    assert(!monitor.calls.includes('group-metadata'));
+    assert(!monitor.packets.some(p=>p.state==='group-info'));
 });

@@ -15,6 +15,11 @@ internal static class DirectWorkbench
         if(action.StartsWith("web.",StringComparison.Ordinal) || action.StartsWith("cache.",StringComparison.Ordinal))
             throw new InvalidOperationException(NoChrome);
         if(action=="device.list")return device.ListDevices(db,!restarting);
+        if(action=="workbench.groupInfo")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.GroupInfo(db,args);
+        }
         if(action=="workbench.self")
         {
             if(restarting)throw new InvalidOperationException(Restart);

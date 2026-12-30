@@ -81,9 +81,16 @@ def verify(call, runtime):
         sent, = device.commands("group-send")
         assert sent["jid"] == FIRST and sent["text"] == content["expectedDraft"] and not sent.get("file")
         assert not call("assistant.room", **room)["draft"] and not device.commands("group-read")
+        # Stopping and resuming the same JID must invalidate a pending lookup,
+        # even if the helper has already replied with a valid snapshot.
+        lookup = call("workbench.groupInfo", **room)
+        assert lookup["request"]
         call("seat.unwatch", **room)
+        call("workbench.groupInfo", **room, **lookup, reject=True)
         call("seat.enableText", **room, confirm=True, reject=True)
         assert watch(call, seat, FIRST, first["id"])["id"] == first["id"]
+        call("workbench.groupInfo", **room, **lookup, reject=True)
+        call("workbench.groupInfo", **lookup, cancel=True)
         assert not call("workbench.capabilities", **target)["canSend"]
         call("seat.enableText", **room, confirm=True)
         grants.append((room, device))

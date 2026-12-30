@@ -2,6 +2,7 @@ import {useEffect,useState} from 'preact/hooks'
 import {call} from './api.js'
 import {Modal} from './modules.jsx'
 import {Avatar} from './overview.jsx'
+import {GroupInfo} from './group-info.jsx'
 import {GroupPicture} from './group-picture.jsx'
 import {portraitOf,RowPortrait,waitingInitials} from './chat-portrait.jsx'
 import {boxNames} from './data.js'
@@ -111,24 +112,23 @@ export function ChatCard({contact,info}){
   </>
 }
 
-export function RoomCard({page,role,account,id}){
+export function RoomCard({page,role,account,id,row}){
   const [opened,open]=useState(false)
-  const people=new Set(page.messages.filter(m=>!m.outgoing&&m.sender).map(m=>m.sender))
+  const label=page.title||page.name
+  const key=JSON.stringify([role,account,id,page.jid,row?.ticket,row?.generation,row?.approval,
+    row?.phase,row?.engine,row?.catalogReady,row?.watching?.includes(id)])
+  useEffect(()=>{
+    const close=()=>open(false)
+    window.addEventListener('nexus-lock',close)
+    return ()=>window.removeEventListener('nexus-lock',close)
+  },[])
   return <>
     <button type="button" class="chat-portrait" aria-label="群资料" title="查看群资料" onClick={()=>open(true)}>
       <GroupPicture group={page} className="avatar"/>
     </button>
-    {opened&&<Modal title="群资料" close={()=>open(false)}>
-      <section class="wa-card">
-        <GroupPicture group={page} className="avatar"/>
-        <h3 dir="auto">{page.title||page.name}</h3>
-        <div>{boxNames[role]} · {account}</div>
-        <dl>
-          <dt>本机群名</dt><dd dir="auto">{page.name}</dd>
-          <dt>群标识</dt><dd><bdi>{page.jid||'#'+id}</bdi></dd>
-          <dt>本页发言人</dt><dd>{[...people].map(name=><div key={name} dir="auto">{name}</div>)}{!people.size&&'暂无'}</dd>
-        </dl>
-      </section>
+    <h2 title={label}><button type="button" class="group-title" onClick={()=>open(true)} dir="auto">{label}</button></h2>
+    {opened&&<Modal title="群资料" side="right" close={()=>open(false)}>
+      <GroupInfo key={key} {...{page,role,account,id,row}}/>
     </Modal>}
   </>
 }

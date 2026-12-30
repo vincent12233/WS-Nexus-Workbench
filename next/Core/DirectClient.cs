@@ -696,6 +696,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-history"){ReceiveHistory(data);continue;}
                 if(kind=="desktop-book"){ReceiveBook(data);continue;}
                 if(kind=="desktop-self"){ReceiveSelf(data);continue;}
+                if(kind=="group-info"){ReceiveGroupInfo(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
                 if(kind=="desktop-name-ready")
                 {

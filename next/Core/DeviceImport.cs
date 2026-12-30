@@ -64,6 +64,7 @@ internal sealed partial class DeviceImport(object serial)
         if(thumbnailLookup?.Owner==job)StopContact(ref thumbnailLookup);
         if(chatCard?.Owner==job)StopContact(ref chatCard);
         if(ownProfile?.Owner==job)StopOwnProfile();
+        if(groupLookup?.Owner==job)StopGroupLookup();
         if(approvedConnection?.Ticket==job.Ticket)approvedConnection=null;
         try { job.Dispose(); }
         finally { if(db!=null) Finish(db,job,true); }
@@ -76,6 +77,7 @@ internal sealed partial class DeviceImport(object serial)
         StopContact(ref thumbnailLookup);
         StopContact(ref chatCard);
         StopOwnProfile();
+        StopGroupLookup();
         foreach(var job in jobs.Values.ToArray())
         {
             if(!BackgroundWork(job)){Remove(db,job);continue;}
@@ -113,6 +115,7 @@ internal sealed partial class DeviceImport(object serial)
         if(manualLookup?.Cancel.IsCancellationRequested==true)StopContact(ref manualLookup);
         if(thumbnailLookup?.Cancel.IsCancellationRequested==true)StopContact(ref thumbnailLookup);
         if(ownProfile?.Cancel.IsCancellationRequested==true)StopOwnProfile();
+        if(groupLookup?.Cancel.IsCancellationRequested==true)StopGroupLookup();
         var active=jobs.Values.Where(BackgroundWork).ToArray();
         for(int i=0;i<active.Length;i++)
         {

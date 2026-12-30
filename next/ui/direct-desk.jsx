@@ -13,13 +13,14 @@ import UserCircle from '~icons/tabler/user-circle'
 import './direct-desk.css'
 
 // Keep the real inbox and connection state as the sole sources of chat data.
-export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread,overview,demo,showDrafts,draftsOnly,returnLabel,backFromUnread}){
+export function DirectHeader({role,directory,groupDirectory,connect,add,manage,sync,sends,warning,allUnread,overview,demo,showDrafts,draftsOnly,returnLabel,backFromUnread}){
   const assistant=role==='assistant'
   return <header class="direct-head">
     {returnLabel&&<button type="button" class="icon" aria-label={returnLabel} title={returnLabel} onClick={backFromUnread}><ArrowLeft/></button>}
     <h2>{allUnread?'全部未读':assistant||role==='third'?'聊天':'群聊'}</h2>
     {!demo&&<>
       {!allUnread&&assistant&&<button class="icon" title="通讯录和聊天记录" aria-label="助理通讯录" onClick={directory}><NewChat/></button>}
+      {!allUnread&&groupDirectory&&<button type="button" class="icon" title="在线群目录" aria-label="在线群目录" onClick={groupDirectory}><NewChat/></button>}
       <button class="icon" title="关联设备" aria-label="关联设备" onClick={connect}><Scan/></button>
       <button class="icon" data-warning={warning} title="消息设置" aria-label="消息设置" onClick={sync}><Settings/></button>
     </>}

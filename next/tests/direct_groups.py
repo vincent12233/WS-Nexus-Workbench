@@ -105,6 +105,15 @@ for await (const line of createInterface({input:process.stdin})){
                 emit('roster',{jid,token,at:Math.floor(Date.now()/1000),people,complete:true})
             }
         }
+    }else if(q.action==='group-info'){
+        if(q.cancel)continue
+        const {jid,token,request}=q
+        assert(!monitor && ready && watch.get(jid)===token && token)
+        const info=config.groupInfo?.[jid]
+        if(info==='delay')continue
+        emit('group-info',{jid,token,request,ok:true,data:info??{id:jid,title:'',description:'',owner:'',ownerPhone:'',
+            size:0,complete:true,members:[],myRole:'',announce:false,restrict:false,memberAdd:false,
+            joinApproval:false,ephemeral:null,community:'',created:null}})
     }else if(q.action==='group-profile'){
         if(q.cancel)continue
         const {jid,token,request,identity,phone}=q
@@ -134,8 +143,11 @@ for await (const line of createInterface({input:process.stdin})){
 class Fixture:
     def __init__(self, runtime):
         self.runtime = runtime
+        self.group_info = None
 
-    def profile(self, phone, qr=False, desktop=False, rosters=None):
+    def profile(self, phone, qr=False, desktop=False, rosters=None, group_info=None):
+        if group_info is None:
+            group_info = self.group_info
         self.run = self.runtime / uuid4().hex
         self.run.mkdir()
         groups = [dict(id=jid, title=TITLE) for jid in (FIRST, SECOND)]
@@ -149,7 +161,7 @@ class Fixture:
                          dict(identity="9989@lid", phone="")],
             }
         profile = dict(run=self.run.name, phone=phone, qr=qr, groups=groups, monitor=phone == MONITOR, desktop=desktop,
-                       rosters=rosters)
+                       rosters=rosters, groupInfo=group_info)
         (self.runtime / "profile").write_text(json.dumps(profile))
         return self
 
