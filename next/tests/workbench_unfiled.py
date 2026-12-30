@@ -75,8 +75,12 @@ def check(context, home, runtime):
         desk.locator(".live-row").filter(has_text="Outbound only").click()
         expect(thread).to_contain_text("收到对方来信后即可回复")
         expect(button("在线发送")).to_have_count(0)
+        device.private("[限时消息未保存]", key="LIMITED", at=int(time())-30)
         device.private("First inbound", key="FIRST")
         desk.locator(".live-row").filter(has_text="First inbound").click()
+        notice = thread.locator(".message").filter(has_text="[限时消息未保存]")
+        expect(notice.locator(".privacy-notice")).to_be_visible()
+        expect(button("引用回复", notice)).to_have_count(0)
         expect(draft).to_be_editable()
         assert_no_profile()
         row, = rpc("device.list")["rows"]

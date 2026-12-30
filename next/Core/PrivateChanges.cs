@@ -7,7 +7,7 @@ internal sealed partial class DeviceImport
     // v17 stores the two inbound privacy notices as plain text. Reserve just
     // these exact values so an unmarked edit (even one queued before the
     // original or delivered after a restart) cannot reveal a hidden body.
-    static bool PrivacyNotice(string body)=>body is "[限时消息未保存]" or "[一次性内容未保存]";
+    internal static bool PrivacyNotice(string body)=>body is "[限时消息未保存]" or "[一次性内容未保存]";
 
     sealed partial class Job
     {

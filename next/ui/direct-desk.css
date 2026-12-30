@@ -1,4 +1,6 @@
 /* The desktop host renders a single local inbox and the selected conversation. */
+.message .privacy-notice { display:inline-flex; align-items:center; gap:5px; color:var(--chat-muted,currentColor); vertical-align:middle; font-size:14px }
+.message .privacy-notice svg { width:15px; height:15px; flex:none }
 .chat-workspace.direct-desk {
   --chat-green:light-dark(#007c60,#55dab6);
   --chat-tint:light-dark(#d9fddf,#163e35);

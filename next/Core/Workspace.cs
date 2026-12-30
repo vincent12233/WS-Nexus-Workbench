@@ -839,7 +839,9 @@ public static partial class Workspace
                 evidence = r.GetBoolean(5), star=r.GetBoolean(6), pin=r.GetBoolean(7),
                 myReaction=r.GetString(16), peerReaction=r.GetString(17),unreadLive=r.GetBoolean(18),
                 reaction=r.GetString(8), filename=r.GetString(9), change=r.GetString(14), preserved=r.GetBoolean(15),
-                canQuote=!r.IsDBNull(12) && r.GetString(9)=="" && DirectClient.ReferenceKey(r.GetString(12),r.GetString(13),r.GetBoolean(3))!=null,
+                privacyNotice=DeviceImport.PrivacyNotice(r.GetString(1)),
+                canQuote=!r.IsDBNull(12) && r.GetString(9)=="" && !DeviceImport.PrivacyNotice(r.GetString(1)) &&
+                    DirectClient.ReferenceKey(r.GetString(12),r.GetString(13),r.GetBoolean(3))!=null,
                 delivery=r.IsDBNull(10)?null:DeliveryLabel(r.GetString(10),r.IsDBNull(11)?null:r.GetInt32(11))
             };
             // An older page can arrive later within the same second. Use the same

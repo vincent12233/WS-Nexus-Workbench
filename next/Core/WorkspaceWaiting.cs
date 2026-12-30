@@ -214,6 +214,7 @@ public static partial class Workspace
                 AND NOT EXISTS(SELECT 1 FROM wa_waiting_media WHERE pending=p.id)
                 """,r=>new Quote(r.GetString(0),r.GetBoolean(1),r.GetString(2)),source,account,phone)
                 .SingleOrDefault()??throw Changed();
+            if(DeviceImport.PrivacyNotice(original.Text))throw new InvalidOperationException("隐私提示没有可引用的原文。");
             CheckReply(sql,0,original.Text,account);
             quote=original with {Id=DirectClient.ReferenceKey(original.Id,phone,original.Outgoing)??throw Changed()};
         }

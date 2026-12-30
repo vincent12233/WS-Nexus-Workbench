@@ -113,8 +113,17 @@ def privacy(home, runtime):
         change(device, "PLAIN", "正常编辑", at=stamp+22)
         rows = wait(read, lambda r: len(r)==2 and r[1]["text"]=="正常编辑")
         assert rows[0]["text"]=="[限时消息未保存]" and not rows[0]["change"], rows
+        assert rows[0]["privacyNotice"] and not rows[0]["canQuote"] and rows[1]["canQuote"]
+        assert not call("assistant.history", **target, query="限时消息")["rows"][0]["canQuote"]
+        page = call("workspace.thread", **target)
+        call("workspace.read", **target, lastId=page["lastId"], latestInsert=page["latestInsert"])
+        call("workspace.draft", **target, text="不要发送")
+        call("send.prepare", **target, generation=page["generation"],
+             expectedDraft="不要发送", expectedFile="", lastId=rows[-1]["id"], quoteId=rows[0]["id"],
+             expect_error="隐私提示")
+        assert not device.commands("send")
         pending, = call("assistant.pending", account="A", phone=OTHER)["rows"]
-        assert pending["body"]=="[一次性内容未保存]"
+        assert pending["body"]=="[一次性内容未保存]" and pending["privacyNotice"] and not pending["canQuote"]
         change(device, "HIDDEN")
         wait(read, lambda r: r[0]["change"]=="revoke")
         call("device.stop", ticket=ticket)

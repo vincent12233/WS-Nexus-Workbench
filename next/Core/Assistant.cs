@@ -327,6 +327,7 @@ public static partial class Assistant
                 delivery=r.GetBoolean(1)?RoomDelivery(r,6):"",filename=r.GetString(9),size=r.GetInt32(10),
                 author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
+                privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
                 canQuote=!r.IsDBNull(6) && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
                 canMarkReply=room.enabled && role is "support" or "vip" && r.GetBoolean(16),
                 groupReply=!room.enabled || role is not ("support" or "vip") || !r.GetBoolean(16) || r.IsDBNull(17)?null:
@@ -922,7 +923,8 @@ public static partial class Assistant
                 outgoing=r.GetBoolean(5),body=r.GetString(6),archived=r.GetBoolean(7),threadId=r.GetInt32(8),name=r.GetString(9),inactive=r.GetBoolean(10),
                 generation=r.GetInt32(11),unread=r.GetBoolean(17),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
-                canQuote=r.GetBoolean(16)&&r.GetString(15)==""&&r.GetString(3).StartsWith("wa:",StringComparison.Ordinal)&&
+                privacyNotice=DeviceImport.PrivacyNotice(r.GetString(6)),
+                canQuote=r.GetBoolean(16)&&r.GetString(15)==""&&!DeviceImport.PrivacyNotice(r.GetString(6))&&r.GetString(3).StartsWith("wa:",StringComparison.Ordinal)&&
                     DirectClient.ReferenceKey(r.GetString(3),r.GetString(2),r.GetBoolean(5))!=null},
             [..values,args.Int("offset")]);
         int last=args.Int("lastPendingId");
@@ -1674,7 +1676,9 @@ public static partial class Assistant
                 external=r.GetString(8),archived=r.GetBoolean(9),size=r.GetInt32(10),
                 change=r.GetString(14),preserved=r.GetBoolean(15),reaction=r.GetString(11),
                 myReaction=r.GetString(16),peerReaction=r.GetString(17),
-                canQuote=!r.IsDBNull(13) && r.GetString(7)=="" && DirectClient.ReferenceKey(r.GetString(13),r.GetString(12),r.GetBoolean(1))!=null
+                privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
+                canQuote=!r.IsDBNull(13) && r.GetString(7)=="" && !DeviceImport.PrivacyNotice(r.GetString(3)) &&
+                    DirectClient.ReferenceKey(r.GetString(13),r.GetString(12),r.GetBoolean(1))!=null
             },[..values,args.Int("offset")]);
         return new {rows,total=sql.Id("SELECT count(*)"+filter,values)};
     }

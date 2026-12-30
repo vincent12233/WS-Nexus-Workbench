@@ -389,6 +389,7 @@ public static partial class Workspace
                       AND NOT EXISTS(SELECT 1 FROM as_meta WHERE message=m.id AND attachment IS NOT NULL)
                     """,r=>new Quote(r.GetString(0),r.GetBoolean(1),r.GetString(2)),source,scope.Target,scope.Account,phone)
                     .SingleOrDefault()??throw Changed();
+                if(DeviceImport.PrivacyNotice(original.Text))throw new InvalidOperationException("隐私提示没有可引用的原文。");
                 var id=DirectClient.ReferenceKey(original.Id,phone,original.Outgoing)??throw Changed();
                 CheckReply(data,scope.Target,original.Text);
                 quote=original with {Id=id};

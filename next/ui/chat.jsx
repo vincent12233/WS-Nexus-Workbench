@@ -11,7 +11,7 @@ import { backupDevice, deviceName } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Radio, ArrowRight, ArrowDown, ArrowUpRight, Copy, Clipboard, Send, Check, ChevronDown, CircleAlert, Languages, List, Sliders, Star, Pin, Contacts, Notebook, CalendarCheck,
-  Message as MessageIcon, Ellipsis, FileUp, Settings, Search, Undo, User, X, MapPin, Briefcase, TrendUp, Users } from './icons.js'
+  Message as MessageIcon, Ellipsis, FileUp, Settings, Search, Undo, User, X, MapPin, Briefcase, TrendUp, Users, Lock } from './icons.js'
 import { Badge, Kbd } from './ui.jsx'
 import { BrandMark } from './brand.jsx'
 import { Avatar, dayLabel } from './overview.jsx'
@@ -799,6 +799,10 @@ const mediaTypes={
 }
 const previewMime={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg',ogg:'audio/ogg',opus:'audio/ogg',m4a:'audio/mp4',mp4:'video/mp4',txt:'text/plain'}
 const fileMime=name=>previewMime[name.split('.').pop().toLowerCase()]
+function PrivacyNotice({value}){
+  return <span class="privacy-notice" title="请在手机上查看"><Lock/>{value}</span>
+}
+
 function messageBody({text,filename}){
   const marker='[附件] '+filename
   if(!filename)return text
@@ -829,13 +833,13 @@ function Message({contact,message, keyword, translation, demo, direct, continued
     {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:direct?
       <span class="direct-actions">
         {quote&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={()=>quote(message)}><Undo/></button>}
-        {suggest&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
+        {suggest&&!message.privacyNotice&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
         {more}
       </span>:more}
     {!direct&&author}
     <div class={direct?'direct-bubble':null}>
       {direct&&author}
-      {start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
+      {message.privacyNotice?<PrivacyNotice value={text}/>:start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
       {message.filename&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
@@ -2775,7 +2779,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
             {!direct&&author}
             <div class={direct?'direct-bubble':null}>{direct&&author}
               {row.filename&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
-              {row.body!=='[附件]'||!row.filename?row.body:null}{direct&&time}
+              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?row.body:null}{direct&&time}
             </div>{!direct&&time}
           </div></>
       })}
@@ -3952,11 +3956,11 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
           <div class="as-preview">{items.map(m=>m.text).join('\n')}</div>}
         {message?.filename&&<Attachment threadId={threadId} customerId={customerId} account={account} scope={fileScope} id={message.id}/>}
         <div class="chat-command-grid">
-          <button onClick={()=>copy(items.map(m=>m.text).join('\n'))}><Copy/>复制原文</button>
+          {!items.some(m=>m.privacyNotice)&&<button onClick={()=>copy(items.map(m=>m.text).join('\n'))}><Copy/>复制原文</button>}
           {message&&!cleared&&<button onClick={()=>locate(message.id)}><MapPin/>定位原消息</button>}
           {message?.translation&&<button onClick={()=>copy(message.translation)}><Copy/>复制译文</button>}
           {!cleared&&quote&&message?.canQuote&&<button onClick={()=>quote(message)}><Undo/>在线引用回复</button>}
-          {readOnly||cleared?<button onClick={()=>show('history')}><Search/>查找历史</button>:<>
+          {readOnly||cleared||items.some(m=>m.privacyNotice)?<button onClick={()=>show('history')}><Search/>查找历史</button>:<>
           {!!body&&<button disabled={!!incoming} onClick={()=>put('> '+body.replaceAll('\n','\n> ')+'\n')}><Clipboard/>{message?.canQuote?'把原文插入草稿':'引用回复'}</button>}
           {message?.filename?<button disabled={!!transferIssue} onClick={()=>show('forwardFile')}><Paperclip/>转存附件为草稿</button>:
             <button disabled={!body} onClick={()=>show('forward')}><ArrowUpRight/>转发为草稿</button>}
@@ -4573,7 +4577,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
             onClick={()=>setPreview(preview===m.id?0:m.id)}>
             <FileLabel item={m} query={page.view.query}/><ChevronDown/>
           </button>}
-          {highlight(messageBody(m),page.view.query)}
+          {m.privacyNotice?<PrivacyNotice value={m.text}/>:highlight(messageBody(m),page.view.query)}
           {preview===m.id&&<Attachment room={request} id={m.id} inline/>}
         </div>
         {!directSeat&&ticket&&m.canQuote&&!attachment&&incoming===null&&!backfill.active&&<button class="icon bubble-tools"

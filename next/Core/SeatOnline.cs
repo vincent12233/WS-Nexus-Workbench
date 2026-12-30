@@ -63,7 +63,8 @@ internal static class SeatOnline
         """;
 
     internal static string? QuoteKey(string jid,string external,bool outgoing,string body)=>
-        body.StartsWith("[附件] ",StringComparison.Ordinal)?null:DirectClient.ReferenceKey(external,jid,outgoing,true);
+        body.StartsWith("[附件] ",StringComparison.Ordinal) || DeviceImport.PrivacyNotice(body)
+            ?null:DirectClient.ReferenceKey(external,jid,outgoing,true);
 
     static Quote Original(ModuleDb sql,Link link,int message)
     {
