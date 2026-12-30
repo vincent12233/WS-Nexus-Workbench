@@ -1,5 +1,6 @@
-import {useEffect,useState} from 'preact/hooks'
+import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
 import {call} from './api.js'
+import {restoreInboxReceiver} from './receiver-sessions.js'
 import {boxNames} from './data.js'
 import {ActiveConnections} from './device.jsx'
 import {Modal} from './modules.jsx'
@@ -220,6 +221,24 @@ function AccountSetting({item,setup,inspect,details}){
   const {device,account,generation,role,room,status,connected,outgoing,alert}=item
   const [saving,save]=useState(false)
   const [error,warn]=useState('')
+  const attempt=useRef(null)
+  const [restoring,restore]=useState(false)
+  const [manual,review]=useState(false)
+  useLayoutEffect(()=>()=>{attempt.current=null},[])
+  const login=()=>setup({role,account,generation,accountRevision:item.revision})
+  async function reconnect(){
+    if(attempt.current||device)return
+    const request=attempt.current={}
+    restore(true);warn('')
+    try{
+      if(await restoreInboxReceiver(call,item))return
+      if(attempt.current===request)login()
+    }catch(e){
+      if(attempt.current===request){warn(e.message);review(true)}
+    }finally{
+      if(attempt.current===request){attempt.current=null;restore(false)}
+    }
+  }
   const resume=device?.transport==='device'&&device.background&&device.phase==='online'
   const range=!device?'':room?device.allRooms?'全部群聊':'指定群聊':
     device.peer?'指定号码':device.followCustomers?'客户中心':device.knownOnly?'已有会话':
@@ -238,7 +257,9 @@ function AccountSetting({item,setup,inspect,details}){
       <strong><bdi>{boxNames[role]} · {account}</bdi></strong>
       <span data-online={connected}>{status}</span>
       {device?<button class="link" onClick={()=>inspect(role,account)}>查看聊天</button>:
-        <button class="link" onClick={()=>setup({role,account,generation})}>继续登录</button>}
+        item.savedPlan&&!manual?<button class="link" disabled={restoring} onClick={reconnect}
+          title="沿用上次接收范围，不开启发送或已读回传">{restoring?'正在恢复…':'恢复接收'}</button>:
+        <button class="link" onClick={login}>继续登录</button>}
     </div>
     {device&&<div class="wa-setting-row">
       <small>{range}{!room&&(device.media?' · 含附件':' · 仅文字')}</small>
@@ -266,14 +287,14 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
     // runs in an open dialog and never invokes a read, send or retry action.
     async function load(){
       try{
-        const {rows}=await call('device.syncOverview',{withFailures})
+        const {rows}=await call('device.syncOverview',{withFailures,forSettings:!advanced})
         if(live){update({rows,withFailures});warn('')}
       }catch(e){if(live){update(null);warn(e.message)}}
       if(live)timer=setTimeout(load,withFailures?15000:3000)
     }
     load()
     return ()=>{live=false;clearTimeout(timer)}
-  },[refresh,withFailures])
+  },[refresh,withFailures,advanced])
   // Failure history is intentionally loaded only on the sends tab. A
   // lightweight snapshot can't prove that there were no failures.
   const accounts=snapshot?.rows
@@ -291,7 +312,7 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
     const needsReview=item=>!item.connected||item.alert||item.outgoing||item.failed>0
     const normal=all.filter(item=>!needsReview(item))
     const visible=normal.filter(a=>normal.length<=5||!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term))
-    const accountRow=item=><AccountSetting key={JSON.stringify([item.role,item.account,item.generation,item.device?.ticket])}
+    const accountRow=item=><AccountSetting key={JSON.stringify([item.role,item.account,item.generation,item.revision,item.device?.ticket])}
       {...{item,setup,inspect}} details={()=>{choose(item.failed>0||item.unconfirmed>0?'sends':'all');search(item.account);expand(true)}}/>
     return <Modal title="消息设置" close={close}>
     <section class="wa-settings">

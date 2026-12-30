@@ -168,7 +168,22 @@ internal sealed partial class DeviceImport(object serial)
         if(action.StartsWith("device.book",StringComparison.Ordinal))return BookAction(db,action,args);
         if(action.StartsWith("device.contact",StringComparison.Ordinal))return ContactAction(db,action,args);
         if(action=="device.resume")return Resume(db,args);
-        if(action=="device.syncOverview")return SyncOverview(new ModuleDb(db),args.Flag("withFailures"));
+        if(action=="device.syncOverview")
+        {
+            // Presence is only a hint for the settings button. Never load or expose
+            // a plan in a status poll. Resume rechecks the grant on the click.
+            var sql=new ModuleDb(db);
+            if(!args.Flag("forSettings") || !Path.IsPathFullyQualified(db.DataSource))
+                return SyncOverview(sql,args.Flag("withFailures"));
+            var running=jobs.Values.Select(j=>j.Account).ToHashSet();
+            bool Saved(string code,long generation)
+            {
+                if(generation<=0 || running.Contains(code))return false;
+                try { return new FileInfo(PlanFile(db,code,generation)) is {Exists:true,LinkTarget:null}; }
+                catch(Exception e) when(e is IOException or InvalidOperationException or UnauthorizedAccessException){return false;}
+            }
+            return SyncOverview(sql,args.Flag("withFailures"),Saved);
+        }
         if(action=="device.syncDetails")return SyncDetails(new ModuleDb(db),args);
         if(action=="device.gapReviewed")return GapReviewed(db,args);
         if(action=="device.list") return new {

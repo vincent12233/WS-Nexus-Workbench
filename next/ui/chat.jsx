@@ -41,6 +41,7 @@ import DocumentIcon from '~icons/tabler/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { SyncCenter } from './sync-center.jsx'
+import { restoreInboxReceiver } from './receiver-sessions.js'
 import {atReadingEnd,readPayload,roomPageRead,showUnread,watchReading} from './reading-coverage.mjs'
 import {useChatWindow} from './chat-window.jsx'
 import { DeviceContact } from './device-contact.jsx'
@@ -2722,14 +2723,14 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   </section>
 }
 
-function ChatLogin({direct,role='assistant',account,generation,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
+function ChatLogin({direct,role='assistant',account,generation,accountRevision,tryRestore=false,stoppedTicket,connections,close,go,refresh,notify,allRoles=false,overview=false}) {
   const [rows,setRows]=useState(null)
   const [adding,add]=useState(false)
   const [device,setDevice]=useState(null)
   const [error,setError]=useState('')
   useEffect(()=>{
     let live=true
-    call('maintenance.accounts').then(({rows})=>{
+    call('maintenance.accounts').then(async({rows})=>{
       if(!live)return
       if(allRoles){
         const eligible=rows.filter(r=>Object.hasOwn(boxNames,r.role)&&r.binding&&r.enabled&&r.scope==='all')
@@ -2742,8 +2743,17 @@ function ChatLogin({direct,role='assistant',account,generation,stoppedTicket,con
       // A completed device.stop may still be visible until the next device.list poll.
       const available=rows.filter(r=>r.role===role&&r.binding&&r.enabled&&r.scope==='all'&&
         (!account||r.code===account)&&!connections.rows.some(c=>c.account===r.code&&c.ticket!==stoppedTicket))
-      if(generation&&(available.length!==1||available[0].generation!==generation))setError('账号或连接已变化，请重新查看消息设置。')
-      else if(available.length===1)setDevice(available[0])
+      if(generation&&(available.length!==1||available[0].generation!==generation||
+          accountRevision!=null&&available[0].revision!==accountRevision))setError('账号或连接已变化，请重新查看消息设置。')
+      else if(available.length===1){
+        const row=available[0]
+        if(direct&&tryRestore&&account&&generation){
+          const restored=await restoreInboxReceiver(call,{account,role,generation,revision:row.revision})
+          if(!live)return
+          if(restored){close();return}
+        }
+        setDevice(row)
+      }
       else setRows(available)
     }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
@@ -2861,7 +2871,10 @@ function ChatInbox(props) {
   const preferred=props.direct?'unified':props.options?.inboxView||'unified'
   const [overview,setOverview]=useState(()=>preferred==='board'&&!Object.keys(target||{}).length)
   const [unified,setUnified]=useState(()=>props.direct||preferred!=='board'&&!target?.role)
-  const [filters,setFilters]=useState({account:'',query:'',filter:'all',limit:60})
+  const [filters,setFilters]=useState(()=>({
+    account:props.direct&&!props.demo&&!Object.keys(target||{}).length?props.options?.directInbox?.account||'':'',
+    query:'',filter:'all',limit:60
+  }))
   const feedScroll=useRef(0),lastPreference=useRef(preferred)
   const [boardQuery,searchBoard]=useState('')
   const [board,redraw]=useState(0)
@@ -2887,7 +2900,8 @@ function ChatInbox(props) {
   const localThird=thirdView??(!props.thirdAccounts?.some(a=>a.authorized)&&
     !props.connections?.rows?.some(r=>r.role==='third')&&!contacts.some(c=>c.role==='third'))
   const privateBox=role==='assistant'||role==='third'&&!localThird
-  const [seats,setSeats]=useState(()=>Object.fromEntries(Object.keys(boxNames).map(k=>[k,options['seat_'+k]||''])))
+  const [seats,setSeats]=useState(()=>Object.fromEntries(Object.keys(boxNames).map(k=>
+    [k,props.direct?(k===role?filters.account:''):options['seat_'+k]||''])))
   const [choose,setChoose]=useState(false)
   const [book,setBook]=useState(false)
   const [login,setLogin]=useState(false)
@@ -2994,6 +3008,11 @@ function ChatInbox(props) {
     if(props.direct&&!keepFeed)setFilters(old=>({...old,account:account||''}))
     setChoose(false);setRole(next);setPaused(false)
     const patch={chatInbox:next}
+    if(props.direct&&!props.demo&&!keepFeed){
+      const selected=devices.find(r=>r.role===next&&r.account===account)
+      // Never persist a thread, ticket, recipient or send authorization.
+      patch.directInbox=selected?{role:next,account,generation:selected.generation}:null
+    }
     if(account!=null){
       setSeats(old=>({...old,[next]:account}))
       patch['seat_'+next]=account
@@ -3137,9 +3156,12 @@ function ChatInbox(props) {
     setOverview(true);redraw(n=>n+1)
   }
   function patchFeed(change){
-    if(props.direct&&!change.role&&change.account){
+    if(props.direct&&!change.role&&Object.hasOwn(change,'account')){
+      if(!change.account)return switchTo(role,'')
       const row=devices.find(r=>r.role===role&&r.account===change.account)
       if(row)return switchAccount(row)
+      // An offline history filter has no verified device generation.
+      configure({directInbox:null})
     }
     if(change.role){
       if(change.role!==role||filters.allUnread)switchTo(change.role,'',!filters.allUnread)
@@ -3167,7 +3189,8 @@ function ChatInbox(props) {
   }:null
   const inboxBar=<>{props.direct&&!overview&&<AccountTabs rows={devices} role={role} account={visibleAccount}
     counts={props.accountUnread} select={switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
-    channel={key=>switchTo(key,'')} showUnread={()=>showUnread()} add={directTools.add}/>}
+    channel={key=>switchTo(key,'')} showUnread={()=>showUnread()} add={directTools.add}
+    order={options.seatOrder} reorder={next=>configure({seatOrder:{...(options.seatOrder||{}),[role]:next}})}/>}
     {(!props.direct||overview)&&<InboxBar direct={props.direct} connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
     filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
     connections={props.connections} toggle={changeMode} localThird={localThird}
@@ -3207,9 +3230,12 @@ function ChatInbox(props) {
   const workspace='chat-workspace'+(unified?' is-unified':'')+(props.direct?' direct-desk':'')
   const firstLogin=directTools&&role==='assistant'&&!filters.account&&props.accounts&&!props.accounts.some(a=>a.name!=='监控号')&&
     <AddWhatsApp {...props} fromChat defaultRole="assistant" onRegistered={device=>setLogin({device})} other={directTools.add}/>
-  const emptyFeed=directTools?<DirectWelcome demo={props.demo} {...{showList,role,firstLogin}} connections={props.connections} account={filters.account}
+  const remembered=filters.account&&options.directInbox?.role===role&&options.directInbox.account===filters.account
+    ?options.directInbox:null
+  const emptyFeed=directTools?<DirectWelcome demo={props.demo} {...{showList,role,firstLogin,remembered}} connections={props.connections} account={filters.account}
     allUnread={filters.allUnread} unread={unreadTotal(props.chatUnread)}
-    manage={directTools.manage} sync={directTools.sync} login={()=>connect({role,account:filters.account})}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
+    manage={directTools.manage} sync={directTools.sync} login={()=>connect({role,account:filters.account,
+      ...remembered&&{generation:remembered.generation,tryRestore:true}})}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}
     <RoomDesk {...{unifiedList,emptyFeed,positions,thirdLink,notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>
   return <div class={workspace} data-selected={!!(unlinked||current)&&!paused}>{inboxBar}

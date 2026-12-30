@@ -662,7 +662,8 @@ function App() {
     return ()=>theme.removeEventListener('change',sync)
   },[])
   async function open({demo,session,empty,dataVersion}) {
-    const [theme,preferences,initial]=await Promise.all([call('appearance.load'),call('desk.options'),snapshot()])
+    const restoreInbox=window.nexusWorkbenchMode==='direct'&&!demo&&!trial
+    const [theme,preferences,initial]=await Promise.all([call('appearance.load'),call('desk.options',{restoreInbox}),snapshot()])
     setAppearance({...theme,followSystem:preferences.options.followSystem??(theme.dark==null)})
     setWorkspace({demo,session,empty,initial,preferences,dataVersion})
   }

@@ -4,7 +4,7 @@ from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
-from capture import PASSWORD, workspace
+from capture import PASSWORD, group_chat, workspace
 from device import CONTACT, grant, poll, solid_png
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
@@ -125,18 +125,27 @@ def check(browser, home, runtime, authorized, opt_in, shots=None):
         process.wait(timeout=20)
 
 
-def reconnect(browser, home, runtime):
+def reconnect(browser, home, runtime, from_inbox=False, shots=None):
     """An offline unlock waits. Manual reconnection reuses the saved scope without a form."""
     with workspace(home, create=True) as call:
         bind(call, "A", "assistant")
         call("assistant.authorize", account="A", archive=True)
         call("desk.newWhatsApp", role="assistant", firstAssistant=True, confirm=True, expect_error="已有助理账号")
+        chat = group_chat(call, "林晨", CONTACT, account="A")
+        call("workspace.record", threadId=chat["threadId"], text="请问样品什么时候可以寄出？", outgoing=False)
+        call("workspace.draft", threadId=chat["threadId"], text="样品已经寄出，预计周五送达。")
         HistoryDevice(runtime).profile(SELF)
         scope = dict(scope="single", peer=CONTACT)
         ticket = call("device.probe", **grant(call), **scope, me=SELF, consent=True)["ticket"]
         assert poll(call, ticket)["phase"] == "ready"
         call("device.start", **scope, ticket=ticket, background=True, resume=True, confirm=True)
-        call("desk.save", revision=0, options={"start":"chat"})
+        saved = dict(account="A", role="assistant", generation=grant(call)["generation"])
+        call("desk.save", revision=0, options=dict(start="chat", chatInbox="assistant", directInbox=saved))
+    with workspace(home) as call:
+        info, = call("device.syncOverview", forSettings=True)["rows"]
+        assert info["savedPlan"] and not call("device.list")["rows"]
+        call("device.resume", **saved, revision=info["revision"] + 1, expect_error="授权已变化")
+        assert not call("device.list")["rows"]
     fixture = HistoryDevice(runtime).profile(SELF)
     context = browser.new_context(offline=True, viewport={"width": 1280, "height": 800})
     page, process, errors = workbench(context, home, device=True)
@@ -153,21 +162,34 @@ def reconnect(browser, home, runtime):
         }""")
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
-        page.get_by_role("button", name="消息设置", exact=True).click()
-        page.get_by_role("button", name="继续登录", exact=True).click()
-        dialog = page.locator("dialog[open]").last
-        button = dialog.get_by_role("button", name="重新连接", exact=True)
-        expect(button).to_be_visible(timeout=12000)
-        expect(dialog.get_by_role("textbox")).to_have_count(0)
-        expect(dialog.get_by_role("checkbox")).to_have_count(0)
-        expect(dialog.get_by_text("清除本机配对", exact=True)).to_have_count(0)
-        button.click()
-        expect(dialog).to_have_count(0)
-        page.get_by_role("button", name="消息设置", exact=True).click()
+        settings = page.get_by_role("button", name="消息设置", exact=True)
+        dialog = page.get_by_role("dialog", name="消息设置")
+        expect(page.get_by_label("收件箱账号", exact=True)).to_have_value("assistant/A")
+        expect(page.locator(".live-row .draft-label")).to_have_text("草稿")
+        if from_inbox:
+            if shots:
+                page.screenshot(animations="disabled", path=str(shots / "restore-inbox.png"))
+            page.get_by_role("button", name="恢复接收", exact=True).click()
+            expect(page.locator(".direct-online")).to_have_text("在线 1 / 1", timeout=14000)
+            expect(page.locator("dialog[open]")).to_have_count(0)
+            settings.click()
+        else:
+            settings.click()
+            button = dialog.get_by_role("button", name="恢复接收", exact=True)
+            expect(button).to_be_visible(timeout=12000)
+            expect(dialog.get_by_role("textbox")).to_have_count(0)
+            expect(dialog.get_by_role("checkbox")).to_have_count(0)
+            expect(dialog.get_by_text("清除本机配对", exact=True)).to_have_count(0)
+            if shots:
+                page.screenshot(animations="disabled", path=str(shots / "restore-settings.png"))
+            # Both events arrive before the first RPC returns.
+            button.evaluate("button => { button.click(); button.click() }")
         dialog.locator(".wa-auto summary").click(timeout=14000)
         expect(dialog.get_by_role("switch", name="A 自动恢复接收")).to_be_checked(timeout=14000)
         expect(dialog).to_contain_text("指定号码")
+        expect(page.locator("dialog[open]")).to_have_count(1)
         assert page.evaluate("window.operations") == ["device.resume"]
+        assert [event["phone"] for event in fixture.commands("add")] == [CONTACT]
         assert not fixture.commands("desktop-read") and not fixture.commands("send")
         assert not errors, errors
     finally:
@@ -187,7 +209,8 @@ if __name__ == "__main__":
         for authorized, opt_in in [(None, False), (None, True), (True, True), (True, False), (False, False), (False, True), ("blocked", False)]:
             with TemporaryDirectory() as home:
                 check(browser, home, runtime, authorized, opt_in, shots)
-        with TemporaryDirectory() as home:
-            reconnect(browser, home, runtime)
+        for from_inbox in (False, True):
+            with TemporaryDirectory() as home:
+                reconnect(browser, home, runtime, from_inbox, shots)
         browser.close()
     print("PASS direct assistant private attachments require authorization and explicit opt-in")

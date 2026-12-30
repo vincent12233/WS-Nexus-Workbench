@@ -141,7 +141,7 @@ internal sealed partial class DeviceImport
     // Only queried while the center is open. Read the three partial outbox indexes
     // in one snapshot, including unresolved sends that survived a restart. Never
     // expose a peer, draft, group title, operation or device credential here.
-    static object SyncOverview(ModuleDb sql,bool withFailures) => new {
+    static object SyncOverview(ModuleDb sql,bool withFailures,Func<string,long,bool>? savedPlan=null) => new {
         rows=sql.Rows($"""
             WITH gaps AS (
                 SELECT detail,min(id) marker,min(stamp) since,count(*) n
@@ -162,7 +162,8 @@ internal sealed partial class DeviceImport
             )
             SELECT a.code,a.role,a.generation,count(o.phase) FILTER(WHERE o.phase='unknown'),
                 count(o.phase) FILTER(WHERE o.phase='sending'),coalesce(max(o.stamp) FILTER(WHERE o.phase<>'failed'),''),
-                coalesce(g.marker,0),coalesce(g.since,''),coalesce(g.n,0),count(o.phase) FILTER(WHERE o.phase='failed')
+                coalesce(g.marker,0),coalesce(g.since,''),coalesce(g.n,0),count(o.phase) FILTER(WHERE o.phase='failed'),
+                a.revision
             FROM maintenance_account a LEFT JOIN outstanding o ON o.account=a.code
             LEFT JOIN gaps g ON g.detail=a.code||' · '||a.role||' · '||a.generation
                 AND (a.role IN ('support','vip') OR EXISTS(SELECT 1 FROM as_auth h WHERE h.account=a.code AND h.archive=1))
@@ -172,7 +173,8 @@ internal sealed partial class DeviceImport
             """,r=>new {
                 account=r.GetString(0),role=r.GetString(1),generation=r.GetInt64(2),
                 unconfirmed=r.GetInt32(3),sending=r.GetInt32(4),lastAttempt=r.GetString(5),
-                gapId=r.GetInt64(6),gapSince=r.GetString(7),gapCount=r.GetInt32(8),failed=r.GetInt32(9)
+                gapId=r.GetInt64(6),gapSince=r.GetString(7),gapCount=r.GetInt32(8),failed=r.GetInt32(9),
+                revision=r.GetInt64(10),savedPlan=savedPlan?.Invoke(r.GetString(0),r.GetInt64(2))==true
             })
     };
 }

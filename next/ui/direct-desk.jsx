@@ -26,7 +26,7 @@ export function DirectHeader({role,directory,connect,add,manage,sync,sends,warni
   </header>
 }
 
-export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,unread,demo}){
+export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,unread,demo,remembered}){
   if(demo)return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
     <div class="direct-intro">
       <div class="direct-art" aria-hidden="true"><Messages/></div>
@@ -42,7 +42,8 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
   const live=!!online.length
   const first=!live&&!error&&!connecting&&firstLogin
   const privateChat=role==='assistant'||role==='third'
-  const heading=live?'选择会话开始聊天':error?'检查设备连接':connecting?'正在连接手机':role==='assistant'?'使用手机登录 WhatsApp':'登录'+names[role]+'账号'
+  const heading=live?'选择会话开始聊天':error?'检查设备连接':connecting?'正在连接手机':
+    remembered?names[role]+' '+account+' 暂未连接':role==='assistant'?'使用手机登录 WhatsApp':'登录'+names[role]+'账号'
   return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
     <div class="direct-intro">
       <div class="direct-art" aria-hidden="true">
@@ -52,6 +53,7 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
       <h2>{allUnread?unread?'选择一条未读会话':'暂无未读消息':heading}</h2>
       {allUnread?<p>这里汇总助理、三方、客服和 VIP 的未读会话。<br/>选择会话后，回复使用收到消息的账号。</p>:first||<>{live?<p>{online.length} 个账号在线，{privateChat?'联系人和私聊':'群组消息'}会显示在左侧。</p>:
         error||connecting?<p>在消息设置中查看连接状态和需要处理的账号。</p>:
+        remembered?<p>可先查看本机记录。恢复接收会核对原来的范围，必要时再请你登录。</p>:
         <ol>
           <li>打开手机上的 WhatsApp。</li>
           <li>进入「设置」或「更多选项」，选择「已关联设备」。</li>
@@ -60,6 +62,7 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
       <div class="direct-cta">
         {live?<button class="btn primary" onClick={showList}><Messages/>浏览会话</button>:
          error||connecting?<button class="btn primary" onClick={sync}><RotateCcw/>查看连接</button>:
+         remembered?<button class="btn primary" onClick={login}><RotateCcw/>恢复接收</button>:
          <button class="btn primary" aria-label={privateChat?'登录 WhatsApp 并同步私聊':'登录 WhatsApp 并同步群聊'} onClick={login}><Scan/>{role==='assistant'?'扫码登录':'登录'+names[role]+'账号'}</button>}
         <button class="link" onClick={manage}>管理账号</button>
       </div></>
@@ -121,10 +124,38 @@ function AccountStrip({children,account}){
   </div>
 }
 
-export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add}){
+export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add,order={},reorder}){
   const activeCount=rows.filter(r=>r.phase==='online').length
   const total=unreadTotal(unread)
   const visible=rows.filter(row=>allUnread||row.role===role)
+  const sortable=!allUnread&&visible.length>1&&!!reorder
+  const preferred=!allUnread&&Array.isArray(order?.[role])?order[role]:[]
+  const ordered=!preferred.length?visible:[...visible].sort((a,b)=>{
+    const ai=preferred.indexOf(a.account),bi=preferred.indexOf(b.account)
+    return (ai<0?Number.MAX_SAFE_INTEGER:ai)-(bi<0?Number.MAX_SAFE_INTEGER:bi)
+  })
+  const [drag,setDrag]=useState('')
+  const [over,setOver]=useState('')
+  useLayoutEffect(()=>{setDrag('');setOver('')},[role,sortable])
+  function saveVisibleOrder(codes){
+    if(!sortable)return
+    // Keep accounts that are offline or temporarily absent from the strip in
+    // their original role slots. Only the visible account slots are reordered.
+    const visibleCodes=ordered.map(row=>row.account)
+    const full=[...new Set([...preferred,...visibleCodes])]
+    const shown=new Set(visibleCodes)
+    let index=0
+    reorder(full.map(code=>shown.has(code)?codes[index++]:code))
+  }
+  function moveAccount(target){
+    if(!sortable||!drag)return
+    const codes=ordered.map(row=>row.account)
+    const from=codes.indexOf(drag),to=codes.indexOf(target)
+    if(from<0||to<0||to>=codes.length||from===to)return
+    codes.splice(to,0,codes.splice(from,1)[0])
+    saveVisibleOrder(codes)
+    setDrag('');setOver('')
+  }
   return <nav class="direct-accounts" aria-label="已连接的聊天账号">
     <div class="direct-channels" role="group" aria-label="切换消息来源">
       {Object.entries(names).map(([key,name])=>{
@@ -144,13 +175,44 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
     </div>
     {rows.length>0&&<span class="direct-online" role="status">在线 {activeCount} / {rows.length}</span>}
     {visible.length>0&&<AccountStrip key={allUnread?'all':role} account={allUnread?'':account}>
-      {visible.map(row=>{
+      {ordered.map((row,index)=>{
         const active=!allUnread&&role===row.role&&account===row.account
         const status=row.phase==='online'?'在线':row.phase==='reconnecting'?'正在重新连接':row.phase==='offline'?'离线':'连接中'
         const label=names[row.role]+' '+row.account
         const unread=counts.find(c=>c.role===row.role&&c.account===row.account)?.unread||0
         return <button key={accountViewKey(row)} type="button" aria-pressed={active} aria-label={'切换到'+label}
-          title={label+' · '+status+(unread?' · '+unread+' 条未读':'')} onClick={()=>select(row)}>
+          title={label+' · '+status+(unread?' · '+unread+' 条未读':'')+(sortable?' · 拖动或用 Alt + 左右方向键排序':'')}
+          aria-keyshortcuts={sortable?'Alt+ArrowLeft Alt+ArrowRight':undefined}
+          draggable={sortable} data-dragging={drag===row.account?'true':undefined}
+          data-drop={over===row.account&&drag!==row.account?'true':undefined}
+          onDragStart={event=>{
+            if(!sortable)return
+            event.dataTransfer.effectAllowed='move'
+            event.dataTransfer.clearData()
+            event.dataTransfer.setData('application/x-wsnexus-seat','seat')
+            setDrag(row.account);setOver('')
+          }}
+          onDragOver={event=>{
+            if(!sortable||!drag)return
+            event.preventDefault();event.dataTransfer.dropEffect='move'
+            if(over!==row.account)setOver(row.account)
+          }}
+          onDrop={event=>{
+            if(!sortable||!drag||!event.dataTransfer.types.includes('application/x-wsnexus-seat'))return
+            event.preventDefault();moveAccount(row.account)
+          }}
+          onDragEnd={()=>{setDrag('');setOver('')}}
+          onKeyDown={event=>{
+            if(!sortable||!event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
+              !['ArrowLeft','ArrowRight'].includes(event.key))return
+            event.preventDefault()
+            const codes=ordered.map(item=>item.account)
+            const from=codes.indexOf(row.account),to=from+(event.key==='ArrowRight'?1:-1)
+            if(from<0||to<0||to>=codes.length)return
+            codes.splice(to,0,codes.splice(from,1)[0])
+            saveVisibleOrder(codes)
+          }}
+          onClick={()=>select(row)}>
           <i data-live={row.phase==='online'} aria-label={status}/><bdi>{label}</bdi>
           <Badge value={unread}/>
         </button>

@@ -94,6 +94,9 @@
 .direct-accounts button i { width:8px; height:8px; border-radius:50%; background:#d9902a }
 .direct-accounts button i[data-live=true] { background:#14ac6d }
 .direct-accounts button strong { background:#007f67; color:white; font-size:11px; line-height:19px; min-width:19px; border-radius:14px; padding-inline:5px }
+.direct-desk .direct-accounts button[draggable=true] { cursor:grab }
+.direct-desk .direct-accounts button[data-dragging=true] { opacity:.45; cursor:grabbing }
+.direct-desk .direct-accounts button[data-drop=true] { box-shadow:inset 2px 0 0 var(--chat-green) }
 .direct-accounts .direct-channels { display:flex; overflow-x:auto; gap:2px; max-width:100%; align-items:stretch }
 .direct-desk .direct-channels button { position:relative; border-radius:0; padding:0 13px; height:48px; background:transparent; font-size:14px; color:var(--chat-muted) }
 .direct-channels button svg { width:18px; height:18px }

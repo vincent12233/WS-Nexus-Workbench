@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, group_customer, workspace
 from desktop import shots
-from device import CONTACT
+from device import CONTACT, grant
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
 from direct_groups import bind
@@ -20,6 +20,27 @@ INCOMING = {"A": "收到样品后我会联系您。", "B": "还需要一份报�
 DRAFT = {"A": "样品已经寄出，预计周五送达。", "B": "请问您计划订购多少件？"}
 # Count actual launches as well as probe requests. Only fixture PIDs are logged.
 MULTI = SCRIPT.replace("const sourceIdentity=", "appendFileSync(path('starts'),process.pid+'\\n')\nconst sourceIdentity=")
+
+
+def stale_filter(home):
+    with workspace(home, create=True) as call:
+        bind(call, "A", "assistant")
+        call("assistant.authorize", account="A", archive=True)
+        access = grant(call)
+        saved = dict(role="assistant", account="A", generation=access["generation"])
+
+        def select_filter(value):
+            revision = call("desk.options")["revision"]
+            call("desk.save", revision=revision, options=dict(chatInbox="assistant", directInbox=value))
+            return call("desk.options", restoreInbox=True)["options"].get("directInbox")
+
+        assert select_filter(dict(saved, generation=saved["generation"] + 1)) is None
+        assert select_filter(dict(saved, role="vip")) is None
+        assert select_filter(saved) == saved
+        call("maintenance.account", operation="revoke", code="A", role="assistant",
+             revision=access["revision"], confirm=True)
+        assert not call("desk.options", restoreInbox=True)["options"].get("directInbox")
+        assert not call("device.list")["rows"]
 
 
 def check(context, home, runtime):
@@ -208,6 +229,41 @@ def check(context, home, runtime):
             assert len((device.run / "starts").read_text().splitlines()) == 1
             assert len(device.commands("sync-settings")) == 1
             assert not device.commands("desktop-read") and not device.commands("send")
+
+        # Restore only an explicitly selected inbox, never the last thread.
+        def unlock_again():
+            page.get_by_role("button", name="立即锁定", exact=True).click()
+            page.locator("input[name=password]").fill(PASSWORD)
+            page.get_by_role("button", name="解锁并进入").click()
+            expect(desk).to_be_visible()
+
+        saved = page.evaluate("window.inspectInbox('desk.options', {restoreInbox:true})")["options"]["directInbox"]
+        assert saved == dict(role="assistant", account="B", generation=links()["B"]["generation"])
+        unlock_again()
+        expect(account).to_have_value("assistant/B")
+        expect(desk.locator(".live-row")).to_have_count(1)
+        expect(thread).to_have_count(0)
+        devices["B"].private("收到新的询价", key="STILL-UNREAD", at=int(time()))
+        unread("B")
+        unlock_again()
+        expect(account).to_have_value("assistant/B")
+        expect(desk.locator(".live-row[data-unread=true]")).to_have_count(1)
+        expect(thread).to_have_count(0)
+        unread("B")
+        account.select_option("")
+        expect(desk.locator(".live-row")).to_have_count(2)
+        unlock_again()
+        expect(account).to_have_value("")
+        expect(desk.locator(".live-row")).to_have_count(2)
+        unread("B")
+        expect(thread).to_have_count(0)
+        desk.get_by_title("共同联系人 · 助理 B", exact=True).click()
+        expect(draft).to_have_value(DRAFT["B"])
+        for row in links().values():
+            assert not row["send"] and not row["autoRead"] and not row["readSubmitted"]
+        for device in devices.values():
+            assert len((device.run / "starts").read_text().splitlines()) == 1
+            assert not device.commands("desktop-read") and not device.commands("send")
         assert not page.evaluate("window.testWebCalls") and len(context.pages) == 1
         assert not errors, errors
     except Exception:
@@ -221,8 +277,10 @@ def check(context, home, runtime):
 
 
 if __name__ == "__main__":
+    with TemporaryDirectory() as home:
+        stale_filter(home)
     with temporary_device(MULTI) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=which("chromium"))
         check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime)
         browser.close()
-    print("PASS two direct assistant logins, independent live messages and drafts, no reconnect or phone read")
+    print("PASS two-account drafts, restored filter on unlock, clear to all, unread preserved, no implicit send or phone read")

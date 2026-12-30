@@ -55,7 +55,20 @@ public static class Desk
                 open=args.Flag("open"), dark=args.Flag("dark"), berry=args.Flag("berry"),
                 customer=args.Int("id")>0 ? People(sql,args).SingleOrDefault() : null
             },
-            "desk.options" => sql.Rows("SELECT options,revision FROM desk_options WHERE id=1",
+            // A stored filter is only a display preference. Do not carry it
+            // over to an account that reused the same code after a rebind.
+            "desk.options" => sql.Rows(args.Flag("restoreInbox")?"""
+                SELECT CASE WHEN json_type(options,'$.directInbox') IS NULL OR EXISTS (
+                    SELECT 1 FROM maintenance_account a
+                    WHERE a.code=json_extract(options,'$.directInbox.account')
+                      AND a.generation=json_extract(options,'$.directInbox.generation')
+                      AND a.role=json_extract(options,'$.directInbox.role')
+                      AND a.role=json_extract(options,'$.chatInbox')
+                      AND a.role IN ('assistant','third','support','vip')
+                      AND a.enabled=1 AND a.scope='all' AND a.binding<>''
+                ) THEN options ELSE json_remove(options,'$.directInbox') END,revision
+                FROM desk_options WHERE id=1
+                """:"SELECT options,revision FROM desk_options WHERE id=1",
                 r=>new { options=JsonSerializer.Deserialize<JsonElement>(r.GetString(0)), revision=r.GetInt64(1) }).Single(),
             "desk.save" => Save(db,args),
             "desk.reviews" => Reviews(sql,args),

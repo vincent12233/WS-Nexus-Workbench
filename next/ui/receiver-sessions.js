@@ -9,3 +9,12 @@ export async function resumeReceiver(send,row,engine){
   })
   return started
 }
+
+// A foreground click may race the normal unlock/online recovery. Both paths
+// use only the sealed receive plan. The caller decides when to show setup.
+export async function restoreInboxReceiver(send,{account,role,generation,revision}){
+  const result=await send('device.resume',{account,role,generation,revision})
+  if(!result.started&&!result.active)return false
+  window.dispatchEvent(new Event('nexus-devices'))
+  return true
+}

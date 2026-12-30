@@ -24,8 +24,9 @@ internal sealed partial class DeviceImport
         });
     }
 
-    static string PlanFile(SqliteConnection db,Access a)=>
-        Path.Combine(DirectClient.Folder(db,a.Account,a.Generation),"receive.sealed");
+    static string PlanFile(SqliteConnection db,string account,long generation)=>
+        Path.Combine(DirectClient.Folder(db,account,generation),"receive.sealed");
+    static string PlanFile(SqliteConnection db,Access a)=>PlanFile(db,a.Account,a.Generation);
 
     // Disconnect also cancels plans whose receiver failed or has not started yet.
     // Only current device generations in this workspace, never unrelated directories.
@@ -94,7 +95,12 @@ internal sealed partial class DeviceImport
         var code=args.Text("account",30);
         var a=Read(new ModuleDb(db),code);
         if(a.Role!=args.Text("role",20,"assistant") || a.Generation!=args.Int("generation",-1) || (!a.IsSeat && a.Transport!="device") || a.Port!=0 ||
-           !a.IsSeat && !a.Archive || a.Paused || a.Phone=="" || jobs.Values.Any(j=>j.Account==code))return new {started=false};
+           !a.IsSeat && !a.Archive || a.Paused || a.Phone=="")return new {started=false};
+        if(args.TryGetProperty("revision",out _) && a.Revision!=args.Int("revision",-1))throw Changed();
+        // A click can race automatic recovery. Do not open the pairing flow for
+        // an existing job or treat it as a second successful start.
+        if(jobs.Values.FirstOrDefault(j=>j.Account==code) is {} existing)
+            return new {started=false,active=BackgroundWork(existing)};
         var plan=LoadPlan<ReceivePlan>(db,a,PlanFile(db,a));
         if(plan==null)return new {started=false};
         if(plan.Engine!=DirectClient.Preferred(db,code,a.Generation) || args.Text("engine",24,plan.Engine)!=plan.Engine ||
