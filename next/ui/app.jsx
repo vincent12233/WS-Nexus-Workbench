@@ -369,7 +369,12 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     let version=dataVersion,live=true,idle=Date.now(),working=false
     let background=false,checking=false,interaction=0,automationRevision=0,again=false
     let watchDevices=!demo&&!trial,deviceVersion='0/0',sweepRevision=0,connectionStamp=''
-    const devicesChanged=()=>{
+    const devicesChanged=event=>{
+      const revoked=event.detail?.revokedAccount
+      if(typeof revoked==='string'){
+        const keep=row=>row.account!==revoked
+        setConnections(({rows,errors})=>({rows:rows.filter(keep),errors:errors.filter(keep)}))
+      }
       watchDevices=true
       connectionStamp=''
       if(checking)again=true
@@ -434,8 +439,9 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           background=true
         }
         // One desktop request observes both receivers under the same session lock.
-        // Never replace the connection tree on an idle poll.
-        if(watching&&state.connections){
+        // A device change during this request queues a fresh poll in finally.
+        // Never reinsert a revoked account from the older snapshot.
+        if(watching&&state.connections&&!again){
           const {peers,groups}=state.connections
           const next=peers.revision+'/'+groups.revision
           if(next!==deviceVersion)background=true
@@ -443,7 +449,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           connectionStamp=state.connectionStamp
           const rows=[...peers.rows,...groups.rows]
           setConnections({rows,errors:[...peers.errors,...groups.errors]})
-          watchDevices=again||rows.length>0
+          watchDevices=rows.length>0
         }
         if(!live||(!background&&version===current))return
         const stamp=[current,sweepRevision,deviceVersion,tickAtStart].join('/')

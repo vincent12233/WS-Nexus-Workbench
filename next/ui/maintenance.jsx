@@ -959,6 +959,8 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
     run(async()=>{
       const values=deleting?{code:row.code,role:row.role}:form
       const result=await api('account',{...values,revision:row?.revision || 0,operation,confirm})
+      if(operation==='revoke'&&!demo&&!trial)
+        window.dispatchEvent(new CustomEvent('nexus-devices',{detail:{revokedAccount:row.code}}))
       if (binding) filter({role:'',state:'',search:''})
       if (deleting&&result?.pairingCleared===false)pairingLeft(row.code)
       close()

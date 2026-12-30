@@ -7,7 +7,7 @@ from time import monotonic, time
 from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, group_customer, workspace
-from desktop import shots
+from desktop import account_action, shots
 from device import CONTACT, grant
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
@@ -43,6 +43,44 @@ def stale_filter(home):
              revision=access["revision"], confirm=True)
         assert not call("desk.options", restoreInbox=True)["options"].get("directInbox")
         assert not call("device.list")["rows"]
+
+
+def revoke_while_polling(page, desk):
+    page.locator('.nav-item[data-page="accounts"]:visible').first.click()
+    account_action(page, page.locator('[data-screen="accounts"]'), "A", "撤权")
+    dialog = page.get_by_role("dialog", name="撤销授权 · A", exact=True)
+    dialog.get_by_role("checkbox").check()
+    # Hold the actual two-device reply. Keep the next reply queued too so
+    # a fresh poll cannot hide a stale render from the assertions.
+    page.evaluate("""() => {
+        const dispatch = window.dispatch
+        window.dispatch = async req => {
+            const reply = await dispatch(req)
+            if (req.action === 'desk.version' && reply.result?.connections) {
+                const rows = reply.result.connections.peers.rows
+                if (rows.length === 2 && !window.releaseOld)
+                    await new Promise(done => { window.releaseOld = done })
+                else if (window.releaseOld) {
+                    window.dispatch = dispatch
+                    await new Promise(done => { window.releaseFresh = done })
+                }
+            }
+            return reply
+        }
+        window.dispatchEvent(new Event('nexus-devices'))
+    }""")
+    page.wait_for_function("() => !!window.releaseOld")
+    dialog.get_by_role("button", name="撤销授权", exact=True).click()
+    expect(dialog).to_have_count(0)
+    page.locator('.nav-item[data-page="chat"]:visible').first.click()
+    online = desk.locator(".direct-online")
+    expect(online).to_have_text("在线 1 / 1", timeout=3500)
+    page.evaluate("() => window.releaseOld()")
+    page.wait_for_function("() => !!window.releaseFresh")
+    expect(online).to_have_text("在线 1 / 1")
+    expect(desk.get_by_role("button", name="切换到助理 A", exact=True)).to_have_count(0)
+    expect(desk.get_by_role("button", name="切换到助理 B", exact=True)).to_be_visible()
+    page.evaluate("() => window.releaseFresh()")
 
 
 def check(context, home, runtime):
@@ -369,11 +407,19 @@ def check(context, home, runtime):
         for device in devices.values():
             assert len((device.run / "starts").read_text().splitlines()) == 1
             assert not device.commands("desktop-read") and not device.commands("send")
+        # Locking rotates tickets. Compare the live B session on either side
+        # of the revoke, not the original pairing before the lock tests.
+        tickets = {"B": links()["B"]["ticket"]}
+        revoke_while_polling(page, desk)
+        verify_links()
+        account.select_option("assistant/B")
+        desk.get_by_title("共同联系人 · 助理 B", exact=True).click()
+        expect(draft).to_have_value(DRAFT["B"])
         alert("support")
         expect(back).to_be_visible()
         page.evaluate("ticket => window.inspectInbox('device.stop', {ticket})", links()["B"]["ticket"])
         page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
-        expect(desk.locator(".direct-online")).to_have_text("在线 1 / 1")
+        expect(desk.locator(".direct-online")).to_have_count(0)
         expect(back).to_have_count(0)
         expect(thread).to_have_count(0)
         assert not page.evaluate("window.testWebCalls") and len(context.pages) == 1
@@ -395,4 +441,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=which("chromium"))
         check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime)
         browser.close()
-    print("PASS two accounts, alert detours and draft return, restored filter on unlock, no implicit send or phone read")
+    print("PASS two accounts, draft and alert return, unlock, revoke during delayed poll, no implicit send or phone read")

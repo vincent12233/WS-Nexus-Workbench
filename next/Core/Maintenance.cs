@@ -212,6 +212,11 @@ public static partial class Maintenance
             _ => throw new ArgumentException("不支持的数据维护操作。")
         };
         tx.Commit();
+        // Retire only the revoked receiver before returning to the caller. A
+        // disconnected job can otherwise keep its old grant until its next poll.
+        // Keep its pairing files for the separate, explicit delete operation.
+        if(action=="maintenance.account" && args.Text("operation",20)=="revoke")
+            disconnect?.Invoke(args.Text("code",30));
         if (result is DeletedAccount deleted)
         {
             // A failed transaction must never disconnect a working account or erase
