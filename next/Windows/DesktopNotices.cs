@@ -52,7 +52,7 @@ internal sealed class DesktopNotices(Action<string> onOpen) : IDisposable
         }
         foreach (var tag in previous.Keys.Except(current.Keys))
             await manager.RemoveByTagAndGroupAsync(tag, Group);
-        var arrivals = current.Where(pair => NoticeRoutes.Arrived(previous,pair)).DistinctBy(pair => pair.Value.Title);
+        var arrivals = current.Where(pair => Routes.ShouldShow(previous,pair)).DistinctBy(pair => pair.Value.Title);
         foreach (var (tag, route) in arrivals)
         {
             if (manager.Setting != AppNotificationSetting.Enabled)

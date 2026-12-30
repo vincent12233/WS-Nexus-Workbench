@@ -184,7 +184,8 @@ public static class Desk
             windowsCloseToTray=sql.Id("SELECT coalesce(json_extract(options,'$.windowsCloseToTray'),1) FROM desk_options WHERE id=1")==1,
             tray=sql.Id("SELECT json_extract(options,'$.tray') FROM desk_options WHERE id=1")==1,
             notifications,
-            inboxUnread=notifications&&inboxSignals?Workspace.Run(db,"chat.unread",JsonSerializer.SerializeToElement(new {})):null,
+            inboxUnread=notifications&&inboxSignals?Workspace.Run(db,"chat.unread",JsonSerializer.SerializeToElement(new {forNotices=true})):null,
+            inboxTotals=notifications&&inboxSignals?Workspace.Run(db,"chat.unread",JsonSerializer.SerializeToElement(new {})):null,
             dueDay=sql.Scalar("""
                 SELECT date('now','localtime') FROM desk_options WHERE id=1
                 AND coalesce(json_extract(options,'$.deferDue'),0)<=$p0

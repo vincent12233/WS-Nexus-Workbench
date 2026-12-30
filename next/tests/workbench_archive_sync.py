@@ -4,6 +4,7 @@ Only disposable encrypted workspaces and the synthetic linked-device helper are
 used. No network, real phone, browser overlay or customer data is involved.
 """
 from tempfile import TemporaryDirectory
+from time import time
 
 from capture import group_customer, workspace
 from device import CONTACT, SELF, grant, poll
@@ -18,6 +19,9 @@ SECOND = "+12025550102"
 PENDING = "+12025550151"
 OUTSIDE = "+12025550199"
 THIRD_DEVICE = "+12025550122"
+DIRECTORY = "+12025550150"
+DIRECTORY_BARRIER = "+12025550192"
+UNARCHIVE_BARRIER = "+12025550193"
 
 
 def progress(call):
@@ -226,9 +230,68 @@ def check_third_and_roles(call, runtime):
     assert call("maintenance.health")["integrity"]
 
 
+def check_directory_only(call, runtime):
+    """A chat known only from the phone directory still honors archive filters."""
+    bind(call, "A", "assistant")
+    call("assistant.authorize", account="A", archive=True)
+    device = HistoryDevice(runtime).profile(SELF)
+    ticket = start(call, device, scope="all")
+    device.emit("archive-ready")
+    at = int(time()) - 60
+    device.emit("private-directory", chats=[dict(phone=DIRECTORY, at=at)])
+    device.emit("private-archive", snapshot=True, chats=[dict(phone=DIRECTORY, archived=True)])
+    # A plain message after the metadata is an ordering barrier: both earlier
+    # packets must have been processed before the feeds are compared.
+    device.private("directory barrier", phone=DIRECTORY_BARRIER, key="DIRECTORY-BARRIER")
+    wait(lambda: call("assistant.pending", account="A", all=True)["rows"],
+         lambda rows: any(r["body"] == "directory barrier" for r in rows))
+    state = wait(lambda: call("workspace.snapshot"), lambda result: result["directoryOnlyCount"] == 1)
+    assert state["customerCount"] == 0 and state["waitingCount"] == 1
+    data = archived(call, role="assistant", account="A")
+    assert [r["phone"] for r in data["rows"]] == [DIRECTORY], data
+    row, = data["rows"]
+    assert row["directoryOnly"] and row["waiting"] == 0 and row["lastPendingId"] == 0
+    assert row["last"] and not row["preview"] and not row["unread"] and not row["hasDraft"]
+    identity = dict(account="A", role="assistant", phone=DIRECTORY, lastPendingId=0,
+                    generation=row["chatGeneration"], directoryGeneration=row["directoryGeneration"])
+    for wrong in (dict(directoryGeneration=-1), dict(phone=UNARCHIVE_BARRIER)):
+        call("workspace.manageChat", op="pin", expect_error="已变化", **{**identity, **wrong})
+    for op in ("pin", "mark", "mute"):
+        call("workspace.manageChat", op=op, **identity)
+    marked, = call("assistant.coverage", kind="inbox", role="assistant", account="A",
+                   phoneArchive="archived", privateFlags=True, pinnedOnly=True,
+                   unreadOnly=True, markedToo=True)["rows"]
+    assert marked["phone"] == DIRECTORY and marked["marked"] and marked["muteUntil"] == -1
+    assert not marked["unread"] and not marked["unreadMessages"]
+    active = dict(
+        contacts=call("workspace.snapshot", inboxPage=True, recentFirst=True, role="assistant",
+                      account="A", phoneArchive="active")["contacts"],
+        rows=call("assistant.coverage", kind="inbox", role="assistant", account="A",
+                  phoneArchive="active")["rows"],
+    )
+    assert DIRECTORY not in [r["phone"] for r in active["contacts"] + active["rows"]]
+    # It is present in the unfiltered production feed, proving the filter rather
+    # than missing data caused its absence.
+    unfiltered = call("assistant.coverage", kind="inbox", role="assistant", account="A")["rows"]
+    assert any(r["phone"] == DIRECTORY and r["directoryOnly"] for r in unfiltered)
+
+    device.emit("private-archive", snapshot=False, chats=[dict(phone=DIRECTORY, archived=False)])
+    device.private("unarchive barrier", phone=UNARCHIVE_BARRIER, key="UNARCHIVE-BARRIER")
+    wait(lambda: call("assistant.pending", account="A", all=True)["rows"],
+         lambda rows: any(r["body"] == "unarchive barrier" for r in rows))
+    assert archived(call, role="assistant", account="A")["total"] == 0
+    active_rows = call("assistant.coverage", kind="inbox", role="assistant", account="A",
+                       phoneArchive="active")["rows"]
+    unarchived, = [r for r in active_rows if r["phone"] == DIRECTORY]
+    assert unarchived["directoryOnly"] and not unarchived["waiting"]
+    assert unarchived["pinned"] and unarchived["marked"] and unarchived["muteUntil"] == -1
+    call("device.stop", ticket=ticket)
+    assert call("maintenance.health")["integrity"]
+
+
 if __name__ == "__main__":
     with temporary_device(SCRIPT) as runtime:
-        for scenario in (check_list, check_single_and_consent, check_third_and_roles):
+        for scenario in (check_list, check_single_and_consent, check_third_and_roles, check_directory_only):
             with TemporaryDirectory() as home, workspace(home, create=True) as call:
                 scenario(call, runtime)
-        print("Archived snapshots, deltas, paging, pending rows, consent and account isolation passed.")
+        print("Archived snapshots, deltas, paging, pending and directory-only rows, consent and account isolation passed.")

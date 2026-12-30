@@ -1,3 +1,4 @@
+import {PrivateRow,ChatIndicators} from './chat-actions.jsx'
 import Archive from '~icons/tabler/archive'
 import {DirectHeader} from './direct-desk.jsx'
 import { SearchInput } from './search-input.jsx'
@@ -167,12 +168,12 @@ class Conversation extends Component {
     const personal=role==='assistant'||role==='third',group=!personal,Icon=icons[role]
     const count=personal&&!c.local?c.unreadMessages||Number(!!c.unread):c.unread
     const title=c.unlinked&&card?.name||c.title||c.name
-    return <button class="live-row" data-role={mixed?role:undefined} aria-current={current?'true':undefined} data-unread={count>0} title={mixed?title+' · '+labels[role]+' '+c.account:null} data-key={mixed?feedKey(c):rowKey(c)} onClick={()=>select.current(role,c,account)}>
+    const row=<button class="live-row" data-role={mixed?role:undefined} aria-current={current?'true':undefined} data-unread={count>0} title={mixed?title+' · '+labels[role]+' '+c.account:null} data-key={mixed?feedKey(c):rowKey(c)} onClick={()=>select.current(role,c,account)}>
       {card?.photo?<Avatar contact={{name:title,avatar:card.photo}}/>:personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
         group?<GroupPicture group={c} className="live-group-art"/>:
         <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
       <span class="live-row-text">
-        <span class="live-title">{c.pinned&&<Pin/>}<strong title={c.unlinked&&card?.name?title+' · '+c.phone:title}>
+        <span class="live-title"><ChatIndicators row={c}/><strong title={c.unlinked&&card?.name?title+' · '+c.phone:title}>
           <bdi>{title}</bdi>{c.unlinked&&card?.name&&<bdi class="wa-card-number"> {c.phone}</bdi>}</strong>
           <b title={labels[role]+' '+c.account}>{mixed?labels[role]+' ':''}{c.account}</b><InboxTime stamp={c.last}/></span>
         {c.groupTask&&<span class="live-task-info"><strong>{reasonLabel[c.reason]}</strong><span>{c.sender||'群成员'}</span>
@@ -184,6 +185,9 @@ class Conversation extends Component {
         </span>
       </span>
     </button>
+    return mixed&&personal&&!c.local&&this.props.manage&&c.chatGeneration!=null&&
+      (c.threadId>0||c.lastPendingId>0||c.directoryOnly&&c.directoryGeneration===c.chatGeneration)?
+      <PrivateRow item={c} title={title} notify={this.props.manage}>{row}</PrivateRow>:row
   }
 }
 
@@ -195,7 +199,7 @@ export function intakeStamp(connections,role,account){
 }
 
 export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnread,accounts,thirdAccounts,connections,
-  loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory,directTools}){
+  loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory,directTools,notify}){
   const {role,account,query,filter,limit,allUnread}=params
   const lookupCard=useInboxCard(connections)
   const [result,setResult]=useState(null)
@@ -209,6 +213,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   const showArchive=!!directTools?.rail,archived=showArchive&&filter==='archived'
   const phoneArchive=archived?'archived':showArchive&&filter==='all'&&!query.trim()?'active':''
   // A private group has a separate paging cursor for each bound account.
+  const pinFirst=showArchive&&!query.trim()&&['all','archived','unread','draft'].includes(filter)
   const personalChannel=role==='assistant'||role==='third'
   const scope=allUnread?Object.keys(boxNames):folder?['assistant','third']:[role]
   const stamp=[revision,peerRevision,JSON.stringify(chatUnread),...scope.map(key=>intakeStamp(connections,key,account))].join('/')
@@ -220,7 +225,8 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       const personal=key==='assistant'||key==='third'
       const args={role:key,account:source||account,query:personal?term:query.trim()}
       if(waiting&&personal)return loadWaiting(args,cursor[0])
-      if(personal)return loadPrivate({...args,recentFirst:true,phoneArchive,includeLocal:key==='third'&&!pinnedOnly&&!folder&&!archived,unreadOnly,pinnedOnly,draftOnly,draftPreview,category:''},{},cursor)
+      if(personal)return loadPrivate({...args,recentFirst:true,phoneArchive,
+        privateFlags:showArchive,pinFirst,markedToo:showArchive&&unreadOnly,includeLocal:key==='third'&&!pinnedOnly&&!folder&&!archived,unreadOnly,pinnedOnly,draftOnly,draftPreview,category:''},{},cursor)
       if(waiting){
         const data=await call('assistant.groupReplies',{...args,offset:cursor[0],filter:'open'})
         return {...data,rows:data.rows.map(groupRow)}
@@ -236,7 +242,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       do{
         again=false
         const sources=folder?folder.members.filter(a=>!account||a.account===account&&a.role===role):scope
-        const data=await unifiedFeed(sources,read,limit,waiting,()=>live)
+        const data=await unifiedFeed(sources,read,limit,waiting,()=>live,pinFirst)
         if(!live)return
         const pane=list.current
         if(pane?.scrollTop>5){
@@ -327,7 +333,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     {visible?.errors.map(e=><div class="unified-error" role="alert" key={e.role}>{labels[e.role]} · {e.error}
       <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
     <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
-      {visible?.rows.map(c=><Conversation key={feedKey(c)} card={lookupCard(c,c.role)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
+      {visible?.rows.map(c=><Conversation key={feedKey(c)} manage={showArchive?notify:null} card={lookupCard(c,c.role)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
       {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{draftOnly?(query?'没有匹配的草稿':'当前范围没有草稿'):pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':archived?'暂无从手机同步的已归档会话':'暂无符合条件的会话'}
         {folder&&!folder.missing&&!folder.members.length?<button class="link" onClick={directTools.add}>扫码加入分组</button>:
           personalChannel&&!folder&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}

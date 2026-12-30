@@ -109,8 +109,9 @@ public static partial class Workspace
         var work = new Session(db, tx);
         object response = action switch
         {
-            "chat.unread" => work.ChatUnread(args.Flag("byAccount")),
+            "chat.unread" => work.ChatUnread(args.Flag("byAccount"),args.Flag("forNotices")),
             "workspace.snapshot" => work.Snapshot(args),
+            "workspace.manageChat" => ManageChat(sql,args),
             "workspace.directory" => work.Directory(args),
             "workspace.cards" => work.Cards(args),
             "workspace.portrait" => work.Portrait(args),
@@ -362,8 +363,10 @@ public static partial class Workspace
         // Message badges span the whole inbox, independently of the selected account,
         // visible page and legacy unread conversation counts. Retired accounts are history only.
         sealed record PrivateCount(string account,string role,int unread,int waiting,int directory);
-        List<PrivateCount> PrivateCounts(bool includeQueue)
+        List<PrivateCount> PrivateCounts(bool includeQueue,bool forNotices=false)
         {
+            string Audible(string account,string phone)=>forNotices?
+                $" AND NOT EXISTS(SELECT 1 FROM {Flags} f WHERE f.account={account} AND f.phone={phone} AND (f.mute=-1 OR f.mute>unixepoch()))":"";
             // Sum once per account, then derive the role totals from the same rows.
             // A background badge update need not enumerate the pending directory.
             var queue=includeQueue?$"""
@@ -375,10 +378,10 @@ public static partial class Workspace
                     SELECT t.account,sum(max(coalesce(s.unread_count,0),t.unread)),0,0
                     FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c ON c.id=t.customer
                     LEFT JOIN as_pref s ON s.thread=t.id
-                    WHERE t.unread=1 AND c.archived=0 GROUP BY t.account
+                    WHERE t.unread=1 AND c.archived=0 {Audible("t.account","c.phone")} GROUP BY t.account
                     UNION ALL SELECT p.account,count(*),0,0
                     FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
-                    WHERE p.message IS NULL AND p.outgoing=0 GROUP BY p.account
+                    WHERE p.message IS NULL AND p.outgoing=0 {Audible("p.account","p.phone")} GROUP BY p.account
                     {queue}
                 )
                 SELECT q.account,coalesce(a.role,'assistant'),
@@ -402,9 +405,9 @@ public static partial class Workspace
                 .Where(c=>c.unread>0).ToList();
         }
 
-        public object ChatUnread(bool byAccount)
+        public object ChatUnread(bool byAccount,bool forNotices=false)
         {
-            var accountUnread=AccountCounts(PrivateCounts(false));
+            var accountUnread=AccountCounts(PrivateCounts(false,forNotices));
             var chatUnread=ChannelCounts(accountUnread);
             return byAccount?new {chatUnread,accountUnread}:chatUnread;
         }
@@ -461,10 +464,15 @@ public static partial class Workspace
                           WHERE p.message=m.id AND ch.kind='revoke')
                     ORDER BY m.stamp DESC,m.id DESC LIMIT 1)=0
                 """);
-            if (Flag(args, "unreadOnly")) filters.Add("""
-                t.unread=1 AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')
-                """);
-            if (Flag(args, "pinnedOnly")) filters.Add("t.id IN(SELECT thread FROM as_pref WHERE pinned=1)");
+            bool manage=Flag(args,"inboxPage") && Flag(args,"privateFlags");
+            bool pinFirst=manage && Flag(args,"pinFirst");
+            if (Flag(args, "unreadOnly"))
+            {
+                var unread=manage && Flag(args,"markedToo")?
+                    $"(t.unread=1 OR t.id IN({FlagThreads} WHERE f.marked=1))":"t.unread=1";
+                filters.Add(unread+" AND NOT EXISTS(SELECT 1 FROM maintenance_account WHERE code=t.account AND transport='deleted')");
+            }
+            if (Flag(args, "pinnedOnly")) filters.Add(manage?$"t.id IN({PinnedThreads})":"t.id IN(SELECT thread FROM as_pref WHERE pinned=1)");
             if (Flag(args, "pending")) filters.Add("t.id IN(SELECT thread FROM ws_review WHERE result IS NULL)");
             if(Flag(args,"inboxPage") && args.Text("phoneArchive") is "active" or "archived")
                 filters.Add(ArchivePredicate(args.Text("phoneArchive"),"t.account","c.phone"));
@@ -481,36 +489,38 @@ public static partial class Workspace
             string page = $"SELECT t.id{from} JOIN ws_recency x ON x.thread=t.id LEFT JOIN as_pref s ON s.thread=t.id{where}{order} LIMIT {take} OFFSET {skip}";
             // Use the selective indexes for IDs, drafts, unread and reviews. Other inbox
             // filters can stop as soon as a page is full, even with many matching rows.
-            if(recentFirst && !Flag(args,"unreadOnly") && !Flag(args,"draftOnly"))
+            if(recentFirst && !pinFirst && !Flag(args,"unreadOnly") && !Flag(args,"draftOnly"))
                 page=$"""
                     SELECT t.id FROM ws_recency x INDEXED BY ws_chronology
                     CROSS JOIN ws_thread t ON t.id=x.thread
                     CROSS JOIN ws_customer c ON c.id=t.customer
                     {where}{order} LIMIT {take} OFFSET {skip}
                     """;
-            else if(filters.Count==1 || inboxPage && threadId==0 && listId==0 && !Flag(args,"draftOnly")
+            else if(pinFirst || filters.Count==1 || inboxPage && threadId==0 && listId==0 && !Flag(args,"draftOnly")
                 && !Flag(args,"unreadOnly") && !Flag(args,"pending"))
                 page = $"""
+                    WITH pins AS MATERIALIZED ({(pinFirst?PinnedThreads:"SELECT thread FROM as_pref WHERE pinned=1")})
                     SELECT id FROM (
                         SELECT * FROM (
                             SELECT t.id,x.stamp,x.message,0 AS pinned FROM ws_recency x INDEXED BY ws_chronology
                             CROSS JOIN ws_thread t ON t.id=x.thread
                             CROSS JOIN ws_customer c ON c.id=t.customer
-                            {where} AND t.id NOT IN (SELECT thread FROM as_pref WHERE pinned=1)
+                            {where} AND t.id NOT IN (SELECT thread FROM pins)
                             ORDER BY x.stamp DESC,x.message DESC,x.thread DESC LIMIT ({take}+{skip}))
                         UNION ALL
-                        SELECT t.id,x.stamp,x.message,1 FROM as_pref s CROSS JOIN ws_thread t ON t.id=s.thread
+                        SELECT t.id,x.stamp,x.message,1 FROM pins s CROSS JOIN ws_thread t ON t.id=s.thread
                             JOIN ws_recency x ON x.thread=t.id
-                            JOIN ws_customer c ON c.id=t.customer {where} AND s.pinned=1
+                            JOIN ws_customer c ON c.id=t.customer {where}
                     ) ORDER BY pinned DESC,stamp DESC,message DESC,id DESC LIMIT {take} OFFSET {skip}
                     """;
+            if(pinFirst)order=" ORDER BY display_pin DESC,x.stamp DESC,x.message DESC,x.thread DESC";
             var contacts = Rows($"""
                 WITH page AS MATERIALIZED ({page})
                 SELECT c.id,t.id,c.version,c.name,c.phone,c.job,c.city,c.years,c.group_name,t.account,c.avatar,
                     substr(x.stamp,12),coalesce(substr(m.body,1,160),''),CASE WHEN retired.code IS NULL THEN t.unread ELSE 0 END,
                     t.draft<>'' OR EXISTS(SELECT 1 FROM as_draft_file WHERE thread=t.id),
                     r.id,r.field,r.suggestion,r.keyword,r.result,substr(a.body,1,240),substr(a.translation,1,240),
-                    substr(a.stamp,12),m.outgoing,coalesce(r.decision_version=c.version,0),coalesce(s.pinned,0),coalesce(t.last_message,0),
+                    substr(a.stamp,12),m.outgoing,coalesce(r.decision_version=c.version,0),coalesce(f.local_pin,max(coalesce(f.phone_pin,0),coalesce(s.pinned,0))) display_pin,coalesce(t.last_message,0),
                     CASE WHEN retired.code IS NULL THEN max(coalesce(s.unread_count,0),t.unread) ELSE 0 END,
                     EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                     coalesce(substr(m.translation,1,160),''),x.stamp,d.phase,d.ack,coalesce(ch.kind,''),coalesce(ch.preserved,0),
@@ -520,8 +530,11 @@ public static partial class Workspace
                     CASE WHEN {(draftPreview?1:0)} AND retired.code IS NULL THEN
                         CASE WHEN t.draft<>'' THEN substr(t.draft,1,120)
                              ELSE (SELECT '附件 · '||substr(f.filename,1,100) FROM as_draft_file f WHERE f.thread=t.id) END
-                    END
+                    END,b.generation,coalesce(f.local_mute,f.phone_mute,0),coalesce(f.marked,0),
+                    (f.local_pin IS NOT NULL OR f.local_mute IS NOT NULL)
                 FROM page JOIN ws_thread t ON t.id=page.id JOIN ws_customer c ON c.id=t.customer
+                LEFT JOIN {ChatBindings} b ON b.code=t.account
+                LEFT JOIN wa_chat_flags f ON f.account=b.code AND f.generation=b.generation AND f.phone=c.phone
                 LEFT JOIN maintenance_account retired ON retired.code=t.account AND retired.transport='deleted'
                 JOIN ws_recency x ON x.thread=t.id
                 LEFT JOIN as_pref s ON s.thread=t.id
@@ -549,6 +562,8 @@ public static partial class Workspace
                     hasPhoto=r.GetBoolean(28), previewTranslation=r.GetString(29), last=r.GetString(30),
                     change=r.GetString(33), preserved=r.GetBoolean(34), evidenceChange=r.IsDBNull(35)?"":r.GetString(35),role=r.GetString(36),sourceId=r.GetInt64(37),
                     draftPreview=r.IsDBNull(38)?null:r.GetString(38),
+                    chatGeneration=r.IsDBNull(39)?(long?)null:r.GetInt64(39),muteUntil=r.GetInt64(40),
+                    marked=r.GetBoolean(41),overrides=r.GetBoolean(42),
                     delivery=r.IsDBNull(31)?null:DeliveryLabel(r.GetString(31),r.IsDBNull(32)?null:r.GetInt32(32))
                 }, [..values, inboxPage?limit+1:limit, offset]);
 

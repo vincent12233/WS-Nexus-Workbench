@@ -13,7 +13,7 @@ export const feedKey=row=>row.role+'/'+rowKey(row)
 
 // Merge pages in deterministic channel order. Fetch another page only when
 // that source has actually been consumed. Offsets belong to one refresh only.
-export async function unifiedFeed(roles,read,limit,waiting,live){
+export async function unifiedFeed(roles,read,limit,waiting,live,pinFirst=false){
   const sources=roles.map(scope=>({...(typeof scope==='string'?{role:scope}:scope),
     cursor:[0,0,0],rows:[],index:0,more:true}))
   const rows=[],seen=new Set()
@@ -33,6 +33,7 @@ export async function unifiedFeed(roles,read,limit,waiting,live){
     }
   }
   function precedes(a,b){
+    if(pinFirst&&!!a.pinned!==!!b.pinned)return !!a.pinned
     if(waiting&&a.minutes!==b.minutes)return (a.minutes||0)>(b.minutes||0)
     return (a.last||'')>(b.last||'')
   }

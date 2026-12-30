@@ -1921,6 +1921,66 @@ test('phone archive state is published as a scoped snapshot and live deltas',{ti
     assert.equal(events().length,stopped);
 });
 
+test('phone pin and mute flags stay scoped to the authorized private grant',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const events=()=>packets.filter(p=>p.state==='private-chat-flags');
+    // Without archive consent the helper keeps the phone values but sends nothing.
+    write(allPrivate);
+    simulate({chatHeaders:[
+        {id:directPeer,pinned:1730000000,muteEndTime:1730000000000},
+        {id:'12025550102@s.whatsapp.net',pinned:1730000001}
+    ],update:true});
+    await until('flushed');
+    assert.deepEqual(events(),[]);
+    write({...allPrivate,includeArchived:true});
+    const initial=await until('private-chat-flags');
+    assert.deepEqual(initial.chats,[
+        {phone:'+12025550101',pinned:true,muteUntil:1730000000},
+        {phone:'+12025550102',pinned:true}
+    ]);
+    assert(initial.connectionId);
+    // History chat headers use the same fields; absent fields are omitted.
+    simulate({syncType:3,chats:[
+        {id:'12025550103@s.whatsapp.net',pinned:1730000002},
+        {id:'12025550104@s.whatsapp.net',muteEndTime:1730000004000}
+    ],messages:[]});
+    await until('flushed');
+    assert.deepEqual(events().at(-1).chats,[
+        {phone:'+12025550103',pinned:true},
+        {phone:'+12025550104',muteUntil:1730000004}
+    ]);
+    // Only changed fields are repeated.
+    simulate({chatHeaders:[{id:directPeer,pinned:null,muteEndTime:null}],update:true});await until('flushed');
+    assert.deepEqual(events().at(-1).chats,[{phone:'+12025550101',pinned:false,muteUntil:0}]);
+    // An unresolved LID waits for its mapping, then resolves to the phone.
+    simulate({chatHeaders:[{id:'38@lid',muteEndTime:1730000000000}],update:true});await until('flushed');
+    const beforeAlias=events().length;
+    simulate({alias:{lid:'38@lid',pn:'12025550102@s.whatsapp.net'}});await until('flushed');
+    assert.equal(events().length,beforeAlias+1);
+    assert.deepEqual(events().at(-1).chats,[{phone:'+12025550102',muteUntil:1730000000}]);
+    // A single-conversation grant republishes only that phone and ignores the other.
+    write({action:'add',phone:'+12025550101',includeArchived:true});
+    await until('private-archive');
+    const scoped=await until('private-chat-flags');
+    assert.deepEqual(scoped.chats,[{phone:'+12025550101',pinned:false,muteUntil:0}]);
+    const count=events().length;
+    simulate({chatHeaders:[{id:'12025550102@s.whatsapp.net',pinned:null,muteEndTime:null}],update:true});
+    await until('flushed');
+    assert.equal(events().length,count);
+    simulate({chatHeaders:[{id:directPeer,pinned:1730000000,muteEndTime:-1}],update:true});await until('flushed');
+    assert.equal(events().length,count+1);
+    assert.deepEqual(events().at(-1).chats,[{phone:'+12025550101',pinned:true,muteUntil:-1}]);
+    // Revoking archive consent stops flag publication.
+    write({action:'add',phone:'+12025550101',includeArchived:false});
+    const revoked=await until('private-archive');
+    assert.equal(revoked.snapshot,true);
+    assert.deepEqual(revoked.chats,[]);
+    const stopped=events().length;
+    simulate({chatHeaders:[{id:directPeer,pinned:null,muteEndTime:null}],update:true});
+    await until('flushed');
+    assert.equal(events().length,stopped);
+});
+
 test('failed archive lookup permits only approved CRM peers, receipts and replies on the current socket',{timeout:5000},async t=>{
     const {until,write,simulate,packets,calls,identity}=await run(t,'private',false,{archive:'failed'});
     const phone='+12025550101',other='12025550102@s.whatsapp.net';
@@ -3030,14 +3090,17 @@ test('a changed LID while waiting for app state cannot authorize the phone chat 
 });
 
 test('locking during receipt dispatch prevents subsequent phone chat updates',{timeout:6000},async t=>{
-    const {until,write,simulate,calls}=await run(t,'private');
+    const {until,write,simulate,calls,packets}=await run(t,'private');
     write(allPrivate);write(readBook);await until('desktop-book');
     simulate({upsert:[privateRow('delayed')]});await until('flushed');
     const id='C'.repeat(32),phone='+12025550101';
     write({action:'desktop-read',phone,id,originalId:'delayed',syncChat:true});
     await until('read '+JSON.stringify([{remoteJid:directPeer,id:'delayed',fromMe:false}]));
     write({action:'desktop-cancel-read',id});write(readBook);await until('desktop-book');
-    const result=await until('private-read','private-command-error');
+    // The cancellation can finish before the book response, in which case
+    // until('desktop-book') already consumed the command result.
+    const result=packets.find(p=>p.id===id && ['private-read','private-command-error'].includes(p.state))
+        ?? await until('private-read','private-command-error');
     assert.deepEqual([result.state,result.id,result.dispatched],['private-command-error',id,true]);
     simulate('proceed');
     simulate({upsert:[]});await until('flushed');

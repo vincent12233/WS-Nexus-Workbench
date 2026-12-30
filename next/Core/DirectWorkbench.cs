@@ -112,6 +112,12 @@ internal static class DirectWorkbench
                 Workspace.RequireMutableFile(new ModuleDb(db),args.Int("threadId"),token);
             return null;
         }
+        if(action=="workspace.manageChat")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            // Local flags only. Workspace validates the binding and conversation in its transaction.
+            return null;
+        }
         if(action is "workspace.recovery" or "assistant.inlineTranslation")return null;
         // Keep legacy chat mutation commands closed until explicitly supported.
         args=ChromeCapture.Enforce(action,args,Restricted);

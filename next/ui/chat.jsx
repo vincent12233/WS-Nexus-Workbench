@@ -1,3 +1,4 @@
+import {applyChatAction} from './chat-actions.jsx'
 import {AccountTabs,accountViewKey,DirectWelcome,unreadTotal} from './direct-desk.jsx'
 import {FolderRail,FolderEditor,usePrivateFolders,privateRole} from './private-folders.jsx'
 import {AddWhatsApp} from './maintenance.jsx'
@@ -533,13 +534,14 @@ function InboxTime({stamp}) {
 async function inbox(params,base,[start,unlinked,local=0]) {
   const {category,query,account,unreadOnly,listId,draftOnly,draftPreview,replyOnly,pending,role='assistant'}=params
   const waiting=category==='待关联'
-  const linked=params.pinnedOnly||listId||pending||(category&&!waiting)
+  const linked=params.pinnedOnly&&!params.privateFlags||listId||pending||(category&&!waiting)
   const [threads,unmatched,notes]=await Promise.all([
     waiting?{contacts:[],total:0}:
       call('workspace.snapshot',{...params,offset:start,limit:pageSize,inboxPage:true}).then(data=>({
         more:data.more,contacts:data.contacts.map(c=>({...c,avatar:avatarUrl(c.avatar)}))
       })),
-    linked||!params.recentFirst&&!(base.waitingCount||base.directoryOnlyCount||base.connected)?null:call('assistant.coverage',{kind:'inbox',role,account,query,phoneArchive:params.phoneArchive,offset:unlinked,unreadOnly,draftOnly,draftPreview,replyOnly}),
+    linked||!params.recentFirst&&!(base.waitingCount||base.directoryOnlyCount||base.connected)?null:call('assistant.coverage',{kind:'inbox',role,account,query,phoneArchive:params.phoneArchive,
+      privateFlags:params.privateFlags,pinFirst:params.pinFirst,pinnedOnly:params.pinnedOnly,markedToo:params.markedToo,offset:unlinked,unreadOnly,draftOnly,draftPreview,replyOnly}),
     params.includeLocal?call('assistant.rooms',{role,account,allAccounts:!account,query,filter:draftOnly?'draft':unreadOnly?'unread':'',draftPreview,offset:local}):null
   ])
   const rows=[],queued=unmatched?.rows||[]
@@ -549,13 +551,14 @@ async function inbox(params,base,[start,unlinked,local=0]) {
     // Do not consume older threads until the next pending page is available.
     if(!p&&unlinked+j<unmatched?.total)break
     // Local records are permanently distinct from an online recipient, even with the same name.
-    if(note&&(params.recentFirst||!c?.pinned)&&(!c||note.last>c.last)&&(!p||note.last>p.last)){
+    if(note&&(!params.pinFirst||!c?.pinned&&!p?.pinned)&&(params.recentFirst||!c?.pinned)&&(!c||note.last>c.last)&&(!p||note.last>p.last)){
       rows.push({...note,local:true})
       k++
       continue
     }
     if(!c&&!p)break
-    if(c&&(!p||(!params.recentFirst&&c.pinned)||c.last>p.last||c.last===p.last&&(c.sourceId||0)>=(p.lastPendingId||0))){rows.push(c);i++}
+    if(c&&(!p||(params.pinFirst&&!!c.pinned!==!!p.pinned?c.pinned:
+      (!params.recentFirst&&c.pinned)||c.last>p.last||c.last===p.last&&(c.sourceId||0)>=(p.lastPendingId||0)))){rows.push(c);i++}
     else{
       rows.push({...p,role,unlinked:true,name:p.phone,outgoing:p.outgoingLast})
       if(++j===queued.length&&unlinked+j<unmatched.total)break
@@ -3410,6 +3413,8 @@ function ChatInbox(props) {
       <ChatLogin {...props} role={role} allRoles={connecting===true} {...(connecting===true?{}:connecting)} overview={overview} close={()=>connect(false)}/>)}</>
   function openRow(key,row,account){
       setDrawer('');setJump(null)
+      if(row?.marked&&props.direct&&!row.local&&privateRole(key))
+        applyChatAction({...row,role:key},'unmark').catch(e=>props.notify(e.message))
       if(key==='assistant'||key==='third'&&!row?.local){
         if(key==='third'){setLocalThird(false);thirdLink.current=null}
         switchTo(key,account,{keepFeed:unified})

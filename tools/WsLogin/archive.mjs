@@ -8,6 +8,10 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
     // persistence flag below).
     const touched=new Set();
     const ambiguous=new Set();
+    // Pin/mute are live chat flags, independent of the archive index. Keep
+    // the last known value per direct address and only publish changes.
+    const flags=new Map(),publishedFlags=new Map(),flagTouched=new Set();
+    let flagSequence=0;
     const unmatched={lid:new Set(),pn:new Set()};
     const keysFor=id=>id.endsWith('@lid')?unmatched.lid:unmatched.pn;
     for(const id of states.keys())if(direct(id))keysFor(id).add(id);
@@ -24,11 +28,13 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
                 for(const id of [a,b,aliases.get(a),aliases.get(b)])if(id){
                     ambiguous.add(id);
                     touched.add(id);
+                    if(flags.has(id))flagTouched.add(id);
                 }
             }
             aliases.set(a,b);aliases.set(b,a);
             keysFor(a).delete(a);keysFor(b).delete(b);
             if(states.has(a)||states.has(b)){touched.add(a);touched.add(b);}
+            if(flags.has(a)||flags.has(b)){flagTouched.add(a);flagTouched.add(b);}
         }
     }
     function set(id,blocked){
@@ -47,6 +53,112 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
         if(!id.endsWith('@s.whatsapp.net'))id=jid(aliases.get(id)??'');
         const match=/^([1-9]\d{6,14})@s\.whatsapp\.net$/.exec(id);
         return match?'+'+match[1]:'';
+    }
+    function integer(value){
+        if(typeof value==='number')return Number.isSafeInteger(value)?value:undefined;
+        if(typeof value==='bigint'){const number=Number(value);return Number.isSafeInteger(number)?number:undefined;}
+        if(typeof value==='string' && /^-?\d{1,16}$/.test(value)){
+            const number=Number(value);return Number.isSafeInteger(number)?number:undefined;
+        }
+        if(value && typeof value==='object'){
+            if(typeof value.toNumber==='function'){
+                try{const number=value.toNumber();if(Number.isSafeInteger(number))return number;}catch{}
+            }
+            if(Number.isSafeInteger(value.high) && Number.isSafeInteger(value.low)){
+                const number=value.high*4294967296+(value.low>>>0);
+                return Number.isSafeInteger(number)?number:undefined;
+            }
+        }
+        return undefined;
+    }
+    // Baileys 7 sends a pin timestamp (or null on unpin) and muteEndTime in
+    // Unix milliseconds (or null on unmute). Desktop consumers receive Unix
+    // seconds, 0 for unmuted and -1 for a mute with no end.
+    function flagPinned(value){
+        if(value===null)return false;
+        if(typeof value==='boolean')return value;
+        const number=integer(value);
+        return number===undefined?undefined:number>0;
+    }
+    function flagMute(value){
+        if(value===null)return 0;
+        const number=integer(value);
+        if(number===undefined)return undefined;
+        if(number===0)return 0;
+        if(number===-1)return -1;
+        if(number<0)return undefined;
+        const seconds=Math.floor(number/1000);
+        return Number.isSafeInteger(seconds)?seconds:undefined;
+    }
+    function observeFlags(chat,id,history){
+        if(!direct(id))return;
+        const next={};
+        if(chat.pinned!==undefined){
+            const pinned=flagPinned(chat.pinned);
+            if(pinned!==undefined)next.pinned=pinned;
+        }
+        if(chat.muteEndTime!==undefined){
+            const muteUntil=flagMute(chat.muteEndTime);
+            if(muteUntil!==undefined)next.muteUntil=muteUntil;
+        }
+        if(next.pinned===undefined && next.muteUntil===undefined)return;
+        // Backfill can arrive after a live update, even under another address
+        // for the same person. It fills gaps only, separately for each field.
+        const entry=flags.get(id)??{},sequence=history ? -(++flagSequence) : ++flagSequence;
+        for(const field of ['pinned','muteUntil']){
+            if(next[field]!==undefined && (!history || !entry[field]))entry[field]={value:next[field],sequence};
+        }
+        flags.set(id,entry);
+        flagTouched.add(id);
+    }
+    function phoneFlags(phone){
+        const id=phone.slice(1)+'@s.whatsapp.net',alt=aliases.get(id);
+        const ids=alt?[id,alt]:[id];
+        if(ids.some(key=>ambiguous.has(key)))return undefined;
+        const result={};
+        for(const field of ['pinned','muteUntil']){
+            let best;
+            for(const key of ids){
+                const entry=flags.get(key)?.[field];
+                if(entry && (!best || entry.sequence>best.sequence))best=entry;
+            }
+            if(best)result[field]=best.value;
+        }
+        return result;
+    }
+    // A phone number is the only chat identity exposed to the desktop. Only
+    // fields with an actual phone value are included; other fields are omitted.
+    function drainFlags(){
+        const rows=new Map();
+        for(const id of flagTouched){
+            const phone=phoneFor(id);
+            if(!phone)continue;
+            const current=phoneFlags(phone);
+            if(current)rows.set(phone,current);
+        }
+        flagTouched.clear();
+        const output=[];
+        for(const [phone,current] of rows){
+            const previous=publishedFlags.get(phone)??{},row={phone};
+            let changed=false;
+            if(current.pinned!==undefined && previous.pinned!==current.pinned){
+                row.pinned=current.pinned;changed=true;
+            }
+            if(current.muteUntil!==undefined && previous.muteUntil!==current.muteUntil){
+                row.muteUntil=current.muteUntil;changed=true;
+            }
+            if(!changed)continue;
+            const merged={...previous};
+            if(row.pinned!==undefined)merged.pinned=row.pinned;
+            if(row.muteUntil!==undefined)merged.muteUntil=row.muteUntil;
+            publishedFlags.set(phone,merged);
+            output.push(row);
+        }
+        return output;
+    }
+    function republishFlags(){
+        for(const id of flags.keys())flagTouched.add(id);
+        publishedFlags.clear();
     }
     function phoneState(phone){
         const id=phone.slice(1)+'@s.whatsapp.net',alt=aliases.get(id);
@@ -78,6 +190,7 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
     function observe(chat,history=false){
         const id=jid(chat?.id);if(!identifiable(id))return;
         link(id,chat.pnJid??chat.phoneNumber);link(id,chat.lidJid??chat.accountLid);
+        observeFlags(chat,id,history);
         if(typeof chat.archived!=='boolean')return;
         if(history && (ready || changed.has(id) || (!chat.archived && states.get(id)===-1)))return;
         if(!history)confirmed.add(id);
@@ -127,7 +240,8 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
         return ids.some(id=>states.get(id)===-1) && ids.every(id=>
             states.get(id)===-1 || !states.has(id) && !confirmed.has(id));
     }
-    return {observe,link,snapshot,needsAlias,permits,archived,flush,drain,archivedPhones,get ready(){return ready;}};
+    return {observe,link,snapshot,needsAlias,permits,archived,flush,drain,archivedPhones,
+        drainFlags,republishFlags,get ready(){return ready;}};
 }
 
 // Read a verified regular_low index from version zero without changing the SDK's own patch cursor.

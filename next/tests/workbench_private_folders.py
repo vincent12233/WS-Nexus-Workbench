@@ -106,6 +106,72 @@ def check(context, home, runtime):
         expect(rows).to_have_count(2)
         rows.filter(has_text="draft for T").click()
         expect(draft).to_have_value("draft for T")
+
+        page.evaluate("""() => {
+          const send = window.dispatch
+          window.actions = []
+          window.dispatch = async req => {
+            const answer = await send(req)
+            if (req.action === "workspace.manageChat")
+              window.actions.push({op:req.args.op, account:req.args.account, error:answer.error||null})
+            return answer
+          }
+        }""")
+        # Row actions never select a different recipient or discard the editor.
+        row_a, row_t = (rows.filter(has_text="draft for " + code) for code in ("A", "T"))
+        row_a.click(button="right")
+        expect(modal).to_contain_text("仅本机生效")
+        shot("private-actions")
+        btn("置顶会话", modal).click()
+        expect(row_a.get_by_label("已置顶")).to_have_count(1)
+        expect(rows.first).to_contain_text("draft for A")
+        expect(draft).to_have_value("draft for T")
+        btn("置顶").click()
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("draft for A")
+        btn("全部").click()
+        expect(rows).to_have_count(2)
+        row_t.focus()
+        page.keyboard.press("Shift+F10")
+        btn("静音通知", modal).click()
+        btn("8 小时", modal).click()
+        expect(row_t.get_by_label("已静音")).to_have_count(1)
+        expect(row_a.get_by_label("已静音")).to_have_count(0)
+        row_a.click(button="right")
+        btn("标为未读", modal).click()
+        expect(row_a.get_by_label("已标为未读")).to_have_count(1)
+        shot("private-managed")
+        btn("未读").click()
+        expect(rows).to_have_count(1)
+        row_a.click()
+        expect(draft).to_have_value("draft for A")
+        expect(rows).to_have_count(0)
+        btn("全部").click()
+        expect(rows).to_have_count(2)
+        expect(row_a.get_by_label("已标为未读")).to_have_count(0)
+        expect(row_t.get_by_label("已静音")).to_have_count(1)
+        assert page.evaluate("window.actions.map(item => item.account + '/' + item.op)") == [
+            "A/pin", "T/mute8h", "A/mark", "A/unmark"]
+        # Adopt new phone settings without disturbing local overrides, drafts or the other account.
+        row_a.click()
+        expect(draft).to_have_value("draft for A")
+        devices["A"].emit("private-chat-flags", chats=[dict(phone=CONTACT, pinned=False, muteUntil=-1)])
+        expect(row_a.get_by_label("已静音")).to_have_count(1)
+        expect(row_a.get_by_label("已置顶")).to_have_count(1)
+        row_a.click(button="right")
+        btn("置顶和静音跟随手机", modal).click()
+        expect(row_a.get_by_label("已置顶")).to_have_count(0)
+        expect(row_a.get_by_label("已静音")).to_have_count(1)
+        devices["A"].emit("private-chat-flags", chats=[dict(phone=CONTACT, muteUntil=0)])
+        expect(row_a.get_by_label("已静音")).to_have_count(0)
+        expect(row_t.get_by_label("已静音")).to_have_count(1)
+        expect(draft).to_have_value("draft for A")
+        # Pin it again locally, then verify persistence across archive changes and unlock.
+        desk.locator(".private-row").filter(has_text="draft for A").get_by_title("会话操作").click()
+        btn("置顶会话", modal).click()
+        expect(row_a.get_by_label("已置顶")).to_have_count(1)
+        page.mouse.move(900, 700)
+        shot("private-pinned")
         # An archive update need not produce a new message or change unread.
         archived = btn("已归档")
         devices["A"].emit("private-archive", snapshot=True, chats=[dict(phone=CONTACT, archived=True)])
@@ -143,6 +209,11 @@ def check(context, home, runtime):
         group.click()
         expect(rows).to_have_count(3)
         expect(rows.filter(has_text="draft for T")).to_have_count(1)
+        expect(row_t.get_by_label("已静音")).to_have_count(1)
+        expect(row_a.get_by_label("已置顶")).to_have_count(1)
+        row_t.click(button="right")
+        btn("置顶和静音跟随手机", modal).click()
+        expect(row_t.get_by_label("已静音")).to_have_count(0)
         btn("编辑分组").click()
         modal.get_by_label("分组名称").fill("重点客户")
         modal.get_by_label("三方私聊 · T").uncheck()
@@ -160,7 +231,7 @@ def check(context, home, runtime):
                    for action in ("send", "media-send", "desktop-read"))
         assert not errors, errors
     except Exception:
-        print(page.locator("body").inner_text()[-850:], errors)
+        print(page.locator("body").inner_text()[-850:], errors, page.evaluate("window.actions"))
         shot("folder-error")
         raise
     finally:

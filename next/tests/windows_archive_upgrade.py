@@ -1,4 +1,4 @@
-"""Upgrade a disposable v15 workspace with two isolated Windows test Bridges."""
+"""Upgrade a disposable v15/v16 workspace with two isolated Windows test Bridges."""
 import os
 from pathlib import Path
 import subprocess
@@ -23,7 +23,8 @@ def check(home, previous):
     isolated(previous, home)
     isolated(capture.bridge, home)
     with patch.object(capture, "bridge", previous), capture.workspace(home, create=True) as call:
-        assert call("maintenance.upgradeReport")["当前版本"] == 15
+        version_before = call("maintenance.upgradeReport")["当前版本"]
+        assert version_before in (15, 16)
         bind(call, "A", "assistant")
         call("assistant.authorize", account="A", archive=True)
         customer = capture.group_customer(call, "升级验证", "+12025550112")
@@ -32,13 +33,13 @@ def check(home, previous):
         backup = call("maintenance.backup")["id"]
 
     with capture.workspace(home) as call:
-        assert call("maintenance.upgradeReport")["当前版本"] == 16
+        assert call("maintenance.upgradeReport")["当前版本"] == 17
         args = dict(role="assistant", account="A", inboxPage=True, draftPreview=True)
         row, = call("workspace.snapshot", **args, phoneArchive="active")["contacts"]
         assert row["threadId"] == thread and row["draftPreview"] == "昨晚的草稿"
         assert not call("workspace.snapshot", **args, phoneArchive="archived")["contacts"]
-        assert call("maintenance.preview", id=backup)["version"] == 15
-        for version, item in [(15, backup), (16, call("maintenance.backup")["id"])]:
+        assert call("maintenance.preview", id=backup)["version"] == version_before
+        for version, item in [(version_before, backup), (17, call("maintenance.backup")["id"])]:
             deadline = monotonic() + 25
             result = call("maintenance.verifyBackup", id=item)
             while "ticket" in result:
@@ -55,4 +56,4 @@ if __name__ == "__main__":
         raise SystemExit("Requires isolated Windows test Bridges")
     with TemporaryDirectory() as home:
         check(home, Path(os.environ["PREVIOUS_BRIDGE"]).resolve(strict=True))
-    print("PASS v15 to v16, preserved draft, previous and current encrypted backups, no device started")
+    print("PASS previous workspace to v17, preserved draft, previous and current encrypted backups, no device started")

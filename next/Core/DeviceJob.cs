@@ -286,7 +286,11 @@ internal sealed partial class DeviceImport
                 // Archive membership belongs to the current authorized scope.
                 // Never carry a previous connection's list into this session;
                 // the helper's scope-filtered snapshot fills it after archive-ready.
-                if(Role is "assistant" or "third")Workspace.ClearPrivateArchive(sql,Account,access.Generation);
+                if(Role is "assistant" or "third")
+                {
+                    Workspace.ClearPrivateArchive(sql,Account,access.Generation);
+                    if(!includeArchived || existing || followCustomers || contact!=null)Workspace.ClearPhoneFlags(sql,Account,access.Generation);
+                }
                 if(existing || followCustomers)known=Known(sql);
                 if(existing && plan?.Threads is {} frozen)
                 {
@@ -821,6 +825,16 @@ internal sealed partial class DeviceImport
                 {
                     foreach(var archive in archives)
                     {
+                        if(archive.Flags is {} flags)
+                        {
+                            foreach(var flag in flags)
+                                if(Allowed(write,flag.Phone))
+                                {
+                                    Workspace.SavePhoneFlags(write,Account,access.Generation,flag.Phone,flag.Pinned,flag.MuteUntil);
+                                    Committed=true;
+                                }
+                            continue;
+                        }
                         var granted=archive.Rows.Where(row=>Allowed(write,row.Phone)).ToArray();
                         Committed|=Workspace.SavePrivateArchive(write,Account,access.Generation,archive.Snapshot,granted);
                     }

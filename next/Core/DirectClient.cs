@@ -79,7 +79,8 @@ internal sealed partial class DirectClient : IDisposable
         Channel.CreateBounded<(string,long)>(10000);
     // Archive metadata stays separate from regular conversation timestamps and
     // is persisted by the device job only after the same scope checks.
-    internal sealed record ArchivePacket(string Connection,bool Snapshot,(string Phone,bool Archived)[] Rows);
+    internal sealed record PhoneFlag(string Phone,bool? Pinned,long? MuteUntil);
+    internal sealed record ArchivePacket(string Connection,bool Snapshot,(string Phone,bool Archived)[] Rows,PhoneFlag[]? Flags=null);
     readonly Channel<ArchivePacket> archivePackets=Channel.CreateBounded<ArchivePacket>(32);
     // Best-effort hints only. Never wait on a profile lookup to read messages.
     internal readonly Channel<(string Peer,int Approval)> NameHints=Channel.CreateBounded<(string,int)>(10000);
@@ -755,8 +756,8 @@ internal sealed partial class DirectClient : IDisposable
                 }
                 else if(kind=="private-directory")
                     await QueueDirectory(data,packetConnection);
-                else if(kind=="private-archive")
-                    await QueueArchive(data,packetConnection);
+                else if(kind is "private-archive" or "private-chat-flags")
+                    await QueueArchive(data,packetConnection,kind=="private-chat-flags");
                 else if(kind=="private-batch")
                 {
                     if(data.TryGetProperty("texts",out var texts) && texts.ValueKind==JsonValueKind.Array &&
@@ -854,22 +855,34 @@ internal sealed partial class DirectClient : IDisposable
         return rows;
     }
 
-    async ValueTask QueueArchive(JsonElement data,string connection)
+    async ValueTask QueueArchive(JsonElement data,string connection,bool flags)
     {
         if(!PrivateSocket || connection=="" || connection!=Connection || !includeArchived || archiveWaiting ||
             verifiedArchive!=connection && !archiveLimited ||
-            !data.TryGetProperty("snapshot",out var snapshot) || snapshot.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
             !data.TryGetProperty("chats",out var chats) || chats.ValueKind!=JsonValueKind.Array ||
             chats.GetArrayLength()>20000)return;
-        bool reset=snapshot.GetBoolean();
+        bool reset=false;
+        if(!flags && !TryFlag(data,"snapshot",out reset))return;
+        var changes=new List<PhoneFlag>();
         var rows=new List<(string Phone,bool Archived)>();
         foreach(var row in chats.EnumerateArray())
         {
             if(row.ValueKind!=JsonValueKind.Object ||
                 !row.TryGetProperty("phone",out var peer) || peer.ValueKind!=JsonValueKind.String ||
-                peer.GetString() is not {} phone || !Phone(phone) || phone==self || !Includes(phone) ||
-                !TryFlag(row,"archived",out bool archived))continue;
-            rows.Add((phone,archived));
+                peer.GetString() is not {} phone || !Phone(phone) || phone==self || !Includes(phone))continue;
+            if(flags)
+            {
+                bool? pin=TryFlag(row,"pinned",out bool pinned)?pinned:null;
+                long? until=row.TryGetProperty("muteUntil",out var n) && n.ValueKind==JsonValueKind.Number &&
+                    n.TryGetInt64(out var stamp) && stamp is >=-1 and <=253402300799 ? stamp:null;
+                if(pin!=null || until!=null)changes.Add(new(phone,pin,until));
+            }
+            else if(TryFlag(row,"archived",out bool archived))rows.Add((phone,archived));
+        }
+        if(flags)
+        {
+            if(changes.Count>0)await archivePackets.Writer.WriteAsync(new(connection,false,[],changes.ToArray()),stop.Token);
+            return;
         }
         if(!reset && rows.Count==0)return;
         await archivePackets.Writer.WriteAsync(new(connection,reset,rows.ToArray()),stop.Token);

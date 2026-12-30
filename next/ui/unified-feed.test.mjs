@@ -18,6 +18,15 @@ test('folder accounts page independently and never display a mismatched source',
   assert.match(data.errors[0].error,/账号范围/)
 })
 
+test('mixed folders promote an older pin only when the list requests it',async()=>{
+  const sources=[{role:'assistant',account:'A'},{role:'third',account:'T'}]
+  const read=async(role,_,account)=>({rows:[{account,id:1,pinned:role==='third',last:account==='A'?'09':'03'}]})
+  for(const pinFirst of [true,false]){
+    const data=await unifiedFeed(sources,read,2,false,()=>true,pinFirst)
+    assert.deepEqual(data.rows.map(row=>row.account),pinFirst?['T','A']:['A','T'])
+  }
+})
+
 test('pasted phone numbers keep the country prefix and leading zeroes',()=>{
   for(const query of ['+1 (202) 555-0101','+1\u202f(202)\u00a0555\u20110101','＋１（２０２）５５５－０１０１'])
     assert.equal(privateSearchTerm(query),'+12025550101')

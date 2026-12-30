@@ -421,7 +421,7 @@ public static partial class Assistant
             """,account,archive,model,media,mode,Required(args.Text("language",30,"中文")),args.Flag("block"));
         if(!model) sql.Exec("UPDATE as_request SET status='已撤销' WHERE account=$p0 AND status IN ('待接入','待核对','处理失败','已核对')",account);
         if(archive) Relink(sql,account);
-        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0",account);
+        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0; DELETE FROM wa_chat_flags WHERE account=$p0",account);
         // AssistantAuto and AssistantSweep use these audit verbs to invalidate
         // approvals already held by another window, even after a quick re-grant.
         sql.Log(revoked?"关闭私聊归档":role=="third"?"更新三方授权":"更新助理授权",
@@ -738,6 +738,9 @@ public static partial class Assistant
     // Keep the chat list on the pending index, independent of the size of the message history.
     static object Inbox(ModuleDb sql,JsonElement args)
     {
+        bool manage=args.Flag("privateFlags");
+        var pins=manage && args.Flag("pinFirst")?"pinned DESC,":"";
+        int marked=manage && args.Flag("markedToo")?1:0;
         var rows=sql.Rows($"""
             WITH chats AS (
                 SELECT p.account,p.phone,count(*) waiting,max(p.stamp) last,
@@ -755,9 +758,17 @@ public static partial class Assistant
                     EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=w.account AND d.peer=w.phone
                         AND d.generation=w.generation),0
                 {Workspace.DirectoryRows}
-                  AND m.role=$p6 AND $p3=0 AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
+                  AND m.role=$p6 AND ($p3=0 OR {marked}=1) AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
+            ), flagged AS (
+                SELECT chats.*,b.generation chat_generation,coalesce(f.local_pin,f.phone_pin,0) pinned,
+                    coalesce(f.local_mute,f.phone_mute,0) muted,coalesce(f.marked,0) marked,
+                    (f.local_pin IS NOT NULL OR f.local_mute IS NOT NULL) overrides
+                FROM chats LEFT JOIN {Workspace.ChatBindings} b ON b.code=chats.account
+                LEFT JOIN wa_chat_flags f ON f.account=b.code AND f.generation=b.generation AND f.phone=chats.phone
             ), page AS (
-                SELECT *,count(*) OVER() total FROM chats WHERE ($p3=0 OR unread>0) AND ($p4=0 OR draft)
+                SELECT *,count(*) OVER() total FROM flagged AS chats
+                WHERE ($p3=0 OR unread>0 OR ({marked}=1 AND marked=1)) AND ($p4=0 OR draft)
+                    AND ({(manage && args.Flag("pinnedOnly")?1:0)}=0 OR pinned=1)
                     AND ({Workspace.ArchivePredicate(args.Text("phoneArchive"),"chats.account","chats.phone")})
                     AND ($p5=0 OR (
                         SELECT tail.outgoing FROM as_pending tail INDEXED BY as_waiting
@@ -766,7 +777,7 @@ public static partial class Assistant
                           AND (tail.outgoing=0 OR coalesce(ack.ack,1)>0)
                           AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=tail.id AND kind='revoke')
                         ORDER BY tail.stamp DESC,tail.id DESC LIMIT 1)=0)
-                ORDER BY last DESC,newest DESC,account,phone LIMIT 50 OFFSET $p2
+                ORDER BY {pins}last DESC,newest DESC,account,phone LIMIT 50 OFFSET $p2
             )
             SELECT c.account,c.phone,c.waiting,c.last,c.total,coalesce(p.outgoing,0),coalesce(substr(p.body,1,160),''),
                 a.ack,coalesce(p.id,0),c.draft,c.unread,
@@ -776,18 +787,20 @@ public static partial class Assistant
                     SELECT CASE WHEN d.body<>'' THEN substr(d.body,1,120) ELSE '附件 · '||substr(d.filename,1,100) END
                     FROM wa_waiting_draft d JOIN maintenance_account ma ON ma.code=d.account AND ma.generation=d.generation
                     WHERE d.account=c.account AND d.peer=c.phone AND ma.transport<>'deleted'
-                ) END
+                ) END,c.chat_generation,c.pinned,c.muted,c.marked,c.overrides
             FROM page c LEFT JOIN as_pending p ON p.id=(
                 SELECT id FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=c.phone AND account=c.account
                     AND stamp=c.last ORDER BY id DESC LIMIT 1)
             LEFT JOIN wa_pending_ack a ON a.pending=p.id AND p.outgoing=1
-            ORDER BY c.last DESC,c.newest DESC,c.account,c.phone
+            ORDER BY {pins}c.last DESC,c.newest DESC,c.account,c.phone
             """,r=>new {
                 account=r.GetString(0),phone=r.GetString(1),waiting=r.GetInt32(2),last=r.GetString(3),
                 total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),outgoing=r.GetBoolean(5),preview=r.GetString(6),
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
                 unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
                 draftPreview=r.IsDBNull(13)?null:r.GetString(13),
+                chatGeneration=r.IsDBNull(14)?(long?)null:r.GetInt64(14),pinned=r.GetBoolean(15),
+                muteUntil=r.GetInt64(16),marked=r.GetBoolean(17),overrides=r.GetBoolean(18),
                 directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11),portraitId=r.GetInt64(12)
             },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"),args.Flag("replyOnly"),PrivateInboxRole(args));
         return new {rows,total=rows.FirstOrDefault()?.total??0};
@@ -1384,7 +1397,7 @@ public static partial class Assistant
             age=sql.Scalar("SELECT age FROM crm_profile p JOIN ws_thread t ON t.customer=p.customer WHERE t.id=$p0",thread),
             investor=sql.Scalar("SELECT investor FROM crm_profile p JOIN ws_thread t ON t.customer=p.customer WHERE t.id=$p0",thread),
             photo=includePhoto?sql.Scalar("SELECT avatar_data FROM crm_profile p JOIN ws_thread t ON t.customer=p.customer WHERE t.id=$p0",thread):null,
-            pinned=sql.Id("SELECT pinned FROM as_pref WHERE thread=$p0",thread)==1,
+            pinned=Workspace.IsPinned(sql,thread),
             block=WorkbenchPreferences.Read(sql).block,
             media=sql.Id("SELECT media FROM as_auth WHERE account=$p0",account)==1,
             phrases=sql.Rows("SELECT id,body FROM as_phrase WHERE account=$p0 ORDER BY id DESC",
@@ -1430,7 +1443,7 @@ public static partial class Assistant
                 throw new InvalidOperationException("助理和三方的会话不能跨角色转发。");
         }
         if(op=="pinThread")
-            sql.Exec("INSERT INTO as_pref(thread,pinned) VALUES($p0,1) ON CONFLICT(thread) DO UPDATE SET pinned=1-pinned",thread);
+            Workspace.TogglePin(sql,thread);
         else if(op=="phrase")
             sql.Exec("INSERT OR IGNORE INTO as_phrase(account,body) VALUES($p0,$p1)",account,Required(args.Text("value",500)));
         else if(op=="removePhrase")

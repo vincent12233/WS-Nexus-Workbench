@@ -91,3 +91,80 @@ test('conflicting aliases never move an archive to a second phone',()=>{
     assert.ok(rows.every(row=>!row.archived));
     assert.ok(rows.some(row=>row.phone===phone));
 });
+
+test('pin and mute changes publish only changed fields in Unix seconds',()=>{
+    const gate=archiveGate([],()=>{},()=>100);
+    gate.observe({id:peer,pinned:1730000000});
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:true}]);
+    assert.deepEqual(gate.drainFlags(),[]);
+    gate.observe({id:peer,muteEndTime:1730000000000});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:1730000000}]);
+    gate.observe({id:peer,pinned:null});
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:false}]);
+    gate.observe({id:peer,muteEndTime:null});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:0}]);
+    gate.observe({id:peer,muteEndTime:-1});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:-1}]);
+    gate.observe({id:peer,pinned:0,muteEndTime:-1});
+    assert.deepEqual(gate.drainFlags(),[]);
+});
+
+test('pin and mute flags follow LID aliases and ignore ambiguous numbers',()=>{
+    const gate=archiveGate();
+    gate.observe({id:lid,pinned:1730000000,muteEndTime:1730000000000});
+    assert.deepEqual(gate.drainFlags(),[]);
+    gate.link(lid,peer);
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:true,muteUntil:1730000000}]);
+    gate.observe({id:peer,pinned:null});
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:false}]);
+    gate.observe({id:lid,pinned:1730000000});
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:true}]);
+    gate.observe({id:lid,muteEndTime:null});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:0}]);
+    gate.link(lid,other);
+    gate.observe({id:peer,pinned:1730000000,muteEndTime:1730000000000});
+    assert.deepEqual(gate.drainFlags(),[]);
+});
+
+test('pin and mute flags accept protobuf Long values and omit unknown fields',()=>{
+    const gate=archiveGate();
+    gate.observe({id:peer,pinned:0,muteEndTime:0});
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:false,muteUntil:0}]);
+    gate.observe({id:peer,muteEndTime:{low:1000,high:0}});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:1}]);
+    gate.observe({id:peer,muteEndTime:{low:-1,high:-1}});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:-1}]);
+    gate.observe({id:peer,muteEndTime:{low:0,high:0,toNumber:()=>1730000000000}});
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:1730000000}]);
+    gate.observe({id:peer,pinned:'invalid',muteEndTime:'invalid'});
+    assert.deepEqual(gate.drainFlags(),[]);
+    gate.observe({id:'12345@g.us',pinned:1730000000,muteEndTime:1730000000000});
+    assert.deepEqual(gate.drainFlags(),[]);
+});
+
+test('late history can fill missing fields but cannot undo live pin or mute changes via an alias',()=>{
+    const gate=archiveGate();
+    gate.observe({id:peer,pinned:null});
+    gate.observe({id:peer,pinned:12,muteEndTime:-1},true);
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:false,muteUntil:-1}]);
+    gate.link(lid,peer);
+    gate.observe({id:lid,muteEndTime:null});
+    gate.observe({id:lid,pinned:34},true);
+    gate.observe({id:peer,muteEndTime:-1},true);
+    assert.deepEqual(gate.drainFlags(),[{phone,muteUntil:0}]);
+    gate.observe({id:lid,pinned:56});
+    assert.deepEqual(gate.drainFlags(),[{phone,pinned:true}]);
+});
+
+test('flag republication re-emits current state and separate gates stay isolated',()=>{
+    const first=archiveGate(),second=archiveGate();
+    first.observe({id:peer,pinned:1730000000,muteEndTime:1730000000000});
+    assert.deepEqual(first.drainFlags(),[{phone,pinned:true,muteUntil:1730000000}]);
+    assert.deepEqual(second.drainFlags(),[]);
+    first.republishFlags();
+    assert.deepEqual(first.drainFlags(),[{phone,pinned:true,muteUntil:1730000000}]);
+    assert.deepEqual(first.drainFlags(),[]);
+    second.observe({id:other,muteEndTime:0});
+    assert.deepEqual(second.drainFlags(),[{phone:otherPhone,muteUntil:0}]);
+    assert.deepEqual(first.drainFlags(),[]);
+});

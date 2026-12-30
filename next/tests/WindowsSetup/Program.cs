@@ -365,6 +365,20 @@ foreach(var cleared in new[]{ChatAlerts(0),ChatAlerts(notifications:false),ChatA
 }
 Console.WriteLine("四类未读消息提醒、增量通知、停用与工作区隔离通过。");
 
+static JsonElement MutedAlerts(int audible,int total) =>
+    JsonSerializer.SerializeToElement(new {origin="local",notifications=true,inboxUnread=new {assistant=audible},
+        inboxTotals=new {assistant=total},events=Array.Empty<object>(),due=0});
+routes.Lock();
+routes.Update(MutedAlerts(0,5));
+var quiet=routes.Current!;
+Require(quiet.Count==0);
+routes.Update(MutedAlerts(5,5));
+var resumed=routes.Current!;
+Require(resumed.Count==1 && !routes.ShouldShow(quiet,resumed.Single()));
+routes.Update(MutedAlerts(6,6));
+Require(routes.ShouldShow(resumed,routes.Current!.Single()));
+Console.WriteLine("静音到期不重放旧消息，新来信正常提醒。");
+
 static async Task CheckCatalogPipe()
 {
     const string title="合成目录群",jid="123456789-123456@g.us";

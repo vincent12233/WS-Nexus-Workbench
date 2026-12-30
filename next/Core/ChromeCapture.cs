@@ -22,7 +22,7 @@ internal static class ChromeCapture
         bool blocked=action switch
         {
             "device.enableMessaging" or "device.enableSend" or "seat.prepare" or "seat.send" or "seat.resolve" => true,
-            "workspace.read" or "workspace.record" or "workspace.draft" or "workspace.attachDraft" or
+            "workspace.manageChat" or "workspace.read" or "workspace.record" or "workspace.draft" or "workspace.attachDraft" or
                 "assistant.waitingRead" or "assistant.waitingDraft" => true,
             "workspace.start" => args.TryGetProperty("document",out _),
             "workspace.recovery" => args.Text("op") is "save" or "discard" or "restore",

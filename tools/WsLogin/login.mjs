@@ -26,7 +26,7 @@ let draining;
 const emit=(state,fields={})=>{
     const source=inboxIdentity(auth?.state.creds.me,socket?.user);
     const ready=process.stdout.write('WSN1 '+JSON.stringify({state,...fields,sourceIdentity:source,connectionId:desktopConnection??fields.connectionId})+'\n');
-    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='desktop-reaction' || state==='desktop-change'))
+    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='private-chat-flags' || state==='desktop-reaction' || state==='desktop-change'))
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
 let identifyOwner=false;
@@ -128,6 +128,13 @@ function connect(restore){
         const chats=rows.filter(row=>archiveInScope(row.phone));
         if(chats.length)emit('private-archive',{snapshot:false,chats});
     }
+    // Pin/mute metadata follows the same verified private grant and phone
+    // scope as archive deltas; it never widens the authorized conversation list.
+    function flushChatFlags(){
+        if(!archive?.drainFlags || !desktopPrivate || !archiveGrant || !transportLive() || !active())return;
+        const chats=archive.drainFlags().filter(row=>archiveInScope(row.phone));
+        if(chats.length)emit('private-chat-flags',{chats});
+    }
     function publishArchiveSnapshot(){
         if(!archive)return;
         // Snapshot is authoritative after the archive index is ready. Any
@@ -147,6 +154,7 @@ function connect(restore){
                 if(!live())return;
                 archive.snapshot(blocked);emit('archive-ready');
                 publishArchiveSnapshot();
+                flushChatFlags();
                 void conversationList?.resume();
                 if(!archiveGrant && canSync())void requestDirectory(true);
             }catch{
@@ -175,7 +183,7 @@ function connect(restore){
         }
         // A message may resolve a previously anonymous archive header, even
         // when no further chat list update arrives on this connection.
-        if(desktopPrivate && transportLive())flushArchiveChanges();
+        if(desktopPrivate && transportLive()){flushArchiveChanges();flushChatFlags();}
         return transportLive() && archive.permits(jid,alt,at);
     }
     let online=false,openedAt=0;
@@ -828,6 +836,7 @@ function connect(restore){
             if(transportLive()){
                 for(const row of rows)archive.observe(row);
                 flushArchiveChanges();
+                flushChatFlags();
             }
             history?.recheck();
         });
@@ -845,6 +854,7 @@ function connect(restore){
             if(page.chats!==batch.chats)for(const {id,archived} of batch.chats??[])archive.observe({id,archived},true);
             for(const row of page.chats??[])archive.observe(row,true);
             flushArchiveChanges();
+            flushChatFlags();
         });
     }
     function add(scope){
@@ -914,6 +924,8 @@ function connect(restore){
             archiveGrant=granted;
             if(!archive.ready)emit('archive-limited');
             else publishArchiveSnapshot();
+            archive?.republishFlags?.();
+            flushChatFlags();
         }
         let historyMedia;
         const media=mediaInbox(emit,downloadContentFromMessage,()=>mediaEnabled && transportLive(),
@@ -1118,6 +1130,7 @@ function connect(restore){
         function mapped({lid,pn}){
             if(!transportLive() || !isLid(lid) || !privateNumber(pn) || disputed.has(aliasId(lid)))return;
             archive.link(lid,pn);
+            flushChatFlags();
             void conversationList?.mapped({lid,pn});
             releaseWaiting(lid,pn);
         }
@@ -1541,7 +1554,11 @@ function connect(restore){
                     if(updating){
                         // A roster refresh can narrow the grant but cannot add archive consent.
                         if(cmd.includeArchived===false)grantArchived(cmd);
-                        else if(archiveGrant && archive.ready)publishArchiveSnapshot();
+                        else if(archiveGrant){
+                            if(archive.ready)publishArchiveSnapshot();
+                            archive.republishFlags?.();
+                            flushChatFlags();
+                        }
                         for(const phone of inbound.keys())if(!known.has(phone))forgetInbound(phone);
                         history?.recheck();
                         if(checking && cmd.request===checking.request)checking.resolve(true);
@@ -2083,7 +2100,7 @@ function connect(restore){
             emit('online',{connectionId,owner});
             online=true;
             if(desktopGroups)return;
-            if(desktopPrivate){void syncArchive();return;}
+            if(desktopPrivate){void syncArchive();flushChatFlags();return;}
             if(inbox){await syncArchive();if(!transportLive() || !online)return;}
             for(const chat of chats.values())void chat.open();
             if(!privateMode && (targetTitle || allGroups)){void syncGroups();directoryTimer=setInterval(()=>void syncGroups(true),300000);directoryTimer.unref();}

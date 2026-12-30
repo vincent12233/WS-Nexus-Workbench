@@ -1,0 +1,16 @@
+.private-row { position:relative }
+.private-row .private-more { position:absolute; right:12px; top:12px; width:31px; height:28px;
+  display:grid; place-items:center; border-radius:14px; background:var(--paper); color:var(--chat-muted); opacity:0 }
+.private-more svg { width:18px; height:18px }
+.private-row:hover .private-more,.private-row:focus-within .private-more { opacity:1 }
+.private-row:focus-within .live-title time,.private-row:hover .live-title time { visibility:hidden }
+.private-row .private-more:hover { background:var(--chat-tint); color:var(--chat-green) }
+.private-indicators,.private-indicators>span { display:inline-flex; flex:none; align-items:center; gap:3px; color:var(--chat-muted) }
+.private-indicators .private-dot { height:9px; width:9px; background:var(--chat-green); border-radius:50% }
+.private-actions { display:grid; gap:4px; padding-top:10px }
+.private-actions strong { overflow-wrap:anywhere }
+.private-actions small { color:var(--quiet); margin-bottom:6px }
+.private-actions button { display:flex; align-items:center; gap:12px; padding:11px; border-radius:10px; text-align:left }
+.private-actions button small { margin:0 0 0 auto }
+.private-actions button:hover { background:var(--hover) }
+.private-actions svg { width:19px; height:19px }
