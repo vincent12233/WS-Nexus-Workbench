@@ -1883,6 +1883,44 @@ test('a pending archive snapshot does not block an approved all-private history 
     assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
 });
 
+test('phone archive state is published as a scoped snapshot and live deltas',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const events=()=>packets.filter(p=>p.state==='private-archive');
+    write({...allPrivate,initialSync:true,includeArchived:true});
+    const initial=await until('private-archive');
+    assert.equal(initial.snapshot,true);
+    assert.deepEqual(initial.chats,[]);
+    assert(initial.connectionId);
+    simulate('archive-private');await until('archive-private');
+    assert.deepEqual(events().at(-1).chats,[
+        {phone:'+12025550101',archived:true},{phone:'+12025550102',archived:true}
+    ]);
+    assert.equal(events().at(-1).snapshot,false);
+    simulate({chatHeaders:[{id:directPeer,archived:false}],update:true});await until('flushed');
+    assert.deepEqual(events().at(-1).chats,[{phone:'+12025550101',archived:false}]);
+    // A single-conversation grant must not publish another chat's state.
+    write({action:'add',phone:'+12025550101',includeArchived:true});
+    const scoped=await until('private-archive');
+    assert.equal(scoped.snapshot,true);
+    assert.deepEqual(scoped.chats,[]);
+    const count=events().length;
+    simulate({chatHeaders:[{id:'12025550102@s.whatsapp.net',archived:false}],update:true});
+    await until('flushed');
+    assert.equal(events().length,count);
+    simulate({chatHeaders:[{id:directPeer,archived:true}],update:true});await until('flushed');
+    assert.equal(events().length,count+1);
+    assert.deepEqual(events().at(-1).chats,[{phone:'+12025550101',archived:true}]);
+    // Withdrawing archive consent both clears the shown list and stops deltas.
+    write({action:'add',phone:'+12025550101',includeArchived:false});
+    const revoked=await until('private-archive');
+    assert.equal(revoked.snapshot,true);
+    assert.deepEqual(revoked.chats,[]);
+    const stopped=events().length;
+    simulate({chatHeaders:[{id:directPeer,archived:false}],update:true});
+    await until('flushed');
+    assert.equal(events().length,stopped);
+});
+
 test('failed archive lookup permits only approved CRM peers, receipts and replies on the current socket',{timeout:5000},async t=>{
     const {until,write,simulate,packets,calls,identity}=await run(t,'private',false,{archive:'failed'});
     const phone='+12025550101',other='12025550102@s.whatsapp.net';

@@ -31,7 +31,7 @@ export function DirectHeader({role,directory,connect,add,manage,sync,sends,warni
   </header>
 }
 
-export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,noticeRole,unread,demo,remembered,backFromUnread}){
+export function DirectWelcome({connections,login,showList,manage,sync,role,account,folder,firstLogin,allUnread,noticeRole,unread,demo,remembered,backFromUnread}){
   if(demo)return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
     <div class="direct-intro">
       <div class="direct-art" aria-hidden="true"><Messages/></div>
@@ -40,21 +40,34 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
       <div class="direct-cta"><button class="btn primary" onClick={showList}>浏览会话</button></div>
     </div>
   </section>
-  const linked=connections.rows.filter(row=>row.role===role&&(!account||row.account===account))
+  const matches=row=>(!account||row.account===account)&&(folder?
+    folder.members.some(a=>a.role===row.role&&a.account===row.account&&a.generation===row.generation):row.role===role)
+  const linked=connections.rows.filter(matches)
   const online=linked.filter(row=>row.phase==='online')
-  const error=connections.errors.some(row=>row.role===role&&(!account||row.account===account))
+  const error=connections.errors.some(matches)
   const connecting=linked.length&&!online.length
   const live=!!online.length
   const first=!live&&!error&&!connecting&&firstLogin
   const privateChat=role==='assistant'||role==='third'
   const heading=live?'选择会话开始聊天':error?'检查设备连接':connecting?'正在连接手机':
     remembered?names[role]+' '+account+' 暂未连接':role==='assistant'?'使用手机登录 WhatsApp':'登录'+names[role]+'账号'
-  return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
+  return <section class={'unified-welcome direct-welcome'+(privateChat&&!allUnread?' wa-welcome':'')} aria-label="聊天首页">
     <div class="direct-intro">
-      <div class="direct-art" aria-hidden="true">
+      {privateChat&&!allUnread?<svg class="wa-devices" viewBox="0 0 240 154" aria-hidden="true" fill="none" stroke="#132823" strokeWidth="2" strokeLinejoin="round">
+        <rect x="28" y="21" width="173" height="109" rx="10" fill="#dbfbcf"/>
+        <rect x="41" y="33" width="147" height="84" rx="5" fill="#fff"/>
+        <path d="M12 129h207q-2 12-15 12H27q-13 0-15-12Z" fill="#e4ffdd"/>
+        <path d="M94 129h39l-4 5H98Z"/>
+        <path d="M66 49h61a8 8 0 0 1 8 8v16a8 8 0 0 1-8 8H74l-11 9v-9a7 7 0 0 1-5-7V57a8 8 0 0 1 8-8Z" fill="#25d366"/>
+        <path d="M72 61h48m-48 9h29M93 97h43" strokeLinecap="round"/>
+        <rect x="151" y="54" width="55" height="89" rx="9" fill="#25d366"/>
+        <rect x="157" y="61" width="43" height="74" rx="5" fill="#fff9ee"/>
+        <path d="m166 99 8 8 16-19" strokeWidth="4" strokeLinecap="round"/>
+        <path d="M216 36l9-10m-6 22h13M11 64H2m15-13-8-8" strokeLinecap="round"/>
+      </svg>:<div class="direct-art" aria-hidden="true">
         <Devices strokeWidth="1.15"/>
         <span><Messages/></span>
-      </div>
+      </div>}
       <h2>{allUnread||noticeRole?unread?'选择一条未读会话':'暂无未读消息':heading}</h2>
       {(noticeRole||allUnread)&&!unread&&backFromUnread?<div class="direct-cta">
         <button class="btn primary" onClick={backFromUnread}><ArrowLeft/>返回之前的位置</button>
@@ -132,11 +145,12 @@ function AccountStrip({children,account}){
   </div>
 }
 
-export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add,order={},reorder}){
-  const activeCount=rows.filter(r=>r.phase==='online').length
+export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add,order={},reorder,groups=[],group,chooseGroup}){
+  const onlineScope=group?rows.filter(row=>group.members.some(a=>row.role===a.role&&row.account===a.account&&row.generation===a.generation)):rows
+  const activeCount=onlineScope.filter(r=>r.phase==='online').length
   const total=unreadTotal(unread)
-  const visible=rows.filter(row=>allUnread||row.role===role)
-  const sortable=!allUnread&&visible.length>1&&!!reorder
+  const visible=group?onlineScope:rows.filter(row=>allUnread||row.role===role)
+  const sortable=!group&&!allUnread&&visible.length>1&&!!reorder
   const preferred=!allUnread&&Array.isArray(order?.[role])?order[role]:[]
   const ordered=!preferred.length?visible:[...visible].sort((a,b)=>{
     const ai=preferred.indexOf(a.account),bi=preferred.indexOf(b.account)
@@ -175,15 +189,23 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
         return <button key={key} type="button" data-role={key} aria-label={'查看'+name+'消息'}
           aria-keyshortcuts={shortcut} aria-description={status+'，'+count+' 条未读'}
           title={name+' · '+status+' · '+count+' 条未读 · '+shortcut}
-          aria-pressed={!allUnread&&role===key} onClick={()=>channel(key)}>
+          aria-pressed={!group&&!allUnread&&role===key} onClick={()=>channel(key)}>
           <Icon/><span>{name}</span><Badge value={count}/>
+        </button>
+      })}
+      {groups.map(item=>{
+        const total=counts.filter(c=>item.members.some(a=>a.role===c.role&&a.account===c.account))
+          .reduce((n,c)=>n+c.unread,0)
+        return <button type="button" key={item.id} class="private-group-tab" aria-label={'查看分组 '+item.name}
+          title={item.name+' · '+item.members.length+' 个账号'} aria-pressed={group?.id===item.id} onClick={()=>chooseGroup(item)}>
+          <bdi>{item.name}</bdi><Badge value={total}/>
         </button>
       })}
       <button type="button" class="direct-all" aria-pressed={!!allUnread} aria-label="全部未读" title="查看所有账号的未读会话" onClick={showUnread}>
         <Inbox/><span>全部未读</span><Badge value={total}/>
       </button>
     </div>
-    {rows.length>0&&<span class="direct-online" role="status">在线 {activeCount} / {rows.length}</span>}
+    {rows.length>0&&<span class="direct-online" role="status">{group?'组内在线':'在线'} {activeCount} / {group?group.members.length:rows.length}</span>}
     {visible.length>0&&<AccountStrip key={allUnread?'all':role} account={allUnread?'':account}>
       {ordered.map((row,index)=>{
         const active=!allUnread&&role===row.role&&account===row.account

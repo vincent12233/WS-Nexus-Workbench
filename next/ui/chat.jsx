@@ -1,4 +1,5 @@
 import {AccountTabs,accountViewKey,DirectWelcome,unreadTotal} from './direct-desk.jsx'
+import {FolderRail,FolderEditor,usePrivateFolders,privateRole} from './private-folders.jsx'
 import {AddWhatsApp} from './maintenance.jsx'
 import {ChromeWorkspace} from './chrome-workspace.jsx'
 import {useBilingualComposer} from './bilingual-composer.jsx'
@@ -538,7 +539,7 @@ async function inbox(params,base,[start,unlinked,local=0]) {
       call('workspace.snapshot',{...params,offset:start,limit:pageSize,inboxPage:true}).then(data=>({
         more:data.more,contacts:data.contacts.map(c=>({...c,avatar:avatarUrl(c.avatar)}))
       })),
-    linked||!params.recentFirst&&!(base.waitingCount||base.directoryOnlyCount||base.connected)?null:call('assistant.coverage',{kind:'inbox',role,account,query,offset:unlinked,unreadOnly,draftOnly,draftPreview,replyOnly}),
+    linked||!params.recentFirst&&!(base.waitingCount||base.directoryOnlyCount||base.connected)?null:call('assistant.coverage',{kind:'inbox',role,account,query,phoneArchive:params.phoneArchive,offset:unlinked,unreadOnly,draftOnly,draftPreview,replyOnly}),
     params.includeLocal?call('assistant.rooms',{role,account,allAccounts:!account,query,filter:draftOnly?'draft':unreadOnly?'unread':'',draftPreview,offset:local}):null
   ])
   const rows=[],queued=unmatched?.rows||[]
@@ -2989,7 +2990,13 @@ function ChatInbox(props) {
   const [paused,setPaused]=useState(false)
   const {options={},configure}=props
   const [role,setRole]=useState(()=>Object.hasOwn(boxNames,options.chatInbox)?options.chatInbox:'assistant')
-  const feed=useMemo(()=>({...filters,role}),[filters,role])
+  const canGroup=props.direct&&!props.demo&&!trial
+  const folders=usePrivateFolders({...props,active:canGroup&&active})
+  const privateView=canGroup&&privateRole(role)&&!filters.allUnread
+  const folder=useMemo(()=>privateView&&filters.folderId?
+    folders.views.find(f=>f.id===filters.folderId)||{id:filters.folderId,name:'分组已失效',members:[],missing:true}
+    :null,[privateView,filters.folderId,folders.views])
+  const feed=useMemo(()=>({...filters,role,folder}),[filters,role,folder])
   const [thirdView,setLocalThird]=useState(null)
   // A grant may arrive after the workbench mounted. Keep an explicit local
   // history choice, but never cache the absence of an online account.
@@ -3132,6 +3139,22 @@ function ChatInbox(props) {
   function switchChannel(key){
     afterDraftSave(()=>switchTo(key,''))
   }
+  function showFolder(group,member){
+    if(!group)return switchChannel(role)
+    afterDraftSave(()=>{
+      const key=member?.role||group.members[0]?.role||(privateRole(role)?role:'assistant')
+      const account=member?.account||''
+      switchTo(key,account,{temporary:true})
+      setReturnInbox(null)
+      setLocalThird(false)
+      setFilters({folderId:group.id,account,query:'',filter:'all',limit:60})
+    })
+  }
+  function selectPrivate(row){
+    if(folder)return showFolder(folder,row)
+    if(row.ticket)return switchAccount(row)
+    patchFeed({account:row.account})
+  }
   // Unread lists are temporary. Never persist their account, search or thread.
   function showUnread(key){
     afterDraftSave(()=>{
@@ -3160,7 +3183,7 @@ function ChatInbox(props) {
     // A thread outside the workspace's first page may still be loading. A
     // newer explicit channel/account selection always supersedes that link.
     clearSelection()
-    if(fromLogin||role!==next&&!filters.allUnread||!keepFeed)resetFeed()
+    if(fromLogin||role!==next&&!filters.allUnread&&!folder||!keepFeed)resetFeed()
     setOverview(false)
     setUnified(props.direct||keepFeed)
     if(props.direct&&!keepFeed)setFilters(old=>({...old,account:account||''}))
@@ -3175,7 +3198,7 @@ function ChatInbox(props) {
       setSeats(old=>({...old,[next]:account}))
       patch['seat_'+next]=account
     }
-    if(temporary||keepFeed&&returnInbox&&!fromLogin)return
+    if(temporary||keepFeed&&(returnInbox||folder)&&!fromLogin)return
     setReturnInbox(null)
     configure(patch)
   }
@@ -3350,14 +3373,20 @@ function ChatInbox(props) {
     setPaused(false)
     setOverview(value===true);setUnified(value==='unified')
   }
+  const scanPrivate=()=>connect(folder?{folderId:folder.id}:'new')
   const directTools=props.direct?{
+    rail:privateView&&<FolderRail model={folders} {...{role,folder}} account={visibleAccount} choose={selectPrivate}
+      scan={scanPrivate} counts={props.accountUnread}/>,
+    editFolder:()=>folders.edit(folder),
+    member:code=>showFolder(folder,folder.members.find(a=>a.account===code)),
     returnLabel:returnInbox&&(returnInbox.view?'返回原会话':'返回原列表'),backFromUnread,
-    connect:()=>connect(true),add:()=>connect('new'),sync:()=>setSyncOpen(true),
+    connect:()=>connect(true),add:scanPrivate,sync:()=>setSyncOpen(true),
     demo:props.demo,allUnread:filters.allUnread,overview:()=>changeMode(true),
     manage:()=>props.go('accounts',{role,tab:'accounts'})
   }:null
   const inboxBar=<>{props.direct&&!overview&&<AccountTabs rows={devices} role={role} account={visibleAccount}
-    counts={props.accountUnread} select={switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
+    groups={privateView?folders.views:[]} group={folder} chooseGroup={showFolder}
+    counts={props.accountUnread} select={folder?selectPrivate:switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
     channel={switchChannel} showUnread={()=>showUnread()} add={directTools.add}
     order={options.seatOrder} reorder={next=>configure({seatOrder:{...(options.seatOrder||{}),[role]:next}})}/>}
     {(!props.direct||overview)&&<InboxBar direct={props.direct} connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
@@ -3374,7 +3403,10 @@ function ChatInbox(props) {
       }}
       go={(...args)=>{setSyncOpen(false);props.go(...args)}} connect={()=>{setSyncOpen(false);connect(true)}}
       inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
-    {connecting&&active&&(connecting==='new'?<AddWhatsApp {...props} fromChat defaultRole={role} close={()=>connect(false)}/>:
+    {active&&folders.dialog&&<FolderEditor model={folders} done={showFolder}/>}
+    {connecting&&active&&(connecting.folderId&&folder?.id===connecting.folderId?
+      <AddWhatsApp {...props} fromChat defaultRole={role} folderName={folder.name} onFolderLogin={row=>folders.assign(folder.id,row)} close={()=>connect(false)}/>:
+      connecting==='new'?<AddWhatsApp {...props} fromChat defaultRole={role} close={()=>connect(false)}/>:
       <ChatLogin {...props} role={role} allRoles={connecting===true} {...(connecting===true?{}:connecting)} overview={overview} close={()=>connect(false)}/>)}</>
   function openRow(key,row,account){
       setDrawer('');setJump(null)
@@ -3397,15 +3429,15 @@ function ChatInbox(props) {
     isCurrent={c=>c.role===role&&!paused&&(c.unlinked?unlinked?.account===c.account&&unlinked.phone===c.phone:
       c.threadId?current?.threadId===c.threadId:!privateBox&&roomId===c.id&&seat.account===c.account)}/>
   const workspace='chat-workspace'+(unified?' is-unified':'')+(props.direct?' direct-desk':'')
-  const firstLogin=directTools&&role==='assistant'&&!filters.account&&props.accounts&&!props.accounts.some(a=>a.name!=='监控号')&&
+  const firstLogin=directTools&&!folder&&role==='assistant'&&!filters.account&&props.accounts&&!props.accounts.some(a=>a.name!=='监控号')&&
     <AddWhatsApp {...props} fromChat defaultRole="assistant" onRegistered={device=>setLogin({device})} other={directTools.add}/>
   const remembered=filters.account&&options.directInbox?.role===role&&options.directInbox.account===filters.account
     ?options.directInbox:null
-  const emptyFeed=directTools?<DirectWelcome demo={props.demo} {...{showList,role,firstLogin,remembered}} connections={props.connections} account={filters.account}
+  const emptyFeed=directTools?<DirectWelcome demo={props.demo} {...{showList,role,folder,firstLogin,remembered}} connections={props.connections} account={filters.account}
     allUnread={filters.allUnread} noticeRole={returnInbox&&filters.filter==='unread'&&!filters.allUnread&&role}
     backFromUnread={returnInbox?backFromUnread:null}
     unread={filters.allUnread?unreadTotal(props.chatUnread):props.chatUnread?.[role]}
-    manage={directTools.manage} sync={directTools.sync} login={()=>connect({role,account:filters.account,
+    manage={directTools.manage} sync={directTools.sync} login={folder&&!filters.account?scanPrivate:()=>connect({role,account:filters.account,
       ...remembered&&{generation:remembered.generation,tryRestore:true}})}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}
     <RoomDesk {...{unifiedList,emptyFeed,positions,thirdLink,notes,quotes,panels,drawer,setDrawer,role,id:roomId,roomAnchor,setId:selectRoom,switchTo}} {...props} {...seat} key={role+'/'+seat.account} choose={()=>setChoose(true)}/></div>

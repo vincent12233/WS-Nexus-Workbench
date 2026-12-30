@@ -63,7 +63,7 @@ export function PrivateFiles({checked,change,disabled=false}){
 // The foreground probe owns the QR and its expiry. Rotated images share
 // one display window, so the countdown must not restart when the image changes.
 const pairingWindowMs=30000
-function WorkbenchPairing({progress,automatic,cancel,check}){
+function WorkbenchPairing({progress,automatic,cancel,check,personal}){
   const [remaining,showSeconds]=useState(pairingWindowMs/1000)
   useEffect(()=>{
     const end=performance.now()+pairingWindowMs
@@ -72,7 +72,7 @@ function WorkbenchPairing({progress,automatic,cancel,check}){
   },[])
   const image=progress.image
   const status=image?'等待手机扫码':progress.status==='RECONNECTING'?'正在重新连接，配对码已隐藏…':'正在核对登录身份…'
-  return <div class="wb-pairing">
+  return <div class={'wb-pairing'+(personal?' private-scan':'')}>
     <div class="wb-pair-instructions">
       <h3>使用手机登录 WhatsApp</h3>
       <ol>
@@ -126,7 +126,7 @@ function PrivateDevice(props) {
   return <DeviceSetup key={row.revision} {...props} row={row} editAuthorization={editAuthorization}/>
 }
 
-function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant,webLogin,switched,stayOnBoard}) {
+function DeviceSetup({row,go,close,refresh,notify,onFolderLogin,fromChat=false,editAuthorization,quickGrant,webLogin,switched,stayOnBoard}) {
   const account=row.code
   const seat=seatRole(row.role)
   const [allRooms,watchAll]=useState(true)
@@ -278,7 +278,11 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         const channelInbox=!!(data.allRooms||row.role==='third'&&job.scanLogin)
         const hint=chromeChat||simple||channelInbox?'':!fromChat?'点击「查看会话」进入消息工作台。':data.send?'同步期间可直接回复。':'可在会话中授权回复。'
         notify(seat?(data.allRooms?'正在同步全部群聊，新加入的群也会自动接收':'正在读取群目录，请选择要接收的群聊'):label+' '+account+' 已开启后台接收。'+hint,true)
-        if(!chromeChat&&(seat||channelInbox||fromChat&&!stayOnBoard))leave('chat',{role:row.role,synced:channelInbox||fromChat,channelInbox})
+        if(onFolderLogin&&!seat&&fromChat){
+          onFolderLogin({account,role:row.role,generation:data.generation})
+          leave()
+        }
+        else if(!chromeChat&&(seat||channelInbox||fromChat&&!stayOnBoard))leave('chat',{role:row.role,synced:channelInbox||fromChat,channelInbox})
         else leave()
         return
       }
@@ -591,7 +595,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
         <label><input type="checkbox" checked={pair} onChange={e=>permitPair(e.currentTarget.checked)}/> 我确认这是自己的本机会话</label>
         <div class="form-actions"><button class="btn primary" disabled={!pair} onClick={()=>pairing('code')}>显示配对码</button></div>
       </>}
-      {workbenchCode&&<WorkbenchPairing progress={progress} automatic={simple||!!op.current?.quick}
+      {workbenchCode&&<WorkbenchPairing progress={progress} personal={row.role==='assistant'||row.role==='third'} automatic={simple||!!op.current?.quick}
         cancel={()=>reset()} check={()=>pairing('check')}/>}
       {!workbenchCode&&phase==='code'&&progress.image&&<>
         <p role="status">请用自己的 WhatsApp 账号，在手机的“已关联设备”中选择“关联设备”。</p>

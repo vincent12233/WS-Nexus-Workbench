@@ -45,7 +45,7 @@ internal sealed partial class DeviceImport
         readonly bool includeArchived,requestHistory;
         readonly string? webPhone;
         static InvalidOperationException WrongWebLogin()=>new("网页版与采集号码不一致，未开始接收。请核对本人号码。");
-        int archivedReceived,liveReceived,historyReceived;
+        int archivedReceived,liveReceived,historyReceived,archiveRevision;
         readonly HashSet<string> directoryPhones=new(StringComparer.Ordinal);
         string lastHistory="",lastLive="";
         long startedAt;
@@ -81,7 +81,7 @@ internal sealed partial class DeviceImport
             textRooms=GrantedTextRooms(),mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
             excluded,rounds,lastComplete,added,replayed,replayDuplicates,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
-            includeArchived,archivedReceived,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
+            includeArchived,archivedReceived,archiveRevision,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
             historyAttempt=direct?.HistoryAttempt,historyProgress=direct?.HistoryProgress,historyGap=direct?.HistoryGap,
             historyMissingNumbers=direct?.HistoryMissingNumbers,historyNumberConflict=direct?.HistoryNumberConflict,
             historyWaitSeconds=direct?.HistoryWaitSeconds,directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
@@ -283,6 +283,10 @@ internal sealed partial class DeviceImport
             {
                 var sql=new ModuleDb(db,tx);
                 Validate(sql);
+                // Archive membership belongs to the current authorized scope.
+                // Never carry a previous connection's list into this session;
+                // the helper's scope-filtered snapshot fills it after archive-ready.
+                if(Role is "assistant" or "third")Workspace.ClearPrivateArchive(sql,Account,access.Generation);
                 if(existing || followCustomers)known=Known(sql);
                 if(existing && plan?.Threads is {} frozen)
                 {
@@ -779,7 +783,8 @@ internal sealed partial class DeviceImport
                 p=>receiveMedia && Assistant.CanReceiveMedia(sql,Account,p),
                 (p,id,_)=>ExternalIds(sql,p,id).Count);
             var directory=device.PollDirectory();
-            if(batch.Count==0 && directory.Count==0)return;
+            var archives=device.PollArchive();
+            if(batch.Count==0 && directory.Count==0 && archives.Count==0)return;
             var checkpoint=AutoResume && !Native ? StageText(db,new(batch
                 .Where(x=>x.Message.Notify && x.Message.Attachment==null && x.Message.Change=="" && !x.Message.ReceiptOnly)
                 .Select(x=>new PendingPrivate(x.Phone,x.Message)).ToArray(),[])):null;
@@ -812,8 +817,17 @@ internal sealed partial class DeviceImport
                         }
                     }
                 }
+                if(archives.Count>0)
+                {
+                    foreach(var archive in archives)
+                    {
+                        var granted=archive.Rows.Where(row=>Allowed(write,row.Phone)).ToArray();
+                        Committed|=Workspace.SavePrivateArchive(write,Account,access.Generation,archive.Snapshot,granted);
+                    }
+                }
             }
             tx.Commit();
+            if(archives.Count>0)archiveRevision++;
             if(checkpoint!=null)File.Delete(checkpoint);
             unsavedReceipts=null;
             // Queued text can survive a reconnect. Keep it in the inbox, but

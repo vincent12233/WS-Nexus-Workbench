@@ -26,7 +26,7 @@ let draining;
 const emit=(state,fields={})=>{
     const source=inboxIdentity(auth?.state.creds.me,socket?.user);
     const ready=process.stdout.write('WSN1 '+JSON.stringify({state,...fields,sourceIdentity:source,connectionId:desktopConnection??fields.connectionId})+'\n');
-    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='desktop-reaction' || state==='desktop-change'))
+    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='desktop-reaction' || state==='desktop-change'))
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
 let identifyOwner=false;
@@ -117,6 +117,26 @@ function connect(restore){
     let archiveWork,archiveRetry,finishArchiveAttempt,conversationList,refreshAfterKey=false;
     const firstArchiveAttempt=new Promise(resolve=>{finishArchiveAttempt=resolve;});
     const transportLive=()=>!stopped && socket===current;
+    function archiveInScope(phone){
+        return !!archiveGrant && active() && archiveGrant.covers(phone) &&
+            !ownMember({identity:phone.slice(1)+'@s.whatsapp.net',phone});
+    }
+    function flushArchiveChanges(){
+        if(!archive)return;
+        const rows=archive.drain();
+        if(!desktopPrivate || !archiveGrant || !transportLive() || !active())return;
+        const chats=rows.filter(row=>archiveInScope(row.phone));
+        if(chats.length)emit('private-archive',{snapshot:false,chats});
+    }
+    function publishArchiveSnapshot(){
+        if(!archive)return;
+        // Snapshot is authoritative after the archive index is ready. Any
+        // queued deltas are already reflected in it.
+        archive.drain();
+        if(!desktopPrivate || !archiveGrant || !active() || !transportLive())return;
+        const chats=archive.archivedPhones().filter(archiveInScope).map(phone=>({phone,archived:true}));
+        emit('private-archive',{snapshot:true,chats});
+    }
     async function syncArchive(){
         if(!inbox || !archive || archive.ready || !transportLive())return;
         if(archiveWork)return archiveWork;
@@ -126,6 +146,7 @@ function connect(restore){
                 const blocked=await archiveSnapshot(current,auth.state,live);
                 if(!live())return;
                 archive.snapshot(blocked);emit('archive-ready');
+                publishArchiveSnapshot();
                 void conversationList?.resume();
                 if(!archiveGrant && canSync())void requestDirectory(true);
             }catch{
@@ -152,6 +173,9 @@ function connect(restore){
                 archive.link(jid,jid.endsWith('@lid')?await mapping.getPNForLID(jid):await mapping.getLIDForPN(jid));
             }catch{/* Keep unresolved aliases out of collection. */}
         }
+        // A message may resolve a previously anonymous archive header, even
+        // when no further chat list update arrives on this connection.
+        if(desktopPrivate && transportLive())flushArchiveChanges();
         return transportLive() && archive.permits(jid,alt,at);
     }
     let online=false,openedAt=0;
@@ -801,7 +825,10 @@ function connect(restore){
     }
     if(inbox){
         if(archive)for(const event of ['chats.update','chats.upsert'])current.ev.on(event,rows=>{
-            if(transportLive())for(const row of rows)archive.observe(row);
+            if(transportLive()){
+                for(const row of rows)archive.observe(row);
+                flushArchiveChanges();
+            }
             history?.recheck();
         });
         current.ev.on('messaging-history.set',batch=>{
@@ -817,6 +844,7 @@ function connect(restore){
             // Keep archive boundaries even for a header with an unsafe alias.
             if(page.chats!==batch.chats)for(const {id,archived} of batch.chats??[])archive.observe({id,archived},true);
             for(const row of page.chats??[])archive.observe(row,true);
+            flushArchiveChanges();
         });
     }
     function add(scope){
@@ -871,7 +899,10 @@ function connect(restore){
             if(!desktopPrivate)return;
             if(cmd.includeArchived!==true){
                 if(archiveGrant && !archive.ready)emit('archive-wait');
+                const had=!!archiveGrant;
                 archiveGrant=undefined;
+                archive?.drain();
+                if(had && active() && transportLive())emit('private-archive',{snapshot:true,chats:[]});
                 return;
             }
             if(!active() || cmd.action==='add' && !/^\+[1-9]\d{6,14}$/.test(peer))
@@ -882,6 +913,7 @@ function connect(restore){
                 (peer?peer===phone:known?known.has(phone):canSync());
             archiveGrant=granted;
             if(!archive.ready)emit('archive-limited');
+            else publishArchiveSnapshot();
         }
         let historyMedia;
         const media=mediaInbox(emit,downloadContentFromMessage,()=>mediaEnabled && transportLive(),
@@ -1509,6 +1541,7 @@ function connect(restore){
                     if(updating){
                         // A roster refresh can narrow the grant but cannot add archive consent.
                         if(cmd.includeArchived===false)grantArchived(cmd);
+                        else if(archiveGrant && archive.ready)publishArchiveSnapshot();
                         for(const phone of inbound.keys())if(!known.has(phone))forgetInbound(phone);
                         history?.recheck();
                         if(checking && cmd.request===checking.request)checking.resolve(true);

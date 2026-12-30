@@ -2,6 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {unifiedFeed,feedKey,privateSearchTerm} from './unified-feed.mjs'
 
+test('folder accounts page independently and never display a mismatched source',async()=>{
+  const calls=[]
+  const sources=['A','B','C'].map(account=>({role:'assistant',account,generation:1}))
+  const data=await unifiedFeed(sources,async(role,[offset],account)=>{
+    calls.push([account,offset])
+    if(account==='C')return {rows:[{id:9,account:'D',last:'99'}]}
+    const last=(account==='A'?['04','02']:['03','01'])[offset]
+    return {rows:[{id:offset+1,account,last}],more:!offset}
+  },10,false,()=>true)
+  assert.deepEqual(calls,[['A',0],['B',0],['C',0],['A',1],['B',1]])
+  assert.deepEqual(data.rows.map(r=>r.account+r.id),['A1','B1','A2','B2'])
+  assert.equal(data.more,false)
+  assert.equal(data.errors.length,1)
+  assert.match(data.errors[0].error,/账号范围/)
+})
+
 test('pasted phone numbers keep the country prefix and leading zeroes',()=>{
   for(const query of ['+1 (202) 555-0101','+1\u202f(202)\u00a0555\u20110101','＋１（２０２）５５５－０１０１'])
     assert.equal(privateSearchTerm(query),'+12025550101')

@@ -466,6 +466,8 @@ public static partial class Workspace
                 """);
             if (Flag(args, "pinnedOnly")) filters.Add("t.id IN(SELECT thread FROM as_pref WHERE pinned=1)");
             if (Flag(args, "pending")) filters.Add("t.id IN(SELECT thread FROM ws_review WHERE result IS NULL)");
+            if(Flag(args,"inboxPage") && args.Text("phoneArchive") is "active" or "archived")
+                filters.Add(ArchivePredicate(args.Text("phoneArchive"),"t.account","c.phone"));
             const string from = " FROM ws_thread t JOIN ws_customer c ON c.id=t.customer";
             string where = " WHERE "+string.Join(" AND ",filters);
             bool inboxPage=Flag(args,"inboxPage");

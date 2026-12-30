@@ -9,7 +9,7 @@ public sealed class DesktopSession : IDisposable
     // Native host capability. A web request cannot turn the legacy sender back on.
     internal WorkbenchSettings? Workbench { get; init; }
     public bool ChromeChat { get=>Workbench==null ? field : Workbench.Current==ChatMode.Chrome; init; }
-    public const int SchemaVersion = 15;
+    public const int SchemaVersion = 16;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -49,7 +49,8 @@ public sealed class DesktopSession : IDisposable
         11 => Workspace.WaitingSchema + "\nPRAGMA user_version=12;\n" + Upgrade(12),
         12 => WaitingPortraitSchema + "\nPRAGMA user_version=13;\n" + Upgrade(13),
         13 => Assistant.GroupReplySchema + "\n" + GroupPictures.Schema + "\nPRAGMA user_version=14;\n" + Upgrade(14),
-        14 => Groups.RegistrationSchema + "\nPRAGMA user_version=15;",
+        14 => Groups.RegistrationSchema + "\nPRAGMA user_version=15;\n" + Upgrade(15),
+        15 => Workspace.ArchiveSchema + "\nPRAGMA user_version=16;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -483,7 +484,7 @@ public sealed class DesktopSession : IDisposable
                 Groups.Schema, Assistant.Schema, Automation.Schema, Desk.Schema, Analytics.Schema, MixedImport.Schema,
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
                 SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
-                Assistant.GroupReplySchema, GroupPictures.Schema, $"PRAGMA user_version={SchemaVersion};");
+                Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

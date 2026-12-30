@@ -1,0 +1,177 @@
+"""Cross-role folders use only disposable assistant/third device sessions."""
+from shutil import which
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+from capture import PASSWORD, workspace
+from desktop import shots
+from device import CONTACT
+from device_direct import temporary_device, until
+from device_history import HistoryDevice
+from direct_groups import bind
+from quick_pairing import SCRIPT
+from workbench_modes import workbench
+
+
+def check(context, home, runtime):
+    with workspace(home, create=True) as call:
+        for account, role in (("A", "assistant"), ("B", "assistant"), ("T", "third")):
+            bind(call, account, role)
+            call("assistant.authorize", account=account, role=role, archive=True)
+        call("desk.save", revision=0, options={"start": "chat"})
+    page, process, errors = workbench(context, home, device=True)
+    page.set_default_timeout(12000)
+    expect.set_options(timeout=12000)
+    desk = page.locator(".direct-desk")
+    modal = page.locator("dialog[open]").last
+    rows = desk.locator(".live-row")
+    draft = desk.locator(".direct-thread").get_by_label("回复草稿", exact=True)
+    devices = {}
+
+    def btn(name, root=desk):
+        return root.get_by_role("button", name=name, exact=True)
+
+    def shot(name):
+        if shots:
+            page.screenshot(path=str(shots / (name + ".png")), animations="disabled")
+
+    def login():
+        page.locator("input[name=password]").fill(PASSWORD)
+        btn("解锁并进入", page).click()
+        expect(desk).to_be_visible()
+
+    def channel(name):
+        desk.locator('.direct-channels [data-role="' + name + '"]').click()
+
+    def pair(code, suffix, new=False):
+        device = devices[code] = HistoryDevice(runtime).profile("+120255502" + suffix, qr=True)
+        if new:
+            btn("扫码添加私聊账号").click()
+            expect(modal).to_contain_text("扫码后加入")
+            expect(modal.locator(".wa-roles button")).to_have_count(2)
+        else:
+            btn("关联设备").click()
+            page.locator('[data-connect-account="' + code + '"]').click()
+        btn("扫码登录 WhatsApp", modal).click()
+        expect(modal.get_by_alt_text("本机会话配对码")).to_be_visible()
+        device.emit("online")
+        expect(modal).not_to_be_visible()
+        until(lambda: device.commands("sync-settings"))
+        device.emit("archive-ready")
+        device.private("Origin " + code, phone=CONTACT, key="FOLDER-" + code)
+
+    try:
+        login()
+        expect(btn("新建分组")).to_be_visible()
+        shot("private-login")
+        for i, code in enumerate(("A", "B", "T"), 1):
+            pair(code, str(30 + i))
+        channel("assistant")
+        expect(rows).to_have_count(2)
+        btn("新建分组").click()
+        modal.get_by_label("分组名称").fill("欧洲客户")
+        modal.get_by_label("助理私聊 · A").check()
+        modal.get_by_label("三方私聊 · T").check()
+        shot("folder-edit")
+        btn("保存分组", modal).click()
+        group = btn("查看分组 欧洲客户")
+        expect(group).to_have_attribute("aria-pressed", "true")
+        expect(rows).to_have_count(2)
+        expect(rows.filter(has_text="Origin T")).to_have_count(1)
+        expect(rows.filter(has_text="Origin A")).to_have_count(1)
+        expect(rows.filter(has_text="Origin B")).to_have_count(0)
+        expect(desk.locator(".direct-online")).to_contain_text("组内在线 2 / 2")
+        for width, height in ((1030, 760), (840, 700), (1500, 950)):
+            page.set_viewport_size({"width": width, "height": height})
+            expect(btn("扫码添加私聊账号")).to_be_visible()
+            expect(btn("已归档")).to_be_visible()
+            heading = desk.locator(".direct-head h2")
+            assert heading.bounding_box()["height"] < 40
+            assert btn("已归档").bounding_box()["x"] >= desk.locator(".private-rail").evaluate(
+                "el => el.getBoundingClientRect().right - 1")
+            if width == 1030:
+                shot("folder-narrow")
+        shot("folder-combined")
+        rows.filter(has_text="Origin A").click()
+        draft.fill("draft for A")
+        rows.filter(has_text="Origin T").click()
+        expect(draft).to_have_value("")
+        draft.fill("draft for T")
+        expect(group).to_have_attribute("aria-pressed", "true")
+        btn("选择助理私聊 A").click()
+        expect(rows).to_have_count(1)
+        rows.first.click()
+        expect(draft).to_have_value("draft for A")
+        group.click()
+        expect(rows).to_have_count(2)
+        rows.filter(has_text="draft for T").click()
+        expect(draft).to_have_value("draft for T")
+        # An archive update need not produce a new message or change unread.
+        archived = btn("已归档")
+        devices["A"].emit("private-archive", snapshot=True, chats=[dict(phone=CONTACT, archived=True)])
+        expect(rows).to_have_count(1, timeout=10000)
+        expect(rows.first).to_contain_text("draft for T")
+        search = page.get_by_label("搜索全部会话")
+        search.fill(CONTACT)
+        expect(rows).to_have_count(2)
+        search.fill("")
+        expect(rows).to_have_count(1)
+        archived.click()
+        expect(archived).to_have_attribute("aria-pressed", "true")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("draft for A")
+        rows.first.click()
+        expect(draft).to_have_value("draft for A")
+        shot("folder-archive")
+        devices["A"].emit("private-archive", snapshot=False, chats=[dict(phone=CONTACT, archived=False)])
+        expect(rows).to_have_count(0, timeout=10000)
+        archived.click()
+        expect(rows).to_have_count(2)
+        channel("support")
+        expect(archived).to_have_count(0)
+        expect(desk.locator(".private-rail")).to_have_count(0)
+        channel("vip")
+        expect(desk.locator(".private-rail")).to_have_count(0)
+        channel("assistant")
+        group.click()
+        pair("New", "44", new=True)
+        expect(rows).to_have_count(3)
+        expect(rows.filter(has_text="Origin New")).to_have_count(1)
+        expect(rows.filter(has_text="Origin B")).to_have_count(0)
+        page.keyboard.press("Control+l")
+        login()
+        group.click()
+        expect(rows).to_have_count(3)
+        expect(rows.filter(has_text="draft for T")).to_have_count(1)
+        btn("编辑分组").click()
+        modal.get_by_label("分组名称").fill("重点客户")
+        modal.get_by_label("三方私聊 · T").uncheck()
+        btn("保存分组", modal).click()
+        expect(btn("查看分组 重点客户")).to_have_attribute("aria-pressed", "true")
+        expect(rows).to_have_count(2)
+        expect(rows.filter(has_text="draft for T")).to_have_count(0)
+        btn("编辑分组").click()
+        btn("删除分组", modal).click()
+        btn("确认删除分组", modal).click()
+        expect(btn("查看分组 重点客户")).to_have_count(0)
+        channel("third")
+        expect(rows.filter(has_text="draft for T")).to_have_count(1)
+        assert all(not device.commands(action) for device in devices.values()
+                   for action in ("send", "media-send", "desktop-read"))
+        assert not errors, errors
+    except Exception:
+        print(page.locator("body").inner_text()[-850:], errors)
+        shot("folder-error")
+        raise
+    finally:
+        context.close()
+        process.stdin.close()
+        process.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    with temporary_device(SCRIPT) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=which("chromium"))
+        check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime)
+        browser.close()
+    print("PASS mixed private groups, QR enrolment, drafts, lock, rename, removal and group channel isolation")

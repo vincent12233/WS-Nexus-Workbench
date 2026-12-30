@@ -4,6 +4,9 @@ const direct=id=>/^\d+@(lid|s\.whatsapp\.net)$/.test(id);
 const identifiable=id=>direct(id) || /^[\d-]+@g\.us$/.test(id);
 export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()/1000),strictAliases=false,allowUnclassified){
     const states=new Map(saved),aliases=new Map(),changed=new Set(),confirmed=new Set();
+    // Identifiers changed since the last metadata publication (not the debounced
+    // persistence flag below).
+    const touched=new Set();
     const ambiguous=new Set();
     const unmatched={lid:new Set(),pn:new Set()};
     const keysFor=id=>id.endsWith('@lid')?unmatched.lid:unmatched.pn;
@@ -16,11 +19,16 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
     function link(a,b){
         a=jid(a);b=jid(b);
         if(direct(a) && direct(b) && a.endsWith('@lid')!==b.endsWith('@lid')){
+            if(aliases.get(a)===b && aliases.get(b)===a)return;
             if(aliases.has(a) && aliases.get(a)!==b || aliases.has(b) && aliases.get(b)!==a){
-                for(const id of [a,b,aliases.get(a),aliases.get(b)])if(id)ambiguous.add(id);
+                for(const id of [a,b,aliases.get(a),aliases.get(b)])if(id){
+                    ambiguous.add(id);
+                    touched.add(id);
+                }
             }
             aliases.set(a,b);aliases.set(b,a);
             keysFor(a).delete(a);keysFor(b).delete(b);
+            if(states.has(a)||states.has(b)){touched.add(a);touched.add(b);}
         }
     }
     function set(id,blocked){
@@ -29,9 +37,43 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
         const next=blocked?-1:old===-1?clock():old;
         if(next!==old){
             states.set(id,next);
+            touched.add(id);
             if(direct(id) && !aliases.has(id))keysFor(id).add(id);
             persist();
         }
+    }
+    function phoneFor(id){
+        id=jid(id);
+        if(!id.endsWith('@s.whatsapp.net'))id=jid(aliases.get(id)??'');
+        const match=/^([1-9]\d{6,14})@s\.whatsapp\.net$/.exec(id);
+        return match?'+'+match[1]:'';
+    }
+    function phoneState(phone){
+        const id=phone.slice(1)+'@s.whatsapp.net',alt=aliases.get(id);
+        const ids=alt?[id,alt]:[id];
+        if(ids.some(key=>ambiguous.has(key)))return false;
+        return ids.some(key=>states.get(key)===-1) &&
+            ids.every(key=>states.get(key)===-1 || !states.has(key) && !confirmed.has(key));
+    }
+    // Only phone numbers are exposed to the desktop. History and directory
+    // channels keep using archive.permits/archived for the same state.
+    function drain(){
+        const rows=new Map();
+        for(const id of touched){
+            const phone=phoneFor(id);
+            if(phone)rows.set(phone,phoneState(phone));
+        }
+        touched.clear();
+        return [...rows].map(([phone,archived])=>({phone,archived}));
+    }
+    function archivedPhones(){
+        const phones=new Set();
+        for(const [id,value] of states){
+            if(value!==-1 || !direct(id))continue;
+            const phone=phoneFor(id);
+            if(phone && phoneState(phone))phones.add(phone);
+        }
+        return [...phones];
     }
     function observe(chat,history=false){
         const id=jid(chat?.id);if(!identifiable(id))return;
@@ -85,7 +127,7 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
         return ids.some(id=>states.get(id)===-1) && ids.every(id=>
             states.get(id)===-1 || !states.has(id) && !confirmed.has(id));
     }
-    return {observe,link,snapshot,needsAlias,permits,archived,flush,get ready(){return ready;}};
+    return {observe,link,snapshot,needsAlias,permits,archived,flush,drain,archivedPhones,get ready(){return ready;}};
 }
 
 // Read a verified regular_low index from version zero without changing the SDK's own patch cursor.

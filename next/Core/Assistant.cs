@@ -421,6 +421,7 @@ public static partial class Assistant
             """,account,archive,model,media,mode,Required(args.Text("language",30,"中文")),args.Flag("block"));
         if(!model) sql.Exec("UPDATE as_request SET status='已撤销' WHERE account=$p0 AND status IN ('待接入','待核对','处理失败','已核对')",account);
         if(archive) Relink(sql,account);
+        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0",account);
         // AssistantAuto and AssistantSweep use these audit verbs to invalidate
         // approvals already held by another window, even after a quick re-grant.
         sql.Log(revoked?"关闭私聊归档":role=="third"?"更新三方授权":"更新助理授权",
@@ -757,6 +758,7 @@ public static partial class Assistant
                   AND m.role=$p6 AND $p3=0 AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
             ), page AS (
                 SELECT *,count(*) OVER() total FROM chats WHERE ($p3=0 OR unread>0) AND ($p4=0 OR draft)
+                    AND ({Workspace.ArchivePredicate(args.Text("phoneArchive"),"chats.account","chats.phone")})
                     AND ($p5=0 OR (
                         SELECT tail.outgoing FROM as_pending tail INDEXED BY as_waiting
                         LEFT JOIN wa_pending_ack ack ON ack.pending=tail.id

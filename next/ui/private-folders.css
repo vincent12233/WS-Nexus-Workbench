@@ -1,0 +1,71 @@
+.direct-desk .chat .people.unified-list[data-private-rail=true] {
+  --rail-size:56px; padding-inline-start:var(--rail-size); position:relative;
+}
+.private-rail { position:absolute; inset:0 auto 0 0; width:var(--rail-size);
+  background:var(--chat-gray); border-inline-end:1px solid var(--chat-line);
+  display:flex; align-items:center; flex-direction:column; gap:7px; padding:10px 0;
+  overflow-y:auto; scrollbar-width:thin }
+.private-rail button { flex:none; position:relative; display:grid; place-items:center;
+  border-radius:13px; width:42px; min-height:42px; padding:0; color:var(--chat-muted) }
+.private-rail button:hover { background:var(--paper) }
+.private-rail button:first-child,.private-rail button[aria-pressed=true] { color:var(--chat-green); background:var(--chat-tint) }
+.private-rail button[aria-pressed] { background:var(--paper); border-radius:50%; font-weight:600 }
+.private-rail button[aria-pressed]:hover { background:var(--chat-tint) }
+.direct-desk [data-private-rail=true] .direct-head h2 { flex:none; white-space:nowrap }
+.direct-desk .private-archive { display:flex; align-items:center; gap:14px; width:100%; padding:9px 12px;
+  color:var(--chat-muted); font-size:14px; font-weight:500; border-radius:10px }
+.direct-desk .private-archive svg { height:19px; width:19px }
+.direct-desk .private-archive small { margin-inline-start:auto }
+.direct-desk .private-archive:hover,.direct-desk .private-archive[aria-pressed=true] { color:var(--chat-green); background:var(--chat-tint) }
+.private-rail button[aria-pressed=true] { outline:1px solid var(--chat-green) }
+.private-rail svg { width:22px; height:22px }
+.private-rail bdi { max-width:40px; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; font-size:11px; font-weight:600 }
+.private-rail i { position:absolute; bottom:3px; right:4px; width:8px; height:8px; background:var(--chat-muted); border-radius:50% }
+.private-rail i[data-state=在线] { background:#13aa69 }
+.private-rail i[data-state=连接中] { background:#d9972a }
+.private-rail strong { position:absolute; top:-4px; right:-1px; background:#cb2c4b; color:white;
+  min-width:15px; line-height:15px; border-radius:9px; font-size:10px; padding-inline:3px }
+.private-groups { display:grid; gap:18px; padding-top:14px }
+.private-groups>label { display:grid; gap:8px }
+.private-groups small { color:var(--quiet) }
+.private-choices { max-height:38vh; overflow:auto; border-block:1px solid var(--rule); padding-block:6px }
+.private-choices label { display:flex; align-items:center; gap:12px; padding:10px; cursor:pointer; overflow-wrap:anywhere }
+.private-choices label:hover { background:var(--hover) }
+.private-choices input { accent-color:var(--accent); width:16px; height:16px }
+.private-group-tab bdi,.unified-scope>.link { max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+@container chat-screen (width >= 900px) {
+  .direct-desk .chat.chat-private:has(.private-rail) {
+    grid-template-columns:clamp(306px,var(--people-size,clamp(368px,calc(27vw + 56px),472px)),var(--panel-limit))
+      minmax(0,1fr) var(--profile-track,clamp(255px,var(--profile-size,clamp(264px,21vw,336px)),var(--panel-limit)));
+  }
+}
+@container chat-screen (760px <= width < 900px) {
+  .direct-desk .chat.chat-private:has(.private-rail) { grid-template-columns:300px minmax(0,1fr) }
+}
+@container chat-screen (width < 900px) {
+  .direct-desk .chat .people.unified-list[data-private-rail=true] { --rail-size:44px }
+  .private-rail button { width:36px; min-height:38px }
+  .private-rail bdi { max-width:34px }
+  .direct-desk [data-private-rail=true] .direct-head { padding-inline:8px; gap:0 }
+  .direct-desk [data-private-rail=true] .unified-head { padding-inline:6px }
+  .direct-desk [data-private-rail=true] .unified-head .unified-tabs { overflow-x:auto; flex-wrap:nowrap; scrollbar-width:thin }
+  .direct-desk [data-private-rail=true] .direct-head :is(.btn,.icon) { width:32px }
+}
+@container chat-screen (width < 760px) {
+  .direct-desk .chat.list .people.unified-list[data-private-rail=true] { position:absolute }
+}
+.direct-intro .wa-devices { width:min(225px,62%); height:auto }
+.direct-desk .unified-welcome.direct-welcome.wa-welcome { background:light-dark(#fbf6ed,#161f23) }
+.direct-desk .wa-welcome .direct-intro { width:min(540px,96%); gap:18px; padding:26px 20px }
+.wa-welcome .direct-intro ol,.wb-pairing.private-scan .wb-pair-instructions ol { list-style:none; counter-reset:step; padding:0; gap:12px }
+.wa-welcome .direct-intro li,.wb-pairing.private-scan .wb-pair-instructions li { display:flex; position:relative; align-items:center; gap:12px; counter-increment:step; min-height:28px }
+.wa-welcome .direct-intro li::before,.wb-pairing.private-scan .wb-pair-instructions li::before {
+  content:counter(step); flex:none; width:26px; height:26px; display:grid; place-items:center;
+  background:transparent; color:inherit; border:1px solid currentColor; border-radius:50%; font-size:13px; font-weight:500 }
+.wa-welcome .direct-intro li:not(:last-child)::after,.wb-pairing.private-scan li:not(:last-child)::after {
+  content:""; width:1px; position:absolute; left:13px; top:calc(50% + 13px); height:calc(100% - 14px); background:currentColor }
+.wa-welcome .direct-cta .btn.primary { color:#10241c; background:#25d366; border:1px solid #182621; box-shadow:none; font-weight:500 }
+.wa-welcome .direct-cta .btn.primary:hover { background:#45e17c }
+dialog.modal-wide:has(.private-scan) { border:1px solid #182621; border-radius:26px }
+.wb-pairing.private-scan .wb-pair-instructions h3 { font-size:30px; font-weight:450; color:#111b21 }
+.wb-pairing.private-scan .wb-pair-frame { border:0; box-shadow:none }

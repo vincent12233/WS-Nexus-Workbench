@@ -14,11 +14,14 @@ export const feedKey=row=>row.role+'/'+rowKey(row)
 // Merge pages in deterministic channel order. Fetch another page only when
 // that source has actually been consumed. Offsets belong to one refresh only.
 export async function unifiedFeed(roles,read,limit,waiting,live){
-  const sources=roles.map(role=>({role,cursor:[0,0,0],rows:[],index:0,more:true}))
+  const sources=roles.map(scope=>({...(typeof scope==='string'?{role:scope}:scope),
+    cursor:[0,0,0],rows:[],index:0,more:true}))
   const rows=[],seen=new Set()
   async function refill(s){
     try{
-      const page=await read(s.role,s.cursor)
+      const page=await read(s.role,s.cursor,s.account)
+      if(s.account&&page.rows.some(row=>row.account!==s.account||row.role&&row.role!==s.role))
+        throw Error('账号范围已变化，请重新打开分组。')
       s.rows=page.rows
       s.index=0
       s.more=!!page.more&&!!s.rows.length

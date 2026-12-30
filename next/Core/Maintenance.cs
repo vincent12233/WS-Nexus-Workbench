@@ -779,6 +779,7 @@ public static partial class Maintenance
         "wa_waiting_portrait" => 13,
         "as_group_reply" or "as_group_reply_open" or "as_group_quote" or "as_group_quote_target" or "as_group_picture" => 14,
         "ws_group_filing" or "ws_filing_review" or "ws_held_phone" => 15,
+        "wa_archive" => 16,
         _ => 1
     };
 
@@ -916,6 +917,7 @@ public static partial class Maintenance
             UPDATE ws_account SET online=0 WHERE $p0 IS NULL OR code=$p0;
             UPDATE as_request SET status='已撤销' WHERE status IN ('待接入','待核对','处理失败','已核对') AND ($p0 IS NULL OR account=$p0);
             UPDATE as_auth SET archive=0,model=0,media=0 WHERE $p0 IS NULL OR account=$p0;
+            DELETE FROM wa_archive WHERE $p0 IS NULL OR account=$p0;
             """,code);
     }
 

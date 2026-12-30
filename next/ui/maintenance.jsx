@@ -724,7 +724,7 @@ export function AddWhatsApp(props){
   if(demo||trial)return null
   if(device)return <DeviceImport {...props} row={device}/>
   const roles=<div class="wa-roles" role="group" aria-label="WhatsApp 账号用途">
-        {quickRoles.map(([value,label,note])=>{
+        {quickRoles.filter(([key])=>!props.folderName||key==='assistant'||key==='third').map(([value,label,note])=>{
           const Icon=roleIcons[value]
           return <button key={value} aria-pressed={role===value} aria-label={label} disabled={busy}
             onClick={()=>{choose(value);setFiles(false);warn('')}}><Icon/><span>{label}<small>{note}</small></span></button>
@@ -746,7 +746,7 @@ export function AddWhatsApp(props){
   </div>
   return <Modal title="添加 WhatsApp" close={()=>{if(!busy)close()}}>
     <div class={direct?'mt-stack wa-setup':'mt-stack'}>
-      {direct?<details class="wa-more">
+      {props.folderName?<><strong>扫码后加入「{props.folderName}」</strong>{roles}</>:direct?<details class="wa-more">
         <summary>账号用途 · {quickRoles.find(([id])=>id===role)[2]}</summary>
         {roles}{manual}
       </details>:<><strong>选择账号用途</strong>{roles}</>}

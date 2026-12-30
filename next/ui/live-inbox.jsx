@@ -1,3 +1,4 @@
+import Archive from '~icons/tabler/archive'
 import {DirectHeader} from './direct-desk.jsx'
 import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
@@ -190,7 +191,7 @@ class Conversation extends Component {
 // batch can all arrive without changing the unread badge.
 export function intakeStamp(connections,role,account){
   return JSON.stringify((connections?.rows||[]).filter(r=>r.role===role&&(!account||r.account===account))
-    .map(r=>[r.account,r.ticket,r.directoryCount,r.liveReceived,r.historyReceived,r.added]))
+    .map(r=>[r.account,r.ticket,r.archiveRevision,r.directoryCount,r.liveReceived,r.historyReceived,r.added]))
 }
 
 export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnread,accounts,thirdAccounts,connections,
@@ -201,22 +202,25 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   const [options,setOptions]=useState([])
   const select=useRef(),list=useRef(),refresh=useRef(),anchor=useRef()
   const ready=result?.params===params
-  const visible=result&&result.params.allUnread===allUnread&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
+  const folder=params.folder
+  const visible=result&&result.params.folder===folder&&result.params.allUnread===allUnread&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
   const waiting=filter==='waiting',unreadOnly=filter==='unread',pinnedOnly=filter==='pinned'
   const draftOnly=filter==='draft',draftPreview=!!directTools
-  // Only the explicit all-unread view merges the four independently scoped queues.
+  const showArchive=!!directTools?.rail,archived=showArchive&&filter==='archived'
+  const phoneArchive=archived?'archived':showArchive&&filter==='all'&&!query.trim()?'active':''
+  // A private group has a separate paging cursor for each bound account.
   const personalChannel=role==='assistant'||role==='third'
-  const scope=allUnread?Object.keys(boxNames):[role]
+  const scope=allUnread?Object.keys(boxNames):folder?['assistant','third']:[role]
   const stamp=[revision,peerRevision,JSON.stringify(chatUnread),...scope.map(key=>intakeStamp(connections,key,account))].join('/')
   select.current=ready?onSelect:()=>{}
   useLayoutEffect(()=>{
     let live=true,busy=false,again=false,timer
     const term=privateSearchTerm(query)
-    async function read(key,cursor){
+    async function read(key,cursor,source){
       const personal=key==='assistant'||key==='third'
-      const args={role:key,account,query:personal?term:query.trim()}
+      const args={role:key,account:source||account,query:personal?term:query.trim()}
       if(waiting&&personal)return loadWaiting(args,cursor[0])
-      if(personal)return loadPrivate({...args,recentFirst:true,includeLocal:key==='third'&&!pinnedOnly,unreadOnly,pinnedOnly,draftOnly,draftPreview,category:''},{},cursor)
+      if(personal)return loadPrivate({...args,recentFirst:true,phoneArchive,includeLocal:key==='third'&&!pinnedOnly&&!folder&&!archived,unreadOnly,pinnedOnly,draftOnly,draftPreview,category:''},{},cursor)
       if(waiting){
         const data=await call('assistant.groupReplies',{...args,offset:cursor[0],filter:'open'})
         return {...data,rows:data.rows.map(groupRow)}
@@ -231,7 +235,8 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       busy=true
       do{
         again=false
-        const data=await unifiedFeed(scope,read,limit,waiting,()=>live)
+        const sources=folder?folder.members.filter(a=>!account||a.account===account&&a.role===role):scope
+        const data=await unifiedFeed(sources,read,limit,waiting,()=>live)
         if(!live)return
         const pane=list.current
         if(pane?.scrollTop>5){
@@ -273,13 +278,14 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   for(const a of connections?.rows||[])if(boxNames[a.role])add(a.role,a.account)
   if(role&&account)add(role,account)
   const day=new Date().toDateString()
-  return <aside class="people unified-list" aria-label="统一收件箱" onKeyDown={e=>{
+  return <aside class="people unified-list" data-private-rail={!!directTools?.rail} aria-label="统一收件箱" onKeyDown={e=>{
     if(e.target.type==='search'&&!e.isComposing){
       if(e.key==='Enter'){e.preventDefault();return}
       if(e.key==='Escape'&&query){e.preventDefault();patch({query:''});return}
     }
     move(e)
   }}>
+    {directTools?.rail}
     {directTools&&<DirectHeader {...directTools} role={role} directory={directory} sends={openSync}
       draftsOnly={draftOnly} showDrafts={()=>patch({filter:draftOnly?'all':'draft'})}
       warning={receptionState(connections,allUnread?undefined:role).alert}/>}
@@ -288,7 +294,13 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
         title="按 ↓ 聚焦结果，再按回车打开" placeholder={directTools?'搜索聊天或电话号码':'搜索姓名、号码或群名'} aria-label="搜索全部会话" onInput={e=>patch({query:e.currentTarget.value})}/>
         {!directTools&&role==='assistant'&&<button class="icon" aria-label="助理通讯录" title="助理通讯录" onClick={directory}><Messages/></button>}
       </div>
-      {!allUnread&&<><div class="unified-scope">
+      {!allUnread&&<>{folder?<div class="unified-scope">
+        <button class="link" disabled={folder.missing} onClick={directTools.editFolder}>{folder.name}</button>
+        <select aria-label="收件箱账号" value={account||''} onChange={e=>directTools.member(e.currentTarget.value)}>
+          <option value="">组内全部账号</option>
+          {folder.members.map(a=><option key={a.account} value={a.account}>{labels[a.role]} {a.account}</option>)}
+        </select>
+      </div>:<div class="unified-scope">
         {directTools?<span class="direct-scope">{boxNames[role]}</span>:<select aria-label="会话来源" value={role} onChange={e=>patch({role:e.currentTarget.value,account:''})}>
           {channels.map(([key,name])=><option key={key} value={key}>{name}</option>)}
         </select>}
@@ -301,20 +313,24 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
         }}>
           <option value="">全部账号</option>{[...codes].map(([key,[kind,code]])=><option key={key} value={key}>{labels[kind]} {code}</option>)}
         </select>
-      </div>
+      </div>}
       <div class="unified-tabs" role="group" aria-label="筛选会话">
         {draftOnly&&<button aria-pressed="true" aria-label="退出草稿筛选" onClick={()=>patch({filter:'all'})}>草稿 ×</button>}
         {Object.entries({all:'全部',unread:'未读',waiting:'待回复',...(personalChannel?{pinned:'置顶'}:{})}).map(([key,label])=>
           <button key={key} aria-pressed={key===filter} title={key==='pinned'?'置顶私聊':label} onClick={()=>patch({filter:key})}>{label}</button>)}
         {!directTools&&openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
-      </div></>}
+      </div>
+      {showArchive&&<button class="private-archive" aria-label="已归档" aria-pressed={archived} onClick={()=>patch({filter:archived?'all':'archived'})}>
+        <Archive/>已归档{archived&&<small>返回聊天</small>}
+      </button>}</>}
     </div>
     {visible?.errors.map(e=><div class="unified-error" role="alert" key={e.role}>{labels[e.role]} · {e.error}
       <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
     <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
       {visible?.rows.map(c=><Conversation key={feedKey(c)} card={lookupCard(c,c.role)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
-      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{draftOnly?(query?'没有匹配的草稿':'当前范围没有草稿'):pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':'暂无符合条件的会话'}
-        {personalChannel&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
+      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{draftOnly?(query?'没有匹配的草稿':'当前范围没有草稿'):pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':archived?'暂无从手机同步的已归档会话':'暂无符合条件的会话'}
+        {folder&&!folder.missing&&!folder.members.length?<button class="link" onClick={directTools.add}>扫码加入分组</button>:
+          personalChannel&&!folder&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
       {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
     </div>
   </aside>

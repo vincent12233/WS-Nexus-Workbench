@@ -77,15 +77,20 @@ internal sealed partial class DirectClient : IDisposable
     // together so a directory of individual updates cannot monopolize the pipe.
     readonly Channel<(string Phone,long At)> directory=
         Channel.CreateBounded<(string,long)>(10000);
+    // Archive metadata stays separate from regular conversation timestamps and
+    // is persisted by the device job only after the same scope checks.
+    internal sealed record ArchivePacket(string Connection,bool Snapshot,(string Phone,bool Archived)[] Rows);
+    readonly Channel<ArchivePacket> archivePackets=Channel.CreateBounded<ArchivePacket>(32);
     // Best-effort hints only. Never wait on a profile lookup to read messages.
     internal readonly Channel<(string Peer,int Approval)> NameHints=Channel.CreateBounded<(string,int)>(10000);
     // What one desktop pass takes stays on hand until that pass is saved.
     readonly Held<(JsonElement Data,bool Archive)> live,pages,offers;
     readonly Held<(string Phone,long At)> contacts;
+    readonly Held<ArchivePacket> archives;
     readonly List<Action> replies=[];
     internal int HistoryQueued=>pages.Count;
     internal bool LiveReady=>live.Ready;
-    internal bool PacketsReady=>live.Ready || pages.Ready || offers.Ready || contacts.Ready;
+    internal bool PacketsReady=>live.Ready || pages.Ready || offers.Ready || contacts.Ready || archives.Ready;
 
     // The rows are saved. Now the helper may send the next page or the approved files.
     internal void Settle()
@@ -94,6 +99,7 @@ internal sealed partial class DirectClient : IDisposable
         pages.Settle();
         offers.Settle();
         contacts.Settle();
+        archives.Settle();
         foreach(var reply in replies)reply();
         replies.Clear();
     }
@@ -105,6 +111,7 @@ internal sealed partial class DirectClient : IDisposable
         pages.Replay();
         offers.Replay();
         contacts.Replay();
+        archives.Replay();
         replies.Clear();
     }
     // A fresh primary pairing can learn its owner once, before WORKING is published.
@@ -338,6 +345,7 @@ internal sealed partial class DirectClient : IDisposable
         pages=new(historyPages.Reader);
         offers=new(historyOffers.Reader);
         contacts=new(directory.Reader);
+        archives=new(archivePackets.Reader);
         this.generation=generation;
         this.monitorActions=monitorActions;
         Engine=engine;
@@ -747,6 +755,8 @@ internal sealed partial class DirectClient : IDisposable
                 }
                 else if(kind=="private-directory")
                     await QueueDirectory(data,packetConnection);
+                else if(kind=="private-archive")
+                    await QueueArchive(data,packetConnection);
                 else if(kind=="private-batch")
                 {
                     if(data.TryGetProperty("texts",out var texts) && texts.ValueKind==JsonValueKind.Array &&
@@ -841,6 +851,36 @@ internal sealed partial class DirectClient : IDisposable
         var rows=new List<(string Phone,long At)>();
         while(rows.Count<100 && contacts.TryRead(out var row))
             rows.Add(row);
+        return rows;
+    }
+
+    async ValueTask QueueArchive(JsonElement data,string connection)
+    {
+        if(!PrivateSocket || connection=="" || connection!=Connection || !includeArchived || archiveWaiting ||
+            verifiedArchive!=connection && !archiveLimited ||
+            !data.TryGetProperty("snapshot",out var snapshot) || snapshot.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+            !data.TryGetProperty("chats",out var chats) || chats.ValueKind!=JsonValueKind.Array ||
+            chats.GetArrayLength()>20000)return;
+        bool reset=snapshot.GetBoolean();
+        var rows=new List<(string Phone,bool Archived)>();
+        foreach(var row in chats.EnumerateArray())
+        {
+            if(row.ValueKind!=JsonValueKind.Object ||
+                !row.TryGetProperty("phone",out var peer) || peer.ValueKind!=JsonValueKind.String ||
+                peer.GetString() is not {} phone || !Phone(phone) || phone==self || !Includes(phone) ||
+                !TryFlag(row,"archived",out bool archived))continue;
+            rows.Add((phone,archived));
+        }
+        if(!reset && rows.Count==0)return;
+        await archivePackets.Writer.WriteAsync(new(connection,reset,rows.ToArray()),stop.Token);
+    }
+
+    internal IReadOnlyList<ArchivePacket> PollArchive()
+    {
+        var rows=new List<ArchivePacket>();
+        if(!active || !PrivateSocket || !CanDrain)return rows;
+        while(rows.Count<8 && archives.TryRead(out var packet))
+            if(packet.Connection==Connection && includeArchived && !archiveWaiting)rows.Add(packet);
         return rows;
     }
 
