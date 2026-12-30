@@ -102,6 +102,7 @@ internal sealed partial class WahaClient
     Parsed<RoomMessage> ParseRoom(JsonElement row,string me,string group,bool receiveMedia)
     {
         var data=Field(row,"_data");
+        if(ProtectedContent(row,data))return new(null,true);
         bool file=false;
         foreach(var obj in new[]{row,data})
         {
@@ -112,13 +113,10 @@ internal sealed partial class WahaClient
             var kind=Text(obj,"type");
             bool attachment=RoomMedia(kind) || kind=="sticker";
             file|=media.ValueKind==JsonValueKind.True || Present(Field(obj,"media")) || attachment;
-            if(!attachment && kind is not ("" or "chat" or "text") ||
-                Field(obj,"viewOnce").ValueKind==JsonValueKind.True ||
-                Field(obj,"isViewOnce").ValueKind==JsonValueKind.True) return new(null,true);
+            if(!attachment && kind is not ("" or "chat" or "text"))return new(null,true);
         }
         var payload=MessagePayload(data);
         // Some bridges expose a caption in body without setting hasMedia.
-        if(ViewOnce(payload))return new(null,true);
         file|=FilePayload(payload);
         if(RoomIdentity(row,me,group) is not {} identity)return new(null,file&&!receiveMedia);
         var at=Seconds(Field(row,"timestamp"));

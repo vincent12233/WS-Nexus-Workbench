@@ -72,6 +72,10 @@ def fixture(mock):
     add("OVERSIZE", data=None)
     add("ONCE", viewOnce=True)
     add("ONCEV2", _data=dict(message=dict(viewOnceMessageV2={})))
+    add("ONCENESTED", _data=dict(message=dict(documentWithCaptionMessage=dict(
+        message=dict(documentMessage=dict(isViewOnce=True))))))
+    add("TIMED", caption="不下载", _data=dict(message=dict(documentMessage=dict(contextInfo=dict(expiration=60)))))
+    add("TIMEDRAW", _data=dict(ephemeralDuration=86400))
     add("HASH", _data=dict(filehash="wrong"))
     add("EXTERNAL")["media"]["url"] = "https://invalid.invalid/never"
     add("MIXED")["media"]["url"] = f"http://localhost:{mock.port}/api/files/default/OTHER.txt"
@@ -242,7 +246,7 @@ def main():
         result = receive(True)
         assert (result["linked"], result["pending"], result["duplicate"]) == (4, 1, 1), result
         assert len(mock.fetches) == 9 and sum("UNLINKED" in path for path in mock.fetches) == 1, mock.fetches
-        assert all(not any(key in path for key in ("EXTERNAL", "ONCE", "MIXED")) for path in mock.fetches)
+        assert all(not any(key in path for key in ("EXTERNAL", "ONCE", "MIXED", "TIMED")) for path in mock.fetches)
         thread = call("assistant.pending", account="A", phone=CONTACT, all=True)["rows"][0]["threadId"]
         customer = next(c for c in call("workspace.snapshot", threadId=thread)["contacts"] if c["threadId"] == thread)
         target = dict(account="A", customerId=customer["id"], threadId=thread)

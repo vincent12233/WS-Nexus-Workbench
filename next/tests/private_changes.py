@@ -100,6 +100,26 @@ def screen(home, call, runtime, browser):
         process.wait(timeout=15)
 
 
+def privacy(home, runtime):
+    with workspace(home, create=True) as call:
+        target, device, ticket = start(call, runtime)
+        read = lambda: call("workspace.thread", **target)["messages"]
+        stamp = int(time())-120
+        change(device, "HIDDEN", "早到的编辑", at=stamp+20)
+        device.private("[限时消息未保存]", key="HIDDEN", at=stamp)
+        device.private("[一次性内容未保存]", key="ONCE", phone=OTHER, at=stamp+1)
+        change(device, "ONCE", "迟到的编辑", phone=OTHER, at=stamp+21)
+        device.private("一般正文", key="PLAIN", at=stamp+2)
+        change(device, "PLAIN", "正常编辑", at=stamp+22)
+        rows = wait(read, lambda r: len(r)==2 and r[1]["text"]=="正常编辑")
+        assert rows[0]["text"]=="[限时消息未保存]" and not rows[0]["change"], rows
+        pending, = call("assistant.pending", account="A", phone=OTHER)["rows"]
+        assert pending["body"]=="[一次性内容未保存]"
+        change(device, "HIDDEN")
+        wait(read, lambda r: r[0]["change"]=="revoke")
+        call("device.stop", ticket=ticket)
+
+
 def replay(home, runtime):
     with workspace(home, create=True) as call:
         target, device, ticket = start(call, runtime)
@@ -209,6 +229,8 @@ if __name__ == "__main__":
             browser.close()
     with TemporaryDirectory() as home, temporary_device(FAKE) as runtime:
         replay(home,runtime)
+        with TemporaryDirectory() as limited:
+            privacy(limited,runtime)
         with TemporaryDirectory() as other, workspace(other,create=True) as call:
             sending(call,runtime)
     print("PASS private edits, revocation, live draft, early changes, replay, isolation, linkage and restart")

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {desktopHistory,groupText} from './desktop-history.mjs';
+import {viewOncePlaceholder} from './private-chat.mjs';
 
 const connectionId='initial',jid='123456789@g.us',token='f'.repeat(32);
 const command={connectionId,action:'desktop-history',jid,token,request:'1'.repeat(32),
@@ -27,7 +28,12 @@ test('group text unwraps addressed echoes and keeps only genuine server status',
     assert.equal(read(Object.assign(Object.create({status:0}),sample)).ack,undefined);
     for(const status of [0,1,2,3,4,5])assert.equal(read({...sample,status}).ack,Math.min(1,status-1));
     assert.equal(read({...sample,message:{deviceSentMessage:{...sample.message.deviceSentMessage,destinationJid:'789@g.us'}}}),undefined);
-    for(const wrap of ['viewOnceMessageV2Extension','viewOnceMessage','protocolMessage','editedMessage']){
+    for(const wrap of ['viewOnceMessageV2Extension','viewOnceMessage']){
+        const row=read({...sample,message:{[wrap]:{},conversation:'hidden'}});
+        assert.equal(row.body,viewOncePlaceholder);
+        assert.equal(row.id,'echo');
+    }
+    for(const wrap of ['protocolMessage','editedMessage']){
         assert.equal(read({...sample,message:{[wrap]:{},conversation:'hidden'}}),undefined);
     }
 });
@@ -57,7 +63,9 @@ test('history returns one bounded page of authorized text even with extra, invis
     ];
     await history.receive({...info,chats:[{id:jid,archived:true}],messages},socket);
     assert.deepEqual(results.map(r=>[r.state,r.result,r.texts.length]),[['desktop-history','returned',50]]);
-    assert.deepEqual(results[0].texts.map(row=>row.id),['archived-period',...Array.from({length:49},(_,i)=>'valid'+i)]);
+    assert.deepEqual(results[0].texts.map(row=>row.id),['archived-period','view',...Array.from({length:48},(_,i)=>'valid'+i)]);
+    assert.equal(results[0].texts.find(row=>row.id==='view').body,viewOncePlaceholder);
+    assert(!results[0].texts.some(row=>row.body==='hidden'));
     assert(!history.allow(info));
 });
 

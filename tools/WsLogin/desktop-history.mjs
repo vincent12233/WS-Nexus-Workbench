@@ -1,5 +1,5 @@
 import {batchNumbers} from './chat-history.mjs';
-import {privateAck,privateContent,privateText} from './private-chat.mjs';
+import {privateAck,privateMessage,privateText,privacyPlaceholder} from './private-chat.mjs';
 
 const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 const authorId=jid=>typeof jid==='string' && /^(?:[1-9]\d{6,14}@s\.whatsapp\.net|\d{1,22}@lid)$/.test(jid);
@@ -38,14 +38,23 @@ export function groupSender(item){
 // Keep live and historical group text under the same content and sender rules.
 export function groupText(item,desktop,ownMember){
     const {id,participant,fromMe}=item.key??{};
-    const message=desktop?privateContent(item,item.key?.remoteJid,''):(item.message?.ephemeralMessage?.message??item.message);
-    const body=message?.conversation??message?.extendedTextMessage?.text;
     const author=fromMe?'我':desktop?groupSender(item):participant;
     const at=Number(item.messageTimestamp);
-    if(!id || !author || typeof body!=='string' || !body.trim() || body.length>65536 || !Number.isSafeInteger(at))return;
+    if(!id || !author || !Number.isSafeInteger(at))return;
     if(desktop && (!validId(id) || typeof fromMe!=='boolean' || at<=0 || at>253402300799 ||
-        (!fromMe && !authorId(author)) || item.messageStubType || message.viewOnceMessage || message.viewOnceMessageV2 ||
-        body.length>16000 || body.includes('\0')))return;
+        (!fromMe && !authorId(author)) || item.messageStubType))return;
+    const parsed=privateMessage(item,item.key?.remoteJid??'','');
+    if(!parsed)return;
+    if(parsed.kind){
+        if(at<=0 || at>253402300799)return;
+        const ack=desktop && fromMe?privateAck(item):undefined;
+        return {id,author,body:privacyPlaceholder(parsed.kind),at,outgoing:!!fromMe,
+            ...(ack!==undefined && {ack:Math.min(ack,1)})};
+    }
+    const message=parsed.message;
+    const body=message?.conversation??message?.extendedTextMessage?.text;
+    if(typeof body!=='string' || !body.trim() || body.length>65536)return;
+    if(desktop && (body.length>16000 || body.includes('\0')))return;
     const signals=desktop && message.conversation==null &&
         groupSignals(item,message.extendedTextMessage?.contextInfo,ownMember);
     // The SDK can merge another device's send status into its echo. Only a

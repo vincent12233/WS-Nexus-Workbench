@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {ephemeralPlaceholder,viewOncePlaceholder} from './private-chat.mjs';
 
 // Exercise the shipped router and its real archive, directory and roster parsers.
 // Only the fake socket receives test stimuli. It has no network or persistent state.
@@ -972,7 +973,11 @@ test('only verified room attachments can join a visible text read, preserving th
         write({action:'group-read',id:String(++seq).padStart(32,'0'),jid,token,originalId,additionalIds});
         return (await until('group-read-error','group-read')).state;
     };
-    for(const id of ['pending','rejected','bad','once','conflict','changed','unverified','A'])
+    const once=packets.filter(p=>p.state==='group-text' && p.id==='once');
+    assert.equal(once.length,1);
+    assert.equal(once[0].body,viewOncePlaceholder);
+    assert(!packets.some(p=>p.state==='group-media-offer' && p.id==='once'));
+    for(const id of ['pending','rejected','bad','conflict','changed','unverified','A'])
         assert.equal(await read(id),'group-read-error',id);
     assert(!calls.includes('privacy-refresh'));
     await approve('A');
@@ -1729,6 +1734,27 @@ const archiveRows=packets=>packets.flatMap(p=>p.state==='private-text'?[p]:p.tex
 const directPeer='12025550101@s.whatsapp.net';
 const privateRow=(id,remoteJid=directPeer,remoteJidAlt)=>({
     key:{remoteJid,remoteJidAlt,id,fromMe:false},messageTimestamp:1730000000,message:{conversation:id}
+});
+
+test('private device pipe never includes a restricted body or media descriptor',{timeout:10000},async t=>{
+    const {write,until,simulate,packets}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const secret='test-only-sensitive-content';
+    simulate({upsert:[
+        {...privateRow('timer'),ephemeralDuration:86400,message:{conversation:secret}},
+        {...privateRow('once'),message:{viewOnceMessageV2Extension:{message:{audioMessage:{url:secret}}}}},
+        {...privateRow('doc'),message:{documentWithCaptionMessage:{message:{documentMessage:{
+            caption:secret,fileName:secret,fileLength:1,contextInfo:{expiration:86400}}}}}},
+        {...privateRow('normal'),message:{extendedTextMessage:{text:'still visible',contextInfo:{
+            quotedMessage:{extendedTextMessage:{text:secret,contextInfo:{expiration:86400}}}}}}}
+    ]});
+    await until('flushed');
+    assert(!JSON.stringify(packets).includes(secret));
+    assert(!packets.some(p=>p.state==='private-media-offer'));
+    assert.deepEqual(archiveRows(packets).map(p=>[p.key,p.body]),[
+        ['timer',ephemeralPlaceholder],['once',viewOncePlaceholder],
+        ['doc',ephemeralPlaceholder],['normal','still visible']
+    ]);
 });
 
 test('live, offline, merged and delayed incoming reads preserve the approved message id and account',{timeout:10000},async t=>{

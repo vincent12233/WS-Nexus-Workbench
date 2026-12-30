@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {privateChannel,privateText} from './private-chat.mjs';
+import {ephemeralPlaceholder,privateChannel,privateText,viewOncePlaceholder} from './private-chat.mjs';
 const phone='+12025550121',peer='12025550121@s.whatsapp.net';
 const item=(id,body,fromMe=false,at=100)=>({key:{remoteJid:peer,id,fromMe},messageTimestamp:at,message:{conversation:body}});
-test('reject group, third-party, status, media and view-once before text storage',()=>{
+test('reject group, third-party, status and media before text storage; one-time content becomes a placeholder',()=>{
     for(const remoteJid of ['123@g.us','status@broadcast','99999999@s.whatsapp.net','1001@lid']){
         assert.equal(privateText({key:{remoteJid},get message(){throw Error('out-of-scope body')}},peer,''),undefined);
     }
     const sample=item('a','hello');
-    assert.equal(privateText({...sample,message:{viewOnceMessage:{message:sample.message}}},peer,''),undefined);
+    const once=privateText({...sample,message:{viewOnceMessage:{message:sample.message}}},peer,'');
+    assert.equal(once.body,viewOncePlaceholder);
+    assert.equal(once.key,'a');
+    assert(!JSON.stringify(once).includes('hello'));
     assert.equal(privateText({...sample,key:{...sample.key,remoteJid:'1001@lid',remoteJidAlt:peer}},peer,'').phone,phone);
 });
 test('only matching on-demand history; send returns through the same capture path',async()=>{
@@ -95,7 +98,8 @@ test('linked-device replies retain only explicit own-message receipts and the cu
     assert.equal(privateText(echo('12025550199@s.whatsapp.net'),peer,''),undefined);
     assert.equal(privateText({...item('reply','incoming'),status:4},peer,'').ack,undefined);
     assert.equal(privateText(Object.assign(Object.create({status:0}),item('echo','reply',true)),peer,'').ack,undefined);
-    assert.equal(privateText({...sent,message:{conversation:'hidden',viewOnceMessageV2:{}}},peer,''),undefined);
+    assert.deepEqual(privateText({...sent,message:{conversation:'hidden',viewOnceMessageV2:{}}},peer,''),
+        {phone,key:'sync',body:viewOncePlaceholder,outgoing:true,at:100,ack:3});
     for (const message of [{buttonsResponseMessage:{selectedDisplayText:'A'}},{listResponseMessage:{title:'A'}}]){
         assert.equal(privateText({...item('choice',''),message},peer,'').body,'A');
     }
@@ -120,9 +124,10 @@ test('extract visible message text, never the quoted author, poll choices, locat
         {contactMessage:{displayName:hidden,vcard:hidden}}, {locationMessage:{address:hidden}},
         {pollUpdateMessage:{vote:hidden}}, {protocolMessage:{type:0},conversation:hidden},
         {editedMessage:{message:{conversation:hidden}}}, {reactionMessage:{text:hidden}},
-        {viewOnceMessageV2Extension:{message:{conversation:hidden}}},
         {ephemeralMessage:{message:{protocolMessage:{type:0},conversation:hidden}}}
     ])assert.equal(parse(message),undefined);
+    assert.equal(parse({viewOnceMessageV2Extension:{message:{conversation:hidden}}}),viewOncePlaceholder);
+    assert.equal(parse({extendedTextMessage:{text:hidden,contextInfo:{expiration:86400}}}),ephemeralPlaceholder);
 });
 
 test('desktop replies quote only the selected peer and capture the new text once',async()=>{

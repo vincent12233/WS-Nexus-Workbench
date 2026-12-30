@@ -4,6 +4,11 @@ namespace Nexus;
 
 internal sealed partial class DeviceImport
 {
+    // v17 stores the two inbound privacy notices as plain text. Reserve just
+    // these exact values so an unmarked edit (even one queued before the
+    // original or delivered after a restart) cannot reveal a hidden body.
+    static bool PrivacyNotice(string body)=>body is "[限时消息未保存]" or "[一次性内容未保存]";
+
     sealed partial class Job
     {
         // Device control events can precede the original. The serialized key includes peer and direction.
@@ -40,17 +45,18 @@ internal sealed partial class DeviceImport
                     coalesce(v.kind,''),coalesce(v.changed_at,0),coalesce(v.preserved,0),
                     EXISTS(SELECT 1 FROM as_meta WHERE message=p.message AND attachment IS NOT NULL)
                     OR EXISTS(SELECT 1 FROM wa_waiting_media WHERE pending=p.id),
-                    EXISTS(SELECT 1 FROM wa_delivery WHERE message=p.message AND phase='observed' AND ack BETWEEN 1 AND 4)
+                    EXISTS(SELECT 1 FROM wa_delivery WHERE message=p.message AND phase='observed' AND ack BETWEEN 1 AND 4),
+                    coalesce(m.body,p.body)
                 FROM as_pending p LEFT JOIN ws_message m ON m.id=p.message AND m.outgoing=p.outgoing
                 LEFT JOIN ws_thread t ON t.id=m.thread AND t.account=p.account
                 LEFT JOIN ws_customer c ON c.id=t.customer LEFT JOIN wa_change v ON v.pending=p.id
                 WHERE p.account=$p0 AND p.phone=$p1 AND p.external=$p2
                 """,r=>new {pending=r.GetInt64(0),outgoing=r.GetBoolean(1),id=r.GetInt32(2),thread=r.GetInt32(3),
                     phone=r.GetString(4),kind=r.GetString(5),at=r.GetInt64(6),preserved=r.GetBoolean(7),
-                    file=r.GetBoolean(8),observed=r.GetBoolean(9)},Account,peer,external).SingleOrDefault();
+                    file=r.GetBoolean(8),observed=r.GetBoolean(9),hidden=PrivacyNotice(r.GetString(10))},Account,peer,external).SingleOrDefault();
             if(row==null)return false;
             if(row.phone!=peer || row.outgoing!=change.FromMe || row.kind=="revoke" ||
-                change.Change=="edit" && (row.file || row.at>=change.ChangedAt))return true;
+                change.Change=="edit" && (row.file || row.hidden || row.at>=change.ChangedAt))return true;
             // An unverified bare import ID is not a platform identity.
             if(external!="wa:"+change.Id && external!=change.Id &&
                 external!=change.Id.Replace("@c.us_","@s.whatsapp.net_",StringComparison.Ordinal) && !row.observed)return true;

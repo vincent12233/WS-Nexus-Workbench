@@ -487,14 +487,44 @@ internal sealed partial class WahaClient : IDisposable
         return null;
     }
 
-    // A session probe identifies the reader; an explicit peer and direction must
-    // also agree with every available message key and endpoint before we save text.
-    static bool ViewOnce(JsonElement payload)=>
-        Present(Field(payload,"viewOnceMessage")) || Present(Field(payload,"viewOnceMessageV2")) ||
-        Present(Field(payload,"viewOnceMessageV2Extension")) ||
-        Field(Field(payload,"imageMessage"),"viewOnce").ValueKind==JsonValueKind.True ||
-        Field(Field(payload,"videoMessage"),"viewOnce").ValueKind==JsonValueKind.True ||
-        Field(Field(payload,"audioMessage"),"viewOnce").ValueKind==JsonValueKind.True;
+    // A bridge can put a copy of a protected caption in the generic body.
+    // Apply the same exclusion to the list and to individual file details.
+    // Never follow quoted messages or mistake a chat setting for a message timer.
+    static bool ProtectedContent(JsonElement row,JsonElement data)
+    {
+        static bool Positive(JsonElement number)=>number.ValueKind switch {
+            JsonValueKind.Number=>number.TryGetDouble(out double n) && n>0,
+            JsonValueKind.String=>double.TryParse(number.GetString(),NumberStyles.Float,CultureInfo.InvariantCulture,out double n) && n>0,
+            _=>false
+        };
+        static bool Marked(JsonElement value)=>value.ValueKind==JsonValueKind.Object && (
+            Field(value,"viewOnce").ValueKind==JsonValueKind.True ||
+            Field(value,"isViewOnce").ValueKind==JsonValueKind.True ||
+            Field(value,"isEphemeral").ValueKind==JsonValueKind.True ||
+            Positive(Field(value,"ephemeralDuration")) || Positive(Field(value,"ephemeralStartTimestamp")) ||
+            Positive(Field(Field(value,"contextInfo"),"expiration")));
+        static bool Restricted(JsonElement message,int depth=0)
+        {
+            if(message.ValueKind!=JsonValueKind.Object)return false;
+            if(depth>=5 || Marked(message))return true;
+            foreach(var field in message.EnumerateObject())
+            {
+                if(!Present(field.Value))continue;
+                if(field.Name is "viewOnceMessage" or "viewOnceMessageV2" or "viewOnceMessageV2Extension")return true;
+                if(!field.Name.EndsWith("Message",StringComparison.Ordinal))continue;
+                if(Marked(field.Value))return true;
+                if(field.Name is "ephemeralMessage" or "documentWithCaptionMessage" or "deviceSentMessage" or
+                    "associatedChildMessage" or "pollCreationMessageV4" or "editedMessage")
+                {
+                    if(Restricted(Field(field.Value,"message"),depth+1))return true;
+                }
+                if(field.Name=="protocolMessage" && Restricted(Field(field.Value,"editedMessage"),depth+1))return true;
+            }
+            return false;
+        }
+        return Marked(row) || Marked(data) || Marked(Field(row,"media")) ||
+            Restricted(Field(data,"message")) || Restricted(Field(data,"Message")) || Restricted(Field(row,"message"));
+    }
 
     static bool FilePayload(JsonElement payload)=>payload.ValueKind==JsonValueKind.Object &&
         payload.EnumerateObject().Any(p=>Present(p.Value) && p.Name is "imageMessage" or "videoMessage" or
@@ -503,6 +533,7 @@ internal sealed partial class WahaClient : IDisposable
     static Parsed<Message> ParseMessage(JsonElement row,string me,string peer,bool media,string? directoryLid=null,State? verifiedSession=null)
     {
         var data=Field(row,"_data");
+        if(ProtectedContent(row,data))return new(null,true);
         bool file=false,interactive=false,revoked=false;
         foreach(var obj in new[]{row,data})
         {
@@ -510,8 +541,6 @@ internal sealed partial class WahaClient : IDisposable
             if(Present(flag) && flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return new(null);
             var type=Field(obj,"type");
             if(Present(type) && type.ValueKind!=JsonValueKind.String) return new(null);
-            if(Field(obj,"viewOnce").ValueKind==JsonValueKind.True || Field(obj,"isViewOnce").ValueKind==JsonValueKind.True)
-                return new(null,true);
             switch(Text(obj,"type"))
             {
                 case "" or "chat" or "text":break;
@@ -525,7 +554,6 @@ internal sealed partial class WahaClient : IDisposable
             file|=flag.ValueKind==JsonValueKind.True || Present(Field(obj,"media"));
         }
         var payload=MessagePayload(data);
-        if(ViewOnce(payload))return new(null,true);
         // Some engines put the caption in body even though hasMedia is absent or false.
         file|=FilePayload(payload);
         // WEBJS keeps the original row for edits. A revoke can instead carry a new envelope ID.

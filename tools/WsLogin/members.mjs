@@ -1,4 +1,5 @@
 import {memberIdentity,memberName} from './contact.mjs';
+import {privateMessage,privacyPlaceholder} from './private-chat.mjs';
 
 // Decode sender metadata only within the scope selected by the caller.
 const children = node => Array.isArray(node?.content) ? node.content : [];
@@ -19,13 +20,18 @@ export function liveGroupSpeech(item,type) {
     const alt=key.participantAlt;
     const who=lid.test(alt)?memberIdentity(key.participant,undefined,alt):memberIdentity(key.participant,alt);
     if(!who)return;
-    const msg=item.message?.ephemeralMessage?.message??item.message;
-    if(!msg || item.messageStubType)return;
+    if(item.messageStubType)return;
+    const parsed=privateMessage(item,key.remoteJid,'');
+    const msg=parsed?.message,visibility=parsed?.kind;
+    if(!msg && !visibility)return;
+    const at=Number(item.messageTimestamp);
+    if(!Number.isSafeInteger(at) || at<=0 || at>253402300799)return;
+    if(visibility)
+        return {jid:key.remoteJid,id:key.id,body:privacyPlaceholder(visibility),at,...who};
     const text=msg.conversation??msg.extendedTextMessage?.text??msg.imageMessage?.caption??msg.videoMessage?.caption??
         msg.documentMessage?.caption;
     const kind=msg.imageMessage?'图片':msg.videoMessage?'视频':msg.audioMessage?'语音':msg.documentMessage?'文件':'';
     const body=typeof text==='string' && text.trim()?text:kind?'['+kind+']':'';
-    const at=Number(item.messageTimestamp);
     if(!body || body.length>65536 || !Number.isSafeInteger(at) || at<=0 || at>253402300799)return;
     return {jid:key.remoteJid,id:key.id,body,at,...who};
 }

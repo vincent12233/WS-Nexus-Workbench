@@ -377,7 +377,12 @@ test('unverified private changes cannot escape their connection, scope or conten
         s.change(edit(text),fields);
     for(const message of [{conversation:'  '},{conversation:'x'.repeat(16001)},{imageMessage:{caption:'photo'}},
         {conversation:'bad\0text'},{...text,messageContextInfo:{messageAssociation:{associationType:2}}},
-        {...text,viewOnceMessage:{}},{extendedTextMessage:{contextInfo:{quotedMessage:text}}}])s.change(edit(message));
+        {...text,viewOnceMessage:{}},{extendedTextMessage:{contextInfo:{quotedMessage:text}}},
+        {extendedTextMessage:{text:'hidden',contextInfo:{expiration:86400}}},
+        {extendedTextMessage:{text:'hidden',contextInfo:{expiration:'86400'}}},
+        {extendedTextMessage:{text:'hidden',viewOnce:true}}])s.change(edit(message));
+    s.change({...edit(text),ephemeralDuration:86400});
+    s.change({...edit(text),isViewOnce:true});
     for(const invalid of [null,0,-1,1.5,NaN,true,at*1000])s.change(edit(text,invalid));
     s.change({message:null});
     s.change({...edit(text),messageStubType:2});

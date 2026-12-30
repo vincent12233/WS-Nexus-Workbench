@@ -263,6 +263,18 @@ public static class WahaClientChecks
         var expanded=await client.Messages(Me,ChatId,0,10,default);
         Check(expanded.Skipped==1 && expanded.Rows[0].Body=="跨设备回复" &&
             expanded.Rows.Select(m=>m.Ack).SequenceEqual(new int?[]{2,3,null,null}),"跨设备发件正文、仅按明确发件回执标记并忽略一次性内容");
+        object ProtectedRow(string id,object data)=>new {id,fromMe=false,from=ChatId,timestamp=At,body="不可保存",_data=data};
+        handler.Messages=new[]{
+            ProtectedRow("T1",new {ephemeralDuration=86400}),
+            ProtectedRow("T2",new {message=new {ephemeralMessage=new {message=new {extendedTextMessage=new {contextInfo=new {expiration="86400"}}}}}}),
+            ProtectedRow("T3",new {message=new {documentWithCaptionMessage=new {message=new {documentMessage=new {isViewOnce=true}}}}}),
+            ProtectedRow("T4",new {Message=new {imageMessage=new {contextInfo=new {expiration=86400}}}}),
+            ProtectedRow("T5",new {ephemeralStartTimestamp=At}),
+            ProtectedRow("T6",new {isEphemeral=true}),
+            ProtectedRow("T7",new {message=new {extendedTextMessage=new {contextInfo=new {expiration=0,quotedMessage=new {imageMessage=new {viewOnce=true}}}}}})
+        };
+        var limited=await client.Messages(Me,ChatId,0,10,default);
+        Check(limited.Skipped==6 && limited.Rows.Single().Id.EndsWith("_T7"),"限时和一次性正文不得从桥接摘要进入私聊，普通引用保留");
         object Interactive(string id,string type,object message,string body="")=>
             new {id,fromMe=false,from=ChatId,timestamp=At,type,body,_data=new {message}};
         handler.Messages=new[]{

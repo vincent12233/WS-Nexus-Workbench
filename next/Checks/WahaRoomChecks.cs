@@ -124,6 +124,14 @@ public static class WahaRoomChecks
         Check(media is {Skipped:2,Invalid:0,Rows.Length:2} && media.Rows.All(r=>r is {Id:Out,FromMe:true,ReceiptOnly:true,Body:""}) &&
             media.Rows[0].Ack==2 && media.Rows[1].Ack==3,"未标 hasMedia 的群附件仅采集本账号、本群回执，不采集说明");
         api.Rows=[
+            new {id=In,participant=Peer,body=Body,timestamp=At,_data=new {ephemeralDuration="86400"}},
+            new {id=In,participant=Peer,body=Body,timestamp=At,_data=new {message=new {extendedTextMessage=new {contextInfo=new {expiration=60}}}}},
+            new {id=In,participant=Peer,body=Body,timestamp=At,_data=new {message=new {deviceSentMessage=new {message=new {viewOnceMessageV2Extension=new {}}}}}},
+            new {id=In,participant=Peer,body=Body,timestamp=At,_data=new {ephemeralDuration=0,quotedMsg=new {isViewOnce=true}}}
+        ];
+        var limited=await Read();
+        Check(limited is {Skipped:3,Rows.Length:1} && limited.Rows[0]==first.Rows[0],"限时和一次性消息不可从桥接群摘要泄露，引用对象不影响正常发言");
+        api.Rows=[
             new {id=In,participant=Peer,from=Other,body=Body,timestamp=At},
             new {id=In,participant=Peer,body=Body,timestamp=At,_data=new {key=new {remoteJid=Other}}},
             new {id=In,participant=Peer,body=Body,timestamp=At,_data=new {key=new {id="MISMATCH"}}},

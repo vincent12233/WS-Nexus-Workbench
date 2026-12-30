@@ -70,7 +70,8 @@ def main():
     run("npm.cmd", "--prefix", "next/ui", "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund")
     # The installed helper predates the workbench's contact-card protocol.
     # Use the checkout's pinned sources, retaining the verified Node/native binaries.
-    run("node", "--test", "tools/WsLogin/test-desktop-contacts.mjs", "tools/WsLogin/test-own-profile.mjs", "tools/WsLogin/test-group-info.mjs")
+    run("node", "--test", "tools/WsLogin/test-desktop-contacts.mjs", "tools/WsLogin/test-own-profile.mjs",
+        "tools/WsLogin/test-group-info.mjs", "tools/WsLogin/test-message-privacy.mjs", "tools/WsLogin/test-receipts.mjs")
     run("node", "next/Device/prepare.mjs", str(device))
     run("npm.cmd", "--prefix", "next/ui", "run", "build")
     run("npm.cmd", "--prefix", "next/ui", "test")

@@ -1,4 +1,4 @@
-import {privateReaction} from './private-chat.mjs';
+import {privateReaction,privacyKind} from './private-chat.mjs';
 
 // Baileys 7 WebMessageInfo.Status uses 0..5 from ERROR to PLAYED.
 // The desktop stores -1..4 for outgoing messages. An incoming READ (4)
@@ -19,9 +19,11 @@ function seconds(value){
     return typeof value!=='boolean' && Number.isSafeInteger(at) && at>0 && at<=253402300799?at:0;
 }
 
-function edit(message,at){
+function edit(message,at,envelope){
     if(!message || !at || message.messageContextInfo?.messageAssociation ||
         Object.keys(message).some(k=>!['conversation','extendedTextMessage','messageContextInfo'].includes(k)))return;
+    // An edit in a disappearing chat must not smuggle the new body into storage.
+    if(privacyKind(envelope,envelope.message) || privacyKind(null,message))return;
     const body=message.conversation || message.extendedTextMessage?.text;
     if(typeof body==='string' && body.length<=16000 && !body.includes('\0') && body.trim())return {change:'edit',body,at};
 }
@@ -36,7 +38,7 @@ function revision(key,update){
         return {change:'revoke',at:0};
     }
     if(!update.messageStubType && update.message?.editedMessage)
-        return edit(update.message.editedMessage.message,seconds(update.messageTimestamp));
+        return edit(update.message.editedMessage.message,seconds(update.messageTimestamp),update);
 }
 
 export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,
@@ -377,7 +379,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         const destination=base(target.remoteJid);
         if(destination!==base(key.remoteJid) && (key.fromMe || !selfAddress(destination)))return;
         const at=protocol.timestampMs?seconds(Math.floor(Number(protocol.timestampMs)/1000)):seconds(item.messageTimestamp);
-        const change=protocol.type===0?{change:'revoke',at}:protocol.type===14 && edit(protocol.editedMessage,at);
+        const change=protocol.type===0?{change:'revoke',at}:protocol.type===14 && edit(protocol.editedMessage,at,item);
         if(change)return report({...key,id:target.id},null,false,change,grant);
     }
     return {replayChange,embedded};

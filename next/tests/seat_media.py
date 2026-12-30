@@ -60,6 +60,9 @@ def check(call, server):
     add(server, group=SECOND)
     add(server)["viewOnce"] = True
     add(server)["_data"] = dict(message=dict(imageMessage=dict(viewOnce=True)))
+    add(server)["_data"] = dict(ephemeralDuration=86400)
+    add(server)["_data"] = dict(message=dict(ephemeralMessage=dict(message=dict(
+        documentMessage=dict(contextInfo=dict(expiration=86400))))))
     add(server)["chatId"] = SECOND
     add(server)["media"]["url"] = "https://invalid.invalid/never"
     changed = add(server, "未核对.txt")

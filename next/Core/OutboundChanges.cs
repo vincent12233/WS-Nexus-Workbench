@@ -68,7 +68,7 @@ internal sealed partial class DeviceImport
         string prior=sql.Scalar("""
             SELECT operation FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest GLOB $p2 AND phase IN ('sending','unknown')
             """,job.Account,item.Peer,Workspace.ChangeMarker(item.Pending)) as string??"";
-        if(action=="send.changeStatus")return new {edit=!job.Native&&item.CanModify&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
+        if(action=="send.changeStatus")return new {edit=!job.Native&&item.CanModify&&!PrivacyNotice(item.Body)&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
             read=job.CanReportRead(item),react=!job.Native,myReaction=item.Mine,pending=prior};
         if(resolve)
         {
@@ -96,6 +96,7 @@ internal sealed partial class DeviceImport
         else if(!item.Within(kind=="edit"?15:2880))throw new InvalidOperationException("已超出此操作的时间范围，请在手机核对。");
         else if(kind=="edit")
         {
+            if(PrivacyNotice(item.Body))throw new InvalidOperationException("不能编辑隐私提示，请在手机核对。");
             if(text=="" || text==item.Body)throw new ArgumentException("请填写与原文不同的消息。");
             if(item.Updated>=DateTimeOffset.UtcNow.ToUnixTimeSeconds())throw new InvalidOperationException("原文刚刚更新，请稍后核对。");
             Workspace.CheckReply(sql,item.Thread,text);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {directHistory} from './chat-history.mjs';
+import {viewOncePlaceholder} from './private-chat.mjs';
 
 test('directory creates existing direct threads without a first live message; mixed history is scoped',async()=>{
     const peer='12025550121@s.whatsapp.net',alias='12345@lid',chunks=[];
@@ -22,7 +23,7 @@ test('cancelled or unresolved scope cannot produce texts',async()=>{
     assert.deepEqual(result,[]);
 });
 
-test('history resolves LID device suffixes and keeps only the visible private reply',async()=>{
+test('history resolves LID device suffixes, keeps visible text and replaces one-time images with a placeholder',async()=>{
     const peer='12025550121@s.whatsapp.net',rows=[];
     const msg=(id,remoteJid,message)=>({key:{remoteJid,id,fromMe:false},messageTimestamp:123,message});
     const reply={interactiveResponseMessage:{body:{text:'选项一'},nativeFlowResponseMessage:{paramsJson:'secret'}}};
@@ -30,7 +31,10 @@ test('history resolves LID device suffixes and keeps only the visible private re
         msg('r','336:2@lid',reply),msg('hidden','336@lid',{viewOnceMessage:{message:reply}}),
         msg('undo','336@lid',{protocolMessage:{type:0},conversation:'deleted'})
     ]},async()=>null,b=>rows.push(...b.texts),()=>true);
-    assert.deepEqual(rows.map(r=>[r.key,r.phone,r.body]),[['r','+12025550121','选项一']]);
+    assert.deepEqual(rows.map(r=>[r.key,r.phone,r.body]),[
+        ['r','+12025550121','选项一'],
+        ['hidden','+12025550121',viewOncePlaceholder]
+    ]);
 });
 
 test('a later valid mapping rescues earlier history, while unresolved or conflicting aliases stay private',async()=>{

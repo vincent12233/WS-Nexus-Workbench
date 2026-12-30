@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {privateAck,privateContent} from './private-chat.mjs';
+import {privateAck,privateContent,privateMessage} from './private-chat.mjs';
 
 export const limit=8*1024*1024;
 const fields={image:'imageMessage',document:'documentMessage',audio:'audioMessage',video:'videoMessage'};
@@ -25,7 +25,11 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
         if(!active())return;
         const k=item?.key,at=Number(item?.messageTimestamp);
         if(typeof k?.id!=='string' || !k.id || k.id.length>160 || typeof k.fromMe!=='boolean' || !Number.isSafeInteger(at) || at<=0)return;
-        const content=privateContent(item,room?.jid??phone.slice(1)+'@s.whatsapp.net',k.remoteJid?.endsWith('@lid')?k.remoteJid:'');
+        const parsed=privateMessage(item,room?.jid??phone.slice(1)+'@s.whatsapp.net',k.remoteJid?.endsWith('@lid')?k.remoteJid:'');
+        // The text parser stores the safe placeholder. Never leave a media offer
+        // or download for expiring or one-time content behind it.
+        if(!parsed || parsed.kind)return;
+        const content=parsed.message;
         for(const [field,[kind,downloadType,fallback,mime]] of Object.entries(incoming)){
             const msg=content?.[field];
             if(!msg || msg.viewOnce)continue;

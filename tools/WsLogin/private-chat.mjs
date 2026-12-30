@@ -1,24 +1,69 @@
 // Only the selected one-to-one conversation crosses the native application's stdio boundary.
 const base=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
+export const ephemeralPlaceholder='[限时消息未保存]';
+export const viewOncePlaceholder='[一次性内容未保存]';
+export function privacyPlaceholder(kind){
+    return kind==='view-once'?viewOncePlaceholder:kind==='ephemeral'?ephemeralPlaceholder:'';
+}
+// WebMessageInfo.ephemeralStartTimestamp can be a protobuf Long. Its inherited
+// zero and the chat setting timestamp alone do not imply disappearing content.
+function positive(value){
+    if(value==null || typeof value==='boolean')return false;
+    try{return Number(value)>0;}catch{return true;}
+}
+const once=value=>value?.viewOnce===true || value?.isViewOnce===true;
+const timed=value=>positive(value?.ephemeralDuration) || positive(value?.ephemeralStartTimestamp) ||
+    positive(value?.contextInfo?.expiration);
+
+// Visit only the current envelope and its immediate content fields. Do not
+// descend through contextInfo.quotedMessage or inspect its timer or payload.
+export function privacyKind(item,message){
+    if(once(item) || once(message) || message?.viewOnceMessage || message?.viewOnceMessageV2 ||
+        message?.viewOnceMessageV2Extension)return 'view-once';
+    let expires=timed(item)||timed(message);
+    if(message && typeof message==='object')for(const [key,field] of Object.entries(message)){
+        if(key==='contextInfo'|| !field || typeof field!=='object' || Array.isArray(field))continue;
+        if(once(field))return 'view-once';
+        expires ||= timed(field);
+    }
+    return expires?'ephemeral':'';
+}
 // A linked-device echo may wrap the original payload. Only open wrappers
 // addressed to this conversation. Never descend into quoted or view-once data.
-export function privateContent(item,peer,lid){
+function parseContent(item,peer,lid){
     if(item.messageStubType)return;
     let message=item.message;
+    let kind='';
     for(let depth=0;message && depth<5;depth++){
-        if(message.protocolMessage || message.editedMessage || message.viewOnceMessage ||
-            message.viewOnceMessageV2 || message.viewOnceMessageV2Extension)return;
+        if(message.protocolMessage || message.editedMessage)return;
         const sent=message.deviceSentMessage;
-        if(sent && (!item.key.fromMe || !sent.destinationJid))return;
+        if(sent && (!item.key?.fromMe || !base(sent.destinationJid)))return;
         const relation=message.messageContextInfo?.messageAssociation;
         if(relation && relation.associationType!==1)return; // MEDIA_ALBUM only
         const target=base(sent?.destinationJid??relation?.parentMessageKey?.remoteJid);
         if(target && target!==peer && target!==base(lid))return;
+        const visibility=privacyKind(item,message);
+        if(visibility==='view-once')return {kind:visibility};
+        if(visibility)kind=visibility;
         const inner=sent ?? message.ephemeralMessage ?? message.documentWithCaptionMessage ??
             message.associatedChildMessage ?? message.pollCreationMessageV4;
-        if(!inner)return message;
+        if(!inner)return {message,kind};
         message=inner.message;
     }
+    return kind?{kind}:undefined;
+}
+
+export function privateMessage(item,peer,lid){
+    const parsed=parseContent(item,peer,lid);
+    return parsed?.kind?{kind:parsed.kind}:parsed;
+}
+
+// The SDK's own send result is compared in memory to the confirmed local
+// draft. Never return an incoming restricted payload for that purpose.
+export function privateContent(item,peer,lid){
+    const parsed=parseContent(item,peer,lid);
+    if(parsed?.kind && (parsed.kind!=='ephemeral' || item.key?.fromMe!==true))return;
+    return parsed?.message;
 }
 
 const validEmoji=text=>typeof text==='string' && (text==='' || /^(?:\p{RGI_Emoji}|\p{Extended_Pictographic})$/v.test(text));
@@ -54,7 +99,13 @@ export function privateText(item,peer,lid) {
     if(address!==peer && !(address.endsWith('@lid') && (address===lid || alt===peer)))return;
     if(alt.endsWith('@s.whatsapp.net') && alt!==peer)return;
     if(typeof key.id!=='string' || !key.id || key.id.length>160 || typeof key.fromMe!=='boolean')return;
-    const message=privateContent(item,peer,lid);
+    const parsed=privateMessage(item,peer,lid);
+    if(!parsed)return;
+    const at=Number(item.messageTimestamp);
+    if(!Number.isSafeInteger(at) || at<=0)return;
+    if(parsed.kind)
+        return {phone:'+'+peer.split('@')[0],key:key.id,body:privacyPlaceholder(parsed.kind),outgoing:key.fromMe,at,ack:privateAck(item)};
+    const message=parsed.message;
     if(!message)return;
     // Preserve only visible text. Never turn cards, coordinates, poll choices
     // or a quoted message into something attributed to the current speaker.
@@ -67,8 +118,7 @@ export function privateText(item,peer,lid) {
         message.interactiveMessage?.body?.text || message.buttonsMessage?.contentText || message.listMessage?.description ||
         (template?.hydratedTemplate??template?.hydratedFourRowTemplate)?.hydratedContentText ||
         message.locationMessage?.comment || message.liveLocationMessage?.caption || message.groupInviteMessage?.caption || poll?.name;
-    const at=Number(item.messageTimestamp);
-    if(typeof body!=='string' || !body.trim() || body.length>65536 || !Number.isSafeInteger(at) || at<=0)return;
+    if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     return {phone:'+'+peer.split('@')[0],key:key.id,body,outgoing:key.fromMe,at,ack:privateAck(item),
         ...item.desktopReactions && {reactions:item.desktopReactions}};
 }
