@@ -19,3 +19,22 @@
 .own-panel .link { justify-self:start }
 .own-panel .own-settings { flex-wrap:wrap; padding:13px; border-radius:12px; background:color-mix(in srgb,var(--accent) 7%,transparent); color:var(--ink); text-align:start }
 .own-panel .own-settings:hover { box-shadow:inset 0 0 0 1px var(--accent) }
+.own-panel .own-line { display:flex; align-items:center; min-width:0; gap:8px; justify-content:space-between }
+.own-panel .own-line .icon { flex:none; color:var(--accent); width:32px; height:32px }
+.own-panel .own-line svg { height:17px; width:17px }
+.own-identity .own-line { justify-content:flex-start }
+.own-identity .own-line h3 { margin:0 }
+.own-panel .own-edit { min-width:0; grid-template-columns:minmax(0,1fr); border:1px solid var(--rule); padding:14px; border-radius:12px; background:color-mix(in srgb,var(--accent) 4%,transparent) }
+.own-edit .own-field { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; font-size:14px }
+.own-edit input { width:100%; min-width:0 }
+.own-edit small { color:var(--quiet); font-size:12px; line-height:1.5 }
+.own-edit .own-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; min-width:0 }
+.own-edit .own-actions .btn { min-width:0; max-width:100%; justify-content:center; white-space:normal }
+.own-preview { display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
+.own-preview strong { font-size:15px }
+.own-preview dl>div { align-items:start; display:grid; grid-template-columns:auto minmax(0,1fr) }
+.own-preview dt { color:var(--quiet) }
+.own-preview dd { color:var(--ink); text-align:end }
+.own-notice { padding:10px 12px; border-radius:10px; color:var(--ink); background:color-mix(in srgb,var(--accent) 7%,transparent); font-size:13px; line-height:1.65 }
+.own-notice.warn { background:color-mix(in srgb,#da9a42 13%,transparent) }
+.own-notice .link { display:block; margin-top:5px }

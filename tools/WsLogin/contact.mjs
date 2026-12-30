@@ -1,19 +1,56 @@
 const address=phone=>phone.slice(1)+'@s.whatsapp.net';
 const number=jid=>/^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1];
 const label=value=>typeof value==='string' && value.length<=256 ? value.replace(/[\0-\x1f\x7f]/g,' ').trim() : '';
+const selfLimits={name:25,about:139};
+const selfFields=new Set(Object.keys(selfLimits));
+const loneSurrogate=value=>{
+    for(let i=0;i<value.length;i++){
+        const code=value.charCodeAt(i);
+        if(code>=0xd800 && code<=0xdbff){
+            const next=value.charCodeAt(++i);
+            if(!(next>=0xdc00 && next<=0xdfff))return true;
+        }else if(code>=0xdc00 && code<=0xdfff)return true;
+    }
+    return false;
+};
+// Normalize only the two fields the owner may edit. The value shown in the
+// preview is exactly the value handed to the SDK after this check.
+export function selfValue(field,value){
+    if(!selfFields.has(field) || typeof value!=='string' || value.length>1024)return;
+    if(/[\0-\x1f\x7f-\x9f\u2028\u2029\ufeff]/.test(value) || loneSurrogate(value))return;
+    const text=value.trim();
+    if([...text].length>selfLimits[field])return;
+    if(field==='name' && !text)return;
+    return text;
+}
+
+// In the pinned USyncStatusProtocol a null status on the owner's status
+// record is empty. An absent record and the 401 sentinel '' are unreadable.
+function ownAbout(rows,phone){
+    const matches=rows.filter(row=>number(row?.id)===phone.slice(1));
+    if(matches.length!==1)return;
+    const value=matches[0].status?.status;
+    if(value===null)return '';
+    if(typeof value!=='string'||!value.trim()||value.length>512||loneSurrogate(value))return;
+    return value.replace(/[\0-\x1f\x7f]/g,' ').trim();
+}
 
 // Read the linked identity only. Never accept a target JID from the UI, and
 // never share the SDK privacy cache with an in-flight read receipt decision.
-export function ownProfile(socket,{connectionId,active,identity,emit}){
-    let pending;
+export function ownProfile(socket,{connectionId,active,identity,emit,timeouts={}}){
+    let pending,editing;
+    const readTimeout=timeouts.read??12000,editTimeout=timeouts.edit??15000,aboutTimeout=timeouts.about??6000;
     return function requestSelf(cmd){
+        if(cmd.action==='desktop-self-edit')return requestSelfEdit(cmd);
+        if(cmd.action!==undefined && cmd.action!=='desktop-self')return;
         const {request}=cmd;
         if(cmd.connectionId!==connectionId || typeof request!=='string' || !/^[a-f0-9]{32}$/.test(request))return;
         if(cmd.cancel){
             if(pending?.request===request)pending.abort();
             return;
         }
-        if(!active() || cmd.phone!==undefined || cmd.jid!==undefined)return;
+        if(!active() || cmd.phone!==undefined || cmd.jid!==undefined || cmd.id!==undefined)return;
+        if(cmd.field!==undefined && !selfFields.has(cmd.field))return;
         const {phone}=identity();
         if(!/^\+[1-9]\d{6,14}$/.test(phone))return;
         pending?.abort();
@@ -22,7 +59,7 @@ export function ownProfile(socket,{connectionId,active,identity,emit}){
         const signal=stop.signal,jid=address(phone);
         const allowed=()=>!signal.aborted && active() && identity().phone===phone;
         const fields={privacy:{}};
-        const timer=setTimeout(finish,12000);
+        const timer=setTimeout(finish,readTimeout);
         signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
         function finish(){
             if(!allowed())return;
@@ -49,13 +86,99 @@ export function ownProfile(socket,{connectionId,active,identity,emit}){
             }else{
                 const rows=await socket.fetchStatus(jid);
                 if(!allowed() || !Array.isArray(rows))return;
-                const self=rows.find(row=>number(row?.id)===phone.slice(1));
-                fields.about=label(self?.status?.status);
+                const about=ownAbout(rows,phone);
+                if(about!==undefined)fields.about=about;
             }
         }
         // A missing photo or unavailable privacy category must not hide the other fields.
-        return Promise.allSettled(['photo','about','privacy'].map(read)).then(finish);
+        const categories=cmd.field===undefined?['photo','about','privacy']:cmd.field==='about'?['about']:[];
+        return Promise.allSettled(categories.map(read)).then(finish);
     };
+
+    // Updating a profile is never retried automatically. An update that timed
+    // out or threw is reported as uncertain so a later read, not a resend,
+    // establishes what actually happened. Once the SDK call starts, replacing
+    // or cancelling the request cannot undo it; only a real identity change
+    // suppresses the packet.
+    function requestSelfEdit(cmd){
+        const {request}=cmd;
+        if(cmd.connectionId!==connectionId || typeof request!=='string' || !/^[a-f0-9]{32}$/.test(request))return;
+        if(cmd.phone!==undefined || cmd.jid!==undefined || cmd.id!==undefined || !active())return;
+        const {phone}=identity();
+        if(!/^\+[1-9]\d{6,14}$/.test(phone))return;
+        const field=cmd.field,before=cmd.before,value=selfValue(field,cmd.value);
+        if(!selfFields.has(field) || typeof before!=='string' || before.length>(field==='name'?256:512) || value===undefined){
+            emit('desktop-self-edit',{request,phone,field,result:'invalid'});
+            return;
+        }
+        if(editing){
+            // A duplicate packet for the operation already in flight must not
+            // issue a second update. A genuinely new request is told it is busy.
+            if(editing.request!==request && editing.phone===phone && active() && identity().phone===phone)
+                emit('desktop-self-edit',{request,phone,field,before,value,result:'busy'});
+            return;
+        }
+        if(value===before){
+            emit('desktop-self-edit',{request,phone,field,before,value,result:'invalid',reason:'nochange'});
+            return;
+        }
+        const operation=editing={request,phone,field,before,value,settled:false};
+        const jid=address(phone);
+        let timer;
+        const same=()=>active() && identity().phone===phone;
+        function finish(result,extra={},stillWriting=false){
+            if(operation.settled)return;
+            operation.settled=true;
+            if(!stillWriting && editing===operation)editing=null;
+            clearTimeout(timer);
+            if(!same())return;
+            emit('desktop-self-edit',{request,phone,field,before,value,result,...extra});
+        }
+        function statusWithin(ms){
+            return new Promise(resolve=>{
+                let done=false;
+                const settle=value=>{if(!done){done=true;clearTimeout(wait);resolve(value);}};
+                const wait=setTimeout(()=>settle({timeout:true}),ms);
+                try{
+                    Promise.resolve(socket.fetchStatus(jid)).then(
+                        rows=>settle(Array.isArray(rows)?{rows}:{unavailable:true}),
+                        ()=>settle({unavailable:true}));
+                }catch{settle({unavailable:true});}
+            });
+        }
+        return (async()=>{
+            try{
+                if(field==='name'){
+                    if(typeof socket.updateProfileName!=='function'){finish('unavailable');return;}
+                    const current=label(identity().name);
+                    if(!current){finish('unavailable');return;}
+                    if(current!==before){finish('stale',{current});return;}
+                }else{
+                    if(typeof socket.updateProfileStatus!=='function'){finish('unavailable');return;}
+                    const read=await statusWithin(aboutTimeout);
+                    if(operation.settled)return;
+                    if(read.timeout || read.unavailable){finish('unavailable');return;}
+                    const current=ownAbout(read.rows,phone);
+                    if(current===undefined){finish('unavailable');return;}
+                    if(current!==before){finish('stale',{current});return;}
+                }
+                if(operation.settled)return;
+                if(!same()){finish('uncertain',{reason:'disconnected'});return;}
+                let update;
+                try{
+                    update=field==='name'?socket.updateProfileName(value):socket.updateProfileStatus(value);
+                }catch{finish('uncertain',{reason:'error'});return;}
+                if(!update || typeof update.then!=='function'){finish('uncertain',{reason:'error'});return;}
+                // A timeout isn't a cancellation. Do not let a second write
+                // race a still-running first one on this socket.
+                timer=setTimeout(()=>finish('uncertain',{reason:'timeout'},true),editTimeout);
+                Promise.resolve(update).then(()=>finish('accepted'),()=>finish('uncertain',{reason:'error'}))
+                    .finally(()=>{if(editing===operation)editing=null;});
+            }catch{
+                finish('uncertain',{reason:'error'});
+            }
+        })();
+    }
 }
 
 // The URL supplied by the device stays in this process. Never follow a redirect.

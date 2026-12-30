@@ -342,7 +342,13 @@ export default function makeSocket(config){
         else if(process.env.MOCK_PREVIEW)ws.emit('CB:ib,,offline_preview',{bootstrap:true});
         ev.emit('connection.update',{connection:'open'});
     });
+    let ownerAbout='Before';
     return {ev,ws,get user(){return config.auth.creds.me;},
+        async fetchStatus(id){
+            if(id!=='12025550199@s.whatsapp.net')throw Error('not the owner');
+            return [{id,status:{status:ownerAbout}}];
+        },
+        async updateProfileStatus(value){ownerAbout=value;mark('owner-about-write')},
         end(error){if(error){mark('retry-unacked');trigger('reconnect');}},signalRepository:{lidMapping:{getLIDForPN:async jid=>{
             if(jid!=='12025550883@s.whatsapp.net')return '33@lid';
             mark('waiting-pn');await new Promise(r=>{release=r});
@@ -601,6 +607,31 @@ async function run(t,groupChat,monitorActions=false,{preview=false,archive='read
     }
     return {until,identity,calls,packets,watch,send,directory,write,simulate:signal=>child.send(signal)};
 }
+
+test('private and group chat profiles can re-read a single confirmed owner edit over the helper pipe',{timeout:12000},async t=>{
+    for(const type of ['private',true]){
+        const {until,write,calls}=await run(t,type);
+        const read=async seq=>{
+            write({action:'desktop-self',field:'about',request:seq.repeat(32)});
+            const row=await until('desktop-self');
+            assert.equal(row.phone,'+12025550199');
+            assert.equal(row.request,seq.repeat(32));
+            return row.about;
+        };
+        assert.equal(await read('1'),'Before');
+        const edit={action:'desktop-self-edit',field:'about',before:'Before',value:'New'};
+        write({...edit,connectionId:'expired',request:'2'.repeat(32)});
+        write({...edit,phone:'+12025550000',request:'3'.repeat(32)});
+        write({...edit,request:'4'.repeat(32)});
+        const reply=await until('desktop-self-edit');
+        assert.equal(reply.request,'4'.repeat(32));
+        assert.equal(reply.result,'accepted');
+        assert.equal(await read('5'),'New');
+        write({...edit,request:'6'.repeat(32)});
+        assert.equal((await until('desktop-self-edit')).result,'stale');
+        assert.equal(calls.filter(x=>x==='owner-about-write').length,1);
+    }
+});
 
 test('only an explicit direct login returns the verified owner on the online event',{timeout:10000},async t=>{
     const legacy=await run(t,'private');

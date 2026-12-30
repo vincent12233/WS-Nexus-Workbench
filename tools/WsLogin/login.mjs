@@ -2023,7 +2023,7 @@ function connect(restore){
             phone:inboxPhone(auth.state.creds.me,current.user),
             name:auth.state.creds.me?.name || current.user?.name
         })});
-        control=cmd=>cmd.action==='desktop-self'?profile(cmd):route(cmd);
+        control=cmd=>cmd.action==='desktop-self' || cmd.action==='desktop-self-edit'?profile(cmd):route(cmd);
     }
     const onNotice=node=>{
         const jid=node.attrs?.from,token=watchSelection.get(jid);

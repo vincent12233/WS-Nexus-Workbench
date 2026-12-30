@@ -1,10 +1,11 @@
-import {useEffect,useState} from 'preact/hooks'
+import {useEffect,useRef,useState} from 'preact/hooks'
 import {call} from './api.js'
 import {Modal} from './modules.jsx'
 import {boxNames} from './data.js'
 import {accountViewKey} from './direct-desk.jsx'
 import {ReceiverOptions} from './sync-center.jsx'
 import UserCircle from '~icons/tabler/user-circle'
+import Pencil from '~icons/tabler/pencil'
 import {RotateCcw,Lock,Radio,Settings} from './icons.js'
 import './own-account.css'
 
@@ -15,13 +16,44 @@ const fields=[
   ['profile','头像可见范围',audience],['status','简介可见范围',audience],
   ['groupadd','谁能把我加入群组',audience],['readreceipts','已读回执',{all:'开启',none:'关闭'}]
 ]
+const editLimits={name:25,about:139}
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+const editLabels={name:'名称',about:'简介'}
+const invalidInput=/[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff\ud800-\udfff]/u
+const unknown='提交结果不明或超时。请刷新并核对当前资料，不会自动重试。'
+const issues={
+  unconfirmed:'已提交，但重新读取尚未确认到新值。请刷新并核对当前资料，不会自动重试。',
+  stale:'账号或资料已变化，本次未提交。请刷新后重新预览并确认。',
+  unavailable:'未能核对当前资料，本次未提交。请刷新后重试。',
+  invalid:'输入无效，本次未提交。请检查后重新预览。',
+  busy:'上次修改还在处理中。请稍后刷新并核对当前资料。'
+}
 
 function Profile({device}){
   const [state,show]=useState(null)
   const [nickname,remark]=useState('')
   const [attempt,reload]=useState(0)
+  const [edit,update]=useState(null)
+  const [busy,setBusy]=useState('')
+  const [notice,notify]=useState(null)
+  const operation=useRef(null),input=useRef(null),confirm=useRef(null)
   const {generation,account,role,ticket:connection,approval,engine,phase}=device
   const ready=phase==='online'&&engine==='baileys'
+  const identity={role,account,generation,connection,approval}
+  const field=edit?.field,preview=edit?.preview
+  const value=edit?.raw.trim()??''
+  const count=[...value].length
+  const invalid=edit&&(invalidInput.test(edit.raw)?'不能包含换行或控制字符':
+    field==='name'&&!count?'名称不能为空':count>editLimits[field]?'最多 '+editLimits[field]+' 个字符':'')
+  const locked=!!busy||!!notice?.blocked
+  function discard(){
+    const task=operation.current
+    operation.current=null
+    if(task?.op==='preview'&&task.request)
+      call('workbench.selfEdit',{request:task.request,cancel:true}).catch(()=>{})
+    if(task?.token&&task.op!=='commit')
+      call('workbench.selfEdit',{token:task.token,cancel:true}).catch(()=>{})
+  }
   useEffect(()=>{
     if(!ready)return
     let live=true,timer,request
@@ -30,10 +62,11 @@ function Profile({device}){
       clearTimeout(timer)
       if(request)call('workbench.self',{request,cancel:true}).catch(()=>{})
       request=null
+      discard()
     }
     async function fetch(){
       try{
-        const result=await call('workbench.self',{role,account,generation,connection,approval,request})
+        const result=await call('workbench.self',{...identity,request})
         request=result.request
         if(!live)return cancel()
         if(result.nickname!=null)remark(result.nickname)
@@ -45,29 +78,138 @@ function Profile({device}){
     timer=setTimeout(fetch,100)
     return ()=>{cancel();window.removeEventListener('nexus-lock',cancel)}
   },[attempt,ready,role,account,generation,connection,approval])
+  useEffect(()=>{
+    if(preview)confirm.current?.scrollIntoView({block:'nearest'})
+    else input.current?.focus()
+  },[field,preview])
+  function refresh(){
+    if(busy)return
+    discard()
+    show(null)
+    update(null)
+    notify(null)
+    reload(n=>n+1)
+  }
+  function begin(key){
+    if(locked||edit)return
+    notify(null)
+    update({field:key,raw:state[key]})
+  }
+  function cancelEdit(){
+    if(busy)return
+    discard()
+    notify(null)
+    update(null)
+  }
+  // The panel is keyed by account, grant and connection. Discard late work
+  // on close/switch, but never resubmit a commit whose result is missing.
+  async function run(op){
+    if(locked||!edit||operation.current?.running)return
+    const commit=op==='commit'
+    if(commit?(!preview||preview.token!==operation.current?.token):(preview||invalid||state[field]===value))return
+    const task=operation.current={op,running:true}
+    setBusy(op)
+    notify(null)
+    try{
+      let result
+      while(true){
+        const args=task.request?{request:task.request}:commit?{token:preview.token,confirm:true}:{field,value}
+        result=await call('workbench.selfEdit',{...identity,op,...args})
+        if(operation.current!==task){
+          if(!commit&&result?.request)call('workbench.selfEdit',{cancel:true,request:result.request,token:result.token}).catch(()=>{})
+          return
+        }
+        if(result?.done)break
+        if(!result?.request)throw Error('无法读取修改结果。')
+        task.request=result.request
+        await sleep(180)
+        if(operation.current!==task)return
+      }
+      if(result.field!==field||result.phone!==device.phone)throw Error('账号已变化，请刷新后再操作。')
+      if(!commit){
+        if(!result.token||result.value!==value||typeof result.before!=='string')throw Error('请重新预览。')
+        task.token=result.token
+        task.request=''
+        show(prev=>({...prev,[field]:result.before}))
+        update({...edit,preview:result})
+        return
+      }
+      const actual=result[field]
+      if(typeof actual==='string')show(prev=>({...prev,[field]:actual}))
+      update(null)
+      if(result.result==='verified'&&actual===value&&result.after===value)
+        notify({text:(field==='name'?'公开名称':editLabels[field])+'已更新，并已重新读取核对。'})
+      else notify({text:issues[result.result]||unknown,blocked:true})
+    }catch(error){
+      if(operation.current!==task)return
+      if(commit)update(null)
+      notify(commit?{text:unknown,blocked:true}:{text:error?.message||'无法预览，请刷新后再试。',error:true})
+    }finally{
+      if(operation.current===task){
+        task.running=false
+        if(!task.token)discard()
+        setBusy('')
+      }
+    }
+  }
   const loading=ready&&!state
   const photo=/^data:image\/(jpeg|png|webp);base64,/.test(state?.photo)?state.photo:''
   const name=state?.name||boxNames[role]+' '+account
+  const available=ready&&state&&!state.failed
+  const pencil=key=>available&&!edit&&typeof state[key]==='string'&&(key==='about'||state[key])?
+    <button type="button" class="icon" aria-label={'修改'+editLabels[key]} title={'修改 WhatsApp '+editLabels[key]}
+      disabled={locked} onClick={()=>begin(key)}><Pencil/></button>:null
   return <>
     <div class="own-identity">
       {photo?<img alt="我的 WhatsApp 头像" src={photo}/>:<UserCircle/>}
-      <div><h3 dir="auto">{name}</h3><bdi>{device.phone}</bdi>
+      <div><div class="own-line"><h3 dir="auto">{name}</h3>{pencil('name')}</div><bdi>{device.phone}</bdi>
         {nickname&&<small>本机备注 · <bdi>{nickname}</bdi></small>}
       </div>
-      {ready&&<button class="icon" type="button" disabled={loading} aria-label="刷新本人资料" title="刷新本人资料"
-        onClick={()=>{show(null);reload(n=>n+1)}}><RotateCcw/></button>}
+      {ready&&<button class="icon" type="button" disabled={loading||!!busy} aria-label="刷新本人资料" title="刷新本人资料"
+        onClick={refresh}><RotateCcw/></button>}
     </div>
     {loading?<p role="status">正在读取本人的 WhatsApp 资料…</p>:
       !ready?<p role="status">{phase==='online'?'当前连接方式无法读取个人资料。':'连接恢复后可查看个人资料。'}</p>:
       state?.failed?<p role="alert">暂时无法确认个人资料，请检查连接后刷新。</p>:<>
         {!state.name&&<p>设备未提供公开名称，当前显示本机账号编号。</p>}
-        <p class="own-about">简介　<bdi>{state.about||'设备未提供'}</bdi></p>
+        <div class="own-line"><p class="own-about">简介　<bdi>{state.about==null?'设备未提供':state.about||'未填写'}</bdi></p>{pencil('about')}</div>
+        {edit&&<section class="own-edit">
+          {preview?<div ref={confirm} class="own-preview" role="group" aria-label="修改预览">
+            <strong>确认修改 WhatsApp {editLabels[field]}</strong>
+            <p>{boxNames[role]} · {account} · <bdi>{preview.phone}</bdi></p>
+            <dl>
+              <div><dt>当前{editLabels[field]}</dt><dd><bdi>{preview.before||'未填写'}</bdi></dd></div>
+              <div><dt>新{editLabels[field]}</dt><dd><bdi>{preview.value||'清空简介'}</bdi></dd></div>
+            </dl>
+            <p>改动会同步到该 WhatsApp 账号，本机备注保持不变。</p>
+            <div class="own-actions">
+              <button type="button" class="btn" disabled={!!busy} onClick={cancelEdit}>取消修改</button>
+              <button type="button" class="btn primary" disabled={!!busy} onClick={()=>run('commit')}>确认提交</button>
+            </div>
+          </div>:<>
+            <label class="own-field"><span>新的 WhatsApp {editLabels[field]}</span>
+              <input ref={input} class="control" dir="auto" aria-label={'新的 WhatsApp '+editLabels[field]}
+                aria-invalid={!!invalid} aria-describedby="own-hint" value={edit.raw} disabled={!!busy}
+                onInput={e=>{notify(null);update({field,raw:e.currentTarget.value})}}/>
+            </label>
+            <small id="own-hint">{invalid||(field==='about'&&!value?'将清空简介':'对外显示的'+editLabels[field])} · {count}/{editLimits[field]}</small>
+            <div class="own-actions">
+              <button type="button" class="btn" disabled={!!busy} onClick={cancelEdit}>取消修改</button>
+              <button type="button" class="btn primary" aria-label={'预览'+editLabels[field]+'修改'}
+                disabled={locked||!!invalid||value===state[field]} onClick={()=>run('preview')}>预览修改</button>
+            </div>
+          </>}
+          {busy&&<p role="status">{busy==='preview'?'正在核对当前资料…':'正在提交并核对结果…'}</p>}
+        </section>}
+        {notice&&<div class={'own-notice'+(notice.blocked||notice.error?' warn':'')} role={notice.blocked||notice.error?'alert':'status'}>
+          {notice.text}{notice.blocked&&<button type="button" class="link" onClick={refresh}>刷新核对</button>}
+        </div>}
         <section><h4><Lock/>WhatsApp 隐私</h4>
           <dl>{fields.map(([key,label,map])=>{
             const val=state.privacy?.[key]
             return <div key={key}><dt>{label}</dt><dd>{Object.hasOwn(map,val)?map[val]:'未提供'}</dd></div>
           })}</dl>
-          <p>在手机 WhatsApp 的「设置」里点头像修改资料，或进入「隐私」调整可见范围。修改后可在这里刷新。</p>
+          <p>隐私范围请在手机「设置」里的「隐私」调整，然后在这里刷新。</p>
         </section>
       </>}
   </>

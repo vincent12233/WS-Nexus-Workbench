@@ -59,6 +59,6 @@ test('unavailable categories do not leak unrelated statuses or fake privacy defa
     socket.fetchStatus=async()=>[{id:'someone-else',status:{status:'never'}}];
     await request(cmd);
     assert.equal(replies[0].name,'Lin');
-    assert.equal(replies[0].about,'');
+    assert.equal(Object.hasOwn(replies[0],'about'),false);
     assert.deepEqual(replies[0].privacy,{});
 });

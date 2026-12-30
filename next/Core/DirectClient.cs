@@ -481,7 +481,8 @@ internal sealed partial class DirectClient : IDisposable
         if(PrivateSocket)_=Configure(initialSync:true);
     }
 
-    async Task Write(object command,string connection,CancellationToken token,CancellationToken? writing=null,Pending? submission=null)
+    async Task Write(object command,string connection,CancellationToken token,CancellationToken? writing=null,Pending? submission=null,
+        int? requiredApproval=null)
     {
         await writer.WaitAsync(token).ConfigureAwait(false);
         try
@@ -490,6 +491,8 @@ internal sealed partial class DirectClient : IDisposable
             var line=JsonSerializer.Serialize(command);
             token.ThrowIfCancellationRequested();
             // A reconnect or archive change can occur while serializing a large attachment.
+            if(requiredApproval is {} expected && (connection!=Connection || expected!=ApprovalVersion || !active))
+                throw new InvalidOperationException("账号或连接已变化，请重新确认。");
             if(submission?.RequiredApproval is {} required &&
                 (connection!=Connection || required!=ApprovalVersion || archiveWaiting))
                 throw new InvalidOperationException(submission.Control=="send"?"文字回复授权已变化，请重新核对。":"附件发送授权已变化，请重新核对。");
@@ -696,6 +699,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-history"){ReceiveHistory(data);continue;}
                 if(kind=="desktop-book"){ReceiveBook(data);continue;}
                 if(kind=="desktop-self"){ReceiveSelf(data);continue;}
+                if(kind=="desktop-self-edit"){ReceiveSelfEdit(data);continue;}
                 if(kind=="group-info"){ReceiveGroupInfo(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
                 if(kind=="desktop-name-ready")

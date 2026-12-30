@@ -25,6 +25,11 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.OwnProfile(db,args);
         }
+        if(action=="workbench.selfEdit")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.SelfEdit(db,args);
+        }
         if(action=="workbench.card")
         {
             if(restarting)throw new InvalidOperationException(Restart);
