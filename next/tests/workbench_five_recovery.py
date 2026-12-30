@@ -1,4 +1,4 @@
-"""Five-account short-cycle recovery: duplicate, disconnect, unread, draft and lock restoration."""
+"""Five-account recovery: duplicate, disconnect, unread, draft and lock restoration."""
 from shutil import which
 from tempfile import TemporaryDirectory
 from time import monotonic, time
@@ -6,6 +6,7 @@ from time import monotonic, time
 from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, group_customer, workspace
+from connection_restart import per_account, starts, stoppable
 from device import CONTACT, OTHER
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
@@ -22,6 +23,8 @@ ACCOUNTS = {
     "V": ("vip", "+12025550225"),
 }
 DRAFT = "样品已经寄出，预计周五送达。"
+
+MULTI = per_account(stoppable(SCRIPT))
 
 
 def seed(home):
@@ -42,7 +45,7 @@ def seed(home):
         return target
 
 
-def check(context, home, runtime, target_a):
+def check(context, home, runtime, target_a, cycles, duration):
     page, process, errors = workbench(context, home, device=True)
     page.set_default_timeout(20000)
     expect.set_options(timeout=20000)
@@ -64,7 +67,8 @@ def check(context, home, runtime, target_a):
     def badge(role, count):
         value = role_tab(role).locator("strong")
         if count:
-            expect(value).to_have_text(str(count))
+            expect(value).to_have_text("99+" if count > 99 else str(count))
+            expect(value).to_have_attribute("aria-label", f"{count} 条未读")
         else:
             expect(value).to_have_count(0)
 
@@ -107,6 +111,45 @@ def check(context, home, runtime, target_a):
     def message_texts():
         return [m["text"] for m in page.evaluate(
             "target => window.inspectInbox('workspace.thread', target)", target_a)["messages"]]
+
+    def crash_and_recover(code):
+        before = rows()
+        device = devices[code]
+        private = code == "A"
+        if private:
+            previous = device.commands("sync-settings")
+        else:
+            token = device.watch()[FIRST]
+        launches = {k: starts(d) for k, d in devices.items()}
+        device.emit("exit")  # The synthetic process exits without an offline notification.
+        deadline = monotonic() + 15
+        while True:
+            current = rows()
+            assert set(current) == set(ACCOUNTS)
+            for k, row in current.items():
+                assert row["ticket"] == before[k]["ticket"] and row["phone"] == ACCOUNTS[k][1]
+                assert not row["send"] and not row["autoRead"] and not row["sendFiles"]
+                if k != code:
+                    assert row["phase"] == "online" and row["approval"] == before[k]["approval"]
+                    assert starts(devices[k]) == launches[k]
+            renewed = (len(device.commands("sync-settings")) > len(previous) if private
+                       else device.watch().get(FIRST) not in (None, token))
+            if renewed and current[code]["phase"] == "online":
+                break
+            assert monotonic() < deadline, (code, current[code]["phase"], starts(device))
+            page.wait_for_timeout(90)
+        assert starts(device) == launches[code] + 1
+        assert current[code]["approval"] > before[code]["approval"]
+        if private:
+            updates = device.commands("sync-settings")
+            assert len(updates) == len(previous) + 1
+            assert updates[-1]["connectionId"] != previous[-1]["connectionId"]
+            for key in ("discover", "directory", "automatic", "includeArchived", "historyMedia"):
+                assert updates[-1][key] == previous[-1][key]
+            device.emit("archive-ready")
+        page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
+        expect(desk.locator(".direct-online")).to_have_text("在线 5 / 5")
+        expect(page.locator("dialog[open]")).to_have_count(0)
 
     def unlock_again():
         page.get_by_role("button", name="立即锁定", exact=True).click()
@@ -155,44 +198,91 @@ def check(context, home, runtime, target_a):
         expect(desk.get_by_role("button", name="切换到三方 T", exact=True)).to_have_attribute("aria-pressed", "true")
         expect(thread).to_have_count(0)
 
-        # Same account, same peer: a duplicated packet must count once.
-        now = int(time()) - 5
-        devices["A"].private("重复来信", key="DUP", at=now, notify=True)
-        devices["A"].private("重复来信", key="DUP", at=now, notify=True)
-        devices["T"].private("三方来信", phone=OTHER, key="T1", at=now, notify=True)
-        devices["S"].incoming(FIRST, "客服来信一", id="S1", fresh=True)
-        devices["S"].incoming(FIRST, "客服来信二", id="S2", fresh=True)
-        devices["V"].incoming(FIRST, "VIP 来信", id="V1", fresh=True)
+        epoch = int(time()) - cycles - 5
+        started = monotonic()
+        max_wait = 0.0
+        reconnects = 0
+        if duration:
+            print(f"SOAK start cycles={cycles} seconds={duration}", flush=True)
+        for index in range(1, cycles + 1):
+            # Absolute deadlines prevent a slow burst from extending every later interval.
+            if duration and index > 1:
+                due = started + duration * (index - 1) / (cycles - 1)
+                while (remaining := due - monotonic()) > 0:
+                    tick = monotonic()
+                    page.wait_for_timeout(max(1, int(1000 * min(60, remaining))))
+                    gap = monotonic() - tick
+                    assert gap < 120, f"interrupted sampling: {gap:.1f}s before cycle {index}"
+                    current = rows()
+                    assert set(current) == set(ACCOUNTS)
+                    for code, row in current.items():
+                        assert row["phase"] == "online", (index, code, row["phase"])
+                        assert not row["send"] and not row["autoRead"] and not row["sendFiles"]
+                    assert counts() == expected, f"unread changed before cycle {index}"
+                    assert not errors, errors
+            stamp = int(time()) - 5 if duration else epoch + index
+            # Each cycle adds exactly 5 unread messages (duplicate on A counts once).
+            devices["A"].private(f"重复 {index}", key=f"DUP-{index}", at=stamp, notify=True)
+            devices["A"].private(f"重复 {index}", key=f"DUP-{index}", at=stamp, notify=True)
+            devices["T"].private(f"三方 {index}", phone=OTHER, key=f"T-{index}", at=stamp, notify=True)
+            devices["S"].incoming(FIRST, f"客服甲 {index}", id=f"S1-{index}", fresh=True)
+            devices["S"].incoming(FIRST, f"客服乙 {index}", id=f"S2-{index}", fresh=True)
+            devices["V"].incoming(FIRST, f"VIP {index}", id=f"V-{index}", fresh=True)
+            expected = dict(assistant=index, third=index, support=2 * index, vip=index)
+            wait_started = monotonic()
+            wait_counts(expected)
+            max_wait = max(max_wait, monotonic() - wait_started)
+            if index % 5 == 0 or index == cycles:
+                sync_before = len(devices["A"].commands("sync-settings"))
+                devices["A"].emit("reconnecting")
+                until(lambda: rows()["A"]["phase"] != "online")
+                devices["A"].emit("online")
+                until(lambda: len(devices["A"].commands("sync-settings")) > sync_before)
+                devices["A"].emit("archive-ready")
+                until(lambda: rows()["A"]["phase"] == "online")
+                reconnects += 1
+                page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
+                expect(desk.locator(".direct-online")).to_have_text("在线 5 / 5")
+                wait_counts(expected)
+            if duration:
+                print(f"SOAK {index}/{cycles} elapsed={monotonic() - started:.1f}s "
+                      f"unread={5 * index} reconnects={reconnects}", flush=True)
+        elapsed = monotonic() - started
 
-        expected = dict(assistant=1, third=1, support=2, vip=1)
+        expected = dict(assistant=cycles, third=cycles, support=2 * cycles, vip=cycles)
         wait_counts(expected)
-        badge("assistant", 1)
-        badge("third", 1)
-        badge("support", 2)
-        badge("vip", 1)
-        expect(bar.get_by_role("button", name="全部未读", exact=True).locator("strong")).to_have_text("5")
-        saved_a = page.evaluate("target => window.inspectInbox('workspace.thread', target)", target_a)
-        assert [m["text"] for m in saved_a["messages"]].count("重复来信") == 1, saved_a
-        assert saved_a["messages"][-1]["text"] == "重复来信"
-        assert saved_a["draft"] == DRAFT
+        badge("assistant", cycles)
+        badge("third", cycles)
+        badge("support", 2 * cycles)
+        badge("vip", cycles)
+        print(f"cycles={cycles} messages={5 * cycles} reconnects={reconnects} "
+              f"total={elapsed:.2f}s max_wait={max_wait:.2f}s", flush=True)
+        total = bar.get_by_role("button", name="全部未读", exact=True).locator("strong")
 
-        # Short network outage for A: the helper reconnects; the other four sessions stay up.
-        sync_before = len(devices["A"].commands("sync-settings"))
-        devices["A"].emit("reconnecting")
-        until(lambda: rows()["A"]["phase"] != "online")
-        devices["A"].emit("online")
-        until(lambda: len(devices["A"].commands("sync-settings")) > sync_before)
-        devices["A"].emit("archive-ready")
-        until(lambda: rows()["A"]["phase"] == "online")
-        page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
-        expect(desk.locator(".direct-online")).to_have_text("在线 5 / 5")
-        assert all(row["phase"] == "online" for row in rows().values())
-        assert set(devices) == set(ACCOUNTS)
-        assert all(not device.commands("send") for device in devices.values())
-        wait_counts(expected)
+        def verify_counts():
+            wait_counts(expected)
+            expect(total).to_have_attribute("aria-label", f"{5 * cycles} 条未读")
+            expect(total).to_have_text("99+" if 5 * cycles > 99 else str(5 * cycles))
+
+        verify_counts()
         saved_a = page.evaluate("target => window.inspectInbox('workspace.thread', target)", target_a)
-        assert [m["text"] for m in saved_a["messages"]].count("重复来信") == 1
+        latest = f"重复 {cycles}"
         assert saved_a["draft"] == DRAFT
+        texts = [m["text"] for m in saved_a["messages"]]
+        assert texts.count(latest) == 1
+        if not saved_a["hasMore"]:
+            assert texts.count("历史消息") == 1
+            assert sorted(texts) == sorted(["历史消息"] + [f"重复 {i}" for i in range(1, cycles + 1)])
+
+        # Both processes must restart with no new incoming messages, even though
+        # VIP was the most recent QR pairing. Replaying the old packet stays quiet.
+        crash_and_recover("A")
+        crash_and_recover("S")
+        devices["A"].private(latest, key=f"DUP-{cycles}", at=stamp, notify=True)
+        until(lambda: rows()["A"]["duplicate"] >= cycles + 1)
+        verify_counts()
+        assert message_texts().count(latest) == 1
+        assert all(starts(d) == (2 if k in ("A", "S") else 1) for k, d in devices.items())
 
         # Lock/unlock restores the selected channel, unread, connections and the saved draft.
         assert role_tab("third").get_attribute("aria-pressed") == "true"
@@ -203,15 +293,14 @@ def check(context, home, runtime, target_a):
         expect(desk.get_by_role("button", name="切换到三方 T", exact=True)).to_have_attribute("aria-pressed", "true")
         expect(desk.locator(".direct-online")).to_have_text("在线 5 / 5")
         expect(thread).to_have_count(0)
-        wait_counts(expected)
-        expect(bar.get_by_role("button", name="全部未读", exact=True).locator("strong")).to_have_text("5")
+        verify_counts()
 
         role_tab("assistant").click()
         tab("A").click()
         feed.locator(".live-row").filter(has_text="林晨").first.click()
-        expect(thread).to_contain_text("重复来信")
+        expect(thread).to_contain_text(latest)
         expect(thread.get_by_label("回复草稿", exact=True)).to_have_value(DRAFT)
-        assert message_texts().count("重复来信") == 1
+        assert message_texts().count(latest) == 1
         assert all(not device.commands("send") for device in devices.values())
         assert not devices["A"].commands("desktop-read") and not devices["B"].commands("desktop-read")
         assert not devices["S"].commands("group-read") and not devices["V"].commands("group-read")
@@ -227,7 +316,7 @@ def check(context, home, runtime, target_a):
         process.wait(timeout=20)
 
 
-def backup_round_trip(home, target):
+def backup_round_trip(home, target, cycles):
     """Mutate only the test library and verify the restored state on a fresh session."""
     with workspace(home) as call:
         before = call("desk.options", restoreInbox=True)
@@ -236,7 +325,7 @@ def backup_round_trip(home, target):
         order = {"assistant": ["B", "A"]}
         call("desk.save", revision=before["revision"], options=dict(before["options"], seatOrder=order))
         counts = call("chat.unread")
-        assert counts["support"] == 2 and counts["vip"] == 1
+        assert counts["support"] == 2 * cycles and counts["vip"] == cycles
         assert call("workspace.thread", **target)["draft"] == DRAFT
         snapshot = call("maintenance.backup")["id"]
         call("desk.save", revision=call("desk.options")["revision"], options={"start": "chat"})
@@ -259,18 +348,27 @@ def backup_round_trip(home, target):
         assert restored_counts == counts, (restored_counts, counts)
         thread = call("workspace.thread", **target)
         assert thread["draft"] == DRAFT
-        assert [m["text"] for m in thread["messages"]].count("重复来信") == 1
+        assert [m["text"] for m in thread["messages"]].count(f"重复 {cycles}") == 1
         assert not call("device.list")["rows"]
 
 
-if __name__ == "__main__":
-    with temporary_device(SCRIPT) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
+def run(cycles, duration=0):
+    if cycles < 1:
+        raise ValueError("cycles must be positive")
+    if duration < 0 or (duration and cycles < 2):
+        raise ValueError("duration must be non-negative and a timed test needs at least two cycles")
+    with temporary_device(MULTI) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
         target_a = seed(home)
         executable = which("chromium")
         browser = pw.chromium.launch(executable_path=executable) if executable else pw.chromium.launch()
         try:
-            check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime, target_a)
+            check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}),
+                  home, runtime, target_a, cycles, duration)
         finally:
             browser.close()
-        backup_round_trip(home, target_a)
-    print("PASS five accounts: duplicate once, reconnect, 5 unread, lock and backup restore with draft and account order")
+        backup_round_trip(home, target_a, cycles)
+    print("PASS five accounts: A/S helper restart, reconnect, duplicate replay, unread counts, lock and backup restore")
+
+
+if __name__ == "__main__":
+    run(1)

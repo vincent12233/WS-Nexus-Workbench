@@ -24,6 +24,14 @@ internal static class DeviceNetworkChecks
         Check(plan.Next(RestartPlan.Settled,false)==1000,"稳定运行后重新计次");
         for(int i=0;i<500;i++)Check(plan.Next(0,true) is >0 and <=60000,"断网期间持续重连");
         Check(plan.Next(0,false)==60000,"断网不占用出错次数");
+        foreach(var status in new[]{"STARTING","RECONNECTING"})
+        {
+            Check(!RestartPlan.Stalled(status,85_500),"连接退避和握手期间保留进程");
+            Check(!RestartPlan.Stalled(status,RestartPlan.StuckAfter-1) &&
+                RestartPlan.Stalled(status,RestartPlan.StuckAfter),"持续无进展才重启进程");
+        }
+        foreach(var status in new[]{"WORKING","SCAN_QR_CODE","FAILED","REVOKED"})
+            Check(!RestartPlan.Stalled(status,long.MaxValue),"空闲、待扫码和终止状态不触发重启");
 
         foreach(var native in new[]{false,true})
         {

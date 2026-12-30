@@ -141,7 +141,15 @@ internal sealed partial class DirectClient : IDisposable
     // recheck must invalidate confirmations even between two desktop polls.
     volatile int approvalVersion;
     internal int ApprovalVersion=>approvalVersion;
-    sealed record View(string Status,string Error="",string Image="",string Connection="");
+    sealed record View(string Status,string Error="",string Image="",string Connection="",long PreviousUptime=0)
+    {
+        // Publish the timestamp and state together. Each reconnect attempt
+        // reports progress even if the visible status has not changed.
+        internal long Since {get;}=Environment.TickCount64;
+        // Freeze at the first disconnect. Waiting for the network must not
+        // count as a stable minute and reset the crash budget.
+        internal long Uptime(long now)=>Status=="WORKING"?now-Since:PreviousUptime;
+    }
     volatile View state=new("STARTING");
     internal string Status=>state.Status;
     internal string Me=>Status=="WORKING"?self:"";
@@ -397,8 +405,7 @@ internal sealed partial class DirectClient : IDisposable
             var previous=child;
             child=process;
             previous.Dispose();
-            startedAt=Environment.TickCount64;
-            routeAt=startedAt+5000;
+            routeAt=Environment.TickCount64+5000;
             network=false;
             process.Start();
             process.ErrorDataReceived+=(_,_)=>{};
@@ -534,7 +541,7 @@ internal sealed partial class DirectClient : IDisposable
         verifiedArchive="";
         Volatile.Write(ref history,History.Restart());
         selection=null;
-        state=new(status);
+        state=new(status,PreviousUptime:state.Uptime(Environment.TickCount64));
         pending?.Interrupted(recover?previous:"");
         foreach(var request in reading.Values)request.Result.TrySetResult(false);
     }
@@ -604,7 +611,6 @@ internal sealed partial class DirectClient : IDisposable
                     verifiedArchive="";
                     Volatile.Write(ref history,History.Restart());
                     approvalVersion++;
-                    onlineAt=Environment.TickCount64;
                     state=new("WORKING",Connection:id);
                     if(active && PrivateSocket)await Configure();
                     continue;

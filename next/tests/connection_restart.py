@@ -17,7 +17,8 @@ from seat_online import SELF, wait, watch
 
 # 'exit' ends the process without a word, as a crash does. A slow profile connects only when told to.
 # Each order is taken before it is carried out, so that the next process does not see it again.
-STOPS = FAKE.replace("    unlinkSync(path('packet'))\n", "").replace("    emit(state,fields)", """
+def stoppable(source):
+    return source.replace("    unlinkSync(path('packet'))\n", "").replace("    emit(state,fields)", """
     unlinkSync(path('packet'))
     if(state==='exit')process.exit(1)
     if(state==='fail-directory'){writeFileSync(path('incomplete'),'');return}
@@ -26,6 +27,21 @@ STOPS = FAKE.replace("    unlinkSync(path('packet'))\n", "").replace("    emit(s
         emit('connecting')
         if(config.slow)continue
 """).replace("monitor && existsSync(path('incomplete'))", "existsSync(path('incomplete'))")
+
+
+def per_account(source):
+    # The test launcher is shared, but every paired helper has its own working
+    # directory. Reopening A must not silently use the last QR profile.
+    return source.replace(
+        "const config=JSON.parse(readFileSync(new URL('profile',import.meta.url)))",
+        """const local='fixture-profile.json'
+const config=JSON.parse(readFileSync(existsSync(local)?local:new URL('profile',import.meta.url)))"""
+    ).replace("writeFileSync(paired,'synthetic marker')", """
+        writeFileSync(local,JSON.stringify(config))
+        writeFileSync(paired,'synthetic marker')""")
+
+
+STOPS = stoppable(FAKE)
 RECOVERABLE = ("exit", "failed", "offline")
 FINAL = dict(replaced="另一台设备", revoked="重新配对", **{"session-error": "会话不可用", "identity-mismatch": "不一致"})
 

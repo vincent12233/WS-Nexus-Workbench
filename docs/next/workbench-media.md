@@ -72,6 +72,8 @@ python -X utf8 next/tests/workbench_modes.py
 python -X utf8 next/tests/workbench_desk.py
 python -X utf8 next/tests/workbench_multi.py
 python -X utf8 next/tests/workbench_five_recovery.py
+python -X utf8 next/tests/workbench_five_soak.py
+python -X utf8 next/tests/reconnect_stall.py
 python -X utf8 next/tests/workbench_review.py
 python -X utf8 next/tests/workbench_account_order.py
 python -X utf8 next/tests/workbench_channels.py
