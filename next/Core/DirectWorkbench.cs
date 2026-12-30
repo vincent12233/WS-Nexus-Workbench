@@ -38,6 +38,13 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.WorkbenchThird(db,action,args);
         }
+        if((action=="assistant.waitingDraft" ||
+            action is "device.enableSend" or "send.prepare" or "send.start" or "send.resolve" or "send.available"
+            && args.Flag("waiting")) && args.Text("role",20)=="assistant")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.WorkbenchWaiting(db,action,args);
+        }
         if(action=="assistant.file" && args.Flag("draft"))
         {
             if(args.Flag("remove") && restarting)throw new InvalidOperationException(Restart);
@@ -211,6 +218,56 @@ internal sealed partial class DeviceImport
     internal bool HasDirectAssistant(string account,string? ticket)=>jobs.Values.Any(j=>
         j.Account==account && j.Role=="assistant" && j.Primary && j.Background &&
         (ticket==null || j.Ticket==ticket));
+
+    // An inbound device conversation is sufficient for a reply. The CRM shortcut
+    // remains separate: never create a customer to satisfy a send precondition.
+    internal object WorkbenchWaiting(SqliteConnection db,string action,JsonElement args)
+    {
+        bool grant=action=="device.enableSend",check=action=="send.available",draft=action=="assistant.waitingDraft";
+        bool attach=args.TryGetProperty("file",out _);
+        if(args.Flag("autoRead") || args.Flag("sendFiles") && !grant || (attach || args.Flag("remove")) && !draft ||
+            args.EnumerateObject().Any(p=>p.Name is "outgoingText" or "filename" or "data" or "readTicket" or "change" or "jid"))
+            throw new InvalidOperationException(DirectWorkbench.Restricted);
+        if(draft && !attach)return Workspace.PrivateLocal(db,action,args);
+        string account=args.Text("account",30),peer=args.Text(grant||check?"peer":"phone",24);
+        try
+        {
+            var job=Online(db,account,"assistant",peer,!grant);
+            if(!job.PrivateOnline)throw Changed();
+            if(check)
+            {
+                var sql=new ModuleDb(db);
+                if(!Assistant.UnmatchedNumber(sql,peer) ||
+                    !Workspace.WaitingIncoming(sql,account,peer,Maintenance.Generation(sql,account),"assistant"))throw Changed();
+                return new {available=true,phone=job.Phone,reason=""};
+            }
+            if(grant)
+            {
+                var sql=new ModuleDb(db);
+                Workspace.RequireWaitingRecipient(sql,args,peer);
+                if(args.Text("ticket",40)!=job.Ticket || args.Int("quoteId")!=0 || args.Text("expectedFile",32)!="")throw Changed();
+                if(args.Flag("sendFiles"))
+                {
+                    if(!Assistant.CanReceiveMedia(sql,account,peer))throw Changed();
+                    job.EnablePrivateFiles(db,args);
+                }
+                else job.EnableSend(db,args);
+                approvedConnection=null;
+                revision++;
+                return job.Progress();
+            }
+            if(args.Text("connection",40)!=job.Ticket || args.Int("approval",-1)!=job.ApprovalVersion ||
+                args.Text("expectedSender",24)!=job.Phone)throw Changed();
+            if(attach)
+            {
+                if(!job.PrivateFilesGranted || args.Int("quoteId")!=0 ||
+                    !Assistant.CanReceiveMedia(new ModuleDb(db),account,peer))throw new InvalidOperationException(NeedFiles);
+                return Workspace.PrivateLocal(db,action,args);
+            }
+            return WorkbenchSend(db,action,args);
+        }
+        catch(InvalidOperationException e) when(check){return new {available=false,phone="",reason=e.Message};}
+    }
 
     internal object WorkbenchFiles(SqliteConnection db,JsonElement args,bool grant)
     {

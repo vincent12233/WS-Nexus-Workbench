@@ -205,7 +205,8 @@ public static partial class Workspace
         var operation=begin?approval!.Operation:Guid.NewGuid().ToString("N");
         bool waiting=args.Flag("waiting");
         if(waiting && args.TryGetProperty("outgoingText",out _))throw Changed();
-        if(workbench && args.Text("role",20)=="third")RequireThirdRecipient(sql,args,args.Text("phone",24));
+        if(workbench && waiting)RequireWaitingRecipient(sql,args,args.Text("phone",24));
+        else if(workbench && args.Text("role",20)=="third")RequireThirdRecipient(sql,args,args.Text("phone",24));
         var item=waiting?CheckWaiting(sql,args,operation):new Session(db,tx).CheckSend(args,operation);
         if(workbench && item.Bytes!=null)CheckDirectFile(item.Filename,item.Bytes);
         var digest=Digest(item.Text,item.Bytes);
@@ -496,6 +497,11 @@ public static partial class Workspace
                     AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
                 """,item.Account,item.Phone,external,item.ThreadId);
             if(message==0)throw Changed();
+            // A confirmed device upload may never be echoed back by the phone.
+            // Record the same device provenance as ObserveOriginal, only for our
+            // exact outgoing id. It cannot qualify as an inbound reply target.
+            if(waiting && submission!=null && external=="wa:"+DirectClient.Key(item.Phone,true,submission))
+                sql.Exec("INSERT OR IGNORE INTO wa_incoming(pending) VALUES($p0)",message);
             if(!waiting)Adopt(sql,item.Operation,message);
             UpdateAck(sql,item.Account,item.Phone,external,ack);
             if(item.Bytes!=null)

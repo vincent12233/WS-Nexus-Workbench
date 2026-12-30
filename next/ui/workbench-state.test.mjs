@@ -23,7 +23,7 @@ test('conversation binding includes account, role, binding generation, kind and 
   assert.equal(acceptResult(ref,{...ref,generation:undefined},7),false)
 })
 
-test('a Baileys assistant can only reply in the currently linked conversation',()=>{
+test('a linked Baileys assistant reply requires the current connection and thread',()=>{
   assert.ok(activeSender(ref,sender))
   for(const change of [{generation:4},{account:'B'},{ticket:''},{approval:null},{role:'third'},{engine:'whatsmeow'},
     {transport:'waha'},{phase:'reconnecting'},{archiveWaiting:true},{phone:''},{approval:-1}]){
@@ -32,6 +32,28 @@ test('a Baileys assistant can only reply in the currently linked conversation',(
   for(const change of [{role:'third'},{kind:'waiting'},{target:0},{generation:0}]){
     assert.equal(activeSender({...ref,...change},sender),false)
   }
+})
+
+test('unfiled assistant replies bind a device, exact number, inbox head and original payload',()=>{
+  const current={...ref,kind:'waiting',target:proof.phone}
+  const device={...sender,background:true,autoRead:false}
+  assert.ok(activeSender(current,device))
+  for(const change of [{peer:sender.phone},{knownOnly:true},{background:false},{autoRead:true},
+      {role:'third'},{account:'B'},{generation:3},{phone:proof.phone},{phase:'reconnecting'}])
+    assert.equal(activeSender(current,{...device,...change}),false)
+  const review={role:'assistant',account:'A',generation:2,waiting:true,phone:proof.phone,connection:'T',
+    approval:5,latestPendingId:12,replyHead:10,expectedDraft:' OK ',expectedFile:''}
+  const visible={...preview,threadId:0,text:'OK'}
+  assert.doesNotThrow(()=>checkPreview(review,visible,sender.phone))
+  for(const change of [{customerId:1},{threadId:1},{approval:-1},{connection:''},{phone:sender.phone},
+      {role:'third'},{account:'B'},{replyHead:0},{replyHead:13},{latestPendingId:0},{outgoingText:'OK'}])
+    assert.throws(()=>checkPreview({...review,...change},visible,sender.phone))
+  const file={token:'a'.repeat(32),filename:'note.txt',size:5}
+  const request={...review,expectedFile:file.token}
+  const upload={...visible,fileToken:file.token,filename:file.filename,size:file.size}
+  assert.doesNotThrow(()=>checkPreview(request,upload,sender.phone,false,file))
+  for(const change of [{fileToken:'b'.repeat(32)},{filename:'other.txt'},{text:'other'},{size:7}])
+    assert.throws(()=>checkPreview(request,{...upload,...change},sender.phone,false,file))
 })
 
 test('third-party senders are isolated by role, binding and exact waiting peer',()=>{

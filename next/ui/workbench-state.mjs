@@ -11,7 +11,7 @@ export function acceptResult(active,incoming,epoch) {
 
 export function activeSender(ref,device) {
   const thread=ref.kind==='thread' && Number.isSafeInteger(ref.target) && ref.target>0
-  const waiting=ref.role==='third' && ref.kind==='waiting' && typeof ref.target==='string' &&
+  const waiting=ref.kind==='waiting' && device?.background===true && !device.autoRead && typeof ref.target==='string' &&
     /^\+[1-9]\d{6,14}$/.test(ref.target) && !device?.knownOnly && device?.phone!==ref.target &&
     (!device?.peer||device.peer===ref.target)
   return (ref.role==='assistant'||ref.role==='third'&&device?.background===true&&!device.autoRead) && (thread||waiting) &&
@@ -50,7 +50,9 @@ export function checkPreview(proof,preview,sender,pending=false,file=null) {
      !proof.waiting&&(!Number.isSafeInteger(proof.threadId)||proof.threadId<1||
        !Number.isSafeInteger(proof.customerId)||proof.customerId<1)))
     throw Error('三方私聊仅可使用当前连接手动回复文字。')
-  if(proof.waiting&&(proof.role!=='third'||proof.threadId||proof.customerId||
+  if(proof.waiting&&(!['assistant','third'].includes(proof.role)||proof.threadId||proof.customerId||
+     !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
+     proof.outgoingText!==undefined||preview?.change||
      !Number.isSafeInteger(proof.latestPendingId)||proof.latestPendingId<1||
      !Number.isSafeInteger(proof.replyHead)||proof.replyHead<1||proof.replyHead>proof.latestPendingId))
     throw Error('待关联会话已变化，请重新打开后核对。')

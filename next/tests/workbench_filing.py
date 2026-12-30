@@ -91,12 +91,18 @@ def check(context, home, runtime, shots):
         device.emit("archive-ready")
         desk.get_by_label("收件箱账号", exact=True).select_option("assistant/A")
         incoming(CONTACT, "First message")
+        draft = thread.get_by_label("回复草稿", exact=True)
+        expect(draft).to_be_editable(timeout=4000)
+        draft.fill("未建档时写的草稿")
+        expect(desk.locator(".live-row").filter(has_text="未建档时写的草稿")).to_have_count(1)
+        assert not customers(CONTACT)
         create.click()
         expect(review).to_contain_text(SELF)
         expect(review).to_contain_text(CONTACT)
         name.fill("取消的姓名")
         review.get_by_role("button", name="取消", exact=True).click()
         expect(review).to_have_count(0)
+        expect(draft).to_have_value("未建档时写的草稿")
         assert not customers(CONTACT) and not page.evaluate("window.filings")
         snapshot = proof(CONTACT)
         for invalid in [dict(role="third"), dict(confirm=False), dict(account="B"), dict(phone=OTHER),
@@ -122,6 +128,7 @@ def check(context, home, runtime, shots):
         for text in ("First message", "Second message"):
             expect(thread.locator(".message").filter(has_text=text)).to_have_count(1)
         _, submitted = page.evaluate("window.filings")
+        expect(draft).to_have_value("未建档时写的草稿")
         rejected(submitted | dict(name="重放请求"))
         first, = customers(CONTACT)
         assert first["name"] == CONTACT and first["phone"] == CONTACT

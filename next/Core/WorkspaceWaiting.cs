@@ -44,7 +44,7 @@ public static partial class Workspace
 
     sealed record DraftFile(string filename,string token,int size);
     sealed record WaitingState(long Generation,string Draft,DraftFile? DraftFile,string? DeliveryWarning,bool CanSend,
-        bool CanReplyText,bool PendingReply);
+        bool CanReplyText,bool PendingReply,bool CanReplyFile);
 
     internal static object WaitingComposer(ModuleDb sql,string account,string phone,bool deleted=false)
     {
@@ -58,9 +58,11 @@ public static partial class Workspace
               AND phase IN ('sending','unknown') ORDER BY stamp DESC LIMIT 1
             """,account,phone,generation) as string;
         bool unmatched=!deleted && Assistant.UnmatchedNumber(sql,phone);
+        string role=unmatched?Maintenance.PrivateRole(sql,account):"";
+        bool incoming=unmatched && WaitingIncoming(sql,account,phone,generation,role);
         return new WaitingState(generation,draft.text??"",draft.file,
             warning==null?null:warning+" 的发送结果未确认。请先在手机核对，原内容已禁止重发。",
-            unmatched,unmatched && draft.file==null && ThirdIncoming(sql,account,phone,generation),warning!=null);
+            unmatched,incoming && draft.file==null,warning!=null,incoming && role=="assistant" && draft.file!=null);
     }
 
     // Reading is local. A delayed UI request cannot mark a newer arrival as seen.
@@ -98,7 +100,7 @@ public static partial class Workspace
         return new {stale=false};
     }
 
-    internal static object WaitingDraft(ModuleDb sql,JsonElement args)
+    internal static object WaitingDraft(ModuleDb sql,JsonElement args,bool workbench=false)
     {
         string account=Text(args,"account",30),phone=Text(args,"phone",24);
         string expected=Text(args,"expectedDraft",16000,multiline:true),token=Text(args,"expectedFile",32);
@@ -133,6 +135,7 @@ public static partial class Workspace
             if(token!="" || sql.Id("SELECT media AND archive FROM as_auth WHERE account=$p0",account)!=1)
                 throw new InvalidOperationException("请先移除现有附件，并核对助理媒体授权。");
             var (name,bytes)=Assistant.Attachment(file);
+            if(workbench)CheckDirectFile(name,bytes);
             sql.Exec("""
                 UPDATE wa_waiting_draft SET filename=$p2,attachment=$p3,token=lower(hex(randomblob(16)))
                 WHERE account=$p0 AND peer=$p1

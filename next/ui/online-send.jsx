@@ -127,7 +127,7 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
     follow(item.proof,start,direct?()=>alive.current:null).catch(e=>({error:e.message})).then(result=>{
       if(!alive.current)return
       const sent=result.phase==='sent'
-      if(sent)quotes.delete(threadId)
+      if(sent&&threadId)quotes.delete(threadId)
       setPending(list=>list.filter(t=>t!==transfer))
       const outcome=sent?'已提交给平台，送达和已读以回执为准。':
         result.phase==='failed'?'未发出，草稿已保留。':'发送结果未确认，请先在手机核对，勿重复发送。'
@@ -147,7 +147,7 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
   return <Modal title={title} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?
-        connection.role==='third'?'本次连接仅可向接收范围内的已关联客户及有来信的待关联号码回复文字，不会回传已读。':'仅限本次接收范围内已关联的客户，不会回传已读。':
+        connection.role==='third'?'本次连接仅可向接收范围内的已关联客户及有来信的待关联号码回复文字，不会回传已读。':'可回复本次接收范围内的客户和有来信的号码，不会自动建档或回传已读。':
         '授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
       <p>{quick?'开启本次文字回复后会预览当前草稿。每条消息都要你确认才会发出。':
         direct?'授权不会发送现有草稿。点击发送或按回车先预览，核对后再发送。':

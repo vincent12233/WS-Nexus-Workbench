@@ -7,16 +7,26 @@ public static partial class Workspace
 {
     // The directory and text imports are not evidence that a private device
     // message arrived. Check the entire conversation, not only its current page.
-    internal static bool ThirdIncoming(ModuleDb sql,string account,string peer,long generation) => sql.Id("""
+    internal static bool WaitingIncoming(ModuleDb sql,string account,string peer,long generation,string role) => sql.Id("""
         SELECT 1 FROM maintenance_account a JOIN as_auth h ON h.account=a.code
         LEFT JOIN auto_feed f ON f.account=a.code AND f.generation=a.generation
-        WHERE a.code=$p0 AND a.generation=$p1 AND a.transport='device' AND a.role='third'
+        WHERE a.code=$p0 AND a.generation=$p1 AND a.transport='device' AND a.role=$p3 AND a.role IN ('assistant','third')
           AND a.enabled=1 AND a.binding<>'' AND a.scope='all' AND h.archive=1 AND coalesce(f.paused,0)=0
           AND NOT EXISTS(SELECT 1 FROM wa_identity WHERE phone=$p2)
           AND EXISTS(SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_incoming i ON i.pending=p.id
               WHERE p.account=$p0 AND p.phone=$p2 AND p.message IS NULL AND p.outgoing=0
                 AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)))
-        """,account,generation,peer)==1;
+        """,account,generation,peer,role)==1;
+
+    internal static void RequireWaitingRecipient(ModuleDb sql,JsonElement args,string peer)
+    {
+        string account=args.Text("account",30);
+        if(!args.Flag("waiting") || args.Int("threadId")!=0 || args.Int("customerId")!=0 ||
+            !Assistant.UnmatchedNumber(sql,peer) ||
+            !WaitingIncoming(sql,account,peer,args.Int("generation",-1),args.Text("role",20)) ||
+            args.Int("latestPendingId")!=WaitingLast(sql,account,peer) ||
+            args.Int("replyHead")!=WaitingHead(sql,account,peer))throw Changed();
+    }
 
     internal static string ThirdPeer(ModuleDb sql,string account,int generation,int thread,int customer=0) =>
         sql.Scalar($"""
@@ -35,18 +45,11 @@ public static partial class Workspace
     {
         int generation=args.Int("generation",-1),thread=args.Int("threadId"),customer=args.Int("customerId");
         string account=args.Text("account",30);
-        if(args.Flag("waiting"))
-        {
-            if(thread!=0 || customer!=0 || !Assistant.UnmatchedNumber(sql,peer) ||
-                !ThirdIncoming(sql,account,peer,generation) ||
-                args.Int("latestPendingId")!=WaitingLast(sql,account,peer) ||
-                args.Int("replyHead")!=WaitingHead(sql,account,peer))throw Changed();
-        }
-        else if(thread<=0 || customer<=0 || peer=="" || ThirdPeer(sql,account,generation,thread,customer)!=peer)
+        if(thread<=0 || customer<=0 || peer=="" || ThirdPeer(sql,account,generation,thread,customer)!=peer)
             throw Changed();
     }
 
-    internal static object ThirdLocal(SqliteConnection db,string action,JsonElement args)
+    internal static object PrivateLocal(SqliteConnection db,string action,JsonElement args)
     {
         using var tx=db.BeginTransaction();
         var sql=new ModuleDb(db,tx);
@@ -58,7 +61,7 @@ public static partial class Workspace
         {
             int source=args.Int("latestPendingId",args.Int("lastPendingId"));
             if(thread!=0 || args.Int("customerId")!=0 || !Assistant.UnmatchedNumber(sql,peer) ||
-                !ThirdIncoming(sql,account,peer,generation) ||
+                !WaitingIncoming(sql,account,peer,generation,args.Text("role",20)) ||
                 sql.Id("SELECT 1 FROM as_pending WHERE id=$p0 AND account=$p1 AND phone=$p2 AND message IS NULL",
                     source,account,peer)!=1)throw Changed();
             if(read && (!args.TryGetProperty("visible",out var ids) || ids.ValueKind!=JsonValueKind.Array || ids.GetArrayLength()==0))
@@ -80,7 +83,7 @@ public static partial class Workspace
                 """,thread)==1)throw Changed();
         }
         object result=read?ReadVisible(db,tx,args,waiting,()=>{}):
-            waiting?WaitingDraft(sql,args):new Session(db,tx).Draft(args);
+            waiting?WaitingDraft(sql,args,workbench:true):new Session(db,tx).Draft(args);
         tx.Commit();
         return result;
     }
@@ -112,7 +115,7 @@ internal sealed partial class DeviceImport
                 "filename" or "data" or "readTicket" or "change" or "quote" or "jid"))
             throw new InvalidOperationException("三方私聊目前仅支持手动回复文字。");
         if(action is "workspace.draft" or "workspace.read" or "assistant.waitingDraft" or "assistant.waitingRead")
-            return Workspace.ThirdLocal(db,action,args);
+            return Workspace.PrivateLocal(db,action,args);
         bool grant=action=="device.enableSend",check=action=="send.available";
         string account=args.Text("account",30),peer=args.Text(grant||check?"peer":"phone",24);
         try
@@ -122,7 +125,8 @@ internal sealed partial class DeviceImport
             if(grant)
             {
                 var sql=new ModuleDb(db);
-                Workspace.RequireThirdRecipient(sql,args,peer);
+                if(args.Flag("waiting"))Workspace.RequireWaitingRecipient(sql,args,peer);
+                else Workspace.RequireThirdRecipient(sql,args,peer);
                 job.GrantThird(sql,args);
                 approvedConnection=null;
                 revision++;
@@ -134,7 +138,7 @@ internal sealed partial class DeviceImport
                 var sql=new ModuleDb(db);
                 int customer=Assistant.Customer(sql,peer);
                 if(customer==0 ? !Assistant.UnmatchedNumber(sql,peer) ||
-                    !Workspace.ThirdIncoming(sql,account,peer,Maintenance.Generation(sql,account)) :
+                    !Workspace.WaitingIncoming(sql,account,peer,Maintenance.Generation(sql,account),"third") :
                     sql.Id("SELECT 1 FROM ws_thread WHERE customer=$p0 AND account=$p1",customer,account)!=1)
                     throw Changed();
                 return new {available=true,phone=job.Phone,reason=""};
@@ -149,9 +153,10 @@ internal sealed partial class DeviceImport
     sealed partial class Job
     {
         (string Ticket,int Approval,string Connection,string Owner)? thirdGrant;
-        internal bool ThirdOnline=>Primary && Role=="third" && Background && !Restoring && phase=="online" &&
+        internal bool PrivateOnline=>Primary && Background && !Restoring && phase=="online" &&
             access.Archive && !access.Paused && access.Phone==Phone && !AutoRead &&
             direct is {Status:"WORKING",ArchiveWaiting:false,Connection.Length:>0} && direct.Me==Phone;
+        internal bool ThirdOnline=>Role=="third" && PrivateOnline;
         internal bool ThirdGranted=>send && ThirdOnline && thirdGrant==(Ticket,ApprovalVersion,direct!.Connection,Phone);
 
         internal void GrantThird(ModuleDb sql,JsonElement args)
