@@ -18,7 +18,9 @@ const fields=[
 ]
 const editLimits={name:25,about:139}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-const editLabels={name:'名称',about:'简介'}
+const editLabels={name:'名称',about:'简介',profile:'头像可见范围',status:'简介可见范围'}
+const visibility=key=>key==='profile'||key==='status'
+const choices=['all','contacts','none']
 const invalidInput=/[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff\ud800-\udfff]/u
 const unknown='提交结果不明或超时。请刷新并核对当前资料，不会自动重试。'
 const issues={
@@ -41,6 +43,10 @@ function Profile({device}){
   const ready=phase==='online'&&engine==='baileys'
   const identity={role,account,generation,connection,approval}
   const field=edit?.field,preview=edit?.preview
+  const privacy=visibility(field)
+  const displayed=key=>visibility(key)?state.privacy?.[key]:state[key]
+  const remember=actual=>show(prev=>privacy?
+    {...prev,privacy:{...prev.privacy,[field]:actual}}:{...prev,[field]:actual})
   const value=edit?.raw.trim()??''
   const count=[...value].length
   const invalid=edit&&(invalidInput.test(edit.raw)?'不能包含换行或控制字符':
@@ -93,7 +99,7 @@ function Profile({device}){
   function begin(key){
     if(locked||edit)return
     notify(null)
-    update({field:key,raw:state[key]})
+    update({field:key,raw:displayed(key)})
   }
   function cancelEdit(){
     if(busy)return
@@ -106,7 +112,7 @@ function Profile({device}){
   async function run(op){
     if(locked||!edit||operation.current?.running)return
     const commit=op==='commit'
-    if(commit?(!preview||preview.token!==operation.current?.token):(preview||invalid||state[field]===value))return
+    if(commit?(!preview||preview.token!==operation.current?.token):(preview||invalid||displayed(field)===value))return
     const task=operation.current={op,running:true}
     setBusy(op)
     notify(null)
@@ -130,12 +136,18 @@ function Profile({device}){
         if(!result.token||result.value!==value||typeof result.before!=='string')throw Error('请重新预览。')
         task.token=result.token
         task.request=''
-        show(prev=>({...prev,[field]:result.before}))
+        if(privacy&&result.before!==displayed(field)){
+          discard()
+          update(null)
+          notify({text:issues.stale,blocked:true})
+          return
+        }
+        remember(result.before)
         update({...edit,preview:result})
         return
       }
-      const actual=result[field]
-      if(typeof actual==='string')show(prev=>({...prev,[field]:actual}))
+      const actual=privacy?result.audience:result[field]
+      if(typeof actual==='string')remember(actual)
       update(null)
       if(result.result==='verified'&&actual===value&&result.after===value)
         notify({text:(field==='name'?'公开名称':editLabels[field])+'已更新，并已重新读取核对。'})
@@ -156,7 +168,8 @@ function Profile({device}){
   const photo=/^data:image\/(jpeg|png|webp);base64,/.test(state?.photo)?state.photo:''
   const name=state?.name||boxNames[role]+' '+account
   const available=ready&&state&&!state.failed
-  const pencil=key=>available&&!edit&&typeof state[key]==='string'&&(key==='about'||state[key])?
+  const pencil=key=>available&&!edit&&typeof displayed(key)==='string'&&
+    (visibility(key)?choices.includes(displayed(key)):key==='about'||state[key])?
     <button type="button" class="icon" aria-label={'修改'+editLabels[key]} title={'修改 WhatsApp '+editLabels[key]}
       disabled={locked} onClick={()=>begin(key)}><Pencil/></button>:null
   return <>
@@ -178,25 +191,34 @@ function Profile({device}){
             <strong>确认修改 WhatsApp {editLabels[field]}</strong>
             <p>{boxNames[role]} · {account} · <bdi>{preview.phone}</bdi></p>
             <dl>
-              <div><dt>当前{editLabels[field]}</dt><dd><bdi>{preview.before||'未填写'}</bdi></dd></div>
-              <div><dt>新{editLabels[field]}</dt><dd><bdi>{preview.value||'清空简介'}</bdi></dd></div>
+              <div><dt>当前{editLabels[field]}</dt><dd><bdi>{privacy?audience[preview.before]:preview.before||'未填写'}</bdi></dd></div>
+              <div><dt>新{editLabels[field]}</dt><dd><bdi>{privacy?audience[preview.value]:preview.value||'清空简介'}</bdi></dd></div>
             </dl>
-            <p>改动会同步到该 WhatsApp 账号，本机备注保持不变。</p>
+            <p>{privacy?'修改会同步到该 WhatsApp 账号的所有设备。'+
+              (value==='all'?'所有人都将可以看到你的'+(field==='profile'?'头像。':'简介。'):''):
+              '改动会同步到该 WhatsApp 账号，本机备注保持不变。'}</p>
             <div class="own-actions">
               <button type="button" class="btn" disabled={!!busy} onClick={cancelEdit}>取消修改</button>
               <button type="button" class="btn primary" disabled={!!busy} onClick={()=>run('commit')}>确认提交</button>
             </div>
           </div>:<>
+            {privacy?<label class="own-field"><span>谁可以看到我的{field==='profile'?'头像':'简介'}</span>
+              <select class="control" ref={input} value={value} disabled={!!busy}
+                aria-label={'新的'+editLabels[field]} onChange={e=>{notify(null);update({field,raw:e.currentTarget.value})}}>
+                {choices.map(key=><option key={key} value={key}>{audience[key]}</option>)}
+              </select>
+            </label>:<>
             <label class="own-field"><span>新的 WhatsApp {editLabels[field]}</span>
               <input ref={input} class="control" dir="auto" aria-label={'新的 WhatsApp '+editLabels[field]}
                 aria-invalid={!!invalid} aria-describedby="own-hint" value={edit.raw} disabled={!!busy}
                 onInput={e=>{notify(null);update({field,raw:e.currentTarget.value})}}/>
             </label>
             <small id="own-hint">{invalid||(field==='about'&&!value?'将清空简介':'对外显示的'+editLabels[field])} · {count}/{editLimits[field]}</small>
+            </>}
             <div class="own-actions">
               <button type="button" class="btn" disabled={!!busy} onClick={cancelEdit}>取消修改</button>
               <button type="button" class="btn primary" aria-label={'预览'+editLabels[field]+'修改'}
-                disabled={locked||!!invalid||value===state[field]} onClick={()=>run('preview')}>预览修改</button>
+                disabled={locked||!!invalid||value===displayed(field)} onClick={()=>run('preview')}>预览修改</button>
             </div>
           </>}
           {busy&&<p role="status">{busy==='preview'?'正在核对当前资料…':'正在提交并核对结果…'}</p>}
@@ -207,9 +229,10 @@ function Profile({device}){
         <section><h4><Lock/>WhatsApp 隐私</h4>
           <dl>{fields.map(([key,label,map])=>{
             const val=state.privacy?.[key]
-            return <div key={key}><dt>{label}</dt><dd>{Object.hasOwn(map,val)?map[val]:'未提供'}</dd></div>
+            return <div key={key}><dt>{label}</dt><dd class="own-line">{Object.hasOwn(map,val)?map[val]:'未提供'}
+              {visibility(key)&&pencil(key)}</dd></div>
           })}</dl>
-          <p>隐私范围请在手机「设置」里的「隐私」调整，然后在这里刷新。</p>
+          <p>联系人例外及其他隐私选项请在手机「设置」里的「隐私」调整，然后在这里刷新。</p>
         </section>
       </>}
   </>

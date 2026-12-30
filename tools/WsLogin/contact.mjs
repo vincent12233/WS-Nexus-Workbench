@@ -2,7 +2,29 @@ const address=phone=>phone.slice(1)+'@s.whatsapp.net';
 const number=jid=>/^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1];
 const label=value=>typeof value==='string' && value.length<=256 ? value.replace(/[\0-\x1f\x7f]/g,' ').trim() : '';
 const selfLimits={name:25,about:139};
-const selfFields=new Set(Object.keys(selfLimits));
+const audiences=new Set(['profile','status']);
+const audienceValues=new Set(['all','contacts','none']);
+const selfFields=new Set([...Object.keys(selfLimits),...audiences]);
+
+// Query directly so a profile refresh never replaces the SDK's receipt cache.
+// Ignore duplicate, missing or malformed categories; never project exception lists.
+async function privacySettings(socket,field){
+    const result=await socket.query({tag:'iq',attrs:{xmlns:'privacy',to:'@s.whatsapp.net',type:'get'},
+        content:[{tag:'privacy',attrs:{}}]});
+    const groups=result?.content?.filter(x=>x?.tag==='privacy');
+    if(result?.attrs?.type==='error'||groups?.length!==1 || !Array.isArray(groups[0].content))return {};
+    const prefs={},items=groups[0].content;
+    for(const key of field?[field]:['last','online','profile','status','readreceipts','groupadd']){
+        const rows=items.filter(x=>x?.tag==='category' && x.attrs?.name===key);
+        if(rows.length!==1)continue;
+        const {attrs:{value},content}=rows[0];
+        if(audiences.has(key)){
+            if(value==='contact_blacklist')prefs[key]=value;
+            else if(audienceValues.has(value) && (content==null || Array.isArray(content)&&!content.length))prefs[key]=value;
+        }else if(['all','contacts','contact_blacklist','none','match_last_seen'].includes(value))prefs[key]=value;
+    }
+    return prefs;
+}
 const loneSurrogate=value=>{
     for(let i=0;i<value.length;i++){
         const code=value.charCodeAt(i);
@@ -13,9 +35,10 @@ const loneSurrogate=value=>{
     }
     return false;
 };
-// Normalize only the two fields the owner may edit. The value shown in the
+// Validate the two text fields and exact audience choices. The value shown in the
 // preview is exactly the value handed to the SDK after this check.
 export function selfValue(field,value){
+    if(audiences.has(field))return audienceValues.has(value)?value:undefined;
     if(!selfFields.has(field) || typeof value!=='string' || value.length>1024)return;
     if(/[\0-\x1f\x7f-\x9f\u2028\u2029\ufeff]/.test(value) || loneSurrogate(value))return;
     const text=value.trim();
@@ -73,16 +96,8 @@ export function ownProfile(socket,{connectionId,active,identity,emit,timeouts={}
                 const data=await portraitData(socket,phone,signal,true,allowed);
                 if(allowed())fields.data=data;
             }else if(type==='privacy'){
-                const result=await socket.query({tag:'iq',attrs:{xmlns:'privacy',to:'s.whatsapp.net',type:'get'},
-                    content:[{tag:'privacy',attrs:{}}]});
-                if(!allowed())return;
-                const items=result?.content?.find(x=>x.tag==='privacy')?.content;
-                if(!Array.isArray(items))return;
-                for(const item of items){
-                    const {name,value}=item?.attrs??{};
-                    if(item?.tag==='category' && ['last','online','profile','status','readreceipts','groupadd'].includes(name) &&
-                        ['all','contacts','contact_blacklist','none','match_last_seen'].includes(value))fields.privacy[name]=value;
-                }
+                const prefs=await privacySettings(socket,cmd.field);
+                if(allowed())fields.privacy=prefs;
             }else{
                 const rows=await socket.fetchStatus(jid);
                 if(!allowed() || !Array.isArray(rows))return;
@@ -91,7 +106,8 @@ export function ownProfile(socket,{connectionId,active,identity,emit,timeouts={}
             }
         }
         // A missing photo or unavailable privacy category must not hide the other fields.
-        const categories=cmd.field===undefined?['photo','about','privacy']:cmd.field==='about'?['about']:[];
+        const categories=cmd.field===undefined?['photo','about','privacy']:cmd.field==='about'?['about']:
+            audiences.has(cmd.field)?['privacy']:[];
         return Promise.allSettled(categories.map(read)).then(finish);
     };
 
@@ -103,11 +119,19 @@ export function ownProfile(socket,{connectionId,active,identity,emit,timeouts={}
     function requestSelfEdit(cmd){
         const {request}=cmd;
         if(cmd.connectionId!==connectionId || typeof request!=='string' || !/^[a-f0-9]{32}$/.test(request))return;
+        if(cmd.cancel===true){
+            if(editing?.request===request && !editing.writing){
+                editing.settled=true;
+                editing=null;
+            }
+            return;
+        }
         if(cmd.phone!==undefined || cmd.jid!==undefined || cmd.id!==undefined || !active())return;
         const {phone}=identity();
         if(!/^\+[1-9]\d{6,14}$/.test(phone))return;
         const field=cmd.field,before=cmd.before,value=selfValue(field,cmd.value);
-        if(!selfFields.has(field) || typeof before!=='string' || before.length>(field==='name'?256:512) || value===undefined){
+        if(!selfFields.has(field) || audiences.has(field) && !audienceValues.has(before) ||
+            typeof before!=='string' || before.length>(field==='name'?256:512) || value===undefined){
             emit('desktop-self-edit',{request,phone,field,result:'invalid'});
             return;
         }
@@ -134,39 +158,42 @@ export function ownProfile(socket,{connectionId,active,identity,emit,timeouts={}
             if(!same())return;
             emit('desktop-self-edit',{request,phone,field,before,value,result,...extra});
         }
-        function statusWithin(ms){
+        function currentWithin(ms){
             return new Promise(resolve=>{
                 let done=false;
                 const settle=value=>{if(!done){done=true;clearTimeout(wait);resolve(value);}};
                 const wait=setTimeout(()=>settle({timeout:true}),ms);
                 try{
-                    Promise.resolve(socket.fetchStatus(jid)).then(
-                        rows=>settle(Array.isArray(rows)?{rows}:{unavailable:true}),
+                    const privacy=audiences.has(field);
+                    Promise.resolve(privacy?privacySettings(socket,field):socket.fetchStatus(jid)).then(
+                        data=>settle({current:privacy?data[field]:Array.isArray(data)?ownAbout(data,phone):undefined}),
                         ()=>settle({unavailable:true}));
                 }catch{settle({unavailable:true});}
             });
         }
         return (async()=>{
             try{
+                const method={name:'updateProfileName',about:'updateProfileStatus',
+                    profile:'updateProfilePicturePrivacy',status:'updateStatusPrivacy'}[field];
+                if(typeof socket[method]!=='function'){finish('unavailable');return;}
                 if(field==='name'){
-                    if(typeof socket.updateProfileName!=='function'){finish('unavailable');return;}
                     const current=label(identity().name);
                     if(!current){finish('unavailable');return;}
                     if(current!==before){finish('stale',{current});return;}
                 }else{
-                    if(typeof socket.updateProfileStatus!=='function'){finish('unavailable');return;}
-                    const read=await statusWithin(aboutTimeout);
+                    const read=await currentWithin(aboutTimeout);
                     if(operation.settled)return;
                     if(read.timeout || read.unavailable){finish('unavailable');return;}
-                    const current=ownAbout(read.rows,phone);
-                    if(current===undefined){finish('unavailable');return;}
+                    const current=read.current;
+                    if(current===undefined || audiences.has(field) && !audienceValues.has(current)){finish('unavailable');return;}
                     if(current!==before){finish('stale',{current});return;}
                 }
                 if(operation.settled)return;
                 if(!same()){finish('uncertain',{reason:'disconnected'});return;}
                 let update;
                 try{
-                    update=field==='name'?socket.updateProfileName(value):socket.updateProfileStatus(value);
+                    operation.writing=true;
+                    update=socket[method](value);
                 }catch{finish('uncertain',{reason:'error'});return;}
                 if(!update || typeof update.then!=='function'){finish('uncertain',{reason:'error'});return;}
                 // A timeout isn't a cancellation. Do not let a second write

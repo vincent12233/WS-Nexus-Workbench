@@ -16,6 +16,8 @@
 .own-panel dl { display:grid; gap:9px; margin:0 }
 .own-panel dl>div { display:flex; justify-content:space-between; gap:12px }
 .own-panel dd { margin:0; color:var(--quiet); text-align:end }
+.own-panel dl>div { align-items:center }
+.own-panel dd.own-line { justify-content:flex-end; gap:4px }
 .own-panel .link { justify-self:start }
 .own-panel .own-settings { flex-wrap:wrap; padding:13px; border-radius:12px; background:color-mix(in srgb,var(--accent) 7%,transparent); color:var(--ink); text-align:start }
 .own-panel .own-settings:hover { box-shadow:inset 0 0 0 1px var(--accent) }

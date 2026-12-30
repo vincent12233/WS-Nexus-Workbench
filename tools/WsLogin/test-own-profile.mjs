@@ -17,6 +17,7 @@ function setup(){
         async query({attrs}){
             assert.equal(attrs.type,'get');
             assert.equal(attrs.xmlns,'privacy');
+            assert.equal(attrs.to,'@s.whatsapp.net');
             calls.push(['privacy']);
             return {content:[{tag:'privacy',content:[
                 {tag:'category',attrs:{name:'last',value:'none'}},
@@ -29,6 +30,74 @@ function setup(){
         identity:()=>current,emit:(state,packet)=>replies.push({state,...packet})});
     return {replies,calls,request,socket,set:value=>{current=value;}};
 }
+
+const category=(name,value)=>({tag:'category',attrs:{name,value}});
+const prefs=(...content)=>({content:[{tag:'privacy',content}]});
+const edit=(field,before,value)=>({...cmd,action:'desktop-self-edit',field,before,value});
+
+test('only a fresh unambiguous audience can be changed, without contact exceptions or stale replies',async()=>{
+    for(const response of [prefs(),prefs(category('profile','contact_blacklist')),
+        prefs(category('profile','none'),category('profile','contacts')),
+        prefs({...category('profile','contacts'),content:[{tag:'user'}]}),
+        prefs(category('profile','contacts'),category('profile','contacts')),
+        prefs(category('profile','unknown')),prefs(category('status','contacts'))]){
+        const {socket,request,replies}=setup();
+        let updates=0;
+        socket.query=async()=>response;
+        socket.updateProfilePicturePrivacy=async()=>{updates++;};
+        await request(edit('profile','contacts','all'));
+        assert.equal(updates,0);
+        assert.equal(replies[0]?.result,'unavailable');
+    }
+    const {socket,request,replies}=setup();
+    socket.query=async()=>prefs(category('profile','none'));
+    const changes=[];
+    socket.updateProfilePicturePrivacy=async value=>changes.push(value);
+    await request(edit('profile','contacts','all'));
+    assert.equal(replies[0]?.result,'stale');
+    for(const bad of [edit('last','none','all'),edit('profile','none','contact_blacklist'),
+        edit('status','contact_blacklist','none'),edit('profile','none',' all'),edit('readreceipts','none','all')]){
+        await request(bad);
+        assert.equal(replies.at(-1).result,'invalid');
+    }
+    assert.deepEqual(changes,[]);
+});
+
+test('account-level photo and about audiences use their respective SDK setters and freshly read values',async()=>{
+    for(const [field,value] of [['profile','none'],['status','all'],['status','none']]){
+        const {socket,request,replies,calls}=setup();
+        let current='contacts';
+        socket.query=async ({attrs})=>{
+            calls.push(attrs.type);
+            return prefs(category(field,current),category('last','all'));
+        };
+        socket.updateProfilePicturePrivacy=async v=>{calls.push(['profile',v]);current=v;};
+        socket.updateStatusPrivacy=async v=>{calls.push(['status',v]);current=v;};
+        await request({...cmd,field});
+        assert.deepEqual(replies[0]?.privacy,{[field]:current});
+        await request(edit(field,current,value));
+        assert.equal(replies[1]?.result,'accepted');
+        await request({...cmd,field});
+        assert.deepEqual(replies[2]?.privacy,{[field]:value});
+        assert.deepEqual(calls,['get','get',[field,value],'get']);
+    }
+});
+
+test('an audience change must not reach the SDK after disconnect, cancellation or owner switch',async()=>{
+    for(const action of ['cancel','disconnect','switch']){
+        const {socket,request,set,replies}=setup();
+        let release,writes=0;
+        socket.query=()=>new Promise(resolve=>{release=resolve;});
+        socket.updateStatusPrivacy=async()=>{writes++;};
+        const pending=request(edit('status','contacts','all'));
+        if(action==='cancel')request({...cmd,action:'desktop-self-edit',cancel:true});
+        else set(action==='switch'?{phone:'+12025550155'}:null);
+        release(prefs(category('status','contacts')));
+        await pending;
+        assert.equal(writes,0);
+        assert.deepEqual(replies,[]);
+    }
+});
 
 test('profile reads use the owner only and whitelist privacy keys and values',async()=>{
     const {request,replies,calls}=setup();

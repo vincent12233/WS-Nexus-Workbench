@@ -5,7 +5,13 @@ namespace Nexus;
 
 internal sealed record SelfProfile(string Phone,string Name,string? About,string Photo,Dictionary<string,string> Privacy)
 {
-    internal string? Read(string field)=>field=="about"?About:Name.Length>0?Name:null;
+    internal string? Read(string field)=>field switch
+    {
+        "name"=>Name.Length>0?Name:null,
+        "about"=>About,
+        "profile" or "status" when Privacy.TryGetValue(field,out var value) && value is "all" or "contacts" or "none"=>value,
+        _=>null
+    };
 }
 internal sealed record SelfEditAck(string Result,string Reason,string Field,string Before,string After);
 
@@ -14,7 +20,7 @@ internal sealed partial class DeviceImport
     sealed record PreviewSelfResult(int Generation,int Approval,string Connection,string Field,string Before,
         string After,string Phone,string Name,string? About);
     sealed record SelfEditResult(string Result,string Reason,string Field,string Before,string After,
-        string? Name,string? About,string Phone);
+        string? Name,string? About,string Phone,string? Audience=null);
     sealed record SelfPreview(string Id,Job Owner,int Generation,int Approval,string Connection,string Phone,
         string Field,string Before,string After,long Expires);
     sealed record SelfLookup(string Id,Job Owner,int Approval,CancellationTokenSource Cancel,Task<SelfProfile> Result);
@@ -50,7 +56,9 @@ internal sealed partial class DeviceImport
 
     static string SelfValue(string field,string value)
     {
-        if(field is not ("name" or "about"))throw new ArgumentException("只能修改本人的名称或简介。");
+        if(field is "profile" or "status")
+            return value is "all" or "contacts" or "none"?value:throw new ArgumentException("请选择有效的可见范围。");
+        if(field is not ("name" or "about"))throw new ArgumentException("不支持修改这项账号资料。");
         if(value.Length>1024)throw new ArgumentException("名称或简介过长。");
         for(int i=0;i<value.Length;i++)
         {
@@ -126,7 +134,7 @@ internal sealed partial class DeviceImport
             return EditResult(preview,"uncertain","changed");
         string? current=after.Read(preview.Field);
         return new SelfEditResult(current==preview.After?"verified":"unconfirmed","",preview.Field,preview.Before,
-            preview.After,after.Name,after.About,after.Phone);
+            preview.After,after.Name,after.About,after.Phone,preview.Field is "profile" or "status"?current:null);
     }
 
     void StartSelfEdit(Job job,SelfEditOperation operation)
@@ -196,7 +204,8 @@ internal sealed partial class DeviceImport
                     result=new SelfEditResult("uncertain","changed",result.Field,result.Before,result.After,
                         result.Name,result.About,result.Phone);
                 return new {request=pending.Id,done=true,result=result.Result,reason=result.Reason,field=result.Field,
-                    before=result.Before,after=result.After,name=result.Name,about=result.About,phone=result.Phone};
+                    before=result.Before,after=result.After,name=result.Name,about=result.About,phone=result.Phone,
+                    audience=result.Audience};
             }
             finally {pending.Cancel.Dispose();}
         }
@@ -384,6 +393,14 @@ internal sealed partial class DirectClient
             string reason=data.Text("reason",20);
             if(reason is not ("timeout" or "disconnected" or "error" or "nochange"))reason="";
             return new SelfEditAck(result,reason,field,before,value);
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested)
+        {
+            // Withdraw an in-flight check only. A submitted update cannot be recalled.
+            if(Connection==connectionId && !stop.IsCancellationRequested)
+                try {await Write(new {action="desktop-self-edit",connectionId,request,cancel=true},connectionId,stop.Token);}
+                catch(Exception ex) when(ex is IOException or OperationCanceledException or InvalidOperationException) { }
+            throw;
         }
         finally {Interlocked.CompareExchange(ref selfEditRequest,null,item);}
     }

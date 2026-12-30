@@ -343,12 +343,15 @@ export default function makeSocket(config){
         ev.emit('connection.update',{connection:'open'});
     });
     let ownerAbout='Before';
+    const ownerVisibility={profile:'contacts',status:'none'};
     return {ev,ws,get user(){return config.auth.creds.me;},
         async fetchStatus(id){
             if(id!=='12025550199@s.whatsapp.net')throw Error('not the owner');
             return [{id,status:{status:ownerAbout}}];
         },
         async updateProfileStatus(value){ownerAbout=value;mark('owner-about-write')},
+        async updateProfilePicturePrivacy(value){ownerVisibility.profile=value;mark('profile-visibility')},
+        async updateStatusPrivacy(value){ownerVisibility.status=value;mark('about-visibility')},
         end(error){if(error){mark('retry-unacked');trigger('reconnect');}},signalRepository:{lidMapping:{getLIDForPN:async jid=>{
             if(jid!=='12025550883@s.whatsapp.net')return '33@lid';
             mark('waiting-pn');await new Promise(r=>{release=r});
@@ -430,6 +433,12 @@ export default function makeSocket(config){
         });
         return session;
     },async query(node){
+        if(node.attrs?.xmlns==='privacy' && node.attrs.type==='get'){
+            if(node.attrs.to!=='@s.whatsapp.net')throw Error('wrong privacy destination');
+            mark('visibility-read');
+            return {content:[{tag:'privacy',content:Object.entries(ownerVisibility).map(([name,value])=>
+                ({tag:'category',attrs:{name,value}}))}]};
+        }
         if(node.attrs.xmlns==='w:sync:app:state'){
             if(node.attrs.to!=='@s.whatsapp.net')mark('incorrect-archive-jid');
             mark('archive-query');
@@ -631,6 +640,20 @@ test('private and group chat profiles can re-read a single confirmed owner edit 
         write({...edit,request:'6'.repeat(32)});
         assert.equal((await until('desktop-self-edit')).result,'stale');
         assert.equal(calls.filter(x=>x==='owner-about-write').length,1);
+    }
+});
+
+test('both chat pipes edit only the selected audience and avoid the receipt privacy cache',{timeout:12000},async t=>{
+    for(const type of ['private',true]){
+        const {until,write,calls}=await run(t,type);
+        for(const [field,before,value] of [['profile','contacts','none'],['status','none','contacts']]){
+            write({action:'desktop-self-edit',request:'a'.repeat(32),field,before,value});
+            assert.equal((await until('desktop-self-edit')).result,'accepted');
+            write({action:'desktop-self',field,request:'b'.repeat(32)});
+            assert.deepEqual((await until('desktop-self')).privacy,{[field]:value});
+        }
+        assert.deepEqual(calls.filter(x=>x.includes('visibility')||x==='privacy-refresh'||x==='owner-about-write'),
+            ['visibility-read','profile-visibility','visibility-read','visibility-read','about-visibility','visibility-read']);
     }
 });
 

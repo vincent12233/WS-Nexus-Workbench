@@ -1,4 +1,4 @@
-"""Four direct accounts edit only their own name/about after a fresh, explicit preview."""
+"""Four direct accounts edit only their own profile and visibility after a fresh preview."""
 import json
 from tempfile import TemporaryDirectory
 from shutil import which
@@ -22,16 +22,18 @@ HELPER = SCRIPT.replace("assert.equal(q.connectionId,connectionId)", """
         assert(!q.phone && !q.jid && !q.id)
         if(q.cancel)continue
         const selfFile=path('self-state')
-        const self={name:'User-'+phone.slice(-2),about:'About-'+phone.slice(-2)}
+        const self={name:'User-'+phone.slice(-2),about:'About-'+phone.slice(-2),profile:'contacts',status:'none'}
         if(existsSync(selfFile))Object.assign(self,JSON.parse(readFileSync(selfFile)))
         const about=existsSync(path('no-about')) || q.field==='name' ? undefined : self.about
-        emit('desktop-self',{request:q.request,phone,name:self.name,about,data:'',privacy:{last:'none'}})
+        const privacy={last:'none',profile:self.profile,status:self.status,online:'all',groupadd:'contacts',readreceipts:'all'}
+        emit('desktop-self',{request:q.request,phone,name:self.name,about,data:'',privacy})
         continue
     }
     if(q.action==='desktop-self-edit'){
         assert(!q.phone && !q.jid && !q.id)
         const selfFile=path('self-state')
-        const readSelf=()=>{const s={name:'User-'+phone.slice(-2),about:'About-'+phone.slice(-2)};
+        if(q.cancel)continue
+        const readSelf=()=>{const s={name:'User-'+phone.slice(-2),about:'About-'+phone.slice(-2),profile:'contacts',status:'none'};
             if(existsSync(selfFile))Object.assign(s,JSON.parse(readFileSync(selfFile)));return s;}
         if(existsSync(path('hold-edit'))){
             writeFileSync(path('held-edit'),JSON.stringify({request:q.request,field:q.field,
@@ -354,6 +356,63 @@ def run(context, runtime, home):
                 file.unlink()
         current["T"]["name"] = "Late-T"
 
+        # Privacy is per account. Verify the localised scope and the actual device command.
+        def audience_preview(c, field, old, new):
+            title = "头像可见范围" if field == "profile" else "简介可见范围"
+            labels = {"none": "无人", "contacts": "我的联系人", "all": "所有人"}
+            panel.get_by_role("button", name="修改" + title, exact=True).click()
+            control = panel.get_by_label("新的" + title)
+            expect(control).to_have_value(old)
+            control.select_option(new)
+            count = len(edits(c))
+            panel.get_by_role("button", name="预览" + title + "修改").click()
+            box = panel.get_by_role("group", name="修改预览")
+            expect(box).to_contain_text(phones[c])
+            expect(box.locator("dd").first).to_have_text(labels[old])
+            expect(box.locator("dd").last).to_have_text(labels[new])
+            assert len(edits(c)) == count
+            return box, count
+
+        for c, field, old, new in [('A','profile','contacts','all'), ('T','status','none','contacts'),
+                                    ('S','profile','contacts','none'), ('V','status','none','all')]:
+            choose(c)
+            expect(panel.locator("h3")).to_have_text(current[c]["name"])
+            before_visibility = state(c)
+            box, count = audience_preview(c, field, old, new)
+            if c == 'A':
+                expect(box).to_contain_text('所有人都将可以看到你的头像')
+                if shots:
+                    page.screenshot(path=shots/"privacy-preview.png", animations="disabled")
+                page.set_viewport_size(dict(width=390, height=720))
+                box.scroll_into_view_if_needed()
+                assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                page.set_viewport_size(dict(width=1500, height=950))
+            box.get_by_role("button", name="确认提交").click()
+            expect(panel.locator(".own-notice")).to_contain_text("可见范围已更新")
+            check_command(c, field, old, new, count + 1)
+            assert state(c)[field] == new
+            for key in ("name", "about"):
+                assert state(c)[key] == before_visibility[key]
+            if c == "S" and shots:
+                page.screenshot(path=shots/"privacy-result.png", animations="disabled")
+
+        choose("A")
+        box, count = audience_preview("A", "profile", "all", "none")
+        set_state("A", profile="contact_blacklist")
+        box.get_by_role("button", name="确认提交").click()
+        expect(panel.get_by_role("alert")).to_contain_text("本次未提交")
+        assert len(edits("A")) == count
+        panel.get_by_role("button", name="刷新本人资料").click()
+        expect(panel).to_contain_text("我的联系人（有例外）")
+        expect(panel.get_by_label("修改头像可见范围")).to_have_count(0)
+        for field, value in [('readreceipts','none'), ('profile','contact_blacklist'), ('status','invalid')]:
+            args = identity | dict(op="preview", field=field, value=value)
+            assert page.evaluate("args=>window.audit({action:'workbench.selfEdit',args})", args).get("error")
+        box, count = audience_preview("A", "status", "none", "all")
+        choose("T")
+        expect(panel.get_by_role("group", name="修改预览")).to_have_count(0)
+        assert len(edits("A")) == count
+
         # A disconnect removes the preview, discards late work, and needs a new preview.
         choose("V")
         old = current["V"]["about"]
@@ -383,4 +442,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=which("chromium"))
         run(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), runtime, home)
         browser.close()
-    print("PASS four accounts edit own name/about with preview, stale/unknown protection, switch and disconnect")
+    print("PASS four accounts edit own profile and audiences, exceptions, preview, stale/unknown, switch and disconnect")
