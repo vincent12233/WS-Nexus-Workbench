@@ -13,6 +13,7 @@ from device_direct import temporary_device, until
 from device_history import HistoryDevice
 from direct_groups import bind
 from quick_pairing import SCRIPT
+from search_stability import hold, release
 from workbench_modes import workbench
 
 OWNERS = {"A": "+12025550201", "B": "+12025550202"}
@@ -252,6 +253,19 @@ def check(context, home, runtime):
 
         devices["A"].private("请补发报价", key="NOTICE-A", at=int(time()))
         unread("A")
+        # A click on A waits for B's draft. Choosing B again while the reply
+        # is in flight must cancel the switch, not open A and clear its unread.
+        hold(page, "workspace.draft", None)
+        draft.fill("继续留在助理 B")
+        tab("A").click()
+        expect(page.locator("body")).to_have_attribute("data-search-held", "true")
+        expect(account).to_have_value("assistant/B")
+        tab("B").click()
+        release(page)
+        expect(account).to_have_value("assistant/B", timeout=2000)
+        expect(draft).to_have_value("继续留在助理 B", timeout=2000)
+        unread("A")
+        assert page.evaluate("window.inspectInbox('desk.options', {restoreInbox:true})")["options"]["directInbox"] == saved
         all_unread = desk.get_by_role("button", name="全部未读", exact=True)
         back = desk.get_by_role("button", name="返回原会话", exact=True)
         page.evaluate("window.failDraft=true")

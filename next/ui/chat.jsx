@@ -2989,6 +2989,8 @@ function ChatInbox(props) {
   },[props.connections.rows,visibleAccount,role,current,unlinked,roomId,paused,privateBox,returnInbox])
   function switchAccount(row){
     if(row.role===role&&filters.account===row.account){
+      // Choosing to stay supersedes any switch waiting for a draft write.
+      navigation.current++
       setDrawer('')
       return
     }
@@ -3039,14 +3041,15 @@ function ChatInbox(props) {
     window.dispatchEvent(new CustomEvent('nexus-save-drafts',{detail:drafts}))
     if(!drafts.some(Boolean))return move()
     const cancel=()=>{navigation.current++}
-    window.addEventListener('input',cancel)
+    // Search starts a save from an input handler. Only later edits cancel it.
+    window.addEventListener('input',cancel,true)
     try{
       const saved=await Promise.all(drafts)
       if(token!==navigation.current||document.querySelector('dialog[open]'))return
       if(saved.includes(false)){props.notify('草稿未保存，请先核对当前会话。');return}
       move()
     }catch(e){props.notify(e.message)}
-    finally{window.removeEventListener('input',cancel)}
+    finally{window.removeEventListener('input',cancel,true)}
   }
   function switchChannel(key){
     afterDraftSave(()=>switchTo(key,''))
@@ -3254,7 +3257,8 @@ function ChatInbox(props) {
       return
     }
     if(!change.limit){
-      clearSelection()
+      // Refresh results immediately but retain an unsaved editor on failure.
+      afterDraftSave(clearSelection)
       feedScroll.current=0
     }
     setFilters(old=>({...old,limit:60,...change}))
