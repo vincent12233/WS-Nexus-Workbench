@@ -2164,7 +2164,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     </section>
     {drafts.dialog}
     {fileOpen&&drafts.file&&<Modal title={drafts.file.filename} close={()=>setFileOpen(false)}>
-      <Attachment {...identity} scope={fileScope} expectedFile={drafts.file.token}/>
+      <Attachment {...identity} scope={fileScope} expectedFile={drafts.file.token} review={direct&&history?.readOnly}/>
       {!waiting&&!reconciling&&<div class="form-actions"><button class="btn" disabled={!canRemove} onClick={removeAttachment}>从草稿移除附件</button></div>}
     </Modal>}
     {backfill.dialog}

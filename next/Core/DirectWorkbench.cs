@@ -138,12 +138,14 @@ internal static class DirectWorkbench
 
 public static partial class Workspace
 {
-    internal static bool DirectFileOwner(ModuleDb sql,JsonElement args,string peer)=>sql.Id("""
+    // A restore disables the receiver, but the still-bound owner may read the
+    // local draft. Never relax the owner or generation checks for a preview.
+    internal static bool DirectFileOwner(ModuleDb sql,JsonElement args,string peer,bool preview=false)=>sql.Id("""
         SELECT 1 FROM ws_thread t JOIN ws_customer c ON t.customer=c.id
         JOIN maintenance_account a ON a.code=t.account
         WHERE t.id=$p0 AND t.customer=$p1 AND t.account=$p2 AND a.generation=$p3 AND c.phone=$p4
-          AND a.role='assistant' AND a.enabled=1 AND a.binding<>'' AND c.archived=0
-        """,args.Int("threadId"),args.Int("customerId"),args.Text("account",30),args.Int("generation",-1),peer)==1;
+          AND a.role='assistant' AND (a.enabled=1 OR $p5) AND a.binding<>'' AND c.archived=0
+        """,args.Int("threadId"),args.Int("customerId"),args.Text("account",30),args.Int("generation",-1),peer,preview)==1;
 
     internal static void CheckDirectFile(string name,byte[]? bytes)
     {
@@ -178,7 +180,7 @@ public static partial class Workspace
         var sql=new ModuleDb(db,tx);
         string peer=args.Text("phone",24),token=args.Text("expectedFile",32);
         int thread=args.Int("threadId");
-        if(args.Text("role")!="assistant" || !DirectFileOwner(sql,args,peer) || args.Int("id")!=0 ||
+        if(args.Text("role")!="assistant" || !DirectFileOwner(sql,args,peer,preview:!attach&&!remove) || args.Int("id")!=0 ||
             args.Flag("waiting") || (attach?remove || !Assistant.CanReceiveMedia(sql,args.Text("account",30),peer):
             !Guid.TryParseExact(token,"N",out _)))throw Changed();
         object result;
