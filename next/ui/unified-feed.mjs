@@ -1,5 +1,13 @@
 import {taskKey} from './group-replies.mjs'
 
+// Phone numbers pasted from address books can contain full-width digits,
+// non-breaking spaces and typographic dashes. Keep literal name searches intact.
+export function privateSearchTerm(input){
+  const text=input.trim()
+  const number=text.replace(/[＋０-９]/g,c=>c.normalize('NFKC')).replace(/[\s().（）．－\u2010-\u2015\u2212-]/g,'')
+  return /^\+?\d+$/.test(number)?number:text
+}
+
 export const rowKey=row=>row.groupTask?taskKey(row):[row.account,row.local?'local':row.unlinked?'waiting':'thread',row.unlinked?row.phone:row.threadId||row.id].join('/')
 export const feedKey=row=>row.role+'/'+rowKey(row)
 

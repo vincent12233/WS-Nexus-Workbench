@@ -5,7 +5,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
 import {Messages,Settings,Radio,Search,ChevronRight,Pin,Crown,Columns,Support,Partner,RotateCcw,X} from './icons.js'
 import {call,trial} from './api.js'
 import {groupRow,reasonLabel} from './group-replies.mjs'
-import {unifiedFeed,feedKey,rowKey} from './unified-feed.mjs'
+import {unifiedFeed,feedKey,rowKey,privateSearchTerm} from './unified-feed.mjs'
 import {GroupPicture} from './group-picture.jsx'
 import {boxNames} from './data.js'
 import {receptionState,syncingHistory} from './reception-state.mjs'
@@ -208,7 +208,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   select.current=ready?onSelect:()=>{}
   useLayoutEffect(()=>{
     let live=true,busy=false,again=false,timer
-    const term=/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim()
+    const term=privateSearchTerm(query)
     async function read(key,cursor){
       const personal=key==='assistant'||key==='third'
       const args={role:key,account,query:personal?term:query.trim()}
@@ -378,7 +378,7 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
       do{
         again=false
         try{
-          const term=/^\+?[\d ().-]+$/.test(query.trim())?query.trim().replace(/[ ().-]/g,''):query.trim()
+          const term=privateSearchTerm(query)
           const data=tasks?await call('assistant.groupReplies',{role,account,query:query.trim(),offset:cursor[0],filter:taskFilter}):
             waitingOnly?await loadWaiting({role,account,query:term},cursor[0]):
             personal?await loadPrivate({account,role,recentFirst:true,includeLocal:role==='third',unreadOnly,query:term,category:''},snapshot.current,cursor):

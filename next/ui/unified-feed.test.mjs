@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {unifiedFeed,feedKey} from './unified-feed.mjs'
+import {unifiedFeed,feedKey,privateSearchTerm} from './unified-feed.mjs'
+
+test('pasted phone numbers keep the country prefix and leading zeroes',()=>{
+  for(const query of ['+1 (202) 555-0101','+1\u202f(202)\u00a0555\u20110101','＋１（２０２）５５５－０１０１'])
+    assert.equal(privateSearchTerm(query),'+12025550101')
+  assert.equal(privateSearchTerm(' ０９６ ０００.１９９９ '),'0960001999')
+})
+
+test('name punctuation and non-numeric queries never collapse into an empty search',()=>{
+  for(const query of ['---','()','+','A-1 (东区)','客户０１','ＡＢＣ','王·林','①','12+34','+1 ext. 2'])
+    assert.equal(privateSearchTerm(' '+query+' '),query)
+  assert.equal(privateSearchTerm('  '),'')
+})
 
 test('merge by recency, preserve accounts, skip overlaps and isolate errors',async()=>{
   const row=(last,account='A')=>({id:1,account,last})

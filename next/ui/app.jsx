@@ -572,7 +572,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       }}
       title={(status?label+' · '+status:label)+' · 拖动排序或 Alt + Shift + ↑ ↓'} aria-label={short[key]?label:'前往'+label} aria-description={status} onClick={()=>go(key)}>
       <Icon/><span class="full-label">{label}</span><span class="compact-label">{short[key]||label.slice(0,2)}</span>
-      {count>0&&<Badge variant="secondary">{key==='chat'?count:count>99?'99+':count}</Badge>}</button>
+      {count>0&&<Badge variant="secondary">{count>99&&(key!=='chat'||directChat)?'99+':count}</Badge>}</button>
   }
   const close=()=>setPanel('')
   function toggleDock(){

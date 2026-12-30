@@ -51,6 +51,7 @@ import { WebSwitch, WebWorkbench } from './web-workbench.jsx'
 import './chat.css'
 import './web-workbench.css'
 import {InboxBar,LiveBoard,UnifiedInbox,SendingBubble,useReadingPosition,useInboxKeys,intakeStamp} from './live-inbox.jsx'
+import {privateSearchTerm} from './unified-feed.mjs'
 import {useWaitingReplies} from './waiting-replies.jsx'
 import {GroupReplyActions} from './group-reply-actions.jsx'
 import './live-inbox.css'
@@ -624,8 +625,7 @@ function People({direct,role,firstPage,pendingReplies,login,expandScope,connecti
     }
   },[target])
   const waiting=category==='待关联'
-  const term=query.trim()
-  const params=useMemo(()=>({role,query:/^\+?[\d ().-]+$/.test(term)&&/\d/.test(term)?term.replace(/[ ().-]/g,''):term,category,account,listId,draftOnly,unreadOnly:onlyUnread,
+  const params=useMemo(()=>({role,query:privateSearchTerm(query),category,account,listId,draftOnly,unreadOnly:onlyUnread,
     replyOnly:kind==='reply',pending:kind==='review',page:offset}),[role,query,category,account,listId,draftOnly,onlyUnread,kind,offset])
   function selectCategory(value){
     change(value==='待关联'?{...allChats,category:value,query}:{category:value})
