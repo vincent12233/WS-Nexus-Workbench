@@ -126,7 +126,7 @@ def check(context, home, runtime):
             card.get_by_label("按成员角色筛选").select_option("admins")
             expect(people).to_have_count(2 if code=="S" else 1)
             card.get_by_role("button",name="群权限").click()
-            expect(card.locator(".group-perms")).to_contain_text("1 天")
+            expect(card.locator(".group-facts")).to_contain_text("1 天")
             expect(card.locator(".group-perms>div").first).to_contain_text("仅管理员" if code=="S" else "所有成员")
             if code=="S":
                 shot("group-permissions")

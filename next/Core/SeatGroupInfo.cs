@@ -4,9 +4,17 @@ using System.Text.RegularExpressions;
 
 namespace Nexus;
 
-// A read-only group snapshot for a support/VIP seat. It is filled only from
-// the seat's own paired account through DirectGroups. The monitor's roster,
-// events and profiles live in a separate pipeline and are never read here.
+internal sealed record GroupOwnerProfile(string Name,string Phone,string Username);
+internal sealed record GroupSettingsProfile(bool? Announce,bool? Restrict,bool? MemberAdd,bool? JoinApproval,
+    long? Ephemeral,bool Community,long? Created);
+internal sealed record GroupMemberProfile(string Phone,string Name,string Username,string Role,bool Self);
+internal sealed record GroupProfile(string Title,string Description,int MemberCount,bool Complete,
+    GroupOwnerProfile Owner,string MyRole,GroupSettingsProfile Settings,GroupMemberProfile[] Members);
+internal sealed record GroupEditAck(string Result,string Reason);
+
+// A group snapshot and narrowly scoped permission editor for a support/VIP
+// seat. Both are filled only from the seat's own paired account through
+// DirectGroups; the monitor's roster, events and profiles are never read here.
 internal static class SeatGroupInfo
 {
     const int MaxMembers=4096;
@@ -120,33 +128,244 @@ internal static class SeatGroupInfo
 
     // Only the open panel gets the validated projection. Never persist the
     // membership list, expose LIDs, or use these presentation roles as a grant.
-    internal static object View(JsonElement packet,string jid,string phone)
+    internal static GroupProfile View(JsonElement packet,string jid,string phone)
     {
         if(!GroupsCatalog.GroupId(jid) || Parse(packet,jid) is not {} info ||
            info.Self>=0 && info.Members[info.Self].Phone is {Length:>0} pn && pn!=phone)
             throw new InvalidOperationException("暂时无法核实群资料，请稍后刷新。");
         var owner=info.Members.FirstOrDefault(m=>m.Identity==info.Owner || info.OwnerPhone!="" && m.Phone==info.OwnerPhone);
-        return new {
-            info.Title,info.Description,info.MemberCount,info.Complete,
-            owner=new {name=owner.Name??"",phone=owner.Phone??info.OwnerPhone,username=owner.Username??""},
-            myRole=info.Self<0?"":info.Members[info.Self].Role,
-            settings=new {info.Announce,info.Restrict,info.MemberAdd,info.JoinApproval,info.Ephemeral,
-                community=info.Community!="",info.Created},
-            members=info.Members.Select((m,i)=>new {m.Phone,m.Name,m.Username,m.Role,self=i==info.Self}).ToArray()
-        };
+        return new GroupProfile(info.Title,info.Description,info.MemberCount,info.Complete,
+            new GroupOwnerProfile(owner.Name??"",owner.Phone??info.OwnerPhone,owner.Username??""),
+            info.Self<0?"":info.Members[info.Self].Role,
+            new GroupSettingsProfile(info.Announce,info.Restrict,info.MemberAdd,info.JoinApproval,info.Ephemeral,
+                info.Community!="",info.Created),
+            info.Members.Select((m,i)=>new GroupMemberProfile(m.Phone,m.Name,m.Username,m.Role,i==info.Self)).ToArray());
     }
 }
 
 internal sealed partial class DeviceImport
 {
-    sealed record GroupLookup(string Id,Job Owner,string Grant,int Approval,CancellationTokenSource Cancel,Task<object> Result);
+    sealed record GroupEditDraft(int GrantId,int Generation,int Approval,string Connection,string Grant,
+        string Jid,string Field,bool Before,bool After,string Role,string Title,string Phone);
+    sealed record GroupEditPreview(string Id,Job Owner,int GrantId,int Generation,int Approval,string Connection,
+        string Grant,string Jid,string Field,bool Before,bool After,string Role,string Title,string Phone,long Expires);
+    sealed record GroupEditOperation(string Id,Job Owner,int GrantId,int Generation,int Approval,string Connection,
+        string Grant,string Jid,string Kind,CancellationTokenSource Cancel,Task<object> Result);
+    sealed record GroupEditResult(string Result,string Reason,string Field,bool Before,bool After,string Role,
+        string Title,string Phone,bool? Announce,bool? Restrict);
+    sealed record GroupLookup(string Id,Job Owner,string Grant,int Approval,CancellationTokenSource Cancel,Task<GroupProfile> Result);
     GroupLookup? groupLookup;
+    readonly Dictionary<Job,GroupEditOperation> groupEdits=new();
+    readonly Dictionary<Job,GroupEditPreview> groupPreviews=new();
     void StopGroupLookup()
     {
         if(groupLookup is not {} item)return;
         groupLookup=null;
         item.Cancel.Cancel();
         item.Cancel.Dispose();
+    }
+
+    void StopGroupEdit(Job? owner=null)
+    {
+        foreach(var pair in groupEdits.ToArray())
+        {
+            if(owner!=null && pair.Key!=owner)continue;
+            groupEdits.Remove(pair.Key);
+            try {pair.Value.Cancel.Cancel();}
+            catch(ObjectDisposedException){}
+        }
+        if(owner==null)groupPreviews.Clear();
+        else groupPreviews.Remove(owner);
+    }
+
+    static bool RequiredFlag(JsonElement row,string field,out bool value)
+    {
+        value=false;
+        if(!row.TryGetProperty(field,out var flag) || flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            return false;
+        value=flag.GetBoolean();
+        return true;
+    }
+
+    static GroupEditResult GroupResult(GroupEditPreview preview,string result,string reason,GroupProfile? current=null)=>
+        new(result,reason,preview.Field,preview.Before,preview.After,current?.MyRole??preview.Role,
+            current?.Title??preview.Title,preview.Phone,current?.Settings.Announce,current?.Settings.Restrict);
+
+    // Watching and the room directory change inside the desktop dispatcher.
+    // Never walk those dictionaries from a device continuation without its lock.
+    bool StillWatching(Job job,int id,string jid,string grant,string connection,int generation,int approval)
+    {
+        lock(serial)return job.GroupTargetSame(id,jid,grant,connection,generation,approval);
+    }
+
+    async Task<object> PreviewGroupEdit(Job job,DirectClient client,int grantId,int generation,int approval,
+        string connection,string grant,string jid,string field,bool after,CancellationToken token)
+    {
+        var profile=await client.ViewGroup(connection,jid,grant,token).ConfigureAwait(false);
+        if(!StillWatching(job,grantId,jid,grant,connection,generation,approval) ||
+           profile.MyRole is not ("owner" or "admin"))
+            throw new InvalidOperationException("只有当前群管理员或群主可以修改群权限。");
+        bool? current=field=="announce"?profile.Settings.Announce:profile.Settings.Restrict;
+        if(current is not bool before)throw new InvalidOperationException("设备未提供当前群设置，暂时无法修改。");
+        if(before==after)throw new InvalidOperationException("新值与当前群设置相同，无需修改。");
+        return new GroupEditDraft(grantId,generation,approval,connection,grant,jid,field,before,after,profile.MyRole,
+            profile.Title,job.Phone);
+    }
+
+    async Task<object> CommitGroupEdit(Job job,DirectClient client,GroupEditPreview preview,CancellationToken token)
+    {
+        GroupProfile profile;
+        try {profile=await client.ViewGroup(preview.Connection,preview.Jid,preview.Grant,token).ConfigureAwait(false);}
+        catch(OperationCanceledException){return GroupResult(preview,"unavailable","timeout");}
+        catch(Exception){return GroupResult(preview,"unavailable","error");}
+        if(!StillWatching(job,preview.GrantId,preview.Jid,preview.Grant,preview.Connection,preview.Generation,
+            preview.Approval))
+            return GroupResult(preview,"stale","changed");
+        if(profile.Title!=preview.Title)return GroupResult(preview,"stale","changed",profile);
+        if(preview.Role is not ("owner" or "admin") || profile.MyRole!=preview.Role)
+            return GroupResult(preview,"stale","role",profile);
+        bool? current=preview.Field=="announce"?profile.Settings.Announce:profile.Settings.Restrict;
+        if(current is not bool before)return GroupResult(preview,"unavailable","missing",profile);
+        if(before!=preview.Before)
+            return new GroupEditResult("stale","changed",preview.Field,before,preview.After,profile.MyRole,
+                profile.Title,preview.Phone,profile.Settings.Announce,profile.Settings.Restrict);
+        GroupEditAck ack;
+        try
+        {
+            ack=await client.EditGroup(preview.Connection,preview.Jid,preview.Grant,preview.Field,preview.Before,
+                preview.After,preview.Role,preview.Approval,token).ConfigureAwait(false);
+        }
+        catch(OperationCanceledException){return GroupResult(preview,"uncertain","timeout",profile);}
+        catch(Exception){return GroupResult(preview,"uncertain","error",profile);}
+        if(ack.Result!="accepted")return GroupResult(preview,ack.Result,ack.Reason,profile);
+        GroupProfile after;
+        try {after=await client.ViewGroup(preview.Connection,preview.Jid,preview.Grant,token).ConfigureAwait(false);}
+        catch(OperationCanceledException){return GroupResult(preview,"uncertain","timeout",profile);}
+        catch(Exception){return GroupResult(preview,"uncertain","error",profile);}
+        if(!StillWatching(job,preview.GrantId,preview.Jid,preview.Grant,preview.Connection,preview.Generation,
+            preview.Approval))
+            return GroupResult(preview,"uncertain","changed",after);
+        if(preview.Role is not ("owner" or "admin") || after.MyRole!=preview.Role)
+            return GroupResult(preview,"unconfirmed","role",after);
+        bool? now=preview.Field=="announce"?after.Settings.Announce:after.Settings.Restrict;
+        if(now is not bool updated)return GroupResult(preview,"unconfirmed","missing",after);
+        return new GroupEditResult(updated==preview.After?"verified":"unconfirmed","",preview.Field,preview.Before,
+            preview.After,after.MyRole,after.Title,preview.Phone,after.Settings.Announce,after.Settings.Restrict);
+    }
+
+    void StartGroupEdit(Job job,GroupEditOperation operation)
+    {
+        groupEdits[job]=operation;
+        _ = operation.Result.ContinueWith(_ =>
+        {
+            try {operation.Cancel.Dispose();}
+            catch(ObjectDisposedException){}
+        },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+    }
+
+    internal object GroupEdit(SqliteConnection db,JsonElement args)
+    {
+        string request=args.Text("request",32),op=args.Text("op",20);
+        if(args.Flag("cancel"))
+        {
+            string discard=args.Text("token",32);
+            if(discard.Length==32 && groupPreviews.Values.FirstOrDefault(p=>p.Id==discard) is {} draft)
+                return new {cancelled=groupPreviews.Remove(draft.Owner)};
+            var pending=request.Length==32 ? groupEdits.Values.FirstOrDefault(item=>item.Id==request) : null;
+            if(pending is {Kind:"preview"})
+            {
+                StopGroupEdit(pending.Owner);
+                return new {cancelled=true};
+            }
+            return new {cancelled=false};
+        }
+        if(args.TryGetProperty("phone",out _) ||
+           !jobs.TryGetValue(args.Text("ticket",32),out var job) || job.Role is not ("support" or "vip") ||
+           job.Account!=args.Text("account",30) || job.Role!=args.Text("role",20))throw Changed();
+        job.CheckAccess(db);
+        if(request!="")
+        {
+            if(request.Length!=32 || !request.All(Uri.IsHexDigit) ||
+               !groupEdits.TryGetValue(job,out var pending) || pending.Id!=request)
+                throw new InvalidOperationException("群权限预览或提交已变化，请重新核对。");
+            if(op!=pending.Kind || args.Int("id",-1)!=pending.GrantId || args.Text("jid",64)!=pending.Jid ||
+               args.Int("generation",-1)!=pending.Generation || args.Int("approval",-1)!=pending.Approval)throw Changed();
+            if(!pending.Result.IsCompleted)return new {request=pending.Id,done=false};
+            groupEdits.Remove(job);
+            if(pending.Kind=="preview")
+            {
+                try
+                {
+                    if(pending.Result.GetAwaiter().GetResult() is not GroupEditDraft draft)throw Changed();
+                    if(!StillWatching(job,pending.GrantId,draft.Jid,pending.Grant,pending.Connection,
+                        pending.Generation,pending.Approval))throw Changed();
+                    var preview=new GroupEditPreview(Guid.NewGuid().ToString("N"),job,pending.GrantId,
+                        pending.Generation,pending.Approval,pending.Connection,pending.Grant,draft.Jid,draft.Field,
+                        draft.Before,draft.After,draft.Role,draft.Title,draft.Phone,Environment.TickCount64+120000);
+                    groupPreviews[job]=preview;
+                    return new {request=pending.Id,done=true,token=preview.Id,field=preview.Field,before=preview.Before,
+                        value=preview.After,role=preview.Role,jid=preview.Jid,title=preview.Title,phone=preview.Phone};
+                }
+                finally {pending.Cancel.Dispose();}
+            }
+            try
+            {
+                if(pending.Result.GetAwaiter().GetResult() is not GroupEditResult result)throw Changed();
+                if(!job.GroupTargetSame(pending.GrantId,pending.Jid,pending.Grant,pending.Connection,
+                       pending.Generation,pending.Approval))
+                    return new {request=pending.Id,done=true,result="uncertain",reason="changed"};
+                return new {request=pending.Id,done=true,result=result.Result,reason=result.Reason,field=result.Field,
+                    before=result.Before,after=result.After,role=result.Role,title=result.Title,phone=result.Phone,
+                    announce=result.Announce,restrict=result.Restrict};
+            }
+            finally {pending.Cancel.Dispose();}
+        }
+        if(op is not ("preview" or "commit"))throw new ArgumentException("请选择预览或确认修改。");
+        var (client,connection,jid,grant)=job.GroupTarget(db,args);
+        int grantId=args.Int("id",-1),generation=args.Int("generation",-1),approval=args.Int("approval",-1);
+        if(grantId<0 || generation<0 || approval<0)throw Changed();
+        if(groupEdits.TryGetValue(job,out var current))
+        {
+            if(op=="commit")throw new InvalidOperationException("请等待本次操作结束后重新预览。");
+            if(!current.Result.IsCompleted && current.Kind=="commit")
+                throw new InvalidOperationException("正在提交群权限修改并读取核对，请等待完成后再操作。");
+            groupEdits.Remove(job);
+            if(!current.Result.IsCompleted)
+                try {current.Cancel.Cancel();}
+                catch(ObjectDisposedException){}
+        }
+        if(op=="preview")
+        {
+            string field=args.Text("field",20);
+            if(field is not ("announce" or "restrict"))
+                throw new ArgumentException("只能修改群发言或群资料编辑权限。");
+            if(!RequiredFlag(args,"value",out bool after))throw new ArgumentException("请检查群权限的新值。");
+            groupPreviews.Remove(job);
+            var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var task=PreviewGroupEdit(job,client,grantId,generation,approval,connection,grant,jid,field,after,cancel.Token);
+            var operation=new GroupEditOperation(Guid.NewGuid().ToString("N"),job,grantId,generation,approval,
+                connection,grant,jid,"preview",cancel,task);
+            StartGroupEdit(job,operation);
+            return new {request=operation.Id};
+        }
+        if(!args.Flag("confirm"))throw new InvalidOperationException("请先预览当前账号、群、角色和旧值，再确认提交。");
+        string token=args.Text("token",32);
+        if(token.Length!=32 || !token.All(Uri.IsHexDigit) ||
+           !groupPreviews.TryGetValue(job,out var ready) || ready.Id!=token ||
+           ready.GrantId!=grantId || ready.Generation!=generation || ready.Approval!=job.ApprovalVersion ||
+           ready.Connection!=connection || ready.Grant!=grant || ready.Jid!=jid ||
+           ready.Expires<Environment.TickCount64)
+        {
+            groupPreviews.Remove(job);
+            throw new InvalidOperationException("预览已过期或账号、群、角色已变化，请重新预览并确认修改。");
+        }
+        groupPreviews.Remove(job);
+        var cts=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var commit=CommitGroupEdit(job,client,ready,cts.Token);
+        var running=new GroupEditOperation(Guid.NewGuid().ToString("N"),job,ready.GrantId,ready.Generation,
+            ready.Approval,ready.Connection,ready.Grant,ready.Jid,"commit",cts,commit);
+        StartGroupEdit(job,running);
+        return new {request=running.Id};
     }
 
     internal object GroupInfo(SqliteConnection db,JsonElement args)
@@ -179,6 +398,11 @@ internal sealed partial class DeviceImport
 
     sealed partial class Job
     {
+        internal bool GroupTargetSame(int id,string jid,string grant,string connection,int generation,int approval)=>
+            rooms is {} state && state.Watching.TryGetValue(id,out var current) && current.Token==grant &&
+            current.Group.group==jid && state.Connection==connection && RoomOnline(current) &&
+            access.Generation==generation && ApprovalVersion==approval;
+
         internal (DirectClient Client,string Connection,string Jid,string Grant) GroupTarget(SqliteConnection db,JsonElement args)
         {
             if(rooms is not {} state || !state.Watching.TryGetValue(args.Int("id"),out var grant) ||
@@ -194,7 +418,9 @@ internal sealed partial class DeviceImport
 
 internal sealed partial class DirectClient
 {
+    readonly SemaphoreSlim groupReadGate=new(1,1);
     ContactRequest? groupInfoRequest;
+    ContactRequest? groupEditRequest;
 
     void ReceiveGroupInfo(JsonElement data)
     {
@@ -204,7 +430,23 @@ internal sealed partial class DirectClient
             item.Result.TrySetResult(data.Clone());
     }
 
-    internal async Task<object> ViewGroup(string connectionId,string jid,string token,CancellationToken cancel)
+    void ReceiveGroupEdit(JsonElement data)
+    {
+        var item=Volatile.Read(ref groupEditRequest);
+        if(item!=null && item.Id==data.Text("request") && data.Text("connectionId")==Connection &&
+            Selected(Connection,WireText(data,"jid"),WireText(data,"token")))
+            item.Result.TrySetResult(data.Clone());
+    }
+
+    internal async Task<GroupProfile> ViewGroup(string connectionId,string jid,string token,CancellationToken cancel)
+    {
+        // Keep a panel refresh from replacing a commit's read-back on the wire.
+        await groupReadGate.WaitAsync(cancel).ConfigureAwait(false);
+        try {return await ReadGroup(connectionId,jid,token,cancel).ConfigureAwait(false);}
+        finally {groupReadGate.Release();}
+    }
+
+    async Task<GroupProfile> ReadGroup(string connectionId,string jid,string token,CancellationToken cancel)
     {
         bool Current()=>role is "support" or "vip" && GroupConnection(connectionId) && Selected(connectionId,jid,token);
         if(!Current())throw new InvalidOperationException("当前群聊接收范围已变化。");
@@ -228,5 +470,42 @@ internal sealed partial class DirectClient
             throw;
         }
         finally {Interlocked.CompareExchange(ref groupInfoRequest,null,item);}
+    }
+
+    internal async Task<GroupEditAck> EditGroup(string connectionId,string jid,string token,string field,
+        bool before,bool after,string expectedRole,int approval,CancellationToken cancel)
+    {
+        bool Current()=>role is "support" or "vip" && GroupConnection(connectionId) && Selected(connectionId,jid,token);
+        if(!Current())throw new InvalidOperationException("当前群聊接收范围已变化。");
+        var item=new ContactRequest();
+        var request=item.Id;
+        Interlocked.Exchange(ref groupEditRequest,item);
+        try
+        {
+            await Write(new {action="group-info-edit",connectionId,jid,token,request,field,before,value=after,
+                role=expectedRole},connectionId,cancel,requiredApproval:approval);
+            var data=await item.Result.Task.WaitAsync(cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if(!Current() || data.Text("jid")!=jid || data.Text("token")!=token || data.Text("request")!=request ||
+               data.Text("field",20)!=field || !TryFlag(data,"before",out var cameBefore) || cameBefore!=before ||
+               !TryFlag(data,"value",out var cameAfter) || cameAfter!=after || data.Text("role",10)!=expectedRole)
+                throw new InvalidOperationException("当前群聊或群权限已变化，请重新核对。");
+            string result=data.Text("result",20);
+            if(result is not ("accepted" or "stale" or "invalid" or "busy" or "unavailable" or "uncertain"))
+                throw new InvalidOperationException("无法确认群权限修改结果，请刷新核对。");
+            string reason=data.Text("reason",20);
+            if(reason is not ("timeout" or "disconnected" or "error" or "nochange" or "role" or "metadata" or "missing"))
+                reason="";
+            return new GroupEditAck(result,reason);
+        }
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested)
+        {
+            // The helper can still abandon an update while rechecking metadata.
+            if(Current() && !stop.IsCancellationRequested)
+                try {await Write(new {action="group-info-edit",connectionId,request,cancel=true},connectionId,stop.Token);}
+                catch(Exception ex) when(ex is IOException or OperationCanceledException or InvalidOperationException) { }
+            throw;
+        }
+        finally {Interlocked.CompareExchange(ref groupEditRequest,null,item);}
     }
 }

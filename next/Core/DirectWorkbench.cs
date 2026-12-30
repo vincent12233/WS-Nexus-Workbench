@@ -20,6 +20,11 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.GroupInfo(db,args);
         }
+        if(action=="workbench.groupEdit")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.GroupEdit(db,args);
+        }
         if(action=="workbench.self")
         {
             if(restarting)throw new InvalidOperationException(Restart);

@@ -114,7 +114,7 @@ export default function makeSocket(config){
         ev.emit('messages.upsert',{type:offline?'append':'notify',messages:[{
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
-    let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,failDirectory=false,omitGroup=false;
+    let release,cachedAlias,delayRoster,delayPhoto,noLabel,history,historyRequest,attempt=0,announce=false,restrict=false,failDirectory=false,omitGroup=false;
     let privacy='all',mappedPeer=peer;
     if(!process.env.MOCK_PREVIEW || process.env.MOCK_PREVIEW==='room-key-rotate')config.auth.creds.myAppStateKeyId='available';
     globalThis.fetch=async(url,options)=>{
@@ -447,13 +447,14 @@ export default function makeSocket(config){
         if(delayRoster)await new Promise(r=>{release=r});
         return {content:[{tag:'group',attrs:{id:jid,size:'2'},content:people}]};
     },async groupSettingUpdate(id,setting){
-        if(id!==jid || !['announcement','not_announcement'].includes(setting))throw Error('unknown group operation');
-        announce=setting==='announcement';
+        if(id!==jid || !['announcement','not_announcement','locked','unlocked'].includes(setting))throw Error('unknown group operation');
+        if(setting==='locked'||setting==='unlocked')restrict=setting==='locked';
+        else announce=setting==='announcement';
         mark(setting);
     },async groupMetadata(id){
         mark('group-metadata');
         return {id,subject:'fixture',desc:'fixture description',owner,ownerPn:'12025550199@s.whatsapp.net',
-            size:3,creation:1700000000,announce,restrict:false,memberAddMode:true,joinApprovalMode:false,ephemeralDuration:86400,
+            size:3,creation:1700000000,announce,restrict,memberAddMode:true,joinApprovalMode:false,ephemeralDuration:86400,
             participants:[{id:owner,phoneNumber:'12025550199@s.whatsapp.net',username:'own_user',admin:'superadmin'},
                 {id:peer,admin:'admin'},{id:'12025550102@s.whatsapp.net'}]};
     },waitForMessage(id){
@@ -4309,6 +4310,31 @@ test('all-room reconnect holds a newly joined room across directory renewal: '+m
     if(mode==='opening')expected.unshift('before-open');
     assert.deepEqual(ids,expected);
     assert(!calls.includes('member-query') && !calls.includes('archive-query'));
+});
+
+test('group owner updates both permissions once over the seat pipe, never with an old grant or on monitor',{timeout:15000},async t=>{
+    const {until,write,calls,watch}=await run(t,true);
+    const token='a'.repeat(32),request=n=>String(n).padStart(32,'0');
+    watch([{jid,token}]);
+    const edit={action:'group-info-edit',jid,token,role:'owner',field:'announce',before:false,value:true};
+    write({...edit,connectionId:'old',request:request(1)});
+    write({...edit,token:'b'.repeat(32),request:request(2)});
+    for(const [i,field] of ['announce','restrict'].entries()){
+        write({...edit,field,request:request(3+i)});
+        const reply=await until('group-info-edit');
+        assert.equal(reply.request,request(3+i));
+        assert.equal(reply.result,'accepted');
+        write({action:'group-info',jid,token,request:request(5+i)});
+        assert.equal((await until('group-info')).data[field],true);
+        write({...edit,field,request:request(7+i)});
+        assert.equal((await until('group-info-edit')).result,'stale');
+    }
+    assert.deepEqual(calls.filter(c=>c==='announcement'||c==='locked'),['announcement','locked']);
+    const monitor=await run(t,false);
+    monitor.watch([{jid,token}]);
+    monitor.write({...edit,request:request(9)});
+    await monitor.directory();
+    assert(!monitor.calls.includes('announcement') && !monitor.calls.includes('group-metadata'));
 });
 
 test('seat group info uses only the paired account and its current grant, never the monitor path',{timeout:15000},async t=>{

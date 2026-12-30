@@ -12,7 +12,9 @@
 .group-info .group-sections button { padding:6px 4px 10px; border-radius:0; font-size:15px; color:var(--quiet); border-bottom:3px solid transparent }
 .group-info .group-sections button[aria-pressed=true] { color:var(--accent); border-color:currentColor; font-weight:600 }
 .group-info .member-pane:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
-.group-info .group-perms+p { margin-top:14px }
+.group-info .group-perms dd:has(.link) { display:flex; align-items:center; flex-wrap:wrap; gap:10px; justify-content:flex-end }
+.group-info .group-perms .link { width:auto; font-size:13px; padding:4px }
+.group-info .group-perms .link:disabled { opacity:.45 }
 .group-perms { display:grid; margin:0 }
 .group-perms>div { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--rule); gap:12px; padding-block:12px }
 .group-perms dt { flex:none }
@@ -31,3 +33,10 @@
 .group-member-list em { flex:none; font-style:normal; color:var(--quiet); font-size:12px; border-radius:6px; padding:2px 7px }
 .group-member-list li:is([data-role=owner],[data-role=admin]) :is(em,.member-monogram) { color:var(--accent); background:var(--selected) }
 .group-member-pages { display:flex; align-items:center; justify-content:space-between; gap:6px; color:var(--quiet); font-size:12px }
+.group-edit-preview { display:grid; gap:8px; min-width:0; padding:14px 16px; border:1px solid var(--rule); border-radius:12px; background:color-mix(in srgb,var(--accent) 5%,transparent) }
+.group-edit-preview>strong { font-size:15px }
+.group-change { display:flex; gap:10px; align-items:center; flex-wrap:wrap; color:var(--quiet); margin-bottom:2px }
+.group-change b { color:var(--accent); font-weight:600 }
+.group-edit-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; margin-top:6px }
+.group-info .group-edit-notice { padding:10px 12px; border-radius:10px; background:var(--selected); color:var(--accent) }
+.group-info .group-edit-notice.warn { background:color-mix(in srgb,var(--danger) 7%,transparent); color:var(--ink); border-inline-start:3px solid var(--danger) }

@@ -1,8 +1,8 @@
 import {memberIdentity,memberName} from './contact.mjs';
 
-// A read-only group snapshot for a support/VIP seat. The paired account's own
-// WhatsApp connection answers it for the currently watched group; this module
-// never asks the monitor account for a roster and never changes WhatsApp state.
+// A group snapshot and its narrowly scoped setting editor for a support/VIP
+// seat. The paired account's own connection answers for the watched group;
+// this module never asks the monitor account for a roster or uses its grant.
 const groupJid=/^[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us$/;
 const limit=4096;
 
@@ -54,7 +54,12 @@ export function groupInfo(meta,jid,own){
         if(!who)throw Error('invalid group owner');
         owner=who.identity;ownerPhone=who.phone;
     }
-    const self=own?members.findIndex(person=>own(person)):-1;
+    let self=-1;
+    if(own)for(const [i,person] of members.entries()){
+        if(!own(person))continue;
+        if(self!==-1)throw Error('ambiguous self');
+        self=i;
+    }
     const myRole=members[self]?.role||'';
     const declared=number(meta.size,0,1_000_000);
     return {
@@ -106,5 +111,93 @@ export function groupInfoReader(socket,{selected,emit,own}){
         },
         cancel(request){if(active && active.request===request)stop();},
         close(){closed=true;stop();}
+    };
+}
+
+const editable=new Set(['announce','restrict']);
+const privileged=new Set(['owner','admin']);
+
+// Only the currently watched group and its freshly verified owner/admin role
+// can issue one setting update. The update is never retried: a timeout or
+// error is reported as uncertain for the caller to verify with a new read.
+export function groupInfoEditor(socket,{selected,emit,own,timeouts={}}){
+    let editing,closed=false;
+    const readTimeout=timeouts.read??10000,editTimeout=timeouts.edit??15000;
+    return {
+        edit(jid,token,request,field,before,value,role){
+            if(closed || typeof jid!=='string' || !groupJid.test(jid) ||
+                typeof token!=='string' || !token || typeof request!=='string' || !/^[0-9a-f]{32}$/.test(request) ||
+                !editable.has(field) || typeof before!=='boolean' || typeof value!=='boolean' ||
+                !privileged.has(role) || !selected(jid,token))return false;
+            if(editing){
+                if(editing.request!==request && selected(jid,token))
+                    emit('group-info-edit',{jid,token,request,field,before,value,role,result:'busy'});
+                return true;
+            }
+            if(before===value){
+                emit('group-info-edit',{jid,token,request,field,before,value,role,result:'invalid',reason:'nochange'});
+                return true;
+            }
+            const operation=editing={request,settled:false,writing:false};
+            let timer;
+            const allowed=()=>!closed && selected(jid,token);
+            function finish(result,extra={},keepBusy=false){
+                if(operation.settled)return;
+                operation.settled=true;
+                if(!keepBusy && editing===operation)editing=undefined;
+                clearTimeout(timer);
+                if(!allowed())return;
+                emit('group-info-edit',{jid,token,request,field,before,value,role,result,...extra});
+            }
+            function metadataWithin(ms){
+                return new Promise(resolve=>{
+                    let done=false;
+                    const settle=value=>{if(!done){done=true;clearTimeout(wait);resolve(value);}};
+                    const wait=setTimeout(()=>settle({timeout:true}),ms);
+                    try{
+                        Promise.resolve(socket.groupMetadata(jid)).then(
+                            meta=>settle({meta}),()=>settle({failed:true}));
+                    }catch{settle({failed:true});}
+                });
+            }
+            void(async()=>{
+                try{
+                    if(!allowed()){finish('unavailable');return;}
+                    const read=await metadataWithin(readTimeout);
+                    if(operation.settled)return;
+                    if(read.timeout || read.failed){finish('unavailable',{reason:'metadata'});return;}
+                    let info;
+                    try{info=groupInfo(read.meta,jid,own);}catch{finish('unavailable',{reason:'metadata'});return;}
+                    if(!allowed()){finish('uncertain',{reason:'disconnected'});return;}
+                    if(info.myRole!==role || !privileged.has(info.myRole)){
+                        finish('stale',{reason:'role',currentRole:info.myRole});return;
+                    }
+                    const current=field==='announce'?info.announce:info.restrict;
+                    if(typeof current!=='boolean'){finish('unavailable',{reason:'missing'});return;}
+                    if(current!==before){finish('stale',{current});return;}
+                    if(!allowed()){finish('uncertain',{reason:'disconnected'});return;}
+                    const setting=field==='announce'
+                        ?(value?'announcement':'not_announcement')
+                        :(value?'locked':'unlocked');
+                    let update;
+                    operation.writing=true;
+                    try{update=socket.groupSettingUpdate(jid,setting);}
+                    catch{finish('uncertain',{reason:'error'});return;}
+                    if(!update || typeof update.then!=='function'){finish('uncertain',{reason:'error'});return;}
+                    // Reporting a timeout cannot stop an SDK call already on the wire.
+                    timer=setTimeout(()=>finish('uncertain',{reason:'timeout'},true),editTimeout);
+                    Promise.resolve(update).then(()=>finish('accepted'),()=>finish('uncertain',{reason:'error'}))
+                        .finally(()=>{if(editing===operation)editing=undefined;});
+                }catch{finish('unavailable',{reason:'metadata'});}
+            })();
+            return true;
+        },
+        cancel(request){
+            if(editing && editing.request===request && !editing.writing){
+                editing.settled=true;
+                editing=undefined;
+            }
+        },
+        close(){closed=true;editing=undefined;}
     };
 }

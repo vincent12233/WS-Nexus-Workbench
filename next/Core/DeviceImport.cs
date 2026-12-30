@@ -66,6 +66,7 @@ internal sealed partial class DeviceImport(object serial)
         if(ownProfile?.Owner==job)StopOwnProfile();
         StopSelfEdit(job);
         if(groupLookup?.Owner==job)StopGroupLookup();
+        StopGroupEdit(job);
         if(approvedConnection?.Ticket==job.Ticket)approvedConnection=null;
         try { job.Dispose(); }
         finally { if(db!=null) Finish(db,job,true); }
@@ -80,6 +81,7 @@ internal sealed partial class DeviceImport(object serial)
         StopOwnProfile();
         StopSelfEdit();
         StopGroupLookup();
+        StopGroupEdit();
         foreach(var job in jobs.Values.ToArray())
         {
             if(!BackgroundWork(job)){Remove(db,job);continue;}

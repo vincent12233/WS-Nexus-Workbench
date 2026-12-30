@@ -701,6 +701,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-self"){ReceiveSelf(data);continue;}
                 if(kind=="desktop-self-edit"){ReceiveSelfEdit(data);continue;}
                 if(kind=="group-info"){ReceiveGroupInfo(data);continue;}
+                if(kind=="group-info-edit"){ReceiveGroupEdit(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
                 if(kind=="desktop-name-ready")
                 {

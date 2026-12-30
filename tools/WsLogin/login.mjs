@@ -18,7 +18,7 @@ import {matchesSentText,privateChannel,privateContent,privateText,privateReactio
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
 import {readRoster,membershipNotice,liveGroupSpeech} from './members.mjs';
-import {groupInfoReader} from './group-info.mjs';
+import {groupInfoEditor,groupInfoReader} from './group-info.mjs';
 
 // Keep library diagnostics off the machine-readable channel, including during session rotation.
 console.log=console.info=console.debug=(...args)=>console.error(...args);
@@ -1625,7 +1625,8 @@ function connect(restore){
     const profiles=desktopGroups && !groupChat?monitorProfiles(current,{emit,selected,own:ownMember}):null;
     const pictures=desktopGroups?groupPictures(current,{emit,selected}):null;
     // Group metadata belongs to the seat's own connection. The monitor roster is never consulted.
-    const groupInfo=desktopGroups && groupChat?groupInfoReader(current,{emit,selected,own:ownMember}):null;
+    const groupInfo=desktopGroups && groupChat?groupInfoReader(current,{emit,selected,own:confirmedSelf}):null;
+    const groupEdit=desktopGroups && groupChat?groupInfoEditor(current,{emit,selected,own:confirmedSelf}):null;
     let haveDirectory=false;
 
     let identity,lastDirectoryRequest,readMembers=!desktopGroups,watchEvents=!desktopGroups;
@@ -1904,6 +1905,11 @@ function connect(restore){
             else groupInfo.read(cmd.jid,cmd.token,cmd.request);
             return;
         }
+        if(groupEdit && cmd.action==='group-info-edit'){
+            if(cmd.cancel===true)groupEdit.cancel(cmd.request);
+            else groupEdit.edit(cmd.jid,cmd.token,cmd.request,cmd.field,cmd.before,cmd.value,cmd.role);
+            return;
+        }
         if(files && cmd.action==='group-media-fetch')return files.take(cmd.request,cmd.allow===true);
         if(cmd.action==='monitor-action'){
             const {jid,id,operation,text}=cmd;
@@ -2125,6 +2131,7 @@ function connect(restore){
             clearDiscovery();
             pictures?.close();
             groupInfo?.close();
+            groupEdit?.close();
             finishMonitorPreview?.(false);
             pendingRead?.cancel();
             finishArchiveAttempt();
