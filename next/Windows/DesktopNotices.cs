@@ -6,7 +6,7 @@ namespace Nexus.Windows;
 
 internal sealed class DesktopNotices(Action<string> onOpen) : IDisposable
 {
-    const string Group = "ws-nexus-next";
+    static string Group => WorkspaceScope.AcceptanceBuild ? "ws-nexus-acceptance" : "ws-nexus-next";
     readonly AppNotificationManager manager = AppNotificationManager.Default;
     public NoticeRoutes Routes { get; } = new();
     bool registered, enabled;
@@ -58,7 +58,7 @@ internal sealed class DesktopNotices(Action<string> onOpen) : IDisposable
             if (manager.Setting != AppNotificationSetting.Enabled)
                 throw new InvalidOperationException("系统通知已停用。");
             var notice = new AppNotificationBuilder().AddArgument("next",tag)
-                .AddText("WS Nexus · " + route.Title)
+                .AddText(WorkspaceScope.AppName + " · " + route.Title)
                 .AddText("打开本机工作区查看。").BuildNotification();
             notice.Tag = tag;
             notice.Group = Group;

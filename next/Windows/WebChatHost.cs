@@ -11,7 +11,7 @@ internal sealed partial class DesktopApp
     // revocation/deletion. Opening or upgrading a workspace never touches them.
     async Task<string?> DispatchAccountCleanupAsync(string json)
     {
-        if(scope.Workbench==null || json.Length>4096 ||
+        if(!scope.OwnsDailyProfiles || json.Length>4096 ||
            !json.Contains("\"maintenance.account\"",StringComparison.Ordinal))return null;
         using var request=JsonDocument.Parse(json);
         var root=request.RootElement;

@@ -6,4 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(NexusAcceptance)' == 'true' and ('$(MSBuildProjectName)' == 'Nexus.Windows' or '$(MSBuildProjectName)' == 'WindowsSetup')">
+    <DefineConstants>$(DefineConstants);NEXUS_ACCEPTANCE</DefineConstants>
+  </PropertyGroup>
 </Project>

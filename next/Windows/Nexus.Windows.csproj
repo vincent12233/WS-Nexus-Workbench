@@ -17,6 +17,7 @@
     <ProjectReference Include="../Core/Nexus.Core.csproj" />
     <Compile Include="../../GroupPipeProtocol.cs" Link="GroupPipeProtocol.cs" />
     <None Update="Check-Startup.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="00-启动工作台.cmd" CopyToPublishDirectory="Always" Condition="'$(NexusAcceptance)'=='true'" />
     <None Update="Install.cmd;Rollback.cmd;Check-Install.cmd" CopyToPublishDirectory="PreserveNewest" Condition="'$(SelfContained)'=='true' and '$(WindowsAppSDKSelfContained)'=='true'" />
     <Content Include="../ChromeExtension/*.js;../ChromeExtension/manifest.json" Link="ChromeExtension/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../ui/dist/WS-Nexus.html" LogicalName="WS-Nexus.html" />

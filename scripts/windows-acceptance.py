@@ -1,0 +1,117 @@
+"""Build an unsigned, side-by-side internal Windows pack from committed code and a trusted runtime."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zipfile
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest().upper()
+
+
+def copy_runtime(source, expected, target):
+    index = source / "Nexus.files.sha256"
+    if digest(index) != expected.upper():
+        raise ValueError("Runtime manifest differs from the supplied digest")
+    for row in index.read_text(encoding="utf-8-sig").splitlines():
+        checksum, name = row.split("  ", 1)
+        name = name.replace("\\", "/")
+        if not name.startswith(("Device/", "Translation/")):
+            continue
+        if ":" in name or any(x in ("", ".", "..") for x in name.split("/")):
+            raise ValueError(name)
+        path = source / name
+        if not path.resolve().is_relative_to(source) or not path.is_file():
+            raise ValueError(name)
+        dest = target / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("rb") as inp, dest.open("xb") as out:
+            shutil.copyfileobj(inp, out)
+        if digest(dest) != checksum.upper():
+            raise ValueError("Runtime mismatch: " + name)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("output", type=Path, help="new staging directory outside the checkout")
+    cli.add_argument("--runtime", type=Path, required=True, help="trusted Windows package with Device and Translation")
+    cli.add_argument("--runtime-sha256", required=True, help="verified SHA-256 of that package's Nexus.files.sha256")
+    args = cli.parse_args()
+    if os.name != "nt":
+        cli.error("Windows x64 is required")
+    repo = Path(__file__).resolve().parents[1]
+    destination = args.output.resolve()
+    if destination.is_relative_to(repo):
+        cli.error("Choose a separate staging directory")
+    destination.mkdir()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    source = destination / "src"
+    archive = destination / "source.zip"
+    subprocess.run(["git", "archive", "--format=zip", "--output=" + str(archive), revision], cwd=repo, check=True)
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(source)
+    runtime = destination / "runtime"
+    copy_runtime(args.runtime.resolve(strict=True), args.runtime_sha256, runtime)
+    device = runtime / "Device"
+    out = destination / "windows"
+    print("Acceptance workspace build", revision, flush=True)
+
+    def run(*cmd):
+        subprocess.run(cmd, check=True, cwd=source)
+
+    run("npm.cmd", "--prefix", "next/ui", "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund")
+    run("npm.cmd", "--prefix", "next/ui", "run", "build")
+    run("npm.cmd", "--prefix", "next/ui", "test")
+    # Keep the SDK-generated file list authoritative, including the launcher.
+    for item in ["Install.cmd", "Rollback.cmd", "Check-Install.cmd"]:
+        path = source / "next/Windows" / item
+        text = path.read_text(encoding="utf-8").replace("WS Nexus", "WS Nexus · 独立验收")
+        with path.open("w", encoding="utf-8", newline="\r\n") as stream:
+            stream.write(text)
+    run("dotnet", "publish", "next/Windows/Nexus.Windows.csproj", "-c", "Release", "-r", "win-x64",
+        "--self-contained", "true", "-p:WindowsAppSDKSelfContained=true", "-p:DebugType=None",
+        "-p:NexusAcceptance=true", "-p:NuGetAudit=false", "-p:SourceRevisionId=" + revision,
+        "-p:DeviceRuntime=" + str(device), "-p:DeviceNode=" + str(device), "-p:DeviceNative=" + str(device),
+        "-p:TranslationRuntime=" + str(runtime / "Translation"), "-o", out)
+    notices = out / "Notices"
+    notices.mkdir()
+    shutil.copyfile(source / "LICENSE", notices / "LICENSE.txt")
+    for path in ("Assets/Fluent-System-Icons-LICENSE.txt", "next/ui/third-party.txt", "docs/PRIVACY.md"):
+        shutil.copyfile(source / path, notices / Path(path).name)
+    code = (out / "Nexus.Windows.dll").read_bytes()
+    if not (out / "00-启动工作台.cmd").is_file() or "WSNexus-Acceptance".encode("utf-16le") not in code:
+        raise ValueError("Missing isolated workspace entry point")
+    if revision.encode() not in code or (out / "Nexus.Uninstall.exe").exists():
+        raise ValueError("Unexpected build metadata or uninstaller")
+    (out / "先读我.txt").write_text(
+        f"WS Nexus · 独立验收  {revision}\n\n"
+        "Windows 11 x64（22621 或以上），需要 Edge WebView2。此包仅供内部验收，未做发布签名。\n"
+        "完整解压到本机短路径，双击 00-启动工作台.cmd。首次可打开示例，或新建独立工作区。\n"
+        "窗口标题应为「WS Nexus · 独立验收」。仅用获准的测试号和虚构资料，不导入日常工作区。\n"
+        "首次扫码会同步所选范围的聊天记录。接收、发送及附件权限分别确认。\n\n"
+        "资料目录为 %LOCALAPPDATA%\\WSNexus-Acceptance。解压目录可替换，资料独立保留。\n"
+        "可选安装方式：退出验收版（含托盘），打开 Install.cmd，确认后会创建同名独立开始菜单快捷方式。\n"
+        "升级前先备份。Rollback.cmd 只切回上次安装且资料库结构相同的验收程序，不回退数据。\n"
+        "Check-Install.cmd 只在临时目录检查安装和回退。不要将验收包用作正式更新。\n",
+        encoding="utf-8-sig")
+    run(sys.executable, "-X", "utf8", "next/tests/windows_package.py", out)
+    run("node", "next/Translation/smoke.mjs", out / "Translation", out / "Device/node.exe")
+    bundle = destination / f"WS-Nexus-Windows-x64-{revision[:7]}.zip"
+    with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
+        for p in sorted(out.rglob("*")):
+            if p.is_file():
+                z.write(p, p.relative_to(out).as_posix())
+    run(sys.executable, "-X", "utf8", "next/tests/windows_package.py", bundle)
+    print("SHA256", digest(bundle), bundle.name)
+
+
+if __name__ == "__main__":
+    main()

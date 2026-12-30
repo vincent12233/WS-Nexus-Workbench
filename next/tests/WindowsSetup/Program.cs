@@ -201,7 +201,40 @@ try
 }
 finally { scratch.Delete(true); }
 
+Environment.SetEnvironmentVariable("WSNEXUS_QA_ONLY",null);
+var interactive=WorkspaceScope.Parse([]);
+Require(WorkspaceScope.Parse(["-Embedding"]).Key==interactive.Key);
+Require(interactive.UserSession);
+#if NEXUS_ACCEPTANCE
+Require(WorkspaceScope.Parse(["--acceptance"]).Key==interactive.Key);
+Require(interactive.Key=="acceptance" && interactive.Folder!=null);
+Require(interactive.Folder==Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WSNexus-Acceptance"));
+Require(!interactive.OwnsDailyProfiles && WorkspaceScope.AppName!="WS Nexus");
+Require(WorkspaceScope.AppDirectory=="WSNexus-Acceptance");
+if(OperatingSystem.IsWindows())
+{
+    var parent=Directory.CreateTempSubdirectory("ws-accept-");
+    try
+    {
+        var isolated=interactive with {Folder=Path.Combine(parent.FullName,WorkspaceScope.AppDirectory)};
+        using (isolated.OpenSession()) {}
+        using (isolated.OpenSession()) {}
+        var marker=Path.Combine(isolated.Folder!,"qa.identity");
+        File.WriteAllText(marker,"wrong");
+        Reject(()=>isolated.OpenSession().Dispose());
+        File.Delete(marker);
+        Reject(()=>isolated.OpenSession().Dispose());
+        Require(!Directory.Exists(Path.Combine(parent.FullName,"WSNexus-Next")));
+    }
+    finally { parent.Delete(true); }
+}
+#else
+Reject(()=>WorkspaceScope.Parse(["--acceptance"]));
+Require(interactive.Key=="local" && interactive.Folder==null);
+Require(interactive.OwnsDailyProfiles && WorkspaceScope.AppName=="WS Nexus" && WorkspaceScope.AppDirectory=="WSNexus-Next");
+#endif
 Environment.SetEnvironmentVariable("WSNEXUS_QA_ONLY","1");
+Reject(()=>WorkspaceScope.Parse(["--acceptance"]));
 Reject(()=>WorkspaceScope.Parse([]));
 Reject(()=>WorkspaceScope.Parse(["--qa-workspace","bad","--qa-id",Guid.NewGuid().ToString("N")]));
 var old=Directory.CreateTempSubdirectory("WSNexusQA-");
@@ -214,6 +247,7 @@ try
 }
 finally { old.Delete(true); }
 var check = WorkspaceScope.Parse(["--check-startup"]);
+Require(!check.UserSession && !check.OwnsDailyProfiles);
 Require(check.StartupCheck && check.Folder!=null && check.Key!=WorkspaceScope.Parse(["--check-startup"]).Key);
 var result = WorkspaceCheck.Run(backup:true);
 if (result!=0) throw new Exception($"临时资料库检查失败，返回码 {result}。");

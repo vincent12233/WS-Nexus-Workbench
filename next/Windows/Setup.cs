@@ -10,7 +10,14 @@ internal sealed partial class DesktopApp
         foreach (var app in Process.GetProcessesByName(self.ProcessName))
             using (app)
                 if (app.Id != self.Id && app.SessionId == self.SessionId)
-                    throw new InvalidDataException("请先退出其他 WS Nexus 窗口，包括托盘中的程序，再重试。");
+                {
+                    // Only the independent build can coexist with the installed daily app.
+                    if (WorkspaceScope.AcceptanceBuild && app.MainModule?.FileName is string other &&
+                        other.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "Programs","WSNexus-Next") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    throw new InvalidDataException($"请先退出其他 {WorkspaceScope.AppName} 窗口，包括托盘中的程序，再重试。");
+                }
     }
 
     private static int ProbeRelease(string exe, string? temp, string? id)
@@ -53,6 +60,7 @@ internal sealed partial class DesktopApp
 
     private static void RegisterInstall(string active, string? previous, Version version)
     {
+        if (WorkspaceScope.AcceptanceBuild) return;
         var folder = Path.GetDirectoryName(active)!;
         string helper = Path.Combine(folder, "Nexus.Uninstall.exe");
         // Older versions have no uninstaller. Keep the newer helper on rollback.
@@ -77,9 +85,10 @@ internal sealed partial class DesktopApp
 
     private static int Setup(bool rollback)
     {
-        var title = rollback ? "WS Nexus · 回退程序版本" : "WS Nexus · 安装或升级";
+        var title = WorkspaceScope.AppName + (rollback ? " · 回退程序版本" : " · 安装或升级");
         string plan = rollback ? "切回上一次安装且资料库结构相同的程序版本。"
-            : "将本次解压的程序安装到当前用户的应用目录，并在开始菜单添加或更新 WS Nexus。";
+            : $"将本次解压的程序安装到当前用户的应用目录，并在开始菜单添加或更新 {WorkspaceScope.AppName}。";
+        if (WorkspaceScope.AcceptanceBuild) plan += "\n仅操作独立验收版，不替换日常安装和资料库。";
         void Confirm(Version? current,Version next,int schema,string digest)
         {
             string change = current == null ? $"首次安装 {next}" : $"当前 {current} → 目标 {next}";
@@ -92,7 +101,7 @@ internal sealed partial class DesktopApp
             RequireExited();
             var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-            var setup = Installer(Path.Combine(root,"Programs","WSNexus-Next"),Path.Combine(menu,"WS Nexus.lnk"),
+            var setup = Installer(Path.Combine(root,"Programs",WorkspaceScope.AppDirectory),Path.Combine(menu,WorkspaceScope.AppName+".lnk"),
                 exe=>ProbeRelease(exe,null,null));
             string? previous = rollback ? setup.ActiveTarget() : null;
             var version = setup.Apply(AppContext.BaseDirectory,typeof(DesktopApp).Assembly.GetName().Version!,
@@ -103,7 +112,7 @@ internal sealed partial class DesktopApp
                 MessageBox(0,"程序已安装，但未能登记到 Windows 的“安装的应用”。请检查当前用户权限后重新安装。",title,0x30);
                 return 1;
             }
-            MessageBox(0,$"WS Nexus {version.ToString(3)} 已通过检查。\n请从开始菜单打开 WS Nexus。\n日常资料库未修改。",title,0x40);
+            MessageBox(0,$"{WorkspaceScope.AppName} {version.ToString(3)} 已通过检查。\n请从开始菜单打开 {WorkspaceScope.AppName}。\n日常资料库未修改。",title,0x40);
             return 0;
         }
         catch (OperationCanceledException) { return 0; }

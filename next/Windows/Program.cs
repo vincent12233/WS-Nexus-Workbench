@@ -78,7 +78,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     private Window window = null!;
     private WindowColors colors = null!;
     private DesktopApp(WorkspaceScope scope) => this.scope = scope;
-    private string Title => scope.StartupCheck ? "WS Nexus · 启动检查" : scope.Folder == null ? "WS Nexus" : "WS Nexus · 合成验收";
+    private string Title => scope.StartupCheck ? "WS Nexus · 启动检查" : scope.UserSession ? WorkspaceScope.AppName : "WS Nexus · 合成验收";
     private WebView2 browser = null!;
     private DesktopSession? session;
     private DirectoryInfo? profile;
@@ -145,7 +145,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             tray = new TrayIcon(window, () => _ = ExitAsync());
             if (!tray.Installed) window.Title = Title + " · 托盘不可用，关闭时将退出";
         }
-        if (scope.Folder == null)
+        if (scope.UserSession)
         {
             try
             {
@@ -217,7 +217,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
             var core = browser.CoreWebView2;
             RestrictBrowser(core, environment);
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(scope.Folder==null
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(scope.UserSession
                 ? WorkbenchMode.Script : WorkbenchMode.DirectScript);
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                 (() => {
@@ -460,7 +460,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 ClearWindows();
                 try
                 {
-                    if(scope.Workbench!=null)
+                    if(scope.OwnsDailyProfiles)
                     {
                         ChromeChat.Profiles().ForgetAll();
                         new WebChatProfiles().ForgetAll();
@@ -527,7 +527,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         }
         else if (action is "session.create" or "session.unlock")
         {
-            localSession = scope.Folder == null;
+            localSession = scope.UserSession;
         }
         else if (action == "desk.alerts")
         {

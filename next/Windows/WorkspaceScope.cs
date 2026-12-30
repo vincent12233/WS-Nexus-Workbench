@@ -8,6 +8,17 @@ internal sealed record WorkspaceScope(string Key, string? Folder)
     // QA workspaces use an isolated test session with no production profile.
     internal WorkbenchSettings Workbench { get; }=WorkbenchMode.Open();
     public bool StartupCheck => Key.StartsWith("check-", StringComparison.Ordinal);
+    // The channel is fixed in the executable. No command line, settings file
+    // or missing QA marker can switch the acceptance build to daily data.
+#if NEXUS_ACCEPTANCE
+    public static bool AcceptanceBuild => true;
+#else
+    public static bool AcceptanceBuild => false;
+#endif
+    public static string AppName => AcceptanceBuild ? "WS Nexus · 独立验收" : "WS Nexus";
+    public static string AppDirectory => AcceptanceBuild ? "WSNexus-Acceptance" : "WSNexus-Next";
+    public bool UserSession => Folder == null || Key == "acceptance";
+    public bool OwnsDailyProfiles => Folder == null && !AcceptanceBuild;
 
     public static WorkspaceScope Parse(string[] args)
     {
@@ -16,11 +27,17 @@ internal sealed record WorkspaceScope(string Key, string? Folder)
             string name = "check-" + Guid.NewGuid().ToString("N");
             return new(name, Path.Combine(Path.GetTempPath(), name));
         }
-        if (args.All(x => x.Equals("----AppNotificationActivated:",StringComparison.OrdinalIgnoreCase) ||
+        if ((AcceptanceBuild && args is ["--acceptance"] ||
+            args.All(x => x.Equals("----AppNotificationActivated:",StringComparison.OrdinalIgnoreCase) ||
                           x.Equals("-Embedding",StringComparison.OrdinalIgnoreCase) ||
-                          x.Equals("/Embedding",StringComparison.OrdinalIgnoreCase)) &&
+                          x.Equals("/Embedding",StringComparison.OrdinalIgnoreCase))) &&
             Environment.GetEnvironmentVariable("WSNEXUS_QA_ONLY") != "1")
-            return new("local", null);
+        {
+            if (!AcceptanceBuild) return new("local", null);
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!Path.IsPathFullyQualified(local)) throw new InvalidDataException("缺少本机应用数据目录。");
+            return new("acceptance", Path.Combine(local, AppDirectory));
+        }
 
         if (args is not ["--qa-workspace",var path,"--qa-id",var key] || !Guid.TryParseExact(key,"N",out var id))
             throw new InvalidDataException("启动参数无效。");
@@ -36,8 +53,22 @@ internal sealed record WorkspaceScope(string Key, string? Folder)
 
     public DesktopSession OpenSession()
     {
-        if (Folder == null) return new DesktopSession { Workbench = Workbench };
+        if (OwnsDailyProfiles) return new DesktopSession { Workbench = Workbench };
+        if (Folder == null) throw new InvalidDataException("缺少独立验收目录。");
         if (StartupCheck) return new DesktopSession(Folder) { Workbench = Workbench };
+        if (AcceptanceBuild && Key == "acceptance")
+        {
+            LocalInstall.Local(Folder);
+            if (!Directory.Exists(Folder))
+            {
+                Directory.CreateDirectory(Folder);
+                LocalInstall.Local(Folder);
+                using var marker = new FileStream(Path.Combine(Folder,"qa.identity"),FileMode.CreateNew,FileAccess.Write);
+                marker.Write("WSNexus-Next-QA/1 acceptance"u8);
+            }
+            ValidateDirectory(Folder,Key);
+            return new DesktopSession(Folder) { Workbench = Workbench };
+        }
         // WebView initialization can take several seconds after the command line is parsed.
         ValidateDirectory(Folder,Key[3..]);
         return new DesktopSession(Folder,title=>{
