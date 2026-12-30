@@ -961,6 +961,7 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion,pre
     state.pending=null
     state.pendingReply=undefined
     state.conflicted=false
+    state.retrying=false
     setAttachment(attachment)
     setDraft(text)
     setConflict(null)
@@ -998,6 +999,10 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion,pre
     state.base=text
     const saving=write({text,expectedDraft,expectedFile:state.token,recoveryKey:state.key,pendingReply:state.pendingReply}).then(result=>{
       if(!accepted(result,text))return false
+      if(state.retrying&&state.saving===saving&&state.pending===null){
+        state.retrying=false
+        notify('草稿已保存。',true)
+      }
       if(state.resolving){discardOwn(state.copy);state.copy='';state.resolving=false}
       refresh?.(!!text!==!!expectedDraft)
       // A change from one non-empty draft to another does not invalidate the
@@ -1007,7 +1012,10 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion,pre
     }).catch(error=>{
       if(state.saving===saving){
         state.base=expectedDraft
-        if(preserveRejected&&state.pending===null)state.pending=text
+        if(preserveRejected){
+          state.retrying=true
+          if(state.pending===null)state.pending=text
+        }
       }
       notify('草稿未保存。'+error.message)
       if(!preserveRejected)onRejected()
@@ -1019,10 +1027,12 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion,pre
   useLayoutEffect(()=>{
     const saveBeforeSwitch=e=>e.detail.push(flush())
     window.addEventListener('nexus-flush-workbench',saveBeforeSwitch)
+    window.addEventListener('nexus-save-drafts',saveBeforeSwitch)
     window.addEventListener('nexus-lock',flush)
     window.addEventListener('pagehide',flush)
     return ()=>{
       window.removeEventListener('nexus-flush-workbench',saveBeforeSwitch)
+      window.removeEventListener('nexus-save-drafts',saveBeforeSwitch)
       window.removeEventListener('nexus-lock',flush)
       window.removeEventListener('pagehide',flush)
       flush()
@@ -2947,30 +2957,48 @@ function ChatInbox(props) {
   // editor instance, a send approval or an implicit first unread selection.
   const accountViews=useRef(new Map())
   const restoringView=useRef(null)
-  useLayoutEffect(()=>()=>{restoringView.current=null},[active,target])
+  const [returnInbox,setReturnInbox]=useState(null)
+  const navigation=useRef(0)
+  useLayoutEffect(()=>()=>{restoringView.current=null;navigation.current++},[active,target])
   const devices=props.direct?props.connections.rows.filter(r=>r.background&&Object.hasOwn(boxNames,r.role)):[]
+  // If a connection is replaced during a slow write, a queued click must not
+  // reopen the account or recipient that belonged to the previous connection.
+  const deviceKeys=JSON.stringify(devices.map(accountViewKey))
+  useLayoutEffect(()=>()=>{navigation.current++},[deviceKeys])
   const visibleAccount=unlinked?.account||current?.account||(!privateBox&&roomId?seats[role]:'')||filters.account
+  function selectedView(){
+    if(current)return {threadId:current.threadId,customer:current.id,phone:current.phone}
+    if(unlinked)return {waiting:{role,account:unlinked.account,phone:unlinked.phone,
+      directoryGeneration:unlinked.directoryGeneration,lastPendingId:unlinked.lastPendingId}}
+    if(!privateBox&&roomId)return {roomId}
+  }
   useLayoutEffect(()=>{
     if(!props.direct)return
     const keys=new Set(devices.map(accountViewKey))
     const views=accountViews.current
     if(restoringView.current&&!keys.has(restoringView.current.key))restoringView.current=null
+    if(returnInbox?.key&&!keys.has(returnInbox.key)){
+      navigation.current++
+      setReturnInbox(null)
+    }
     for(const key of views.keys())if(!keys.has(key))views.delete(key)
     const device=devices.find(row=>row.role===role&&row.account===visibleAccount)
     if(!device||paused)return
-    const key=accountViewKey(device)
-    if(current)views.set(key,{threadId:current.threadId,customer:current.id,phone:current.phone})
-    else if(unlinked)views.set(key,{waiting:{role,account:unlinked.account,phone:unlinked.phone,
-      directoryGeneration:unlinked.directoryGeneration,lastPendingId:unlinked.lastPendingId}})
-    else if(!privateBox&&roomId)views.set(key,{roomId})
-  },[props.connections.rows,visibleAccount,role,current,unlinked,roomId,paused,privateBox])
+    const view=selectedView()
+    if(view)views.set(accountViewKey(device),view)
+  },[props.connections.rows,visibleAccount,role,current,unlinked,roomId,paused,privateBox,returnInbox])
   function switchAccount(row){
     if(row.role===role&&filters.account===row.account){
       setDrawer('')
       return
     }
-    const saved=accountViews.current.get(accountViewKey(row))
-    switchTo(row.role,row.account)
+    afterDraftSave(()=>{
+      const saved=accountViews.current.get(accountViewKey(row))
+      switchTo(row.role,row.account)
+      restoreView(row,saved)
+    })
+  }
+  function restoreView(row,saved){
     if(!saved)return
     if(row.role==='third'){setLocalThird(!!saved.roomId);thirdLink.current=null}
     if(saved.waiting)setUnlinked(saved.waiting)
@@ -2990,6 +3018,7 @@ function ChatInbox(props) {
     }
   }
   function clearSelection(){
+    navigation.current++
     restoringView.current=null
     requested.current=null
     props.clearChat()
@@ -3002,11 +3031,51 @@ function ChatInbox(props) {
     feedScroll.current=0
     setFilters({account:'',query:'',filter:'all',limit:60})
   }
-  function showUnread(key){
-    switchTo(key||role,'')
-    setFilters({account:'',query:'',filter:'unread',limit:60,allUnread:!key})
+  // Flush before replacing the editor so a failed write leaves the draft editable.
+  async function afterDraftSave(move){
+    if(!props.direct)return move()
+    const token=++navigation.current
+    const drafts=[]
+    window.dispatchEvent(new CustomEvent('nexus-save-drafts',{detail:drafts}))
+    if(!drafts.some(Boolean))return move()
+    const cancel=()=>{navigation.current++}
+    window.addEventListener('input',cancel)
+    try{
+      const saved=await Promise.all(drafts)
+      if(token!==navigation.current||document.querySelector('dialog[open]'))return
+      if(saved.includes(false)){props.notify('草稿未保存，请先核对当前会话。');return}
+      move()
+    }catch(e){props.notify(e.message)}
+    finally{window.removeEventListener('input',cancel)}
   }
-  function switchTo(next,account,keepFeed=false,fromLogin=false) {
+  function switchChannel(key){
+    afterDraftSave(()=>switchTo(key,''))
+  }
+  // Unread lists are temporary. Never persist their account, search or thread.
+  function showUnread(key){
+    afterDraftSave(()=>{
+      const row=devices.find(r=>r.role===role&&r.account===visibleAccount)
+      if(!returnInbox&&!overview&&(!filters.account||row)){
+        setReturnInbox({role,filters,scroll:feedScroll.current,key:row&&accountViewKey(row),
+          view:row&&!paused?selectedView():null})
+      }
+      switchTo(key||role,'',{temporary:true})
+      setFilters({account:'',query:'',filter:'unread',limit:60,allUnread:!key})
+    })
+  }
+  function backFromUnread(){
+    afterDraftSave(()=>{
+      const {role,filters,scroll,key,view}=returnInbox
+      const row=devices.find(r=>accountViewKey(r)===key)
+      setReturnInbox(null)
+      if(key&&!row)return
+      switchTo(role,view?row.account:filters.account,{temporary:true})
+      setFilters(filters)
+      feedScroll.current=scroll
+      restoreView(row,view)
+    })
+  }
+  function switchTo(next,account,{keepFeed=false,fromLogin=false,temporary=false}={}) {
     // A thread outside the workspace's first page may still be loading. A
     // newer explicit channel/account selection always supersedes that link.
     clearSelection()
@@ -3025,6 +3094,8 @@ function ChatInbox(props) {
       setSeats(old=>({...old,[next]:account}))
       patch['seat_'+next]=account
     }
+    if(temporary||keepFeed&&returnInbox&&!fromLogin)return
+    setReturnInbox(null)
     configure(patch)
   }
   const seat={account:seats[role],setAccount:code=>switchTo(role,code)}
@@ -3044,7 +3115,7 @@ function ChatInbox(props) {
       if(target.role==='third'&&target.customerId){thirdLink.current=target;setLocalThird(true)}
       else if(target.role==='third'&&target.synced){thirdLink.current=null;setLocalThird(false)}
       if(target.synced||target.account)delete memory.current[target.role]
-      switchTo(target.role,target.channelInbox?'':target.account,!!target.channelInbox,!!target.channelInbox)
+      switchTo(target.role,target.channelInbox?'':target.account,{keepFeed:!!target.channelInbox,fromLogin:!!target.channelInbox})
       if(['support','vip'].includes(target.role)&&target.account&&target.roomId&&(target.roomAnchor||target.syncAttempt))
         selectRoom(target.roomId,target.roomAnchor)
       if(['third','assistant'].includes(target.role)&&target.waitingReply&&target.waitingReply.account===target.account){
@@ -3093,7 +3164,8 @@ function ChatInbox(props) {
       if(!e.altKey||!['1','2','3','4'].includes(e.key)||document.querySelector('dialog[open],.drawer-on')) return
       const channel=Object.keys(boxNames)[Number(e.key)-1]
       e.preventDefault()
-      if(unified)patchFeed({role:channel})
+      if(props.direct)switchChannel(channel)
+      else if(unified)patchFeed({role:channel})
       else switchTo(channel)
     }
     window.addEventListener('keydown',switchBox)
@@ -3165,14 +3237,20 @@ function ChatInbox(props) {
   }
   function patchFeed(change){
     if(props.direct&&!change.role&&Object.hasOwn(change,'account')){
-      if(!change.account)return switchTo(role,'')
+      if(!change.account)return switchChannel(role)
       const row=devices.find(r=>r.role===role&&r.account===change.account)
       if(row)return switchAccount(row)
       // An offline history filter has no verified device generation.
-      configure({directInbox:null})
+      return afterDraftSave(()=>{
+        setReturnInbox(null)
+        configure({directInbox:null})
+        clearSelection()
+        feedScroll.current=0
+        setFilters(old=>({...old,limit:60,...change}))
+      })
     }
     if(change.role){
-      if(change.role!==role||filters.allUnread)switchTo(change.role,'',!filters.allUnread)
+      if(change.role!==role||filters.allUnread)switchTo(change.role,'',{keepFeed:!filters.allUnread})
       return
     }
     if(!change.limit){
@@ -3191,13 +3269,14 @@ function ChatInbox(props) {
     setOverview(value===true);setUnified(value==='unified')
   }
   const directTools=props.direct?{
+    returnLabel:returnInbox&&(returnInbox.view?'返回原会话':'返回原列表'),backFromUnread,
     connect:()=>connect(true),add:()=>connect('new'),sync:()=>setSyncOpen(true),
     demo:props.demo,allUnread:filters.allUnread,overview:()=>changeMode(true),
     manage:()=>props.go('accounts',{role,tab:'accounts'})
   }:null
   const inboxBar=<>{props.direct&&!overview&&<AccountTabs rows={devices} role={role} account={visibleAccount}
     counts={props.accountUnread} select={switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
-    channel={key=>switchTo(key,'')} showUnread={()=>showUnread()} add={directTools.add}
+    channel={switchChannel} showUnread={()=>showUnread()} add={directTools.add}
     order={options.seatOrder} reorder={next=>configure({seatOrder:{...(options.seatOrder||{}),[role]:next}})}/>}
     {(!props.direct||overview)&&<InboxBar direct={props.direct} connect={props.demo||trial?null:()=>connect(true)} {...{role,overview,unified,boardQuery,searchBoard}}
     filterRole={role} switchTo={unified?key=>patchFeed({role:key}):switchTo}
@@ -3219,12 +3298,12 @@ function ChatInbox(props) {
       setDrawer('');setJump(null)
       if(key==='assistant'||key==='third'&&!row?.local){
         if(key==='third'){setLocalThird(false);thirdLink.current=null}
-        switchTo(key,account,unified)
+        switchTo(key,account,{keepFeed:unified})
         if(row?.unlinked)setUnlinked(row)
         else if(row)openChat(row.threadId)
       }else{
         if(key==='third'){setLocalThird(true);thirdLink.current=null}
-        switchTo(key,row?.account||account,unified)
+        switchTo(key,row?.account||account,{keepFeed:unified})
         if(row)selectRoom(row.id,row.groupTask?row.messageId:0)
       }
   }
@@ -3232,7 +3311,7 @@ function ChatInbox(props) {
     <LiveBoard key={board} {...props} {...{Preview,InboxTime,memory,waitingFirst}} lookup={boardQuery.trim()} loadPrivate={inbox} onSelect={openRow}/>
   </div>
   const unifiedList=unified&&<UnifiedInbox {...props} {...{Preview,InboxTime,directory,directTools}} params={feed} patch={patchFeed}
-    memory={feedScroll} loadPrivate={inbox} onSelect={openRow} openSync={props.demo||trial?null:()=>setSyncOpen('sends')}
+    memory={feedScroll} loadPrivate={inbox} onSelect={(...args)=>afterDraftSave(()=>openRow(...args))} openSync={props.demo||trial?null:()=>setSyncOpen('sends')}
     isCurrent={c=>c.role===role&&!paused&&(c.unlinked?unlinked?.account===c.account&&unlinked.phone===c.phone:
       c.threadId?current?.threadId===c.threadId:!privateBox&&roomId===c.id&&seat.account===c.account)}/>
   const workspace='chat-workspace'+(unified?' is-unified':'')+(props.direct?' direct-desk':'')
@@ -3241,7 +3320,9 @@ function ChatInbox(props) {
   const remembered=filters.account&&options.directInbox?.role===role&&options.directInbox.account===filters.account
     ?options.directInbox:null
   const emptyFeed=directTools?<DirectWelcome demo={props.demo} {...{showList,role,firstLogin,remembered}} connections={props.connections} account={filters.account}
-    allUnread={filters.allUnread} unread={unreadTotal(props.chatUnread)}
+    allUnread={filters.allUnread} noticeRole={returnInbox&&filters.filter==='unread'&&!filters.allUnread&&role}
+    backFromUnread={returnInbox?backFromUnread:null}
+    unread={filters.allUnread?unreadTotal(props.chatUnread):props.chatUnread?.[role]}
     manage={directTools.manage} sync={directTools.sync} login={()=>connect({role,account:filters.account,
       ...remembered&&{generation:remembered.generation,tryRestore:true}})}/>:unified&&<InboxWelcome showList={showList} addAccount={!props.demo&&!trial?()=>connect(true):null}/>
   if(!privateBox)return <div class={workspace} data-selected={!!roomId}>{inboxBar}{picker}{bookModal}

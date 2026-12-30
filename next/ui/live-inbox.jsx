@@ -291,6 +291,9 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
         </select>}
         <select aria-label="收件箱账号" value={account?role+'/'+account:''} onChange={e=>{
           const selected=codes.get(e.currentTarget.value)
+          // Keep the selector in sync with the visible conversation while a
+          // pending draft is saved. A failed write cancels the switch.
+          if(directTools)e.currentTarget.value=account?role+'/'+account:''
           patch({account:selected?.[1]||''})
         }}>
           <option value="">全部账号</option>{[...codes].map(([key,[kind,code]])=><option key={key} value={key}>{labels[kind]} {code}</option>)}

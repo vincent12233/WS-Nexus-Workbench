@@ -90,6 +90,11 @@ def check(context, home, runtime):
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="解锁并进入").click()
         expect(desk).to_be_visible()
+        # Seed the app navigation stack. Alt+Left on an account must never
+        # activate the global back shortcut, even at the edge of the strip.
+        page.locator('.nav-item[data-page="home"]:visible').first.click()
+        page.locator('.nav-item[data-page="chat"]:visible').first.click()
+        expect(desk).to_be_visible()
         for code in ACCOUNTS:
             pair(code)
         assert labels() == ["A", "B", "C"]
@@ -132,6 +137,11 @@ def check(context, home, runtime):
         assert order() == ["A", "C", "B"], order()
         expect(tab("A")).to_have_attribute("aria-pressed", "true")
         expect(editor).to_have_value(DRAFT)
+        tab("A").focus()
+        page.keyboard.press("Alt+ArrowLeft")
+        expect(desk).to_be_visible()
+        expect(editor).to_have_value(DRAFT)
+        assert order() == ["A", "C", "B"]
 
         # Stop C. Its row disappears, but C must keep its stored slot while A/B are reordered.
         page.evaluate("ticket => window.inspectInbox('device.stop', {ticket})", tickets["C"])

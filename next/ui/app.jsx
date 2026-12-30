@@ -333,6 +333,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   },[notice])
   useLayoutEffect(()=>{
     const keydown=e=>{
+      if(e.defaultPrevented)return
       const {go,lock,returnToSource,page,tabs}=actions.current
       if((e.ctrlKey||e.metaKey)&&!e.isComposing&&e.key.toLowerCase()==='l'){
         e.preventDefault();lock();return
@@ -471,10 +472,34 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     }
     pollNow.current=poll
     const schedule=setInterval(tick,60000)
+    // Keep the latest clicked Windows notice while the operator is reviewing a
+    // send or editing a dialog. A detached <dialog> need not bubble a close event.
+    let pendingNotice,watchDialog
+    function cancelNotice(){
+      watchDialog?.disconnect()
+      pendingNotice=watchDialog=null
+    }
+    function openNotice(){
+      if(!live||!pendingNotice)return
+      if(document.querySelector('dialog[open]')){
+        if(!watchDialog){
+          watchDialog=new MutationObserver(openNotice)
+          watchDialog.observe(document.body,{subtree:true,childList:true,attributeFilter:['open']})
+        }
+        return
+      }
+      const unreadRole=pendingNotice
+      cancelNotice()
+      actions.current.go('chat',{unreadRole})
+    }
     const activate=({detail})=>{
-      if(directChat&&['assistant','third','support','vip'].includes(detail.unreadRole))
-        actions.current.go('chat',{unreadRole:detail.unreadRole})
-      else if(detail.dueDay) actions.current.go('tasks',{tab:'已到期'})
+      if(directChat&&['assistant','third','support','vip'].includes(detail.unreadRole)){
+        pendingNotice=detail.unreadRole
+        openNotice()
+        return
+      }
+      cancelNotice()
+      if(detail.dueDay) actions.current.go('tasks',{tab:'已到期'})
       else if(detail.customerId) actions.current.go('customers',{customerId:detail.customerId})
       else if(detail.threadId) actions.current.openChat(detail.threadId,true)
       else if(detail.eventId) actions.current.go('groups',{...detail,tab:'events'})
@@ -482,6 +507,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     const reloadAvatar=({detail})=>call('desk.avatar',{id:detail.id,reload:true}).catch(fail)
     window.addEventListener('nexus-avatar-reload',reloadAvatar)
     window.addEventListener('nexus-activate',activate)
+    window.addEventListener('nexus-lock',cancelNotice)
     window.addEventListener('nexus-devices',devicesChanged)
     window.addEventListener('nexus-group-sync',devicesChanged)
     window.addEventListener('focus',poll)
@@ -495,6 +521,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       window.removeEventListener('resize',resize)
       window.removeEventListener('nexus-avatar-reload',reloadAvatar)
       window.removeEventListener('nexus-activate',activate)
+      window.removeEventListener('nexus-lock',cancelNotice)
+      cancelNotice()
       window.removeEventListener('nexus-devices',devicesChanged)
       window.removeEventListener('nexus-group-sync',devicesChanged)
       window.removeEventListener('focus',poll)

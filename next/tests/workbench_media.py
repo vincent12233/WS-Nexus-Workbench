@@ -9,26 +9,34 @@ from time import time
 from playwright.sync_api import expect, sync_playwright
 from capture import PASSWORD, workspace
 from device import CONTACT, SELF, grant, poll
-from device_direct import temporary_device
+from connection_restart import per_account
+from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
-from private_submission import HELD
+from direct_groups import bind
+from quick_pairing import SCRIPT
 from workbench_modes import workbench
 
 PNG = (Path(__file__).resolve().parents[2] / "Assets/NotificationLogo.png").read_bytes()
+HELD = per_account(SCRIPT.replace("['send','desktop-retry-sync']", "['send','media-send','desktop-retry-sync']"))
 
 
 def check(context, home, runtime, shots):
     with workspace(home, create=True) as call:
         target = seed_private(call)
         call("assistant.authorize", account="A", archive=True, media=True)
+        bind(call, "B", "assistant")
+        call("assistant.authorize", account="B", archive=True)
+        other = call("workspace.start", account="B", customerId=target["customerId"])
+        call("workspace.record", account="B", threadId=other["threadId"], customerId=target["customerId"],
+             text="账号 B 的历史记录", outgoing=False)
         call("workspace.record", threadId=target["threadId"], text="上次咨询了样品。", outgoing=False)
-        HistoryDevice(runtime).profile(SELF)
+        device = HistoryDevice(runtime).profile(SELF)
         scope = dict(scope="single", peer=CONTACT, media=True)
         ticket = call("device.probe", **grant(call), **scope, me=SELF, consent=True)["ticket"]
         assert poll(call, ticket)["phase"] == "ready"
         call("device.start", **scope, ticket=ticket, confirm=True, background=True, resume=True)
         call("desk.save", revision=0, options={"start": "chat"})
-    device = HistoryDevice(runtime).profile(SELF)
+    first_subscription = len(device.commands("add"))
     page, process, errors = workbench(context, home, device=True)
     page.set_default_timeout(16000)
     expect.set_options(timeout=16000)
@@ -82,10 +90,15 @@ def check(context, home, runtime, shots):
         expect(chat).to_be_visible()
         if page.locator(".live-focus").is_visible():
             page.locator(".live-focus").click()
+        # Offline unlock defers automatic receive. Simulate connectivity only
+        # after the screen is mounted and keep every external request blocked.
+        assert len(device.commands("add")) == first_subscription
+        page.route("**/*", lambda route: route.abort())
+        context.set_offline(False)
         chat.get_by_title("测试联系人 · 助理 A", exact=True).click()
         expect(chat.locator(".message")).to_contain_text("上次咨询了样品。")
         # Restoring the conversation can finish before the device has subscribed.
-        command("add")
+        command("add", count=first_subscription + 1)
         question = "Can I see a sample?"
         device.private(question, key="QUESTION")
         incoming = chat.locator(".message").filter(has_text=question)
@@ -172,9 +185,21 @@ def check(context, home, runtime, shots):
         expect(modal.locator(".chat-send-filename")).to_contain_text("product.png")
         expect(modal.get_by_label("引用原消息")).to_have_count(0)
         shot("attachment")
+        # Windows activates the channel, never the recipient or the send button.
+        # Do not unmount a pending confirmation or carry its approval across views.
+        page.evaluate("""window.dispatchEvent(new CustomEvent('nexus-activate',
+                      {detail:{unreadRole:'support'}}))""")
+        expect(modal.get_by_label("待发送内容")).to_have_value("Sample no. 2")
+        expect(button("确认发送这一条", modal)).to_be_disabled()
+        assert not device.commands("media-send")
         button("保留草稿", modal).click()
         expect(modal).not_to_be_visible()
+        expect(chat.locator(".direct-scope")).to_have_text("客服群聊")
+        button("返回原会话").click()
         expect(staged).to_contain_text("product.png")
+        expect(draft).to_have_value("Sample no. 2")
+        expect(approve).not_to_be_checked()
+        expect(button("在线发送")).to_be_disabled()
         assert not device.commands("media-send")
         approve.check()
         button("在线发送").click()
@@ -211,6 +236,43 @@ def check(context, home, runtime, shots):
         expect(review).not_to_contain_text("sample price")
         review.get_by_role("button", name="关闭").click()
         assert len(device.commands("send")) == 1 and len(device.commands("media-send")) == 2
+        # Pair a second account for the same peer. A failed file stays on A,
+        # and only an explicit confirmation can start another upload.
+        draft.fill("报价单说明")
+        expect(approve).not_to_be_checked()
+        other_device = HistoryDevice(runtime).profile("+12025550211", qr=True)
+        button("关联设备").click()
+        page.locator('[data-connect-account="B"]').click()
+        button("扫码登录 WhatsApp", modal).click()
+        expect(modal.get_by_alt_text("本机会话配对码")).to_be_visible()
+        other_device.emit("online")
+        expect(modal).to_have_count(0)
+        until(lambda: other_device.commands("sync-settings"))
+        other_device.emit("archive-ready")
+        button("切换到助理 B").click()
+        chat.get_by_title("测试联系人 · 助理 B", exact=True).click()
+        expect(chat.locator(".message")).to_contain_text("账号 B 的历史记录")
+        expect(draft).to_have_value("")
+        expect(staged).to_have_count(0)
+        button("切换到助理 A").click()
+        expect(staged).to_contain_text("price.txt")
+        expect(draft).to_have_value("报价单说明")
+        expect(approve).not_to_be_checked()
+        expect(button("在线发送")).to_be_disabled()
+        assert len(device.commands("media-send")) == 2
+        approve.check()
+        button("在线发送").click()
+        expect(modal).to_contain_text("price.txt")
+        confirm(attachment=True)
+        retry = command("media-send", count=3)
+        assert retry["id"] != document["id"] and retry["phone"] == CONTACT and retry["text"] == "报价单说明"
+        assert retry["name"] == "price.txt" and b64decode(retry["data"]) == b"sample price"
+        device.emit("private-uploaded", id=retry["id"], at=int(time()))
+        expect(draft).to_have_value("")
+        expect(staged).to_have_count(0)
+        expect(chat.locator(".message.outgoing").filter(has_text="price.txt")).to_contain_text("报价单说明")
+        assert not other_device.commands("media-send") and not other_device.commands("send")
+        assert len(device.commands("media-send")) == 3
         assert not errors, errors
     except Exception:
         print("page errors", errors, page.locator("body").inner_text()[-1400:])
@@ -230,6 +292,6 @@ if __name__ == "__main__":
         args.shots.mkdir(parents=True, exist_ok=True)
     with temporary_device(HELD) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=which("chromium"))
-        check(browser.new_context(viewport=dict(width=1500, height=950)), home, runtime, args.shots)
+        check(browser.new_context(offline=True, viewport=dict(width=1500, height=950)), home, runtime, args.shots)
         browser.close()
-    print("PASS workbench quote, image receipt, attachment review, caption binding and failed document retention")
+    print("PASS attachment review and notice return, isolated failed file, manual retry on original account")

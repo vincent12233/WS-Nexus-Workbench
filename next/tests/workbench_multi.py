@@ -1,4 +1,5 @@
 """Two linked assistants share a customer but keep independent live device sessions."""
+from os import environ
 from shutil import which
 from tempfile import TemporaryDirectory
 from time import monotonic, time
@@ -140,6 +141,8 @@ def check(context, home, runtime):
             let session
             window.linkOperations = []
             window.dispatch = async req => {
+                if (window.failDraft && req.action === 'workspace.draft')
+                    return {id:req.id, error:"模拟草稿保存失败"}
                 if (['device.probe','device.start','device.stop','device.forget','device.control','device.resume'].includes(req.action))
                     window.linkOperations.push(req.action)
                 const result = await dispatch(req)
@@ -185,13 +188,16 @@ def check(context, home, runtime):
             expect(draft).to_have_value(DRAFT[code])
             unread()
 
-        for index, code in enumerate("ABAB"):
-            switch(code, dropdown=index >= 2)
+        pairs = int(environ.get("WS_WORKBENCH_SWITCH_PAIRS", "2"))
+        assert pairs >= 2
+        for index, code in enumerate("AB" * pairs):
+            switch(code, dropdown=index % 4 >= 2)
             expect(draft).to_have_value(DRAFT[code])
             assert [m["text"] for m in page.evaluate(
                 "target => window.inspectInbox('workspace.thread',target)", targets[code])["messages"]] == [
                     HISTORY[code], INCOMING[code]]
         verify_links()
+        print(f"verified {pairs * 2} switches between A/B", flush=True)
         desk.get_by_role("button", name="消息设置", exact=True).click()
         settings = page.get_by_role("dialog", name="消息设置")
         summary = settings.locator(".wa-auto summary")
@@ -239,10 +245,88 @@ def check(context, home, runtime):
 
         saved = page.evaluate("window.inspectInbox('desk.options', {restoreInbox:true})")["options"]["directInbox"]
         assert saved == dict(role="assistant", account="B", generation=links()["B"]["generation"])
+        # Opening an alert is a detour, not a change to the saved account.
+        def alert(role):
+            page.evaluate("""role => window.dispatchEvent(new CustomEvent("nexus-activate",
+                            {detail:{unreadRole:role}}))""", role)
+
+        devices["A"].private("请补发报价", key="NOTICE-A", at=int(time()))
+        unread("A")
+        all_unread = desk.get_by_role("button", name="全部未读", exact=True)
+        back = desk.get_by_role("button", name="返回原会话", exact=True)
+        page.evaluate("window.failDraft=true")
+        draft.fill("未保存的草稿")
+        alert("support")
+        expect(page.get_by_role("alert").filter(has_text="草稿未保存")).to_be_visible()
+        expect(account).to_have_value("assistant/B")
+        expect(draft).to_have_value("未保存的草稿")
+        expect(back).to_have_count(0)
+        tab("A").click()
+        expect(draft).to_have_value("未保存的草稿")
+        expect(account).to_have_value("assistant/B")
+        account.select_option("assistant/A")
+        expect(account).to_have_value("assistant/B")
+        page.keyboard.press("Alt+2")
+        expect(account).to_have_value("assistant/B")
+        expect(draft).to_have_value("未保存的草稿")
+        page.evaluate("window.failDraft=false")
+        draft.fill("原会话正在编辑")
+        all_unread.click()
+        expect(all_unread).to_have_attribute("aria-pressed", "true")
+        expect(thread).to_have_count(0)
+        unread("A")
+        assert page.evaluate("window.inspectInbox('desk.options', {restoreInbox:true})")["options"].get("directInbox") == saved
+        expect(back).to_be_visible()
+        expect(page.get_by_role("alert").filter(has_text="草稿未保存")).to_have_count(0)
+        desk.get_by_title("共同联系人 · 助理 A", exact=True).click()
+        expect(thread).to_contain_text("请补发报价")
+        expect(draft).to_have_value(DRAFT["A"])
+        unread()
+        # A second alert must not replace the original return destination.
+        alert("support")
+        expect(desk.locator(".direct-scope")).to_have_text("客服群聊")
+        expect(desk.get_by_role("heading", name="暂无未读消息")).to_be_visible()
+        expect(desk.get_by_role("button", name="返回之前的位置")).to_be_visible()
+        if shots:
+            page.screenshot(animations="disabled", path=str(shots / "notice-return.png"))
+        back.click()
+        expect(account).to_have_value("assistant/B")
+        expect(draft).to_have_value("原会话正在编辑")
+        expect(back).to_have_count(0)
+        draft.fill(DRAFT["B"])
+        desk.get_by_role("button", name="消息设置", exact=True).click()
+        expect(settings).to_be_visible()
+        alert("support")
+        alert("vip")
+        expect(settings).to_be_visible()
+        expect(draft).to_have_value(DRAFT["B"])
+        page.keyboard.press("Escape")
+        expect(desk.locator(".direct-scope")).to_have_text("VIP 群聊")
+        expect(thread).to_have_count(0)
+        assert page.evaluate("window.inspectInbox('desk.options', {restoreInbox:true})")["options"]["directInbox"] == saved
         unlock_again()
         expect(account).to_have_value("assistant/B")
+        expect(back).to_have_count(0)
         expect(desk.locator(".live-row")).to_have_count(1)
         expect(thread).to_have_count(0)
+        search = desk.get_by_label("搜索全部会话", exact=True)
+        search.fill("共同")
+        alert("assistant")
+        expect(account).to_have_value("")
+        desk.get_by_role("button", name="返回原列表", exact=True).click()
+        expect(account).to_have_value("assistant/B")
+        expect(search).to_have_value("共同")
+        expect(thread).to_have_count(0)
+        search.fill("")
+        expect(desk.locator('[data-role="support"]')).to_have_attribute("aria-keyshortcuts", "Alt+2")
+        page.keyboard.press("Alt+2")
+        expect(desk.locator(".direct-scope")).to_have_text("客服群聊")
+        expect(account).to_have_value("")
+        expect(thread).to_have_count(0)
+        page.keyboard.press("Alt+1")
+        expect(desk.locator(".direct-scope")).to_have_text("助理私聊")
+        account.select_option("assistant/B")
+        expect(account).to_have_value("assistant/B")
         devices["B"].private("收到新的询价", key="STILL-UNREAD", at=int(time()))
         unread("B")
         unlock_again()
@@ -259,11 +343,25 @@ def check(context, home, runtime):
         expect(thread).to_have_count(0)
         desk.get_by_title("共同联系人 · 助理 B", exact=True).click()
         expect(draft).to_have_value(DRAFT["B"])
+        page.evaluate("window.failDraft=true")
+        draft.fill("切换会话前的草稿")
+        desk.get_by_title("共同联系人 · 助理 A", exact=True).click()
+        expect(page.get_by_role("alert").filter(has_text="草稿未保存")).to_be_visible()
+        expect(draft).to_have_value("切换会话前的草稿")
+        page.evaluate("window.failDraft=false")
+        draft.fill(DRAFT["B"])
         for row in links().values():
             assert not row["send"] and not row["autoRead"] and not row["readSubmitted"]
         for device in devices.values():
             assert len((device.run / "starts").read_text().splitlines()) == 1
             assert not device.commands("desktop-read") and not device.commands("send")
+        alert("support")
+        expect(back).to_be_visible()
+        page.evaluate("ticket => window.inspectInbox('device.stop', {ticket})", links()["B"]["ticket"])
+        page.evaluate("window.dispatchEvent(new Event('nexus-devices'))")
+        expect(desk.locator(".direct-online")).to_have_text("在线 1 / 1")
+        expect(back).to_have_count(0)
+        expect(thread).to_have_count(0)
         assert not page.evaluate("window.testWebCalls") and len(context.pages) == 1
         assert not errors, errors
     except Exception:
@@ -283,4 +381,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=which("chromium"))
         check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime)
         browser.close()
-    print("PASS two-account drafts, restored filter on unlock, clear to all, unread preserved, no implicit send or phone read")
+    print("PASS two accounts, alert detours and draft return, restored filter on unlock, no implicit send or phone read")

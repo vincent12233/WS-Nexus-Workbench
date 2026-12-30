@@ -1,7 +1,9 @@
 import {MoreActions} from './library/more-actions.jsx'
+import {boxNames} from './data.js'
 import {useLayoutEffect, useRef, useState} from 'preact/hooks'
 import {Messages, Radio, Settings, RotateCcw, FileUp, UserPlus, Partner, Support, Crown, ChevronRight, Plus, Columns} from './icons.js'
 import Inbox from '~icons/tabler/inbox'
+import ArrowLeft from '~icons/tabler/arrow-left'
 import NewChat from '~icons/tabler/message-plus'
 import Pencil from '~icons/tabler/pencil'
 import Scan from '~icons/tabler/qrcode'
@@ -10,9 +12,10 @@ import Devices from '~icons/tabler/devices'
 import './direct-desk.css'
 
 // Keep the real inbox and connection state as the sole sources of chat data.
-export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread,overview,demo,showDrafts,draftsOnly}){
+export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread,overview,demo,showDrafts,draftsOnly,returnLabel,backFromUnread}){
   const assistant=role==='assistant'
   return <header class="direct-head">
+    {returnLabel&&<button type="button" class="icon" aria-label={returnLabel} title={returnLabel} onClick={backFromUnread}><ArrowLeft/></button>}
     <h2>{allUnread?'全部未读':assistant||role==='third'?'聊天':'群聊'}</h2>
     {!demo&&<>
       {!allUnread&&assistant&&<button class="icon" title="通讯录和聊天记录" aria-label="助理通讯录" onClick={directory}><NewChat/></button>}
@@ -28,7 +31,7 @@ export function DirectHeader({role,directory,connect,add,manage,sync,sends,warni
   </header>
 }
 
-export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,unread,demo,remembered}){
+export function DirectWelcome({connections,login,showList,manage,sync,role,account,firstLogin,allUnread,noticeRole,unread,demo,remembered,backFromUnread}){
   if(demo)return <section class="unified-welcome direct-welcome" aria-label="聊天首页">
     <div class="direct-intro">
       <div class="direct-art" aria-hidden="true"><Messages/></div>
@@ -52,8 +55,11 @@ export function DirectWelcome({connections,login,showList,manage,sync,role,accou
         <Devices strokeWidth="1.15"/>
         <span><Messages/></span>
       </div>
-      <h2>{allUnread?unread?'选择一条未读会话':'暂无未读消息':heading}</h2>
-      {allUnread?<p>这里汇总助理、三方、客服和 VIP 的未读会话。<br/>选择会话后，回复使用收到消息的账号。</p>:first||<>{live?<p>{online.length} 个账号在线，{privateChat?'联系人和私聊':'群组消息'}会显示在左侧。</p>:
+      <h2>{allUnread||noticeRole?unread?'选择一条未读会话':'暂无未读消息':heading}</h2>
+      {(noticeRole||allUnread)&&!unread&&backFromUnread?<div class="direct-cta">
+        <button class="btn primary" onClick={backFromUnread}><ArrowLeft/>返回之前的位置</button>
+      </div>:noticeRole?<p>这里只显示{names[noticeRole]}账号的未读会话。点列表左上角的箭头返回之前的位置。</p>:
+       allUnread?<p>这里汇总助理、三方、客服和 VIP 的未读会话。<br/>选择会话后，回复使用收到消息的账号。</p>:first||<>{live?<p>{online.length} 个账号在线，{privateChat?'联系人和私聊':'群组消息'}会显示在左侧。</p>:
         error||connecting?<p>在消息设置中查看连接状态和需要处理的账号。</p>:
         remembered?<p>可先查看本机记录。恢复接收会核对原来的范围，必要时再请你登录。</p>:
         <ol>
@@ -165,8 +171,10 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
         const online=devices.filter(r=>r.phase==='online').length
         const count=unread[key]||0
         const status=!devices.length?'未连接':online+' 个账号在线'
+        const shortcut='Alt+'+(Object.keys(boxNames).indexOf(key)+1)
         return <button key={key} type="button" data-role={key} aria-label={'查看'+name+'消息'}
-          aria-description={status+'，'+count+' 条未读'} title={name+' · '+status+' · '+count+' 条未读'}
+          aria-keyshortcuts={shortcut} aria-description={status+'，'+count+' 条未读'}
+          title={name+' · '+status+' · '+count+' 条未读 · '+shortcut}
           aria-pressed={!allUnread&&role===key} onClick={()=>channel(key)}>
           <Icon/><span>{name}</span><Badge value={count}/>
         </button>
