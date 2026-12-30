@@ -7,6 +7,7 @@ import {call,trial} from './api.js'
 import {groupRow,reasonLabel} from './group-replies.mjs'
 import {unifiedFeed,feedKey,rowKey,privateSearchTerm} from './unified-feed.mjs'
 import {GroupPicture} from './group-picture.jsx'
+import {useInboxCard} from './chat-card.jsx'
 import {boxNames} from './data.js'
 import {receptionState,syncingHistory} from './reception-state.mjs'
 import {Avatar} from './overview.jsx'
@@ -159,18 +160,19 @@ function firstVisible(rows,top){
 
 class Conversation extends Component {
   shouldComponentUpdate(next){
-    return next.c!==this.props.c||next.day!==this.props.day||next.account!==this.props.account||next.current!==this.props.current
+    return next.c!==this.props.c||next.day!==this.props.day||next.account!==this.props.account||next.current!==this.props.current||next.card!==this.props.card
   }
-  render({c,role,account,Preview,InboxTime,select,mixed,current}){
+  render({c,role,account,Preview,InboxTime,select,mixed,current,card}){
     const personal=role==='assistant'||role==='third',group=!personal,Icon=icons[role]
     const count=personal&&!c.local?c.unreadMessages||Number(!!c.unread):c.unread
-    const title=c.title||c.name
+    const title=c.unlinked&&card?.name||c.title||c.name
     return <button class="live-row" data-role={mixed?role:undefined} aria-current={current?'true':undefined} data-unread={count>0} title={mixed?title+' · '+labels[role]+' '+c.account:null} data-key={mixed?feedKey(c):rowKey(c)} onClick={()=>select.current(role,c,account)}>
-      {personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
+      {card?.photo?<Avatar contact={{name:title,avatar:card.photo}}/>:personal&&!c.local?((c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>):
         group?<GroupPicture group={c} className="live-group-art"/>:
         <span class="live-icon">{Array.from(title)[0]||<Icon/>}</span>}
       <span class="live-row-text">
-        <span class="live-title">{c.pinned&&<Pin/>}<strong title={title}>{title}</strong>
+        <span class="live-title">{c.pinned&&<Pin/>}<strong title={c.unlinked&&card?.name?title+' · '+c.phone:title}>
+          <bdi>{title}</bdi>{c.unlinked&&card?.name&&<bdi class="wa-card-number"> {c.phone}</bdi>}</strong>
           <b title={labels[role]+' '+c.account}>{mixed?labels[role]+' ':''}{c.account}</b><InboxTime stamp={c.last}/></span>
         {c.groupTask&&<span class="live-task-info"><strong>{reasonLabel[c.reason]}</strong><span>{c.sender||'群成员'}</span>
           <span>{c.owner?'负责 · '+c.owner:'未认领'}</span></span>}
@@ -194,6 +196,7 @@ export function intakeStamp(connections,role,account){
 export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnread,accounts,thirdAccounts,connections,
   loadPrivate,Preview,InboxTime,onSelect,isCurrent,openSync,directory,directTools}){
   const {role,account,query,filter,limit,allUnread}=params
+  const lookupCard=useInboxCard(connections)
   const [result,setResult]=useState(null)
   const [options,setOptions]=useState([])
   const select=useRef(),list=useRef(),refresh=useRef(),anchor=useRef()
@@ -309,7 +312,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     {visible?.errors.map(e=><div class="unified-error" role="alert" key={e.role}>{labels[e.role]} · {e.error}
       <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
     <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
-      {visible?.rows.map(c=><Conversation key={feedKey(c)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
+      {visible?.rows.map(c=><Conversation key={feedKey(c)} card={lookupCard(c,c.role)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
       {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{draftOnly?(query?'没有匹配的草稿':'当前范围没有草稿'):pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':'暂无符合条件的会话'}
         {personalChannel&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
       {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
@@ -333,6 +336,7 @@ function ReceptionHint({role,account,connections}){
 }
 
 function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,total,waitingCount,directoryOnlyCount,revision,chatUnread,loadPrivate,Preview,InboxTime,onSelect,memory,waitingFirst,lookup}){
+  const lookupCard=useInboxCard(connections)
   const personal=role==='assistant'||role==='third',group=role==='vip'||role==='support'
   // The toolbar total opens these columns once on their waiting list.
   const [local,setParams]=useState(()=>{
@@ -498,7 +502,7 @@ function Column({role,name,demo,accounts,thirdAccounts,connections,contacts,tota
           <button class="link" onClick={()=>patch({})}>刷新会话</button>}
         <button class="link" onClick={()=>onSelect(role,null,account)}>打开{name}<ChevronRight/></button>
       </div>}
-      {visible?.rows.map(c=><Conversation key={rowKey(c)} {...{c,role,account,Preview,InboxTime,select,day}}/>)}
+      {visible?.rows.map(c=><Conversation key={rowKey(c)} card={lookupCard(c,role)} {...{c,role,account,Preview,InboxTime,select,day}}/>)}
     </div>
     {visible&&(visible.params.pages.length>1||visible.more)&&<footer inert={!ready}>
       <button disabled={pages.length===1} onClick={()=>patch({pages:pages.slice(0,-1)})}>上一页</button>

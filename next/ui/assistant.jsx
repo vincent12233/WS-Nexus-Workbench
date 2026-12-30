@@ -98,8 +98,9 @@ export function Authorize({accounts,initial,close,refresh,go}) {
       <p>{third?'只授权所选三方账号。保存后仍需核对登录号码和接收范围。更改归档或媒体授权会停止已有连接。':'这些设置只对当前助理生效。开启归档后仍需手动选择文件或确认本机接收，不会自动连接设备或在线模型。'}</p>
       {[['archive',third?'允许保存三方私聊记录':'允许导入一对一聊天记录',third?'在本机保存此账号授权范围内的一对一聊天。不会向对方发送已读回执。':'只导入你能提供的文字，包括已归档和未读的记录。不会向对方发送已读回执。'],
         ['media','允许接收私聊附件','单件上限 8 MiB。连接账号并开启媒体附件和持续接收后，可选自动采集会话头像。'],['model','允许 AI 分析当前助理的私聊','用于助手任务与多语言补档。在线调用或开启自动补档前，需另行确认范围和费用。'],
-        ['block','拦截包含中文的助理回复']].filter(([key])=>!third||key==='archive'||key==='media').map(([key,label,note])=>
+        ['block','拦截包含中文的助理回复']].filter(([key])=>key==='block'?window.nexusWorkbenchMode!=='direct'&&!third:!third||key==='archive'||key==='media').map(([key,label,note])=>
         <label key={key}><input type="checkbox" checked={record[key]} onChange={e=>update({[key]:e.currentTarget.checked})}/>{label}{note&&<small>{note}</small>}</label>)}
+      {window.nexusWorkbenchMode==='direct'&&<small>拦截中文回复和手机已读同步在消息工作台的「消息设置」中统一管理。</small>}
       {!third&&<><div class="form-grid">
         <label>翻译偏好<select value={record.mode} onChange={e=>update({mode:value(e)})}>{options(['手动','双向','只收','只发','关闭'])}</select></label>
         <label>目标语言<input value={record.language} required maxLength={30} onInput={e=>update({language:value(e)})}/></label>

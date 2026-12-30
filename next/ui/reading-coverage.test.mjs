@@ -2,6 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {atReadingEnd, readCoverage, readPayload, roomPageRead, showUnread, watchReading} from './reading-coverage.mjs'
 
+test('phone sync with send disabled waits for visible coverage under a single policy revision',()=>{
+  const device={ticket:'device',approval:1,phoneRead:2,autoRead:false,send:false,phase:'online'}
+  let top=0
+  const row={dataset:{liveId:'44',unreadLive:'true'},getBoundingClientRect:()=>({top,bottom:top+200,height:200})}
+  const pane={getBoundingClientRect:()=>({top:0,bottom:100}),querySelectorAll:()=>[row]}
+  assert.equal(readPayload(device,pane),null)
+  top=-100
+  device.phoneRead=4
+  assert.equal(readPayload(device,pane),null)
+  top=0
+  assert.deepEqual(readPayload(device,pane,'peer'),null)
+  top=-100
+  assert.deepEqual(readPayload(device,pane,'peer'),{readTicket:'device',readApproval:1,phone:'peer',readIds:[44],readRevision:4})
+  assert.deepEqual(readPayload({...device,phoneRead:0},pane),{})
+})
+
 test('a jump skips the middle of a long message, reading the missing portion completes it',()=>{
   const book=readCoverage()
   assert.equal(book.see(7,0,300,100),false)

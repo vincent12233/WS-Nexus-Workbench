@@ -69,10 +69,23 @@ internal sealed partial class DeviceImport
             readFailure=reason;
         }
 
-        internal Action? CaptureRoomRead(ModuleDb sql,JsonElement args)
+        CancellationTokenSource? phoneReads;
+        internal void CancelPhoneReads()
+        {
+            phoneReads?.Cancel();
+            phoneReads?.Dispose();
+            phoneReads=null;
+        }
+
+        bool CanReport(bool workbench)=>workbench
+            ? Primary && Background && !Restoring && phase=="online" && access.Phone==Phone &&
+                direct is {Status:"WORKING",ArchiveWaiting:false,Connection.Length:>0} && direct.Me==Phone
+            : AutoRead;
+
+        internal Action? CaptureRoomRead(ModuleDb sql,JsonElement args,bool workbench=false)
         {
             int room=args.Int("id"),last=args.Int("last"),approval=args.Int("readApproval",-1);
-            if(!AutoRead || rooms==null || Native || direct==null || approval!=ApprovalVersion ||
+            if(!CanReport(workbench) || rooms==null || Native || direct==null || approval!=ApprovalVersion ||
                 !rooms.Watching.TryGetValue(room,out var grant) || !Current(rooms,grant) ||
                 !args.TryGetProperty("readIds",out var selected) || selected.ValueKind!=JsonValueKind.Array ||
                 selected.GetArrayLength() is <1 or >512 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
@@ -93,13 +106,13 @@ internal sealed partial class DeviceImport
             var keys=candidates.Where(x=>x.Length<=140 && !direct.AmbiguousRead(jid,x) && !direct.AwaitingReadCheck(jid,x)).ToArray();
             return ()=>{
                 if(candidates.Length!=keys.Length)readFailure="identity";
-                if(keys.Length>0)ReportVisible(jid,approval,keys,grant.Token);
+                if(keys.Length>0)ReportVisible(jid,approval,keys,grant.Token,workbench);
             };
         }
 
-        internal string[] ReadKeys(ModuleDb sql,JsonElement args,bool waiting,string peer,int approval)
+        internal string[] ReadKeys(ModuleDb sql,JsonElement args,bool waiting,string peer,int approval,bool workbench=false)
         {
-            if(!AutoRead || !ValidPhone(peer) || peer==phone || approval!=ApprovalVersion || direct!.ArchiveWaiting ||
+            if(!CanReport(workbench) || !ValidPhone(peer) || peer==phone || approval!=ApprovalVersion || direct!.ArchiveWaiting ||
                 !args.TryGetProperty("readIds",out var selected) || selected.ValueKind!=JsonValueKind.Array ||
                 selected.GetArrayLength() is <1 or >512 || selected.EnumerateArray().Any(e=>e.ValueKind!=JsonValueKind.Number ||
                     !e.TryGetInt64(out long n) || n<=0) || !Allowed(sql,peer))return [];
@@ -143,9 +156,9 @@ internal sealed partial class DeviceImport
             }
         }
 
-        public void ReportVisible(string peer,int approval,string[] keys,string? roomToken=null)
+        public void ReportVisible(string peer,int approval,string[] keys,string? roomToken=null,bool workbench=false)
         {
-            if(!AutoRead || approval!=ApprovalVersion){UnconfirmedRead(keys.Length,"changed");return;}
+            if(!CanReport(workbench) || approval!=ApprovalVersion){UnconfirmedRead(keys.Length,"changed");return;}
             // Bound outstanding work by message count rather than number of UI
             // updates. A slow privacy check must not discard the ninth arrival.
             // Only keys captured before the local commit can enter this queue.
@@ -155,7 +168,8 @@ internal sealed partial class DeviceImport
                 UnconfirmedRead(keys.Length,"queue");
                 return;
             }
-            _=Report(direct!,readConnection,cancelSend.Token);
+            _=workbench?Report(direct!,direct!.Connection,(phoneReads??=new()).Token)
+                :Report(direct!,readConnection,cancelSend.Token);
             async Task Report(DirectClient client,string connection,CancellationToken token)
             {
                 int submitted=0;

@@ -67,6 +67,12 @@ for await (const line of createInterface({input:process.stdin})){
     appendFileSync(path('commands'),JSON.stringify(q)+'\n')
     if(assistant && ['add','media-setting','sync-settings','media-fetch','customer-checked'].includes(q.action))continue
     assert.equal(q.connectionId,connectionId)
+    if(assistant && q.action==='desktop-contact' && q.viewCard===true){
+        assert(q.thumbnail && q.photo && !q.capture && !q.publicName && !q.customerPortrait)
+        if(!q.cancel)emit('desktop-contact',{phone:q.phone,result:'ok',request:q.request,
+            thumbnail:true,viewCard:true,pushname:'Test '+q.phone.slice(-2),data:'__PNG__'})
+        continue
+    }
     if(assistant && ['send','desktop-retry-sync'].includes(q.action))continue // The test supplies results.
     if(desktop && q.action.startsWith('desktop-history')){
         assert(!monitor)

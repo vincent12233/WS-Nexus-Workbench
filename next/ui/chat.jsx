@@ -3,6 +3,7 @@ import {AddWhatsApp} from './maintenance.jsx'
 import {ChromeWorkspace} from './chrome-workspace.jsx'
 import {useBilingualComposer} from './bilingual-composer.jsx'
 import {activeSender,checkPreview,selectedText} from './workbench-state.mjs'
+import {historyCategories,historyCategory,historyCategoryKey,messageHistoryCategories} from './history-categories.mjs'
 import { backupDevice, deviceName } from './connection-picker.jsx'
 import { SearchInput } from './search-input.jsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -25,6 +26,7 @@ import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
 import { fillPhrase } from './phrases.js'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { GroupPicture } from './group-picture.jsx'
+import { ChatCard,RoomCard,useChatCard } from './chat-card.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/tabler/check'
 import DoubleCheck from '~icons/tabler/checks'
@@ -1303,6 +1305,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const device=!demo&&!trial&&contact.phone&&!history?.readOnly&&connections.rows.find(r=>
     r.role===role&&r.account===contact.account&&r.phone!==contact.phone&&(!r.peer||r.peer===contact.phone))
   const generation=history?.generation
+  const cardContact={...contact,role,generation}
+  const chatInfo=useChatCard(direct&&active!==false&&device,cardContact)
   const threadRef={role,account:contact.account,generation,kind:'thread',target:threadId}
   const directSender=direct&&activeSender(threadRef,device)
   const thirdText=direct&&role==='third'
@@ -1537,10 +1541,10 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     const pane=scroller.current
     if(!last||busy||updated||!unread||tool||backfill.active||drawer||panel||excerpt||history.anchor||
         reading.current===history.latestInsert) return
-    const payload=direct?{generation:binding.current}:readPayload(device,pane,contact.phone)
+    const payload=readPayload(device,pane,contact.phone)
     if(unreadAcrossPages||!payload||!atReadingEnd(pane))return
     reading.current=history.latestInsert
-    request('read',{lastId:last,latestInsert:history.latestInsert,...payload}).then(refresh).catch(e=>{reading.current=null;notify(e.message)})
+    request('read',{lastId:last,latestInsert:history.latestInsert,...(direct?{generation:binding.current}:{}),...payload}).then(refresh).catch(e=>{reading.current=null;notify(e.message)})
   }
   useLayoutEffect(()=>{
     const el = scroller.current
@@ -1572,7 +1576,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     if(!unread||restricted||direct&&active===false){reading.current=null;return}
     if(newer||busy)return
     return watchReading(markRead,scroller.current)
-  },[unread,unreadAcrossPages,direct&&active,restricted,history,excerpt,newer,busy,tool,backfill.active,panel,drawer,device?.approval,device?.ticket,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
+  },[unread,unreadAcrossPages,direct&&active,restricted,history,excerpt,newer,busy,tool,backfill.active,panel,drawer,device?.approval,device?.ticket,device?.phoneRead,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
 
   const acting=useRef(false)
   async function run(action) {
@@ -1990,7 +1994,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       {frame.grip}
       <header class="chat-bar">
         <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
-        <ChatAvatar {...{contact,extra,notify}} label="查看会话头像"/>
+        {direct&&contact.phone?<ChatCard key={readingKey} contact={cardContact} info={chatInfo}/>:
+          <ChatAvatar {...{contact,extra,notify}} label="查看会话头像"/>}
         <div class="chat-peer">
           <div><h2 title={contact.name}>{contact.name}</h2><Badge class="sender" data-account={contact.account}>{privateLabel(contact.role)} {contact.account}</Badge></div>
           {!demo&&!trial&&!history?.readOnly&&<button type="button" class="chat-connection"
@@ -2007,7 +2012,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         <button class="icon profile-toggle" onClick={showProfile} aria-label="客户资料"><User/></button>
       </header>
       {unreadAcrossPages&&!excerpt&&!history.anchor&&<button class="link older" disabled={busy} onClick={()=>moreHistory(false)}>还有未加载的未读消息 · 加载更早消息</button>}
-      {!direct&&unread&&device?.autoRead&&!unreadAcrossPages&&!excerpt&&!history?.anchor&&<ReadingGuide pane={scroller}/>}
+      {unread&&!!(device?.autoRead||device?.phoneRead)&&!unreadAcrossPages&&!excerpt&&!history?.anchor&&<ReadingGuide pane={scroller}/>}
       {!!multi.length&&<div class="chat-selection"><span>已选 {multi.length} 条</span>
         <button class="link" onClick={()=>setTool({items:multi})}>批量操作</button>
         <button class="link" onClick={()=>setMulti([])}>取消</button></div>}
@@ -2607,20 +2612,23 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   const [search,setSearch]=useState(false)
   const [text,setText]=useState('')
   const [direction,setDirection]=useState('')
+  const [category,setCategory]=useState('')
   const scroller=useRef()
   const bottom=usePinnedEnd(scroller)
   const readingKey='waiting/'+account+'/'+phone
   useLayoutEffect(()=>{
     let live=true
     const through=!page?positions.current.get(readingKey)?.through||0:offset||!bottom.current?boundary.current:0
-    const timer=setTimeout(()=>call('assistant.pending',{account,phone,offset,lastPendingId,directoryGeneration,text,direction,through}).then(data=>{
+    const chosen=historyCategory(category)
+    const timer=setTimeout(()=>call('assistant.pending',{account,phone,offset,lastPendingId,directoryGeneration,text,direction,through,
+      kind:chosen.kind,media:chosen.media}).then(data=>{
       if(!live)return
       if(offset&&!data.rows.length)return move(0)
       boundary.current=through||data.latestPendingId
       setPage({...data,rows:data.rows.reverse(),newer:data.latestPendingId>boundary.current})
     }).catch(e=>{if(live)setPage({error:e.message})}),text?160:0)
     return ()=>{live=false;clearTimeout(timer)}
-  },[account,phone,position,revision,text,direction])
+  },[account,phone,position,revision,text,direction,category])
   useLayoutEffect(()=>{
     if(page&&bottom.current)scroller.current.scrollTop=scroller.current.scrollHeight
   },[page])
@@ -2631,7 +2639,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     setPosition({offset:step?offset+step:0})
   }
   const linked=page?.linkedThread
-  const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction
+  const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction&&!category
   const compose=!direct&&page?.composer&&!page.deleted&&!demo&&!trial
   const localRead=direct&&role==='assistant'&&page?.composer&&!page.deleted&&!linked&&!demo&&!trial
   const thirdText=direct&&role==='third'&&!demo&&!trial&&page?.composer&&!page.deleted&&!linked
@@ -2670,7 +2678,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       notify(e.message)
     }finally{if(filing.current===review)filing.current=null}
   }
-  useReadingPosition(positions,readingKey,scroller,!!page?.rows&&!offset&&!page.loading&&!text&&!direction,bottom,boundary.current)
+  useReadingPosition(positions,readingKey,scroller,!!page?.rows&&!offset&&!page.loading&&!text&&!direction&&!category,bottom,boundary.current)
   useLayoutEffect(()=>{
     if(sending&&latest){
       bottom.current=true
@@ -2679,21 +2687,21 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   },[sending])
   useEffect(()=>{
     const pane=scroller.current
-    if(!active||text||direction||page?.loading||!page?.unread||!compose&&!canReply&&!localRead||preview||!pane)return
+    if(!active||text||direction||category||page?.loading||!page?.unread||!compose&&!canReply&&!localRead||preview||!pane)return
     // Keep a pinned page eligible until the operator sees the newer arrivals.
-    if(!offset&&page.newer&&device?.autoRead)return
+    if(!offset&&page.newer&&(device?.autoRead||device?.phoneRead))return
     const visible=page.rows.filter(row=>row.unread).map(row=>row.id)
     if(!visible.length)return
     let reading=false
     function read(){
-      const payload=latest&&!direct?readPayload(device,pane,phone):{}
+      const payload=latest?readPayload(device,pane,phone):{}
       if(reading||!payload||!atReadingEnd(pane))return
       reading=true
       call('assistant.waitingRead',{account,role,phone,visible,generation:page.composer.generation,latestPendingId:page.latestPendingId,...payload})
         .then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
     return watchReading(read,pane)
-  },[active,latest,page,preview,compose,canReply,text,direction,offset,device?.approval,device?.ticket,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
+  },[active,latest,page,preview,compose,canReply,text,direction,category,offset,device?.approval,device?.ticket,device?.phoneRead,device?.autoRead,device?.phase,device?.send,device?.archiveWaiting])
   useEffect(()=>{
     if(quoted&&page?.rows?.some(m=>m.id===quoted.id&&(!m.canQuote||m.body!==quoted.body))){
       setQuoted(null);notify('原消息已变化，引用已取消。')
@@ -2712,15 +2720,18 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     }catch(e){if(!stop.current)notify(e.message)}
     finally{if(!stop.current)setScanning(false)}
   }
-  const peerTitle=<><h2 title={phone}>{phone}</h2><Badge class="sender" data-account={account}>{privateLabel(role)} {account}</Badge></>
+  const cardContact={role,account,phone,generation:page?.composer?.generation,unlinked:true,portraitId:page?.portraitId}
+  const chatInfo=useChatCard(direct&&active&&!linked&&!page?.deleted&&device,cardContact)
+  const peerTitle=<><h2 title={phone}>{chatInfo.card?.name||phone}</h2><Badge class="sender" data-account={account}>{privateLabel(role)} {account}</Badge></>
   const connected=device?.phase==='online'&&!device.archiveWaiting
   return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
-      {!linked&&!page?.deleted&&page?.portraitId>0&&<ChatAvatar key={page.portraitId} label="查看待关联会话头像" notify={notify}
+      {direct&&!linked&&!page?.deleted&&<ChatCard key={readingKey} contact={cardContact} info={chatInfo}/>}
+      {!direct&&!linked&&!page?.deleted&&page?.portraitId>0&&<ChatAvatar key={page.portraitId} label="查看待关联会话头像" notify={notify}
         contact={{account,phone,name:phone,unlinked:true,portraitId:page.portraitId,hasPhoto:true}}/>}
-      {direct&&canReply?<>{!page.portraitId&&waitingInitials(phone)}
+      {direct&&canReply?<>
         <div class="chat-peer"><div>{peerTitle}</div>
           <div class="chat-connection" data-live={connected}>
             {connected?device.send?'已连接 · 可发送':'已连接 · 仅接收':device?'正在恢复连接':'未连接'}
@@ -2732,7 +2743,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         onClick={()=>go('customers',{q:phone,tab:'主档'})}><Contacts/></button>}
       {frame.control}
       {!linked&&<button class="icon chat-find" aria-label="查找当前会话" aria-keyshortcuts="Control+F Meta+F" aria-expanded={search}
-        onClick={()=>{setSearch(!search);if(text||direction){setText('');setDirection('');move(0)}}}><Search/></button>}
+        onClick={()=>{setSearch(!search);if(text||direction||category){setText('');setDirection('');setCategory('');move(0)}}}><Search/></button>}
     </header>
     {search&&!linked&&<div class="chat-pending-search">
       <label class="find"><Search/><SearchInput autoFocus type="search" maxLength={120} aria-label="查找待关联消息"
@@ -2740,8 +2751,12 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       <select class="control" aria-label="消息方向" value={direction} onChange={e=>{setDirection(e.currentTarget.value);move(0)}}>
         <option value="">全部消息</option><option value="in">对方发来</option><option value="out">我发出的</option>
       </select>
+      <select class="control" aria-label="历史类别" value={category} onChange={e=>{setCategory(e.currentTarget.value);move(0)}}>
+        {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+      </select>
+      <small role="status">{page?.loading?'查找中…':(page?.total??0)+' 条'}</small>
     </div>}
-    {!direct&&!!page?.unread&&latest&&device?.autoRead&&<ReadingGuide pane={scroller}/>}
+    {!!page?.unread&&latest&&!!(device?.autoRead||device?.phoneRead)&&<ReadingGuide pane={scroller}/>}
     <div class="messages" ref={scroller} inert={!!page?.loading} aria-busy={!!page?.loading}>
       {page?.total>offset+pendingSize&&<button class="link older" onClick={()=>move(pendingSize)}>更早的消息</button>}
       {page?.rows?.map((row,index)=>{
@@ -2749,7 +2764,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         const day=row.stamp.slice(0,10)
         const time=<time title={row.stamp}>{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
-          {(compose||localRead&&canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');move(0)}}}>引用回复</button>}</time>
+          {(compose||localRead&&canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}}>引用回复</button>}</time>
         return <>{direct&&day!==page.rows[index-1]?.stamp.slice(0,10)&&<div class="date-rule">{dayLabel(day)}</div>}
           <div key={row.id} data-live-id={row.id} data-outgoing={row.outgoing} data-unread-live={!!row.unread} class={'message'+(row.outgoing?' outgoing':'')}>
             {!direct&&author}
@@ -3616,8 +3631,9 @@ function ChatSearch({threadId,forward,pick,targets=[],role,account,attachment,me
     {!forward&&<div class="toolbar">
       <input aria-label="开始日期" type="date" value={filter.from||''} onInput={change('from')}/>
       <input aria-label="截止日期" type="date" value={filter.to||''} onInput={change('to')}/>
-      <select aria-label="历史类别" value={filter.kind||''} onChange={e=>apply({...filter,kind:e.currentTarget.value,media:'',offset:0})}><option value="">全部记录</option><option value="star">星标</option>
-        <option value="pin">置顶</option><option value="file">附件</option></select>
+      <select aria-label="历史类别" value={historyCategoryKey(filter)} onChange={e=>apply({...filter,...historyCategory(e.currentTarget.value),offset:0})}>
+        {historyCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+      </select>
       {(filter.from||filter.to||filter.kind)&&<button class="link" onClick={()=>{apply({});input.current.focus()}}><X/>清除条件</button>}
     </div>}
     {!forward&&filter.kind==='file'&&<div role="group" aria-label="附件类型" class="chat-media-filter">
@@ -4131,7 +4147,9 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   const [preview,setPreview]=useState(0)
   useEffect(()=>setPreview(0),[view])
   const {results,hit,...params}=view
-  const {query,unreadOnly}=params
+  const {query,unreadOnly,kind='',media=''}=params
+  const categoryKey=historyCategoryKey({kind,media})
+  const hasFilter=!!(query||kind||media)
   const [page,setPage]=useState(null)
   useLayoutEffect(()=>{
     if(role==='third'||hideInfo)return
@@ -4187,9 +4205,13 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     }
   },[!!page,quoted,ticket,drafts.draft,!!drafts.notice])
   const readingKey=role+'/'+account+'/'+id
-  const show=(query='',offset=0,unreadOnly=false,pinned=false)=>{
-    if(!query&&!offset&&!unreadOnly&&!pinned)positions.current.delete(readingKey)
-    setView({query,offset,unreadOnly,pinned,through:offset||pinned?page.through:0,results:pinned?results:null})
+  const show=(query='',offset=0,unreadOnly=false,pinned=false,keepCategory=false)=>{
+    const filter=keepCategory?{kind:params.kind||'',media:params.media||''}:{kind:'',media:''}
+    if(!query&&!offset&&!unreadOnly&&!pinned&&!filter.kind)positions.current.delete(readingKey)
+    setView({query,offset,unreadOnly,pinned,through:offset||pinned?page?.through||0:0,results:pinned?results:null,...filter})
+  }
+  function chooseCategory(key){
+    setView({query,offset:0,unreadOnly:false,pinned:false,through:0,results:null,...historyCategory(key)})
   }
   const backfill=useDeviceHistory(enabled&&page?.enabled&&watching&&page.jid&&!seatPending(row)&&row,
     {id,jid:page?.jid},page?.title,anchor=>{setView({query:'',anchor,pinned:true});refresh()})
@@ -4198,11 +4220,13 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   const pending=page?.messages.filter(m=>m.unread)??[]
   const readableRoom=(enabled||direct)&&page?.enabled
   const localPage=direct?{generation:page?.generation,visible:pending.map(m=>m.id)}:null
-  const latest=current&&!query&&!offset&&!unreadOnly&&!view.pinned
+  const latest=current&&!query&&!offset&&!unreadOnly&&!view.pinned&&!kind&&!media
   const atBottom=usePinnedEnd(box,latest)
   function locate(id){
     const {through}=page
-    setView({query:'',anchor:id,pinned:true,through,results:{query,offset,through,hit:id}})
+    const filter={kind:params.kind||'',media:params.media||''}
+    // The anchor is in the complete timeline, not the filtered result set.
+    setView({query:'',anchor:id,pinned:true,through,results:{query,offset,through,hit:id,...filter}})
   }
   function reply(message){
     setQuoted({...message,ticket})
@@ -4214,15 +4238,15 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||e.shiftKey||e.ctrlKey||e.metaKey)return
     const field=e.target===search.current
     if(!field&&e.target!==located.current&&!e.target.matches('.room-hit'))return
-    if(e.key==='Escape'&&(results||query)){
+    if(e.key==='Escape'&&(results||hasFilter)){
       e.preventDefault()
       if(results)setView(results)
       else {show();search.current.focus()}
-    }else if(query&&field&&e.key==='Enter'){
+    }else if(hasFilter&&field&&e.key==='Enter'){
       e.preventDefault()
       if(!current)enter.current=true
       else if(page.messages.length)locate(hit||page.messages[0].id)
-    }else if(query&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
+    }else if(hasFilter&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
       e.preventDefault()
       if(!current)return
       const buttons=Array.from(box.current.querySelectorAll('.room-hit'))
@@ -4263,7 +4287,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     const timer=setTimeout(()=>request(params).then(r=>{
       if(!live)return
       if(!page){
-        const savedPosition=!query&&!offset&&!view.pinned&&!unreadOnly&&positions.current.get(readingKey)
+        const savedPosition=!query&&!offset&&!view.pinned&&!unreadOnly&&!kind&&!media&&positions.current.get(readingKey)
         if(savedPosition&&!r.messages.some(m=>m.id===savedPosition.id)){
           setView({query:'',anchor:savedPosition.id,pinned:true,through:r.through})
           return
@@ -4286,7 +4310,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     if(!current||backfill.active)return
     if(enter.current){
       enter.current=false
-      if(query&&page.messages.length)return locate(page.messages[0].id)
+      if(hasFilter&&page.messages.length)return locate(page.messages[0].id)
     }
     if(view.anchor||hit){
       located.current?.scrollIntoView({block:'center'})
@@ -4305,7 +4329,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     const el=box.current
     let reading=false
     const read=()=>{
-      const payload=!direct&&watching&&!deferred?readPayload(row,el):{}
+      const payload=watching&&!deferred?readPayload(row,el):{}
       if(reading||!payload||!atReadingEnd(el))return
       reading=true
       if(deferred)return show()
@@ -4313,19 +4337,19 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       request({op:'read',last,...payload,...localPage}).then(refresh).catch(e=>{reading=false;notify(e.message)})
     }
     return watchReading(read,el)
-  },[page,current,enabled,backfill.active,deferred,active,preview,watching,row?.autoRead,row?.approval,row?.ticket,row?.phase,row?.send])
+  },[page,current,enabled,backfill.active,deferred,active,preview,watching,row?.phoneRead,row?.autoRead,row?.approval,row?.ticket,row?.phase,row?.send])
   // Reading an arrival-ordered page is explicit. Track coverage here,
   // but only the confirmation button can advance its cursor.
   const readingPage=active&&current&&unreadOnly&&readableRoom&&pending.length>0
-  const syncPage=!direct&&readingPage&&watching&&row.autoRead
+  const syncPage=readingPage&&watching&&!!(row.autoRead||row.phoneRead)
   useLayoutEffect(()=>{
     if(!syncPage||preview||backfill.active)return
     const pane=box.current
     return watchReading(()=>readPayload(row,pane),pane)
-  },[syncPage,page,preview,backfill.active,row?.ticket,row?.approval,row?.phase,row?.send])
+  },[syncPage,page,preview,backfill.active,row?.phoneRead,row?.ticket,row?.approval,row?.phase,row?.send])
   async function readPending() {
     if(!readingPage||busy||preview||backfill.active)return
-    const mark=roomPageRead(!direct&&watching?row:null,box.current,pending.map(m=>m.id))
+    const mark=roomPageRead(watching?row:null,box.current,pending.map(m=>m.id))
     if(!mark){
       if(syncPage&&row.phase!=='online')return notify('连接恢复后再确认本页，未读已保留。')
       showUnread(box.current)
@@ -4435,32 +4459,36 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       show();refresh()
     } catch(e){ notify(e.message) } finally {setBusy(false)}
   }
-  const older=current&&!unreadOnly&&page.more&&<button class="link older" onClick={()=>show(query,offset+50,false,view.pinned)}>更早的消息</button>
+  const older=current&&!unreadOnly&&page.more&&<button class="link older" onClick={()=>show(query,offset+50,false,view.pinned,true)}>更早的消息</button>
   const unread=liveUnread??pendingUnread??page?.unread
   const badge=unread>0&&<span role="status">{unread} 条未读</span>
   return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={navigate} {...fileDrop(canAttach,stageFiles)}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
-      {role!=='third'&&page?.picture&&<GroupPicture group={page} className=""/>}
+      {role!=='third'&&page&&(direct?<RoomCard key={readingKey} page={page} {...{role,account,id}}/>:
+        page.picture&&<GroupPicture group={page} className=""/>)}
       <h2 title={page?.title}>{page?.title||page?.name}</h2><span class="status">{account} · #{id}</span>{frame.control}
       {hideInfo&&<button class="icon room-info-toggle" aria-label="展开会话资料" onClick={()=>collapseInfo(false)}><Users/></button>}
       {role!=='third'&&page&&<SeatHistory {...{role,account,id,notify}} name={page.name} readOnly={!enabled||!page.enabled}
         done={()=>{show();refresh()}}/>}
       <label class="find"><Search/><SearchInput inputRef={search} class="room-find" type="search" aria-label="查找历史消息" aria-keyshortcuts="Control+F Meta+F"
         placeholder="查找历史消息" maxLength={240} value={query} title="Ctrl+F 查找发言人或原文，↑↓ 选择，Enter 查看上下文"
-        onCompositionStart={()=>enter.current=false} onBlur={()=>enter.current=false} onInput={e=>{enter.current=false;show(e.currentTarget.value)}}/></label></header>
+        onCompositionStart={()=>enter.current=false} onBlur={()=>enter.current=false} onInput={e=>{enter.current=false;show(e.currentTarget.value,0,false,false,true)}}/></label>
+      <select class="control room-category" aria-label="历史类别" value={categoryKey} onChange={e=>chooseCategory(e.currentTarget.value)}>
+        {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+      </select></header>
     {role!=='third'&&!trial&&enabled&&page?.enabled&&page.jid&&<SeatStatus key={row?.ticket} {...{row,page,id,watching,directory,manage,notify}} backfill={!busy&&backfill.start}/>}
     {backfill.dialog}
     {backfill.link}
     {hiddenUnread&&readableRoom&&<button type="button" class="link seat-unread" onClick={()=>show('',0,true)}>按接收顺序查看 {page.unread} 条未读</button>}
-    {!!pending.length&&!hiddenUnread&&latest&&watching&&row?.autoRead&&<ReadingGuide pane={box}/>}
+    {!!pending.length&&!hiddenUnread&&latest&&watching&&!!(row?.autoRead||row?.phoneRead)&&<ReadingGuide pane={box}/>}
     {syncPage&&<button class="link read-guide" onClick={()=>showUnread(box.current)}>定位本页未读 · 读完后到页底确认</button>}
-    {(offset>0||query||unreadOnly||view.pinned)&&<div class="room-history">
-      {query&&<small role="status">{current&&(offset||page.more?'本页 ':'')+page.messages.length+' 条结果'}</small>}
+    {(offset>0||query||unreadOnly||view.pinned||kind||media)&&<div class="room-history">
+      {hasFilter&&<small role="status">{current?((offset||page.more?'本页 ':'')+page.messages.length+' 条结果'+(page.total!=null?' / 共 '+page.total+' 条':'')):'查找中…'}</small>}
       {results&&<button class="link" onClick={()=>setView(results)}><Undo/>返回搜索结果</button>}
       {older}
-      {current&&offset>0&&<button class="link" onClick={()=>show(query,offset-50,false,view.pinned)}>较新的消息</button>}
+      {current&&offset>0&&<button class="link" onClick={()=>show(query,offset-50,false,view.pinned,true)}>较新的消息</button>}
       <button class="link" aria-label="返回最新" onClick={()=>show()}><ArrowDown/>返回最新{badge}</button>
     </div>}
     <div class="messages" ref={box} aria-busy={!current} inert={!current}>
@@ -4484,7 +4512,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         {!directSeat&&ticket&&m.canQuote&&!attachment&&incoming===null&&!backfill.active&&<button class="icon bubble-tools"
           title="在线引用回复" aria-label="在线引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
         <time>{highlight(m.sender,page.view.query)} · {m.time}{m.outgoing&&m.delivery&&<strong class="seat-delivery"><Receipt delivery={m.delivery}/></strong>}
-          {page.view.query&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}</time>
+          {(page.view.query||page.view.kind)&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}</time>
         {!trial&&enabled&&page.enabled&&m.canMarkReply&&<GroupReplyActions {...{role,account,id,notify}}
           message={m} generation={page.generation} disabled={busy||!current}
           refresh={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
@@ -4493,7 +4521,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       {readingPage&&<button class="link older" disabled={busy||!!preview||backfill.active} onClick={readPending}>
         标记本页 {pending.length} 条已读{syncPage?'并同步到手机':'（仅本机）'}{page.more?'，继续阅读':''}
       </button>}
-      {page&&!page.messages.length&&<p class="empty">{page.view.unreadOnly?'暂无未读':page.view.query?'没有匹配记录':'暂无消息'}</p>}
+      {page&&!page.messages.length&&<p class="empty">{page.view.unreadOnly?'暂无未读':page.view.query||page.view.kind?'没有匹配记录':'暂无消息'}</p>}
     </div>
     {deferred&&latest&&<button class="link chat-latest" aria-label="查看最新记录" onClick={()=>show()}><ArrowDown/>查看最新记录{badge}</button>}
     {latest&&!deferred&&<div class="chat-jump">

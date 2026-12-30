@@ -14,11 +14,22 @@ internal static class DirectWorkbench
     {
         if(action.StartsWith("web.",StringComparison.Ordinal) || action.StartsWith("cache.",StringComparison.Ordinal))
             throw new InvalidOperationException(NoChrome);
+        if(action=="device.list")return device.ListDevices(db,!restarting);
+        if(action=="workbench.card")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.ChatCard(db,args);
+        }
+        if(action=="workbench.preferences")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.Preferences(db,args);
+        }
         if(action=="assistant.room" && args.Text("op")=="read" ||
             action=="assistant.waitingRead" && args.Text("role")=="assistant")
         {
             if(restarting)throw new InvalidOperationException(Restart);
-            return ReadInboxPage(db,action,args);
+            return ReadInboxPage(db,device,action,args);
         }
         if(action is "seat.enableText" or "seat.prepare" or "seat.send" or "seat.resolve" ||
             action=="assistant.room" && args.Text("op")=="draft" && args.Text("role") is "support" or "vip")
@@ -85,13 +96,16 @@ internal static class DirectWorkbench
                 """,args.Int("threadId"),args.Text("account",30),
                 args.TryGetProperty("generation",out _)?args.Int("generation",-1):null)!=1)
                 throw new InvalidOperationException(Restricted);
-            // Apply the strict visible-message snapshots even to a local read.
-            // Ignore any stale readTicket instead of entering the network path.
             if(action=="workspace.read")
             {
                 using var tx=db.BeginTransaction();
-                var local=Workspace.ReadVisible(db,tx,args,false,()=>{});
+                var page=args;
+                Action? submit=null;
+                var local=Workspace.ReadVisible(db,tx,page,false,()=>{
+                    if(!restarting)submit=device.CaptureRead(new ModuleDb(db,tx),page);
+                });
                 tx.Commit();
+                submit?.Invoke();
                 return local;
             }
             if(args.Text("expectedFile",32) is {Length:>0} token)
@@ -104,11 +118,9 @@ internal static class DirectWorkbench
         return null;
     }
 
-    // A local unread badge is independent of permission to send or submit phone receipts.
-    // Never enter the device path, even if a caller supplied a stale ticket.
-    static object ReadInboxPage(SqliteConnection db,string action,JsonElement args)
+    static object ReadInboxPage(SqliteConnection db,DeviceImport device,string action,JsonElement args)
     {
-        if(args.TryGetProperty("readTicket",out _) || !args.TryGetProperty("visible",out var visible) ||
+        if(args.TryGetProperty("readTicket",out _) && args.Int("readRevision")<=0 || !args.TryGetProperty("visible",out var visible) ||
             visible.ValueKind!=JsonValueKind.Array || visible.GetArrayLength() is <1 or >50 ||
             visible.EnumerateArray().Any(n=>n.ValueKind!=JsonValueKind.Number || !n.TryGetInt32(out int i) || i<=0))
             throw new InvalidOperationException(Restricted);
@@ -120,10 +132,12 @@ internal static class DirectWorkbench
             SELECT 1 FROM maintenance_account WHERE code=$p0 AND role=$p1 AND generation=$p2
               AND enabled=1 AND binding<>'' AND transport<>'deleted'
             """,account,role,generation)!=1)throw new InvalidOperationException(Restricted);
+        Action? submit=null;
         if(action=="assistant.waitingRead")
         {
-            var result=Workspace.WaitingRead(sql,args);
+            var result=Workspace.WaitingRead(sql,args,()=>submit=device.CaptureRead(sql,args,waiting:true));
             tx.Commit();
+            submit?.Invoke();
             return result;
         }
         // A room has a single arrival-order cursor. A partial or stale page must
@@ -137,8 +151,9 @@ internal static class DirectWorkbench
               AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
             """,r=>r.GetInt32(0),room,account,generation,last);
         if(last!=ids[^1] || !ids.SequenceEqual(pending))throw new InvalidOperationException(Restricted);
-        var marked=Assistant.Room(sql,args);
+        var marked=Assistant.Room(sql,args,()=>submit=device.CaptureRead(sql,args,room:true));
         tx.Commit();
+        submit?.Invoke();
         return marked;
     }
 }

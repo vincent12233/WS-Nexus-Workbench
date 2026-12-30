@@ -232,7 +232,8 @@ def run_fixture(scenario, source=HELD, after=None):
                         "--artifacts-path", str(path / "artifacts"), "-p:DeviceRuntime=" + temp,
                         "-p:NuGetAudit=false", "-p:UseSharedCompilation=false"], check=True)
         app = path / "artifacts/bin/Nexus.Checks/release"
-        (app / "Device/node").symlink_to(which("node"))
+        if os.name != "nt":  # Windows uses the installed node.exe, not this Linux symlink.
+            (app / "Device/node").symlink_to(which("node"))
         check(app / "Nexus.Checks.dll", scenario, after)
 
 

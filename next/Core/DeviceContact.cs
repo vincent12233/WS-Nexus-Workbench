@@ -28,7 +28,59 @@ internal sealed partial class DeviceImport
         }
     }
     // Visible thumbnails use their own slot so scrolling cannot cancel an explicit check.
-    Lookup? manualLookup,thumbnailLookup;
+    Lookup? manualLookup,thumbnailLookup,chatCard;
+
+    // A preview belongs to an open private chat, not to a CRM entry. Recheck
+    // both the receiver and the incoming message evidence when polling.
+    internal object ChatCard(SqliteConnection db,JsonElement args)
+    {
+        string request=args.Text("request",32);
+        if(args.Flag("cancel"))
+        {
+            if(chatCard?.Ticket==request)StopContact(ref chatCard);
+            return new {cancelled=true};
+        }
+        string account=args.Text("account",30),role=args.Text("role",20),phone=args.Text("phone",24);
+        var sql=new ModuleDb(db);
+        int thread=args.Int("threadId"),customer=args.Int("customerId"),generation=args.Int("generation",-1);
+        var job=Online(db,account,role,phone,false);
+        if(!job.Primary || role is not ("assistant" or "third") || generation!=Maintenance.Generation(sql,account) ||
+            job.Ticket!=args.Text("connection",32) || job.ApprovalVersion!=args.Int("approval",-1) ||
+            Maintenance.IsExcluded(sql,phone) || !ValidPhone(phone))throw Changed();
+        if(thread==0)
+        {
+            if(customer!=0 || !Assistant.UnmatchedNumber(sql,phone) ||
+                !Workspace.WaitingIncoming(sql,account,phone,generation,role))throw Changed();
+        }
+        else if(sql.Id("""
+            SELECT 1 FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
+            WHERE t.id=$p0 AND t.account=$p1 AND c.id=$p2 AND c.phone=$p3 AND c.archived=0
+            AND EXISTS(SELECT 1 FROM as_pending p JOIN wa_incoming i ON i.pending=p.id
+                JOIN ws_message m ON m.id=p.message WHERE m.thread=t.id AND p.phone=c.phone
+                AND p.account=t.account AND p.outgoing=0
+                AND NOT EXISTS(SELECT 1 FROM wa_change ch WHERE ch.pending=p.id AND (ch.kind='revoke' OR ch.preserved=1)))
+            """,thread,account,customer,phone)!=1)throw Changed();
+        if(request=="")
+        {
+            var cancel=CancellationTokenSource.CreateLinkedTokenSource(job.ContactToken(false));
+            cancel.CancelAfter(TimeSpan.FromSeconds(25));
+            StopContact(ref chatCard);
+            chatCard=new(Guid.NewGuid().ToString("N"),account,phone,customer,thread,generation,true,job,job.ApprovalVersion,
+                cancel,job.ViewCard(phone,cancel.Token),false);
+            return new {request=chatCard.Ticket};
+        }
+        if(chatCard is not {} item || item.Ticket!=request || item.Owner!=job || item.Peer!=phone ||
+            item.Approval!=job.ApprovalVersion || item.Customer!=customer || item.Thread!=thread ||
+            item.Version!=generation || item.Cancel.IsCancellationRequested)throw Changed();
+        if(!item.Task.IsCompleted)return new {request};
+        try {return item.Task.GetAwaiter().GetResult();}
+        finally {StopContact(ref chatCard);}
+    }
+
+    sealed partial class Job
+    {
+        internal Task<object> ViewCard(string peer,CancellationToken token)=>direct!.ViewCard(peer,token);
+    }
 
     static void StopContact(ref Lookup? lookup)
     {

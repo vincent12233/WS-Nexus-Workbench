@@ -56,6 +56,27 @@ function fixture(){
     return {page,ev,mode,helper,packets,socket,blocked,gate};
 }
 
+test('active chat uses a preview and the visible push name only, never full media',async()=>{
+    const {ev,mode,socket,helper,packets,blocked}=fixture();
+    mode.media=false;
+    mode.all=false;
+    ev.emit('contacts.upsert',[{id:peer,name:'local address book',notify:'Visible name'}]);
+    const requested=[];
+    socket.profilePictureUrl=async (id,kind)=>{requested.push([id,kind]);return undefined;};
+    const card={...portrait,thumbnail:true,viewCard:true};
+    await helper.lookup(card);
+    const visible=packets.pop();
+    assert.equal(visible.pushname,'Visible name');
+    assert.equal(visible.name,undefined);
+    assert.equal(visible.viewCard,true);
+    for(const patch of [{thumbnail:false},{capture:true},{customerPortrait:true},{viewCard:false},{phone:'+12025550124'}])
+        await helper.lookup({...card,...patch});
+    blocked.add(peer);
+    await helper.lookup(card);
+    assert.deepEqual(requested,[[peer,'preview']]);
+    assert(packets.every(p=>p.result==='unavailable' && !p.pushname));
+});
+
 test('only confirmed private identities enter a book, including authorized batches waiting for archive checks',async()=>{
     const {ev,page,mode,helper,blocked,gate}=fixture();
     mode.ready=false;

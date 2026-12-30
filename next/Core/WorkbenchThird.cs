@@ -49,7 +49,7 @@ public static partial class Workspace
             throw Changed();
     }
 
-    internal static object PrivateLocal(SqliteConnection db,string action,JsonElement args)
+    internal static object PrivateLocal(SqliteConnection db,string action,JsonElement args,DeviceImport? device=null)
     {
         using var tx=db.BeginTransaction();
         var sql=new ModuleDb(db,tx);
@@ -82,9 +82,11 @@ public static partial class Workspace
                   AND digest NOT GLOB 'change:*' LIMIT 1
                 """,thread)==1)throw Changed();
         }
-        object result=read?ReadVisible(db,tx,args,waiting,()=>{}):
+        Action? submit=null;
+        object result=read?ReadVisible(db,tx,args,waiting,()=>submit=device?.CaptureRead(sql,args,waiting)):
             waiting?WaitingDraft(sql,args,workbench:true):new Session(db,tx).Draft(args);
         tx.Commit();
+        submit?.Invoke();
         return result;
     }
 }
@@ -112,10 +114,11 @@ internal sealed partial class DeviceImport
     {
         if(args.Flag("sendFiles") || args.Flag("autoRead") || args.Flag("remove") || args.Int("quoteId")!=0 ||
             args.Text("expectedFile",32)!="" || args.EnumerateObject().Any(p=>p.Name is "outgoingText" or "file" or
-                "filename" or "data" or "readTicket" or "change" or "quote" or "jid"))
+                "filename" or "data" or "change" or "quote" or "jid") ||
+            args.TryGetProperty("readTicket",out _) && (action is not ("workspace.read" or "assistant.waitingRead") || args.Int("readRevision")<=0))
             throw new InvalidOperationException("三方私聊目前仅支持手动回复文字。");
         if(action is "workspace.draft" or "workspace.read" or "assistant.waitingDraft" or "assistant.waitingRead")
-            return Workspace.PrivateLocal(db,action,args);
+            return Workspace.PrivateLocal(db,action,args,this);
         bool grant=action=="device.enableSend",check=action=="send.available";
         string account=args.Text("account",30),peer=args.Text(grant||check?"peer":"phone",24);
         try

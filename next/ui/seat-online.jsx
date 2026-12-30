@@ -233,7 +233,7 @@ function RoomTextAccess({row,page,proof,notify}) {
     {open&&<Modal title="开启本群文字回复" close={()=>{if(!busy)ask(false)}}>
       <div class="as-form chat-handoff">
         <Destination row={row} room={page}/>
-        <p>仅允许此账号在本次连接中向上方群聊发送文字，每条都需要你确认。不会自动回复、回传已读或发送附件。锁定或重连后需重新授权。</p>
+        <p>仅允许此账号在本次连接中向上方群聊发送文字，每条都需要你确认。不会自动回复或发送附件。已读跟随消息设置。锁定或重连后需重新授权。</p>
         {error&&<p role="alert">{error}</p>}
         <div class="form-actions">
           <button type="button" class="btn" disabled={busy} onClick={()=>ask(false)}>取消</button>

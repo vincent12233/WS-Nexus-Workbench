@@ -240,10 +240,8 @@ public static partial class Workspace
             return false;
         }
 
-        if(ContainsHan(text) && data.Id("""
-            SELECT block FROM as_auth WHERE account=coalesce($p1,(SELECT account FROM ws_thread WHERE id=$p0))
-            """,threadId,account)==1)
-            throw new InvalidOperationException("此助理已拦截中文回复。请修改文字或调整授权偏好。");
+        if(ContainsHan(text) && WorkbenchPreferences.Read(data).block)
+            throw new InvalidOperationException("已拦截中文回复。请修改文字，或在消息工作台 → 消息设置中关闭「拦截中文回复」。");
     }
 
     private sealed record DraftScope(string Kind,int Target,string Account,int Customer,long Generation)

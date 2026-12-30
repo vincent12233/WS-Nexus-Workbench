@@ -376,6 +376,12 @@ internal static class SeatOnline
             if(!WahaClient.ValidMedia(bytes,filename.ToLowerInvariant()))
                 throw new ArgumentException("文件内容和附件类型不符，请检查原文件。");
         }
+        if(!resolve)
+        {
+            Workspace.CheckReply(sql,0,text);
+            Workspace.CheckReply(sql,0,filename);
+            if(replyTo!=null)Workspace.CheckReply(sql,0,replyTo.Text);
+        }
         // The pending key depends only on the payload. Renaming or changing an unrelated
         // text draft cannot bypass a lost file receipt. The approval also binds the name.
         string digest=bytes==null?Hash(text):"file:"+Convert.ToHexString(SHA256.HashData(bytes));

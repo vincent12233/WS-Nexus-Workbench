@@ -14,6 +14,7 @@
 .wa-setting-row span[data-online=true] { color:var(--accent) }
 .wa-setting-row small { color:var(--quiet); font-size:13px }
 .wa-setting-row>:last-child { margin-inline-start:auto }
+.wa-setting-row.wa-policy small { flex:1 1 148px; min-width:0; line-height:1.5 }
 .wa-setting-row label { display:flex; gap:8px; align-items:center; cursor:pointer; font-size:13px }
 .wa-setting-row input[role=switch] { appearance:none; box-sizing:border-box; margin:0; width:36px; height:21px; padding:3px; border:0; border-radius:14px; background:var(--quiet); cursor:pointer }
 .wa-setting-row input[role=switch]::before { content:""; display:block; width:15px; height:15px; background:white; border-radius:50% }

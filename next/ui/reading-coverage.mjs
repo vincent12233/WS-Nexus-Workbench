@@ -75,7 +75,7 @@ export function showUnread(pane){
 }
 
 export function readPayload(device,pane,phone){
-  if(!device?.autoRead||!device.send){
+  if(!device?.phoneRead&&(!device?.autoRead||!device.send)){
     panes.delete(pane)
     return {}
   }
@@ -85,7 +85,7 @@ export function readPayload(device,pane,phone){
     panes.delete(pane)
     return null
   }
-  const grant=JSON.stringify([device.role,device.account,device.ticket,device.approval,phone])
+  const grant=JSON.stringify([device.role,device.account,device.ticket,device.approval,phone,device.phoneRead])
   if(grant!==panes.get(pane)?.grant)panes.set(pane,{grant,book:readCoverage()})
   const state=panes.get(pane),{book}=state
   const bounds=visibleBounds(pane),height=bounds.bottom-bounds.top
@@ -106,7 +106,8 @@ export function readPayload(device,pane,phone){
   }
   book.retain(present)
   if(partial)return null
-  return ids.length?{readTicket:device.ticket,readApproval:device.approval,phone,readIds:ids.slice(-512)}:{}
+  return ids.length?{readTicket:device.ticket,readApproval:device.approval,phone,readIds:ids.slice(-512),
+    ...(device.phoneRead?{readRevision:device.phoneRead}:{})}:{}
 }
 
 function readable(pane,blocked){
@@ -176,9 +177,10 @@ export function watchReading(read,pane){
 export function roomPageRead(device,pane,ids){
   if(!ids.length||!pane||!readable(pane))return null
   const mark={op:'read',last:ids.at(-1)}
-  if(!device?.autoRead)return visibleBounds(pane).visible?mark:null
+  if(!device?.autoRead&&!device?.phoneRead)return visibleBounds(pane).visible?mark:null
   const payload=readPayload(device,pane)
   if(!payload?.readIds||!atReadingEnd(pane)||
       payload.readIds.length!==ids.length||ids.some((id,i)=>payload.readIds[i]!==id))return null
-  return {...mark,readTicket:payload.readTicket,readApproval:payload.readApproval,readIds:payload.readIds}
+  return {...mark,readTicket:payload.readTicket,readApproval:payload.readApproval,readIds:payload.readIds,
+    ...(payload.readRevision?{readRevision:payload.readRevision}:{})}
 }

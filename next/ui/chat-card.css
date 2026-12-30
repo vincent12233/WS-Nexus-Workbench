@@ -1,0 +1,9 @@
+.wa-card { display:grid; justify-items:center; gap:8px; padding:12px 4px; overflow-wrap:anywhere }
+.wa-card h3 { font-size:20px; margin:4px 0 0; color:var(--ink) }
+.direct-desk .direct-thread>.chat-bar .wa-card :is(.avatar,.chat-thumbnail) { width:108px; height:108px; border-radius:50%; object-fit:cover; font-size:36px }
+.wa-card-number { font-size:12px; font-weight:400; color:var(--quiet) }
+.wa-card .group-picture svg { width:48px; height:48px }
+.wa-card dl { width:100%; border-top:1px solid var(--rule); padding:16px 2px 0; display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px 18px }
+.wa-card dt,.wa-card small { color:var(--quiet); font-size:13px }
+.wa-card dd { margin:0; text-align:end }
+.direct-thread .chat-bar .chat-portrait:hover { outline:2px solid var(--signal); outline-offset:2px }

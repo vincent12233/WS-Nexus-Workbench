@@ -191,10 +191,13 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         emit('desktop-book',{...header,result:'ok',rows,more,truncated:page.truncated});
         if(!more)page=undefined;
     }
-    async function lookup({request,phone,photo,connectionId:id,cancel,thumbnail=false,capture=false,publicName=false,customerPortrait=false}){
+    async function lookup({request,phone,photo,connectionId:id,cancel,thumbnail=false,capture=false,publicName=false,customerPortrait=false,viewCard=false}){
         if(!active() || id!==connectionId || !/^[0-9a-f]{32}$/.test(request) ||
             typeof thumbnail!=='boolean' || typeof capture!=='boolean' || typeof publicName!=='boolean' || publicName && !capture)return;
-        const slot=capture?'capture':thumbnail?'preview':'contact';
+        // An open chat may display its own preview without authorizing downloads
+        // of message attachments, full-size portraits or background capture.
+        if(typeof viewCard!=='boolean' || viewCard && (!thumbnail || photo!==true || capture || publicName || customerPortrait))return;
+        const slot=viewCard?'card':capture?'capture':thumbnail?'preview':'contact';
         const previous=lookups.get(slot);
         if(cancel){
             if(previous?.request===request)previous.abort();
@@ -208,7 +211,7 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         const permitted=()=>ready() && active() && !signal.aborted && typeof phone==='string' && /^\+[1-9]\d{6,14}$/.test(phone) &&
             !own({phone,identity:address(phone)}) && includes(phone) &&
             customerPortrait===(capture && photo===true && !thumbnail) && (!capture || photo===true || publicName) &&
-            (photo===false && !thumbnail || (photo===true && media()));
+            (photo===false && !thumbnail || (photo===true && (media() || viewCard)));
         const approved=permitted() && await allowed(address(phone));
         const valid=()=>approved && permitted() && permits(address(phone));
         let retryPhoto;
@@ -217,17 +220,18 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         if(lookups.get(slot)===controller)lookups.delete(slot);
         if(signal.aborted || !active())return;
         const header={request,connectionId,phone,thumbnail,capture};
+        if(viewCard)header.viewCard=true;
         if(customerPortrait===true)header.customerPortrait=true;
         if(publicName)header.publicName=true;
         if(valid()){
-            const card=(thumbnail || capture) && !publicName?null:seen.get(phone);
+            const card=(thumbnail || capture) && !publicName && !viewCard?null:seen.get(phone);
             const pushname=card && permits(address(phone),card.uid)?card.pushname:undefined;
             if(publicName && !pushname){
                 if(waitingNames.size>=limit)waitingNames.delete(waitingNames.values().next().value);
                 waitingNames.add(phone);
             }
             if(retryPhoto)header.retryPhoto=retryPhoto;
-            emit('desktop-contact',{...header,result:'ok',name:capture?undefined:card?.name,pushname,data});
+            emit('desktop-contact',{...header,result:'ok',name:capture||viewCard?undefined:card?.name,pushname,data});
         }else emit('desktop-contact',{...header,result:'unavailable'});
     }
     function reset(){

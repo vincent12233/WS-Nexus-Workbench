@@ -11,7 +11,7 @@ internal sealed partial class DirectClient
         public readonly TaskCompletionSource<JsonElement> Result=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     // Background capture must never replace a visible preview or an explicit lookup.
-    ContactRequest? contactRequest,thumbnailRequest,captureRequest;
+    ContactRequest? contactRequest,thumbnailRequest,captureRequest,cardRequest;
 
     void ReceiveContact(JsonElement data)
     {
@@ -19,6 +19,7 @@ internal sealed partial class DirectClient
         var pending=Volatile.Read(ref contactRequest);
         if(pending?.Id!=id)pending=Volatile.Read(ref thumbnailRequest);
         if(pending?.Id!=id)pending=Volatile.Read(ref captureRequest);
+        if(pending?.Id!=id)pending=Volatile.Read(ref cardRequest);
         if(pending?.Id==id)pending.Result.TrySetResult(data.Clone());
     }
 
@@ -47,28 +48,43 @@ internal sealed partial class DirectClient
         catch(Exception ex) when(ex is FormatException or InvalidOperationException) { return (label,"",""); }
     }
 
-    async Task<JsonElement> RequestContact(string phone,bool photo,bool thumbnail,bool capture,CancellationToken token,bool publicName=false)
+    internal async Task<object> ViewCard(string phone,CancellationToken token)
+    {
+        var reply=await RequestContact(phone,true,true,false,token,viewCard:true);
+        string image="";
+        if(reply.TryGetProperty("data",out var bytes) && bytes.ValueKind==JsonValueKind.String &&
+            bytes.GetString() is {Length:>0 and <=699052} raw)
+        {
+            try {image=WahaClient.ContactImage(raw,maxBytes:512*1024);}
+            catch(Exception e) when(e is FormatException or InvalidOperationException) { }
+        }
+        return new {name=WahaClient.GroupLabel(phone,reply.Text("pushname",256)),photo=image};
+    }
+
+    async Task<JsonElement> RequestContact(string phone,bool photo,bool thumbnail,bool capture,CancellationToken token,bool publicName=false,bool viewCard=false)
     {
         var connectionId=Connection;
         int approval=ApprovalVersion;
         bool Allowed()=>PrivateSocket && active && connectionId!="" && Connection==connectionId && ApprovalVersion==approval &&
-            !ContactsPaused && (!capture || ContactsReady) && Includes(phone) && (!photo || media);
+            !ContactsPaused && (!capture || ContactsReady) && Includes(phone) && (!photo || media || viewCard && thumbnail && !capture);
         token.ThrowIfCancellationRequested();
         if(!Allowed())
             throw new InvalidOperationException("请重新核对设备连接、联系人和媒体授权。");
         var pending=new ContactRequest();
-        if(capture)Interlocked.Exchange(ref captureRequest,pending);
+        if(viewCard)Interlocked.Exchange(ref cardRequest,pending);
+        else if(capture)Interlocked.Exchange(ref captureRequest,pending);
         else if(thumbnail)Interlocked.Exchange(ref thumbnailRequest,pending);
         else Interlocked.Exchange(ref contactRequest,pending);
         string request=pending.Id;
         bool customerPortrait=capture && photo && !thumbnail;
         try
         {
-            await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,publicName,customerPortrait},connectionId,token);
+            await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,publicName,customerPortrait,viewCard},connectionId,token);
             var reply=await pending.Result.Task.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if(!Allowed() || reply.Text("connectionId")!=connectionId || reply.Text("phone")!=phone ||
-                reply.Text("result")!="ok" || reply.Flag("capture")!=capture || capture &&
+                reply.Text("result")!="ok" || reply.Flag("viewCard")!=viewCard || viewCard && !reply.Flag("thumbnail") ||
+                reply.Flag("capture")!=capture || capture &&
                 (reply.Flag("thumbnail")!=thumbnail || reply.Flag("publicName")!=publicName ||
                  reply.Flag("customerPortrait")!=customerPortrait))
                 throw new InvalidOperationException("未能核实该联系人，请检查接收范围、归档状态及设备连接。");
@@ -77,13 +93,14 @@ internal sealed partial class DirectClient
         catch(OperationCanceledException) when(token.IsCancellationRequested)
         {
             if(Connection==connectionId && !stop.IsCancellationRequested)
-                try { await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,publicName,cancel=true},connectionId,stop.Token); }
+                try { await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,publicName,viewCard,cancel=true},connectionId,stop.Token); }
                 catch(Exception ex) when(ex is IOException or OperationCanceledException or InvalidOperationException) { }
             throw;
         }
         finally
         {
-            if(capture)Interlocked.CompareExchange(ref captureRequest,null,pending);
+            if(viewCard)Interlocked.CompareExchange(ref cardRequest,null,pending);
+            else if(capture)Interlocked.CompareExchange(ref captureRequest,null,pending);
             else if(thumbnail)Interlocked.CompareExchange(ref thumbnailRequest,null,pending);
             else Interlocked.CompareExchange(ref contactRequest,null,pending);
         }

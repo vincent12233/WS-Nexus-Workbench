@@ -57,6 +57,14 @@ def verify(call, runtime):
         call("assistant.room", **(mark | dict(visible=ids[1:])))
         assert not call("assistant.room", **second)["unread"] and not device.commands("group-read")
         content = draft(call, room, "请查收 " + code)
+        old=call("workbench.preferences")
+        prepared=review(call,content)
+        rule=call("workbench.preferences",revision=old["revision"],field="block",enabled=True,confirm=True)
+        call("seat.send", **prepared, reject=True)
+        call("seat.prepare", **content, reject=True)
+        assert not device.commands("group-send")
+        call("workbench.preferences",revision=old["revision"],field="sync",enabled=True,confirm=True,reject=True)
+        call("workbench.preferences",revision=rule["revision"],field="block",enabled=False,confirm=True)
         for patch in [{"quoteId": 42}, {"file": {"filename": "x.txt"}}, {"autoRead": True}, {"sendFiles": True}]:
             call("seat.prepare", **(content | patch), reject=True)
         proof = review(call, content)
@@ -138,7 +146,9 @@ def ui(home, binary, env):
             click("查看客服消息")
             expect(page.get_by_role("button", name="切换到客服 S")).to_be_visible(timeout=15000)
             device.incoming(FIRST, "群里提问")
-            page.locator(".unified-list .live-row").filter(has_text="群里提问").click()
+            # The draft is the conversation preview even when new messages arrive.
+            page.locator(".unified-list .live-row[data-unread=true]").filter(has_text="重连前").click()
+            expect(page.locator(".direct-thread")).to_contain_text("群里提问")
             click("开启本群文字回复")
             approval = page.get_by_role("dialog", name="开启本群文字回复")
             for label in (SELF, FIRST, TITLE):

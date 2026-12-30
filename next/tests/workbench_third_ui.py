@@ -106,7 +106,7 @@ def check(context, home, runtime, shots):
         expect(dialog).not_to_be_visible()
         button("在线发送").click()
         expect(dialog).to_contain_text("三方 T")
-        expect(dialog).to_contain_text("不会回传已读")
+        expect(dialog).to_contain_text("已读跟随消息设置")
         expect(dialog.get_by_label("允许本次连接发送附件")).to_have_count(0)
         button("返回会话", dialog).click()
         assert not page.evaluate("window.privateOps.some(([name])=>name==='device.enableSend')")

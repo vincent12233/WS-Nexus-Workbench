@@ -41,7 +41,7 @@ export function QuickSummary({role,bound=false,media=false}){
   if(workbench&&!chromeChat)return <div class="wa-summary">
     <p>{seatRole(role)?'同步全部群聊文字和附件，含归档和新加入的群。不会自动建档。':
       '扫码后在本机保存全部私聊文字，含归档和手机返回的历史。'}</p>
-    <small>{bound?'自动核对原号码':'自动识别号码'}，解锁后恢复接收。不自动发送或回传已读。</small>
+    <small>{bound?'自动核对原号码':'自动识别号码'}，解锁后恢复接收。不自动发送。已读跟随消息设置。</small>
   </div>
   return <div class="wa-grants">
     <strong>扫码后自动识别本人号码{bound?'，并核对原绑定':''}</strong>
@@ -568,7 +568,7 @@ function DeviceSetup({row,go,close,refresh,notify,fromChat=false,editAuthorizati
           onChange={e=>{setFillWhenLinked(e.currentTarget.checked);approve(false)}}/> 匹配后自动补空
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
-        {workbench?<p class="mt-hint">本次仅授权接收。{row.role==='assistant'&&!backup&&direct?'已关联客户可在会话内另行授权回复和附件发送。':''}不会自动回传已读。</p>:simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
+        {workbench?<p class="mt-hint">本次仅授权接收。{row.role==='assistant'&&!backup&&direct?'可在会话内另行授权回复和附件发送。':''}已读跟随消息设置。</p>:simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?(direct&&allRooms?'群目录以及全部现有和新加入群聊的消息':'群目录'):follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{names?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>

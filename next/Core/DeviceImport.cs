@@ -62,6 +62,7 @@ internal sealed partial class DeviceImport(object serial)
         jobs.Remove(job.Ticket);
         if(manualLookup?.Owner==job)StopContact(ref manualLookup);
         if(thumbnailLookup?.Owner==job)StopContact(ref thumbnailLookup);
+        if(chatCard?.Owner==job)StopContact(ref chatCard);
         if(approvedConnection?.Ticket==job.Ticket)approvedConnection=null;
         try { job.Dispose(); }
         finally { if(db!=null) Finish(db,job,true); }
@@ -72,6 +73,7 @@ internal sealed partial class DeviceImport(object serial)
         approvedConnection=null;
         StopContact(ref manualLookup);
         StopContact(ref thumbnailLookup);
+        StopContact(ref chatCard);
         foreach(var job in jobs.Values.ToArray())
         {
             if(!BackgroundWork(job)){Remove(db,job);continue;}
@@ -186,10 +188,7 @@ internal sealed partial class DeviceImport(object serial)
         }
         if(action=="device.syncDetails")return SyncDetails(new ModuleDb(db),args);
         if(action=="device.gapReviewed")return GapReviewed(db,args);
-        if(action=="device.list") return new {
-            revision,rows=jobs.Values.Where(BackgroundWork).Select(j=>j.Progress()).ToArray(),
-            errors=errors.Select(p=>new {account=p.Key,role=p.Value.Role,error=p.Value.Error}).ToArray()
-        };
+        if(action=="device.list")return ListDevices(db);
         if(action=="device.dismiss") return new {removed=errors.Remove(args.Text("account",30))};
         if(action is "device.info" or "device.probe" or "device.forget" or "device.transport")
         {

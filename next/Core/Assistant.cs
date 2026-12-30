@@ -309,13 +309,17 @@ public static partial class Assistant
             LEFT JOIN ws_customer c ON m.outgoing=0 AND s.external IS NOT NULL
               AND m.sender GLOB '+[1-9]*' AND c.phone=m.sender AND {EligiblePhone} AND {UniqueProfile}
             """;
+        var (historyKind,historyMedia)=HistoryFilters.Parse(args);
+        var historyCategory=HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
         var messages=sql.Rows(select+(unreadOnly ? """
             WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
             """ : $"""
             WHERE m.id IN (
                 SELECT i.id FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id
+                LEFT JOIN seat_media fi ON fi.message=i.id
                 WHERE i.room=$p0 AND i.id<=$p1
                 AND ($p2='' OR instr(lower(i.body),lower($p2)) OR instr(lower(i.sender),lower($p2)))
+                AND ({historyCategory})
                 ORDER BY i.stamp DESC,coalesce(si.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 51 OFFSET $p3
             ) ORDER BY m.stamp DESC,coalesce(s.quiet,0)>={SeatOnline.Backfill},m.id DESC
             """),r=>new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),sender=r.GetString(2),text=r.GetString(3),time=r.GetString(4),
@@ -332,8 +336,16 @@ public static partial class Assistant
         bool more=messages.Count>50;
         if(more) messages.RemoveAt(50);
         if(!unreadOnly)messages.Reverse();
+        int total=0;
+        if(!unreadOnly && (args.Text("query")!="" || historyKind!=""))
+            total=(int)sql.Id($"""
+                SELECT count(*) FROM as_room_message i LEFT JOIN seat_media fi ON fi.message=i.id
+                WHERE i.room=$p0 AND i.id<=$p1
+                AND ($p2='' OR instr(lower(i.body),lower($p2)) OR instr(lower(i.sender),lower($p2)))
+                AND ({historyCategory})
+                """,id,through,args.Text("query"));
         return new {room.name,room.enabled,room.generation,room.jid,room.title,room.picture,room.deliveryWarning,room.needsReview,room.needsFileReview,
-            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,more,through,unread,offset};
+            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,more,through,unread,offset,total};
     }
 
     static object Defaults(ModuleDb sql,JsonElement args)
@@ -851,11 +863,13 @@ public static partial class Assistant
     {
         bool exact=args.Text("phone")!="" && args.Text("account")!="";
         bool all=args.Flag("all");
+        var (kind,media)=HistoryFilters.Parse(args);
         var source=exact?"p.account=$p0 AND p.phone=$p1":"($p0='' OR p.account=$p0) AND ($p1='' OR p.phone=$p1)";
         var filter=$"""
              FROM as_pending p {(all?"":"INDEXED BY as_waiting")}
              LEFT JOIN ws_message m ON m.id=p.message LEFT JOIN ws_thread t ON t.id=m.thread
              LEFT JOIN ws_customer c ON t.customer=c.id
+             LEFT JOIN wa_waiting_media f ON f.pending=p.id
              WHERE {source} {(all?"":"AND p.message IS NULL")} AND instr(p.phone,$p2)
             """;
         if(exact)
@@ -869,6 +883,8 @@ public static partial class Assistant
                     (NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=p.message)
                         AND instr(lower(coalesce(m.body,p.body)),lower($p3))))
                 """;
+            if(!all && kind!="")
+                filter+=" AND ("+HistoryFilters.Match(kind,media,"f.attachment","f.filename","p.body")+")";
         }
         // Freeze the ID boundary while paging. Newly inserted history can have
         // any timestamp, so a timestamp bound alone would still shift offsets.
@@ -883,7 +899,7 @@ public static partial class Assistant
                 CASE WHEN p.outgoing=1 THEN CASE WHEN p.message IS NULL
                     THEN (SELECT ack FROM wa_pending_ack WHERE pending=p.id)
                     ELSE (SELECT ack FROM wa_delivery WHERE message=p.message) END END,
-                coalesce((SELECT filename FROM wa_waiting_media WHERE pending=p.id),''),
+                coalesce(f.filename,''),
                 NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)),
                 EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id)
             """+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
@@ -1367,7 +1383,7 @@ public static partial class Assistant
             investor=sql.Scalar("SELECT investor FROM crm_profile p JOIN ws_thread t ON t.customer=p.customer WHERE t.id=$p0",thread),
             photo=includePhoto?sql.Scalar("SELECT avatar_data FROM crm_profile p JOIN ws_thread t ON t.customer=p.customer WHERE t.id=$p0",thread):null,
             pinned=sql.Id("SELECT pinned FROM as_pref WHERE thread=$p0",thread)==1,
-            block=sql.Id("SELECT block FROM as_auth WHERE account=$p0",account)==1,
+            block=WorkbenchPreferences.Read(sql).block,
             media=sql.Id("SELECT media FROM as_auth WHERE account=$p0",account)==1,
             phrases=sql.Rows("SELECT id,body FROM as_phrase WHERE account=$p0 ORDER BY id DESC",
                 r=>new {id=r.GetInt32(0),body=r.GetString(1)},account),
@@ -1616,7 +1632,13 @@ public static partial class Assistant
     {
         Account(sql,thread);
         if(args.TryGetProperty("selection",out var ids))return new {access=SelectionAccess(sql,thread,ids)};
-        string filter="""
+        var (kind,media)=HistoryFilters.Parse(args);
+        var category=kind switch {
+            "star"=>"coalesce(a.star,0)=1",
+            "pin"=>"coalesce(a.pin,0)=1",
+            _=>HistoryFilters.Match(kind,media,"a.attachment","a.filename","m.body")
+        };
+        string filter=$"""
              FROM ws_message m LEFT JOIN as_meta a ON m.id=a.message
              LEFT JOIN as_pending p ON m.id=p.message
              LEFT JOIN wa_change ch ON ch.pending=p.id
@@ -1624,23 +1646,9 @@ public static partial class Assistant
              WHERE m.thread=$p0 AND instr(lower(m.body||' '||m.translation||' '||coalesce(a.filename,'')),lower($p1))
              AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
              AND m.stamp>=$p2 AND ($p3='' OR m.stamp<=$p3||' 23:59:59')
-             AND ($p4='' OR $p4='star' AND a.star=1 OR $p4='pin' AND a.pin=1 OR $p4='file' AND a.attachment IS NOT NULL)
+             AND ({category})
             """;
-        var kind=args.Text("kind");
-        object[] values=[thread,args.Text("query"),args.Text("from"),args.Text("to"),kind];
-        if(kind=="file" && args.Text("media") is { Length: >0 } media)
-        {
-            // Filter before paging, without reading the encrypted attachment bodies.
-            filter+="""
-
-                 AND CASE
-                     WHEN lower(substr(a.filename,-4)) IN ('.png','.jpg') OR lower(substr(a.filename,-5)) IN ('.jpeg','.webp') THEN 'image'
-                     WHEN lower(substr(a.filename,-4))='.mp4' THEN 'video'
-                     WHEN lower(substr(a.filename,-4)) IN ('.wav','.mp3','.m4a','.ogg') OR lower(substr(a.filename,-5))='.opus' THEN 'audio'
-                     ELSE 'document' END=$p5
-                """;
-            values=[..values,media];
-        }
+        object[] values=[thread,args.Text("query"),args.Text("from"),args.Text("to")];
         var rows=sql.Rows($"""
             SELECT m.id,m.outgoing,m.stamp,m.body,m.translation,coalesce(a.star,0),coalesce(a.pin,0),
                 coalesce(a.filename,''),coalesce(p.external,''),coalesce(p.archived,0),coalesce(length(a.attachment),0),

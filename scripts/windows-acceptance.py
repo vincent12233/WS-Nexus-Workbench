@@ -68,6 +68,10 @@ def main():
         subprocess.run(cmd, check=True, cwd=source)
 
     run("npm.cmd", "--prefix", "next/ui", "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund")
+    # The installed helper predates the workbench's contact-card protocol.
+    # Use the checkout's pinned sources, retaining the verified Node/native binaries.
+    run("node", "--test", "tools/WsLogin/test-desktop-contacts.mjs")
+    run("node", "next/Device/prepare.mjs", str(device))
     run("npm.cmd", "--prefix", "next/ui", "run", "build")
     run("npm.cmd", "--prefix", "next/ui", "test")
     # Keep the SDK-generated file list authoritative, including the launcher.
@@ -96,7 +100,9 @@ def main():
         "Windows 11 x64（22621 或以上），需要 Edge WebView2。此包仅供内部验收，未做发布签名。\n"
         "完整解压到本机短路径，双击 00-启动工作台.cmd。首次可打开示例，或新建独立工作区。\n"
         "窗口标题应为「WS Nexus · 独立验收」。仅用获准的测试号和虚构资料，不导入日常工作区。\n"
-        "首次扫码会同步所选范围的聊天记录。接收、发送及附件权限分别确认。\n\n"
+        "首次扫码会同步所选范围的聊天记录。接收、发送及附件权限分别确认。\n"
+        "聊天列表上方的齿轮可统一设置拦截中文回复、同步已读到手机。已读同步默认关闭，开启后对方可能看到已读。\n"
+        "打开私聊时会查询该账号可见的头像缩略图与显示名，点击头像可查看资料，无需建档。\n\n"
         "资料目录为 %LOCALAPPDATA%\\WSNexus-Acceptance。解压目录可替换，资料独立保留。\n"
         "可选安装方式：退出验收版（含托盘），打开 Install.cmd，确认后会创建同名独立开始菜单快捷方式。\n"
         "升级前先备份。Rollback.cmd 只切回上次安装且资料库结构相同的验收程序，不回退数据。\n"

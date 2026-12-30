@@ -404,7 +404,7 @@ public sealed class DesktopSession : IDisposable
                 // The session and workspace must already be unlocked. Read both
                 // receivers under the dispatch lock, without a second timer tick.
                 return Desk.Run(db,action,args,sweeps.Revision+model.Revision,model.ActiveAccount,args.Flag("watchConnections")?
-                    new {peers=device.Run(db,"device.list",args),groups=groups.Run(db,"groupSync.list",args)}:null,
+                    new {peers=device.ListDevices(db,Workbench is {Current:ChatMode.Direct,RestartRequired:false}),groups=groups.Run(db,"groupSync.list",args)}:null,
                     lastVersion,storage.Notice);
             case "maintenance.supportReport":
                 if(usage==null)throw new InvalidOperationException("售后诊断仅限桌面版加密工作区。");

@@ -209,7 +209,7 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
   const recent=r?.lastLive||r?.lastComplete
   const receiving=!r?'未接收':room&&!r.catalogReady?'正在读取群目录':room?(r.allRooms?'全部群聊 · ':'已选 ')+(r.watching?.length||0)+' 个群':
     r.peer?'指定私聊':r.knownOnly?'指定范围':r.includeArchived?'含归档私聊':'当前授权范围'
-  const readMode=!item.connected?'未连接':r.autoRead?'回传已开启':
+  const readMode=!item.connected?'未连接':r.autoRead||r.phoneRead?'回传已开启':
     r.readPause==='locked'||r.readPause==='reconnect'?'回传已暂停':'仅本地阅读'
   const recovery=recoveryStatus(item)
   const readHint=readGuidance(r)
@@ -294,7 +294,7 @@ function AccountSetting({item,setup,inspect,details}){
       <span data-online={connected}>{status}</span>
       {device?<button class="link" onClick={()=>inspect(role,account)}>查看聊天</button>:
         item.savedPlan&&!manual?<button class="link" disabled={restoring} onClick={reconnect}
-          title="沿用上次接收范围，不开启发送或已读回传">{restoring?'正在恢复…':'恢复接收'}</button>:
+          title="沿用上次接收范围，已读跟随消息设置">{restoring?'正在恢复…':'恢复接收'}</button>:
         <button class="link" onClick={login}>继续登录</button>}
     </div>
     {device&&<div class="wa-setting-row">
@@ -306,6 +306,35 @@ function AccountSetting({item,setup,inspect,details}){
       {outgoing&&!device?(item.unconfirmed+item.sending)+' 条待确认':outgoing||item.health.description||(item.failed>0?'近 7 天有发送失败':'有消息需要核对')} · 查看详情</button>}
     {error&&<small role="alert">{error}</small>}
   </article>
+}
+
+function MessagePreferences(){
+  const [prefs,setPrefs]=useState(null)
+  const [busy,save]=useState(false)
+  const [error,warn]=useState('')
+  async function load(){
+    warn('')
+    try{setPrefs(await call('workbench.preferences',{}))}
+    catch(e){warn(e.message)}
+  }
+  useEffect(()=>{load()},[])
+  async function set(field,enabled){
+    if(busy||!prefs)return
+    save(true)
+    try{
+      setPrefs(await call('workbench.preferences',{field,enabled,confirm:true,revision:prefs.revision}))
+      window.dispatchEvent(new Event('nexus-devices'))
+    }catch(e){setPrefs(null);warn(e.message)}
+    finally{save(false)}
+  }
+  if(error)return <p role="alert">{error} <button class="link" onClick={load}>刷新设置</button></p>
+  return [['block','拦截中文回复','所有账号 · 含文字、引用、文件名和说明'],
+          ['sync','同步已读到手机','所有账号 · 读完新消息后对方可能看到已读']].map(([field,label,note])=>
+    <div key={field} class="wa-setting-row wa-policy">
+      <small id={'wa-'+field}>{note}</small>
+      <label>{label}<input type="checkbox" role="switch" aria-describedby={'wa-'+field}
+        disabled={!prefs||busy} checked={!!prefs?.[field]} onChange={e=>set(field,e.currentTarget.checked)}/></label>
+    </div>)
 }
 
 export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup,desktopAlerts,setDesktopAlerts}){
@@ -369,6 +398,7 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
       }}/>
     return <Modal title="消息设置" close={close}>
     <section class="wa-settings">
+      {window.nexusWorkbenchMode==='direct'&&<MessagePreferences/>}
       <div class="wa-setting-row">
         <small>{setDesktopAlerts?'提醒新消息和跟进，隐藏聊天内容':'由管理后台统一设置'}</small>
         <label>桌面通知<input type="checkbox" role="switch" checked={desktopAlerts} disabled={savingAlerts||!setDesktopAlerts}

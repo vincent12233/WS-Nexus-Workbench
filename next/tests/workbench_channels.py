@@ -179,6 +179,59 @@ def check(context, home, runtime):
         expect(desk.locator(".direct-online")).to_have_text("在线 4 / 4")
         assert all(not dev.commands(action) for dev in devices.values()
                    for action in ("group-read", "desktop-read", "send", "group-send"))
+        # Enable once for every already-connected receiver, without authorizing sends.
+        button("消息设置").click()
+        receipt = settings.get_by_role("switch", name="同步已读到手机")
+        block = settings.get_by_role("switch", name="拦截中文回复")
+        expect(receipt).not_to_be_checked()
+        block.click()
+        expect(block).to_be_checked()
+        receipt.click()
+        expect(receipt).to_be_checked()
+        expect(receipt).to_be_enabled()
+        shot("inbox-preferences")
+        page.keyboard.press("Escape")
+        button("全部未读").click()
+        devices["third"].private("Third read", phone=OTHER, key="THIRD-READ")
+        devices["support"].incoming(FIRST, "Support read", fresh=True, id="SUPPORT-READ")
+        devices["vip"].incoming(FIRST, "VIP read", fresh=True, id="VIP-READ")
+        expect(total).to_have_text("4")
+        for role in ROLES:
+            feed.locator('.live-row[data-role="' + role + '"]').click()
+            badge(role, 0)
+            action = "group-read" if role in ("support", "vip") else "desktop-read"
+            cmd, = until(lambda: devices[role].commands(action))
+            if role!="assistant":
+                assert cmd["originalId"] == role.upper()+"-READ", cmd
+            assert not cmd.get("additionalIds")
+            if action == "desktop-read":
+                assert cmd["syncChat"] and cmd["phone"] == (CONTACT if role=="assistant" else OTHER)
+                expect(thread.locator(".chat-portrait img")).to_be_visible()
+                button("联系人资料").click()
+                info=page.get_by_role("dialog",name="联系人资料")
+                expect(info).to_contain_text("Test "+cmd["phone"][-2:])
+                expect(info).to_contain_text(cmd["phone"])
+                assert not devices[role].commands("media-fetch")
+            else:
+                assert cmd["jid"]==FIRST
+                button("群资料").click()
+                info=page.get_by_role("dialog",name="群资料")
+                expect(info).to_contain_text(FIRST)
+                expect(info).to_contain_text(ROLES[role])
+            page.keyboard.press("Escape")
+            expect(info).not_to_be_visible()
+        button("消息设置").click()
+        expect(block).to_be_checked()
+        receipt.click()
+        expect(receipt).not_to_be_checked()
+        expect(block).to_be_checked()
+        page.keyboard.press("Escape")
+        devices["assistant"].private("Local only", key="LOCAL")
+        rows.filter(has_text="Local only").click()
+        badge("assistant", 0)
+        assert len(devices["assistant"].commands("desktop-read"))==1
+        assert all(not dev.commands(action) for dev in devices.values() for action in ("send","group-send"))
+        print("PASS read-only phone sync for four roles, one settings change and no send", flush=True)
         assert not errors, errors
     except Exception:
         print(page.locator("body").inner_text()[-1400:], errors, page.evaluate("window.alerts.slice(-2)"))

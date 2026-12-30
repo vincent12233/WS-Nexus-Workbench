@@ -71,7 +71,8 @@ internal sealed partial class DeviceImport
         public bool Due=>Environment.TickCount64>=nextCheck || LiveWake || direct is {CanDrain:true,PacketsReady:true} or {ReceiptsReady:true} or {CheckingCustomers:true};
         public bool Finished=>phase=="done" || (!manage && phase=="offline" && status!="SCAN_QR_CODE");
         public Transfer? Sending {get;set;}
-        public object Progress(string? image=null)=>new {
+        public object Progress(string? image=null,int phoneRead=0)=>new {
+            phoneRead,
             ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             gap=GapStatus(),
             engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,
@@ -1153,6 +1154,7 @@ internal sealed partial class DeviceImport
 
         public void Lock()
         {
+            CancelPhoneReads();
             // Invalidate the previous UI's handles and history anchors without
             // changing the stream or its group subscription tokens.
             cancelSend.Cancel();
@@ -1175,6 +1177,7 @@ internal sealed partial class DeviceImport
 
         public void Dispose()
         {
+            CancelPhoneReads();
             lastDeviceCode=null;
             StopBook();
             CancelPortrait();

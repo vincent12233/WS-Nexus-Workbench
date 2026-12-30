@@ -92,6 +92,12 @@ def verify(call, runtime):
     assert call("device.enableSend", **request)["send"]
     assert call("send.available", **THIRD, peer=CONTACT)["available"]
     assert not call("send.available", **THIRD, peer=OTHER)["available"]
+    rule=call("workbench.preferences")
+    rule=call("workbench.preferences",field="block",enabled=True,confirm=True,revision=rule["revision"])
+    call("assistant.waitingDraft", **target, text="中文", expectedDraft="first reply")
+    call("send.prepare", **payload(target,"中文"), reject=True)
+    assert not device.commands("send")
+    call("assistant.waitingDraft", **target, text="first reply", expectedDraft="中文")
     proof = payload(target, "first reply")
     reject("send.prepare", proof, *wrong, dict(outgoingText="different"), dict(expectedFile="file"),
            dict(expectedSender=OTHER), dict(approval=-1), dict(connection="invalid"), dict(waiting=False))

@@ -161,7 +161,7 @@ export function Entry({initial,open, dark,toggle}) {
           {background?<p class="footnote">完全退出应用后，后台接收停止。</p>:<>
             <button class="btn" data-entry="demo" type="button" onClick={enter} disabled={busy}><Monitor/>打开示例工作区</button>
             {!exists && <button class="btn" type="button" disabled={busy} onClick={()=>recover(true)}>从备份创建<ArrowRight/></button>}
-            <p class="footnote">本机应用数据目录 · WSNexus-Next<br/>示例独立运行，退出后清空。</p>
+            <p class="footnote">工作区保存在本机应用数据目录<br/>示例独立运行，退出后清空。</p>
           </>}
         </>}
         </>}

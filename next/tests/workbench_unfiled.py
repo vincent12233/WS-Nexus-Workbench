@@ -81,6 +81,20 @@ def check(context, home, runtime):
         assert_no_profile()
         row, = rpc("device.list")["rows"]
         chat = dict(role="assistant", account="A", phone=CONTACT)
+        expect(thread.locator('.chat-portrait img')).to_be_visible()
+        expect(desk.locator(".live-row[aria-current=true] img.avatar")).to_be_visible()
+        button("联系人资料").click()
+        expect(modal).to_contain_text("Test "+CONTACT[-2:])
+        expect(modal).to_contain_text(CONTACT)
+        expect(modal).to_contain_text("未建档")
+        if len(sys.argv)>1:
+            page.screenshot(path=str(Path(sys.argv[1]) / "contact-card.png"),animations="disabled")
+        page.keyboard.press("Escape")
+        expect(modal).not_to_be_visible()
+        view=dict(chat,connection=row["ticket"],approval=row["approval"],generation=row["generation"])
+        for wrong in (dict(phone=OTHER),dict(account="B"),dict(role="third"),dict(generation=0),dict(phone=SELF)):
+            rpc("workbench.card",reject=True,**(view|wrong))
+        assert_no_profile()
         pending = rpc("assistant.pending", **chat)
         scope = dict(waiting=True, generation=row["generation"], approval=row["approval"],
                      latestPendingId=pending["latestPendingId"], replyHead=pending["replyHead"])
@@ -174,6 +188,20 @@ def check(context, home, runtime):
         expect(draft).to_have_value("Uncertain reply")
         assert len(device.commands("send")) == 3 and len(device.commands("media-send")) == 1
         assert_no_profile()
+        assert not device.commands("desktop-read")
+        button("消息设置", desk).click()
+        toggle = modal.get_by_role("switch", name="同步已读到手机")
+        toggle.click()
+        expect(toggle).to_be_checked()
+        expect(toggle).to_be_enabled()
+        page.keyboard.press("Escape")
+        expect(modal).not_to_be_visible()
+        device.private("Read before filing", key="BEFORE-FILING")
+        expect(thread.locator(".message").last).to_contain_text("Read before filing")
+        report, = until(lambda: device.commands("desktop-read"))
+        assert report["phone"] == CONTACT and report["syncChat"] and report["originalId"] == "BEFORE-FILING", report
+        assert not report.get("additionalIds")
+        assert_no_profile()
         # An explicit filing later still works without a second device echo for the upload.
         button("建档并打开会话").click()
         button("确认建档并打开会话", modal).click()
@@ -182,7 +210,12 @@ def check(context, home, runtime):
         expect(draft).to_have_value("Uncertain reply")
         expect(thread.locator(".message").filter(has_text="Reply without a profile")).to_have_count(1)
         assert len(device.commands("send")) == 3 and len(device.commands("media-send")) == 1
-        assert not device.commands("desktop-read") and not page.evaluate("window.testWebCalls")
+        assert len(device.commands("desktop-read")) == 1 and not page.evaluate("window.testWebCalls")
+        expect(thread.locator('.chat-portrait img')).to_be_visible()
+        button("联系人资料").click()
+        expect(modal).to_contain_text("已关联")
+        expect(modal).to_contain_text("Test "+CONTACT[-2:])
+        page.keyboard.press("Escape")
         assert not errors, errors
     except Exception:
         print(page.locator("body").inner_text()[-900:])
