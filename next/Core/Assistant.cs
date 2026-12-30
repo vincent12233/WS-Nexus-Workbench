@@ -158,7 +158,9 @@ public static partial class Assistant
                     SELECT i.sender FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id
                     WHERE i.room=r.id AND i.outgoing=0
                     ORDER BY i.stamp DESC,coalesce(si.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 1),'') END,
-                {GroupPictures.SeatKey}
+                {GroupPictures.SeatKey},
+                CASE WHEN {(args.Flag("draftPreview")?1:0)} AND r.draft<>'' AND a.transport<>'deleted'
+                    AND a.generation=r.generation THEN substr(r.draft,1,120) END
             FROM as_room r JOIN maintenance_account a ON r.account=a.code
             {SeatOnline.Join}
             LEFT JOIN as_room_message m ON m.id=(
@@ -177,6 +179,7 @@ public static partial class Assistant
                 time=r.GetString(4),unread=r.GetInt32(5),jid=r.GetString(6),title=r.GetString(7),
                 outgoing=r.GetBoolean(12),delivery=r.GetBoolean(12)?RoomDelivery(r,13):"",last=r.GetString(16),
                 account=r.GetString(17),sender=r.GetString(18),picture=r.IsDBNull(19)?null:r.GetString(19),
+                draftPreview=r.IsDBNull(20)?null:r.GetString(20),
                 deliveryWarning=SeatOnline.Warning(r.GetString(8),r.GetString(9),r.GetBoolean(10),r.GetString(11)),needsReview=r.GetString(8) is "sending" or "unknown"},
                 role,account,args.Text("query"),filter,offset);
         bool more=rooms.Count>200;
@@ -754,7 +757,12 @@ public static partial class Assistant
             SELECT c.account,c.phone,c.waiting,c.last,c.total,coalesce(p.outgoing,0),coalesce(substr(p.body,1,160),''),
                 a.ack,coalesce(p.id,0),c.draft,c.unread,
                 CASE WHEN c.waiting=0 THEN (SELECT generation FROM maintenance_account WHERE code=c.account) END,
-                coalesce((SELECT v.id FROM {Workspace.WaitingPortraitSource} WHERE v.account=c.account AND v.peer=c.phone),0)
+                coalesce((SELECT v.id FROM {Workspace.WaitingPortraitSource} WHERE v.account=c.account AND v.peer=c.phone),0),
+                CASE WHEN {(args.Flag("draftPreview")?1:0)} AND c.draft THEN (
+                    SELECT CASE WHEN d.body<>'' THEN substr(d.body,1,120) ELSE '附件 · '||substr(d.filename,1,100) END
+                    FROM wa_waiting_draft d JOIN maintenance_account ma ON ma.code=d.account AND ma.generation=d.generation
+                    WHERE d.account=c.account AND d.peer=c.phone AND ma.transport<>'deleted'
+                ) END
             FROM page c LEFT JOIN as_pending p ON p.id=(
                 SELECT id FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=c.phone AND account=c.account
                     AND stamp=c.last ORDER BY id DESC LIMIT 1)
@@ -765,6 +773,7 @@ public static partial class Assistant
                 total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),outgoing=r.GetBoolean(5),preview=r.GetString(6),
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
                 unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
+                draftPreview=r.IsDBNull(13)?null:r.GetString(13),
                 directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11),portraitId=r.GetInt64(12)
             },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"),args.Flag("replyOnly"),PrivateInboxRole(args));
         return new {rows,total=rows.FirstOrDefault()?.total??0};

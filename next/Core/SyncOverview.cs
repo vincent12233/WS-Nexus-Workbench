@@ -65,6 +65,10 @@ internal sealed partial class DeviceImport
         if(offset<0 || offset%20!=0)throw Changed();
         bool open=args.Flag("locate");
         bool failures=args.Flag("failures");
+        // An interrupted send can remain in 'sending' until a verified session
+        // claims the account. Include it for read-only review on request, without
+        // taking the account lease or changing a different window's live send.
+        string phase=args.Flag("includeSending")?"":"AND d.phase='unknown'";
         var rows=sql.Rows(failures?$"""
             WITH failed AS ({FailedOutbox})
             SELECT d.kind,d.id,d.peer,d.stamp,d.operation,coalesce(c.name,l.title,''),
@@ -82,7 +86,7 @@ internal sealed partial class DeviceImport
             LEFT JOIN ws_customer c ON c.id=t.customer
             LEFT JOIN seat_link l ON d.kind='room' AND l.room=d.id
             WHERE d.account=$p0 ORDER BY d.stamp DESC,d.operation LIMIT 21 OFFSET $p2
-            """:"""
+            """:$"""
             WITH pending AS (
                 SELECT 'thread' kind,d.thread id,d.peer,d.stamp,d.operation,coalesce(c.name,'') title,
                     c.id IS NOT NULL AND c.archived=0 AND c.phone=d.peer AND t.account=d.account
@@ -97,18 +101,18 @@ internal sealed partial class DeviceImport
                     d.digest GLOB 'change:*' edited,coalesce(c.id,0) customer
                 FROM wa_delivery d INDEXED BY wa_delivery_pending
                 LEFT JOIN ws_thread t ON t.id=d.thread LEFT JOIN ws_customer c ON c.id=t.customer
-                WHERE d.account=$p0 AND d.phase IN ('sending','unknown') AND d.phase='unknown'
+                WHERE d.account=$p0 AND d.phase IN ('sending','unknown') {phase}
                 UNION ALL
                 SELECT 'waiting',0,d.peer,d.stamp,d.operation,'',
                     EXISTS(SELECT 1 FROM as_pending p WHERE p.account=d.account AND p.phone=d.peer AND p.message IS NULL),0,0,0
                 FROM wa_waiting_delivery d INDEXED BY wa_waiting_block
-                WHERE d.account=$p0 AND d.generation=$p1 AND d.phase IN ('sending','unknown') AND d.phase='unknown'
+                WHERE d.account=$p0 AND d.generation=$p1 AND d.phase IN ('sending','unknown') {phase}
                 UNION ALL
                 SELECT 'room',d.room,'',d.stamp,d.operation,l.title,r.account=l.account AND r.generation=l.generation,
                     0,0,0
                 FROM seat_delivery d INDEXED BY seat_pending
                 JOIN seat_link l ON l.room=d.room JOIN as_room r ON r.id=l.room
-                WHERE l.account=$p0 AND l.generation=$p1 AND d.phase IN ('sending','unknown') AND d.phase='unknown'
+                WHERE l.account=$p0 AND l.generation=$p1 AND d.phase IN ('sending','unknown') {phase}
             )
             SELECT kind,id,peer,stamp,operation,title,valid,anchor,coalesce(edited,0),customer
             FROM pending ORDER BY stamp DESC,operation LIMIT 21 OFFSET $p2

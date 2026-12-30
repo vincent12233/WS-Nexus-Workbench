@@ -10,8 +10,9 @@ import {CircleAlert,RotateCcw,Radio,Send,Search,X} from './icons.js'
 import {SearchInput} from './search-input.jsx'
 import './sync-center.css'
 
-function PendingSends({item,go,openThread,failures=false}){
+function PendingSends({item,go,openThread,failures=false,compact=false}){
   const {role,account,generation,unconfirmed,lastAttempt}=item
+  const includeSending=compact&&!failures
   const [offset,page]=useState(0)
   const [list,update]=useState(null)
   const [error,warn]=useState('')
@@ -20,27 +21,27 @@ function PendingSends({item,go,openThread,failures=false}){
   useEffect(()=>{
     let live=true
     update(null);warn('')
-    call('device.syncDetails',{role,account,generation,offset,failures}).then(data=>{
+    call('device.syncDetails',{role,account,generation,offset,failures,includeSending}).then(data=>{
       if(!live)return
       if(!data.rows.length&&offset)page(0)
       else update(data)
     }).catch(e=>{if(live)warn(e.message)})
     return ()=>{live=false}
-  },[role,account,generation,offset,unconfirmed,lastAttempt,reload,failures,item.failed])
+  },[role,account,generation,offset,unconfirmed,lastAttempt,reload,failures,item.failed,includeSending,item.sending])
   useEffect(()=>{
     if(!pending)return
     let live=true
     // Revalidate the account generation and the unresolved operation on click.
-    call('device.syncDetails',{role,account,generation,offset,failures,locate:true,key:pending}).then(target=>{
+    call('device.syncDetails',{role,account,generation,offset,failures,includeSending,locate:true,key:pending}).then(target=>{
       if(!live)return
       if(target.kind==='thread')openThread(target.threadId,target.messageId,target.customerId,account)
       else if(target.kind==='room')go('chat',{role,account,roomId:target.roomId,roomAnchor:target.roomAnchor,syncAttempt:true})
       else if(target.kind==='waiting')go('chat',{role,account,synced:true,waitingReply:{role,account,phone:target.phone,generation,unlinked:true}})
     }).catch(e=>{if(live){open('');warn(e.message)}})
     return ()=>{live=false}
-  },[pending,role,account,generation,offset])
+  },[pending,role,account,generation,offset,includeSending,failures])
   return <div class="sync-issues">
-    <small>查看明细不会标记已读或重新发送。主动打开原会话时会应用当前已读设置。</small>
+    {!compact&&<small>查看明细不会标记已读或重新发送。主动打开原会话时会应用当前已读设置。</small>}
     {error&&<p class="sync-warn" role="alert">{error} <button class="link" onClick={()=>refresh(n=>n+1)}>刷新明细</button></p>}
     {!error&&!list&&<small role="status">正在核对发送记录…</small>}
     {list&&!list.rows.length&&<small role="status">当前没有待核对的发送。</small>}
@@ -55,6 +56,41 @@ function PendingSends({item,go,openThread,failures=false}){
       <button class="link" disabled={!list.more||!!pending} onClick={()=>page(offset+20)}>下一页</button>
     </div>}
   </div>
+}
+
+function SendReview({items,openThread,go,loading,error,reload,back,close}){
+  // Keep diagnoses and connection controls out of the direct chat shortcut.
+  // Open just one account at a time, without fetching other recipients.
+  const [selected,select]=useState(null)
+  const keyOf=item=>JSON.stringify([item.role,item.account,item.generation])
+  const first=items.length?keyOf(items[0]):null
+  // New snapshots must not switch an expanded recipient list to another account.
+  useLayoutEffect(()=>{if(first)select(previous=>previous??first)},[first])
+  return <Modal title="发送异常" close={close}>
+    <section class="wa-settings send-review">
+      <div class="wa-setting-row">
+        {back?<button class="link" onClick={back}>返回消息设置</button>:<small>所有账号</small>}
+        <button class="link" onClick={reload}>刷新记录</button>
+      </div>
+      {error?<p role="alert">{error}</p>:loading?<p role="status">正在核对发送记录…</p>:
+        !items.length?<p role="status">没有待确认的消息，近 7 天也没有发送失败记录。</p>:<>
+          <p>{items.some(item=>item.sending>0)?'部分消息可能仍在发送，请先对照发件手机。':
+            items.some(item=>item.unconfirmed>0)?'结果未确认时，请先对照发件手机。':''}查看清单不会标记已读或自动重发。</p>
+          {items.map(item=>{
+            const key=keyOf(item),expanded=selected===key,count=item.unconfirmed+item.sending
+            return <article key={key} data-sync-account={item.account}>
+              <button type="button" class="send-owner" aria-expanded={expanded} onClick={()=>select(expanded?'':key)}>
+                <strong>{boxNames[item.role]} · <bdi>{item.account}</bdi></strong>
+                <span>{[count>0&&count+' 条待确认',item.failed>0&&'近 7 天失败 '+item.failed+' 条'].filter(Boolean).join(' · ')}</span>
+              </button>
+              {expanded&&count>0&&<PendingSends compact {...{item,go,openThread}}/>}
+              {expanded&&item.failed>0&&<PendingSends compact failures {...{item,go,openThread}}/>}
+            </article>
+          })}
+          <small>打开原会话后，沿用该账号的已读设置。</small>
+        </>}
+    </section>
+  </Modal>
 }
 
 const gapStates={waiting:'等待新来信',queued:'待核对',checking:'核对中',checked:'文字边界已核对',review:'需对照手机'}
@@ -267,13 +303,14 @@ function AccountSetting({item,setup,inspect,details}){
         checked={!!device.autoResume} disabled={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
     </div>}
     {(alert||outgoing||item.failed>0)&&<button type="button" class="link" onClick={details}>
-      {outgoing||item.health.description||(item.failed>0?'近 7 天有发送失败':'有消息需要核对')} · 查看详情</button>}
+      {outgoing&&!device?(item.unconfirmed+item.sending)+' 条待确认':outgoing||item.health.description||(item.failed>0?'近 7 天有发送失败':'有消息需要核对')} · 查看详情</button>}
     {error&&<small role="alert">{error}</small>}
   </article>
 }
 
 export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup,desktopAlerts,setDesktopAlerts}){
   const [advanced,expand]=useState(sends||!setup)
+  const [reviewAccount,review]=useState(null)
   const [savingAlerts,saveAlerts]=useState(false)
   const [snapshot,update]=useState(null)
   const [filter,choose]=useState(sends?'sends':'all')
@@ -308,12 +345,28 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
   }
   const rows=all.filter(a=>matchesSyncFilter(a,filter)&&
     (!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term)))
+  if(setup&&(sends||reviewAccount)){
+    const items=all.filter(a=>(a.outgoing||a.failed>0)&&(!reviewAccount||
+      a.account===reviewAccount.account&&a.generation===reviewAccount.generation&&a.role===reviewAccount.role))
+    items.sort((a,b)=>Number(!!b.outgoing)-Number(!!a.outgoing))
+    const back=reviewAccount?()=>{choose('all');review(null);expand(false)}:null
+    const stale=reviewAccount&&!loading&&!all.some(a=>a.account===reviewAccount.account&&
+      a.role===reviewAccount.role&&a.generation===reviewAccount.generation)
+    return <SendReview {...{items,openThread,go,loading,back,close}}
+      error={error||(stale?'账号已变更，请返回消息设置重新核对。':'')} reload={()=>{update(null);reload(n=>n+1)}}/>
+  }
   if(!advanced){
     const needsReview=item=>!item.connected||item.alert||item.outgoing||item.failed>0
     const normal=all.filter(item=>!needsReview(item))
     const visible=normal.filter(a=>normal.length<=5||!term||(boxNames[a.role]+' '+a.account).toLowerCase().includes(term))
     const accountRow=item=><AccountSetting key={JSON.stringify([item.role,item.account,item.generation,item.revision,item.device?.ticket])}
-      {...{item,setup,inspect}} details={()=>{choose(item.failed>0||item.unconfirmed>0?'sends':'all');search(item.account);expand(true)}}/>
+      {...{item,setup,inspect}} details={()=>{
+        if(item.failed>0||item.outgoing){
+          review({account:item.account,role:item.role,generation:item.generation})
+          choose('sends');search('')
+        }else{choose('all');search(item.account)}
+        expand(true)
+      }}/>
     return <Modal title="消息设置" close={close}>
     <section class="wa-settings">
       <div class="wa-setting-row">

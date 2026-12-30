@@ -20,6 +20,16 @@
 .wa-setting-row input[role=switch]:checked { background:#007f67 }
 .wa-setting-row input[role=switch]:checked::before { transform:translateX(15px) }
 .wa-setting-row .btn.primary { background:#007f67; color:white; border-radius:22px; padding-inline:20px }
+.send-review .send-owner { display:flex; width:100%; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; border:0; border-radius:8px; background:var(--rail); color:var(--ink); padding:10px 12px; overflow-wrap:anywhere }
+.send-review .send-owner[aria-expanded=true] { background:var(--tint); color:var(--accent) }
+.send-review .send-owner:hover { outline:1px solid var(--accent) }
+.send-review .send-owner::after { content:""; width:6px; height:6px; border-right:1.5px solid; border-bottom:1.5px solid; transform:rotate(45deg); margin:0 4px 3px 2px }
+.send-review .send-owner[aria-expanded=true]::after { transform:rotate(225deg); margin-block:3px 0 }
+.send-review .send-owner strong { margin-inline-end:auto }
+.send-review .send-owner span { font-size:12px; color:var(--body) }
+.send-review .sync-issue-row strong { overflow-wrap:anywhere }
+.send-review small { color:var(--quiet); line-height:1.6 }
+.send-review .sync-issue-row .link { margin-inline-start:auto }
 @media(forced-colors:active){.wa-setting-row input[role=switch] { appearance:auto }}
 .sync-hub { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); color:var(--body) }
 .sync-head,.sync-title,.sync-tabs,.sync-head span,.sync-head .link { display:flex; align-items:center; gap:10px; flex-wrap:wrap }

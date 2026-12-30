@@ -200,6 +200,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   const ready=result?.params===params
   const visible=result&&result.params.allUnread===allUnread&&result.params.role===role&&result.params.account===account&&result.params.query===query&&result.params.filter===filter?result:null
   const waiting=filter==='waiting',unreadOnly=filter==='unread',pinnedOnly=filter==='pinned'
+  const draftOnly=filter==='draft',draftPreview=!!directTools
   // Only the explicit all-unread view merges the four independently scoped queues.
   const personalChannel=role==='assistant'||role==='third'
   const scope=allUnread?Object.keys(boxNames):[role]
@@ -212,12 +213,12 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       const personal=key==='assistant'||key==='third'
       const args={role:key,account,query:personal?term:query.trim()}
       if(waiting&&personal)return loadWaiting(args,cursor[0])
-      if(personal)return loadPrivate({...args,recentFirst:true,includeLocal:key==='third'&&!pinnedOnly,unreadOnly,pinnedOnly,category:''},{},cursor)
+      if(personal)return loadPrivate({...args,recentFirst:true,includeLocal:key==='third'&&!pinnedOnly,unreadOnly,pinnedOnly,draftOnly,draftPreview,category:''},{},cursor)
       if(waiting){
         const data=await call('assistant.groupReplies',{...args,offset:cursor[0],filter:'open'})
         return {...data,rows:data.rows.map(groupRow)}
       }
-      const data=await call('assistant.rooms',{...args,allAccounts:!account,filter:unreadOnly?'unread':'',offset:cursor[0]})
+      const data=await call('assistant.rooms',{...args,allAccounts:!account,filter:draftOnly?'draft':unreadOnly?'unread':'',draftPreview,offset:cursor[0]})
       return {...data,rows:data.rooms}
     }
     async function run(){
@@ -243,8 +244,13 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     timer=setTimeout(run,query?160:0)
     refresh.current=()=>{if(!timer)timer=setTimeout(run,50)}
     const interval=waiting&&setInterval(()=>{if(!document.hidden)refresh.current()},60000)
-    return ()=>{live=false;clearTimeout(timer);clearInterval(interval)}
-  },[params])
+    const saved=refresh.current
+    if(draftPreview)window.addEventListener('nexus-inbox-draft',saved)
+    return ()=>{
+      window.removeEventListener('nexus-inbox-draft',saved)
+      live=false;clearTimeout(timer);clearInterval(interval)
+    }
+  },[params,draftPreview])
   useEffect(()=>refresh.current(),[stamp])
   useLayoutEffect(()=>{
     const pane=list.current,saved=anchor.current
@@ -272,6 +278,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
     move(e)
   }}>
     {directTools&&<DirectHeader {...directTools} role={role} directory={directory} sends={openSync}
+      draftsOnly={draftOnly} showDrafts={()=>patch({filter:draftOnly?'all':'draft'})}
       warning={receptionState(connections,allUnread?undefined:role).alert}/>}
     <div class="unified-head">
       <div class="find"><Search/><SearchInput {...field} class="chat-find" type="search" value={query} maxLength={120}
@@ -290,6 +297,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
         </select>
       </div>
       <div class="unified-tabs" role="group" aria-label="筛选会话">
+        {draftOnly&&<button aria-pressed="true" aria-label="退出草稿筛选" onClick={()=>patch({filter:'all'})}>草稿 ×</button>}
         {Object.entries({all:'全部',unread:'未读',waiting:'待回复',...(personalChannel?{pinned:'置顶'}:{})}).map(([key,label])=>
           <button key={key} aria-pressed={key===filter} title={key==='pinned'?'置顶私聊':label} onClick={()=>patch({filter:key})}>{label}</button>)}
         {!directTools&&openSync&&<button onClick={openSync} title="查看同步中心的发送异常">发送异常</button>}
@@ -299,7 +307,7 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       <button class="link" onClick={()=>refresh.current()}>重试</button></div>)}
     <div class="live-rows" ref={list} aria-busy={!ready} inert={!ready} onScroll={e=>{if(ready)memory.current=e.currentTarget.scrollTop}}>
       {visible?.rows.map(c=><Conversation key={feedKey(c)} mixed current={isCurrent(c)} role={c.role} account={c.account} {...{day,c,select,Preview,InboxTime}}/>)}
-      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':'暂无符合条件的会话'}
+      {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{draftOnly?(query?'没有匹配的草稿':'当前范围没有草稿'):pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':'暂无符合条件的会话'}
         {personalChannel&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
       {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
     </div>

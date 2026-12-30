@@ -3,13 +3,14 @@ import {useLayoutEffect, useRef, useState} from 'preact/hooks'
 import {Messages, Radio, Settings, RotateCcw, FileUp, UserPlus, Partner, Support, Crown, ChevronRight, Plus, Columns} from './icons.js'
 import Inbox from '~icons/tabler/inbox'
 import NewChat from '~icons/tabler/message-plus'
+import Pencil from '~icons/tabler/pencil'
 import Scan from '~icons/tabler/qrcode'
 import Lock from '~icons/tabler/lock'
 import Devices from '~icons/tabler/devices'
 import './direct-desk.css'
 
 // Keep the real inbox and connection state as the sole sources of chat data.
-export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread,overview,demo}){
+export function DirectHeader({role,directory,connect,add,manage,sync,sends,warning,allUnread,overview,demo,showDrafts,draftsOnly}){
   const assistant=role==='assistant'
   return <header class="direct-head">
     <h2>{allUnread?'全部未读':assistant||role==='third'?'聊天':'群聊'}</h2>
@@ -19,6 +20,7 @@ export function DirectHeader({role,directory,connect,add,manage,sync,sends,warni
       <button class="icon" data-warning={warning} title="消息设置" aria-label="消息设置" onClick={sync}><Settings/></button>
     </>}
     <MoreActions label="聊天菜单" items={[
+      ...!allUnread&&showDrafts?[['drafts',draftsOnly?'返回全部会话':'只看草稿',Pencil,showDrafts]]:[],
       ['overview','四栏总览',Columns,overview],
       ...demo?[]:[['add','添加 WhatsApp',UserPlus,add],['accounts','管理账号',Settings,manage],
         null,['sync','消息设置',Radio,sync],['sends','发送异常',FileUp,sends]]

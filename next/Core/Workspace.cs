@@ -471,6 +471,9 @@ public static partial class Workspace
             const string from = " FROM ws_thread t JOIN ws_customer c ON c.id=t.customer";
             string where = " WHERE "+string.Join(" AND ",filters);
             bool inboxPage=Flag(args,"inboxPage");
+            // Only the open chat list requests draft excerpts. Do not put text or
+            // attachment names in the desktop snapshot, alerts or other views.
+            bool draftPreview=inboxPage && Flag(args,"draftPreview");
             string take="$p"+values.Count, skip="$p"+(values.Count+1);
             bool recentFirst=inboxPage && Flag(args,"recentFirst");
             var order = recentFirst?" ORDER BY x.stamp DESC,x.message DESC,x.thread DESC":
@@ -478,7 +481,7 @@ public static partial class Workspace
             string page = $"SELECT t.id{from} JOIN ws_recency x ON x.thread=t.id LEFT JOIN as_pref s ON s.thread=t.id{where}{order} LIMIT {take} OFFSET {skip}";
             // Use the selective indexes for IDs, drafts, unread and reviews. Other inbox
             // filters can stop as soon as a page is full, even with many matching rows.
-            if(recentFirst && !Flag(args,"unreadOnly"))
+            if(recentFirst && !Flag(args,"unreadOnly") && !Flag(args,"draftOnly"))
                 page=$"""
                     SELECT t.id FROM ws_recency x INDEXED BY ws_chronology
                     CROSS JOIN ws_thread t ON t.id=x.thread
@@ -513,7 +516,11 @@ public static partial class Workspace
                     coalesce(substr(m.translation,1,160),''),x.stamp,d.phase,d.ack,coalesce(ch.kind,''),coalesce(ch.preserved,0),
                     CASE WHEN r.answer IS NOT NULL THEN (SELECT v.kind FROM as_pending x JOIN wa_change v ON v.pending=x.id
                         WHERE x.message=r.answer AND v.preserved=1) END,
-                    coalesce((SELECT role FROM maintenance_account WHERE code=t.account),'assistant'),coalesce(p.id,0)
+                    coalesce((SELECT role FROM maintenance_account WHERE code=t.account),'assistant'),coalesce(p.id,0),
+                    CASE WHEN {(draftPreview?1:0)} AND retired.code IS NULL THEN
+                        CASE WHEN t.draft<>'' THEN substr(t.draft,1,120)
+                             ELSE (SELECT '附件 · '||substr(f.filename,1,100) FROM as_draft_file f WHERE f.thread=t.id) END
+                    END
                 FROM page JOIN ws_thread t ON t.id=page.id JOIN ws_customer c ON c.id=t.customer
                 LEFT JOIN maintenance_account retired ON retired.code=t.account AND retired.transport='deleted'
                 JOIN ws_recency x ON x.thread=t.id
@@ -541,6 +548,7 @@ public static partial class Workspace
                     canUndo = r.GetBoolean(24), pinned = r.GetBoolean(25), lastId = r.GetInt32(26), unreadMessages = r.GetInt32(27),
                     hasPhoto=r.GetBoolean(28), previewTranslation=r.GetString(29), last=r.GetString(30),
                     change=r.GetString(33), preserved=r.GetBoolean(34), evidenceChange=r.IsDBNull(35)?"":r.GetString(35),role=r.GetString(36),sourceId=r.GetInt64(37),
+                    draftPreview=r.IsDBNull(38)?null:r.GetString(38),
                     delivery=r.IsDBNull(31)?null:DeliveryLabel(r.GetString(31),r.IsDBNull(32)?null:r.GetInt32(32))
                 }, [..values, inboxPage?limit+1:limit, offset]);
 

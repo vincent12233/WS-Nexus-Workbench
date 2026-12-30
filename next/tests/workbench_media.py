@@ -202,6 +202,14 @@ def check(context, home, runtime, shots):
         expect(modal).not_to_be_visible()
         expect(button("移除草稿附件")).to_be_enabled()
         expect(staged).to_contain_text("price.txt")
+        expect(page.locator(".unified-list .live-row[aria-current=true] .live-meta small")).to_contain_text("附件 · price.txt")
+        page.get_by_role("button", name="聊天菜单", exact=True).click()
+        page.get_by_text("发送异常", exact=True).filter(visible=True).click()
+        review = page.get_by_role("dialog", name="发送异常")
+        expect(review).to_contain_text("发送失败")
+        expect(review).to_contain_text("近 7 天失败")
+        expect(review).not_to_contain_text("sample price")
+        review.get_by_role("button", name="关闭").click()
         assert len(device.commands("send")) == 1 and len(device.commands("media-send")) == 2
         assert not errors, errors
     except Exception:

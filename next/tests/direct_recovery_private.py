@@ -58,7 +58,7 @@ def overview(call):
     return next(row for row in call("device.syncOverview")["rows"] if row["account"] == "A")
 
 
-def check(home, runtime):
+def interrupt_send(home, runtime):
     with pipe(home, create=True) as (call, kill):
         target = seed_private(call)
         # A second known account is bound but never authorized for receive.
@@ -85,7 +85,11 @@ def check(home, runtime):
         assert overview(call)["sending"] == 1
         # Terminate the Bridge while the helper response is still outstanding.
         kill()
+    return device, target, command
 
+
+def check(home, runtime):
+    device, target, command = interrupt_send(home, runtime)
     with pipe(home) as (call, kill):
         # B was bound but never started: process interruption must not give it a receive job.
         b = grant(call, "B")

@@ -497,6 +497,11 @@ function changeLabel({change,preserved}){
 }
 
 function Preview({row,translated,peer='客户',draft=row.hasDraft}) {
+  if(draft&&row.draftPreview!=null){
+    const text=row.draftPreview.replace(/\s+/g,' ').trim()||'未发送'
+    const latest=row.preview&&!row.change?'\n'+(row.outgoing?'我':peer)+'：'+row.preview:''
+    return <small title={'草稿：'+text+latest}><b class="draft-label">草稿</b><bdi dir="auto">{text}</bdi></small>
+  }
   return <small title={translated?'原文：'+row.preview:row.preview}>
     {draft&&<b class="draft-label">草稿</b>}
     {row.outgoing?<>{row.change!=='revoke'&&<Receipt delivery={row.delivery} compact/>}我：</>:row.preview&&peer+'：'}
@@ -522,7 +527,7 @@ function InboxTime({stamp}) {
 
 // Each source has its own cursor. Advance only past rows actually shown.
 async function inbox(params,base,[start,unlinked,local=0]) {
-  const {category,query,account,unreadOnly,listId,draftOnly,replyOnly,pending,role='assistant'}=params
+  const {category,query,account,unreadOnly,listId,draftOnly,draftPreview,replyOnly,pending,role='assistant'}=params
   const waiting=category==='待关联'
   const linked=params.pinnedOnly||listId||pending||(category&&!waiting)
   const [threads,unmatched,notes]=await Promise.all([
@@ -530,8 +535,8 @@ async function inbox(params,base,[start,unlinked,local=0]) {
       call('workspace.snapshot',{...params,offset:start,limit:pageSize,inboxPage:true}).then(data=>({
         more:data.more,contacts:data.contacts.map(c=>({...c,avatar:avatarUrl(c.avatar)}))
       })),
-    linked||!params.recentFirst&&!(base.waitingCount||base.directoryOnlyCount||base.connected)?null:call('assistant.coverage',{kind:'inbox',role,account,query,offset:unlinked,unreadOnly,draftOnly,replyOnly}),
-    params.includeLocal?call('assistant.rooms',{role,account,allAccounts:!account,query,filter:unreadOnly?'unread':'',offset:local}):null
+    linked||!params.recentFirst&&!(base.waitingCount||base.directoryOnlyCount||base.connected)?null:call('assistant.coverage',{kind:'inbox',role,account,query,offset:unlinked,unreadOnly,draftOnly,draftPreview,replyOnly}),
+    params.includeLocal?call('assistant.rooms',{role,account,allAccounts:!account,query,filter:draftOnly?'draft':unreadOnly?'unread':'',draftPreview,offset:local}):null
   ])
   const rows=[],queued=unmatched?.rows||[]
   let i=0,j=0,k=0
@@ -995,6 +1000,9 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion,pre
       if(!accepted(result,text))return false
       if(state.resolving){discardOwn(state.copy);state.copy='';state.resolving=false}
       refresh?.(!!text!==!!expectedDraft)
+      // A change from one non-empty draft to another does not invalidate the
+      // desktop snapshot. Refresh only the open list, after a successful save.
+      window.dispatchEvent(new Event('nexus-inbox-draft'))
       return true
     }).catch(error=>{
       if(state.saving===saving){
