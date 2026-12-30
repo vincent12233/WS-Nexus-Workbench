@@ -950,7 +950,7 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
   const change=delta=>set(old=>({...old,...delta}))
   const [confirm,check]=useState(false)
   const {run,busy,problem}=useTask()
-  const title={bind:'登记本机绑定',scope:'接收范围',rename:'更改显示名',pause:'停用账号',revoke:'撤销授权',delete:'删除账号'}[operation]
+  const title={bind:'登记本机绑定',scope:'接收范围',rename:'修改本机备注',pause:'停用账号',revoke:'撤销授权',delete:'删除账号'}[operation]
   const blocked=busy || ((deleting||keepHistory||operation==='revoke') && !confirm)
   const stopping=operation==='revoke' || operation==='pause' || (operation==='scope' && form.scope==='none')
   const save=event=>{
@@ -983,8 +983,9 @@ export function AccountForm({row,operation,defaultRole,close,notify,refresh,filt
         <ConnectionPicker binding config={form} choose={transport=>change({transport})}/>
         <p class="mt-hint">仅保存本机配置。监控号只有一个，重新绑定会隔离上一代群资料。其他用途需各用独立编号。</p>
       </>}
-      {(binding || operation==='rename') && <label class="field">显示名（可留空）<input maxLength={40}
+      {(binding || operation==='rename') && <label class="field">本机备注（可留空）<input maxLength={40}
         value={form.nickname} onInput={e=>change({nickname:e.target.value})}/></label>}
+      {operation==='rename'&&<p class="mt-hint">仅在当前工作区显示，不会修改 WhatsApp 公开名称。</p>}
       {(binding || operation==='scope') && <label class="field">授权接收范围
         <select value={form.scope} onChange={e=>change({scope:e.target.value})}>
           <option value="none">不接收</option><option value="all">{ranges[form.role]}</option>

@@ -6,13 +6,13 @@ import makeWASocket,{DEFAULT_CONNECTION_CONFIG,DisconnectReason,Browsers,proto} 
 import QRCode from 'qrcode';
 import pino from 'pino';
 import {archiveGate,archiveSnapshot} from './archive.mjs';
-import {openAuth,inboxIdentity} from './auth.mjs';
+import {openAuth,inboxIdentity,inboxPhone} from './auth.mjs';
 import {findTargetGroup,joinedDirectory} from './directory.mjs';
 
 import {createHash,randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
-import {deviceContacts,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
+import {deviceContacts,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
 import {matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
@@ -2009,6 +2009,14 @@ function connect(restore){
         control=cmd=>cmd.action==='desktop-history' || cmd.action==='desktop-history-cancel'?
             history.command(cmd,current):route(cmd);
     }
+    if(desktopChat){
+        const route=control;
+        const profile=ownProfile(current,{connectionId,active,emit,identity:()=>({
+            phone:inboxPhone(auth.state.creds.me,current.user),
+            name:auth.state.creds.me?.name || current.user?.name
+        })});
+        control=cmd=>cmd.action==='desktop-self'?profile(cmd):route(cmd);
+    }
     const onNotice=node=>{
         const jid=node.attrs?.from,token=watchSelection.get(jid);
         if(!watchEvents && !profiles?.enabled || !token || !live() || (haveDirectory && !slots.has(jid)))return;
@@ -2095,7 +2103,7 @@ function connect(restore){
             if(!desktopPrivate)retries=Math.min(retries,2);
             // Only an explicit first-pair probe may receive the owner's number over the private pipe.
             const owner=identifyOwner && (desktopPrivate || desktopGroups && groupChat)
-                ?(await import('./auth.mjs')).inboxPhone(auth.state.creds.me,current.user):undefined;
+                ?inboxPhone(auth.state.creds.me,current.user):undefined;
             if(!transportLive())return;
             emit('online',{connectionId,owner});
             online=true;

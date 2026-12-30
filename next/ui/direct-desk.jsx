@@ -9,6 +9,7 @@ import Pencil from '~icons/tabler/pencil'
 import Scan from '~icons/tabler/qrcode'
 import Lock from '~icons/tabler/lock'
 import Devices from '~icons/tabler/devices'
+import UserCircle from '~icons/tabler/user-circle'
 import './direct-desk.css'
 
 // Keep the real inbox and connection state as the sole sources of chat data.
@@ -145,7 +146,7 @@ function AccountStrip({children,account}){
   </div>
 }
 
-export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add,order={},reorder,groups=[],group,chooseGroup}){
+export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnread,channel,showUnread,add,order={},reorder,groups=[],group,chooseGroup,profile}){
   const onlineScope=group?rows.filter(row=>group.members.some(a=>row.role===a.role&&row.account===a.account&&row.generation===a.generation)):rows
   const activeCount=onlineScope.filter(r=>r.phase==='online').length
   const total=unreadTotal(unread)
@@ -217,6 +218,7 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
           aria-keyshortcuts={sortable?'Alt+ArrowLeft Alt+ArrowRight':undefined}
           draggable={sortable} data-dragging={drag===row.account?'true':undefined}
           data-drop={over===row.account&&drag!==row.account?'true':undefined}
+          onContextMenu={profile?event=>{event.preventDefault();profile(row)}:undefined}
           onDragStart={event=>{
             if(!sortable)return
             event.dataTransfer.effectAllowed='move'
@@ -235,6 +237,7 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
           }}
           onDragEnd={()=>{setDrag('');setOver('')}}
           onKeyDown={event=>{
+            if(profile&&event.shiftKey&&event.key==='F10'){event.preventDefault();profile(row);return}
             if(!sortable||!event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
               !['ArrowLeft','ArrowRight'].includes(event.key))return
             event.preventDefault()
@@ -250,6 +253,9 @@ export function AccountTabs({rows,counts=[],role,account,select,unread={},allUnr
         </button>
       })}
     </AccountStrip>}
+    {profile&&visible.length>0&&<button class="direct-add own-trigger" type="button" aria-label="账号资料与设置"
+      title="账号资料与设置 · 也可右键账号" onClick={()=>profile(visible.find(r=>r.role===role&&r.account===account)||
+        (visible.length===1?visible[0]:null))}><UserCircle/></button>}
     {!allUnread&&visible.length>0&&<button class="direct-add" type="button" title={'添加'+names[role]+'账号'}
       aria-label={'添加'+names[role]+'账号'} onClick={add}><Plus/></button>}
   </nav>

@@ -2,6 +2,62 @@ const address=phone=>phone.slice(1)+'@s.whatsapp.net';
 const number=jid=>/^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1];
 const label=value=>typeof value==='string' && value.length<=256 ? value.replace(/[\0-\x1f\x7f]/g,' ').trim() : '';
 
+// Read the linked identity only. Never accept a target JID from the UI, and
+// never share the SDK privacy cache with an in-flight read receipt decision.
+export function ownProfile(socket,{connectionId,active,identity,emit}){
+    let pending;
+    return function requestSelf(cmd){
+        const {request}=cmd;
+        if(cmd.connectionId!==connectionId || typeof request!=='string' || !/^[a-f0-9]{32}$/.test(request))return;
+        if(cmd.cancel){
+            if(pending?.request===request)pending.abort();
+            return;
+        }
+        if(!active() || cmd.phone!==undefined || cmd.jid!==undefined)return;
+        const {phone}=identity();
+        if(!/^\+[1-9]\d{6,14}$/.test(phone))return;
+        pending?.abort();
+        const stop=pending=new AbortController();
+        stop.request=request;
+        const signal=stop.signal,jid=address(phone);
+        const allowed=()=>!signal.aborted && active() && identity().phone===phone;
+        const fields={privacy:{}};
+        const timer=setTimeout(finish,12000);
+        signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+        function finish(){
+            if(!allowed())return;
+            const name=label(identity().name);
+            stop.abort();
+            if(pending===stop)pending=null;
+            emit('desktop-self',{request,phone,name,...fields});
+        }
+        async function read(type){
+            if(type==='photo'){
+                const data=await portraitData(socket,phone,signal,true,allowed);
+                if(allowed())fields.data=data;
+            }else if(type==='privacy'){
+                const result=await socket.query({tag:'iq',attrs:{xmlns:'privacy',to:'s.whatsapp.net',type:'get'},
+                    content:[{tag:'privacy',attrs:{}}]});
+                if(!allowed())return;
+                const items=result?.content?.find(x=>x.tag==='privacy')?.content;
+                if(!Array.isArray(items))return;
+                for(const item of items){
+                    const {name,value}=item?.attrs??{};
+                    if(item?.tag==='category' && ['last','online','profile','status','readreceipts','groupadd'].includes(name) &&
+                        ['all','contacts','contact_blacklist','none','match_last_seen'].includes(value))fields.privacy[name]=value;
+                }
+            }else{
+                const rows=await socket.fetchStatus(jid);
+                if(!allowed() || !Array.isArray(rows))return;
+                const self=rows.find(row=>number(row?.id)===phone.slice(1));
+                fields.about=label(self?.status?.status);
+            }
+        }
+        // A missing photo or unavailable privacy category must not hide the other fields.
+        return Promise.allSettled(['photo','about','privacy'].map(read)).then(finish);
+    };
+}
+
 // The URL supplied by the device stays in this process. Never follow a redirect.
 export async function portraitData(socket,phone,signal,thumbnail=false,permitted=()=>true,transient=()=>{}){
     return readPortrait(socket,address(phone),signal,thumbnail,permitted,transient);

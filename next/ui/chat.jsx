@@ -1,5 +1,6 @@
 import {applyChatAction} from './chat-actions.jsx'
 import {AccountTabs,accountViewKey,DirectWelcome,unreadTotal} from './direct-desk.jsx'
+import {OwnAccount} from './own-account.jsx'
 import {FolderRail,FolderEditor,usePrivateFolders,privateRole} from './private-folders.jsx'
 import {AddWhatsApp} from './maintenance.jsx'
 import {ChromeWorkspace} from './chrome-workspace.jsx'
@@ -2967,6 +2968,8 @@ export function Chat(props) {
 function ChatInbox(props) {
   const {contacts,person,active,openChat,target} = props
   const [syncOpen,setSyncOpen]=useState(false)
+  const [ownKey,showOwn]=useState(null)
+  useEffect(()=>{if(!active)showOwn(null)},[active])
   useEffect(()=>{if(!active)setSyncOpen(false)},[active])
   const preferred=props.direct?'unified':props.options?.inboxView||'unified'
   const [overview,setOverview]=useState(()=>preferred==='board'&&!Object.keys(target||{}).length)
@@ -3388,6 +3391,7 @@ function ChatInbox(props) {
     manage:()=>props.go('accounts',{role,tab:'accounts'})
   }:null
   const inboxBar=<>{props.direct&&!overview&&<AccountTabs rows={devices} role={role} account={visibleAccount}
+    profile={props.demo||trial?null:row=>showOwn(row?accountViewKey(row):'')}
     groups={privateView?folders.views:[]} group={folder} chooseGroup={showFolder}
     counts={props.accountUnread} select={folder?selectPrivate:switchAccount} allUnread={filters.allUnread} unread={props.chatUnread}
     channel={switchChannel} showUnread={()=>showUnread()} add={directTools.add}
@@ -3406,6 +3410,8 @@ function ChatInbox(props) {
       }}
       go={(...args)=>{setSyncOpen(false);props.go(...args)}} connect={()=>{setSyncOpen(false);connect(true)}}
       inspect={(key,account)=>{setSyncOpen(false);if(key==='third')setLocalThird(false);switchTo(key,account)}}/>}
+    {active&&ownKey!==null&&<OwnAccount rows={devices} selected={ownKey} select={showOwn} close={()=>showOwn(null)}
+      settings={()=>{showOwn(null);setSyncOpen(true)}} manage={row=>{showOwn(null);props.go('accounts',{tab:'accounts',role:row.role,code:row.account})}}/>}
     {active&&folders.dialog&&<FolderEditor model={folders} done={showFolder}/>}
     {connecting&&active&&(connecting.folderId&&folder?.id===connecting.folderId?
       <AddWhatsApp {...props} fromChat defaultRole={role} folderName={folder.name} onFolderLogin={row=>folders.assign(folder.id,row)} close={()=>connect(false)}/>:

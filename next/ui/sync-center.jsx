@@ -254,8 +254,7 @@ function SyncRow({item,go,notify,inspect,openThread,reload}){
 }
 
 function AccountSetting({item,setup,inspect,details}){
-  const {device,account,generation,role,room,status,connected,outgoing,alert}=item
-  const [saving,save]=useState(false)
+  const {device,account,generation,role,status,connected,outgoing,alert}=item
   const [error,warn]=useState('')
   const attempt=useRef(null)
   const [restoring,restore]=useState(false)
@@ -275,8 +274,29 @@ function AccountSetting({item,setup,inspect,details}){
       if(attempt.current===request){attempt.current=null;restore(false)}
     }
   }
-  const resume=device?.transport==='device'&&device.background&&device.phase==='online'
-  const range=!device?'':room?device.allRooms?'全部群聊':'指定群聊':
+  return <article class="wa-setting" data-sync-account={account}>
+    <div class="wa-setting-row">
+      <strong><bdi>{boxNames[role]} · {account}</bdi></strong>
+      <span data-online={connected}>{status}</span>
+      {device?<button class="link" onClick={()=>inspect(role,account)}>查看聊天</button>:
+        item.savedPlan&&!manual?<button class="link" disabled={restoring} onClick={reconnect}
+          title="沿用上次接收范围，已读跟随消息设置">{restoring?'正在恢复…':'恢复接收'}</button>:
+        <button class="link" onClick={login}>继续登录</button>}
+    </div>
+    {device&&<ReceiverOptions device={device}/>}
+    {(alert||outgoing||item.failed>0)&&<button type="button" class="link" onClick={details}>
+      {outgoing&&!device?(item.unconfirmed+item.sending)+' 条待确认':outgoing||item.health.description||(item.failed>0?'近 7 天有发送失败':'有消息需要核对')} · 查看详情</button>}
+    {error&&<small role="alert">{error}</small>}
+  </article>
+}
+
+export function ReceiverOptions({device}){
+  const {account,role,generation}=device
+  const [saving,save]=useState(false)
+  const [error,warn]=useState('')
+  const resume=device.transport==='device'&&device.background&&device.phase==='online'
+  const room=role==='support'||role==='vip'
+  const range=room?device.allRooms?'全部群聊':'指定群聊':
     device.peer?'指定号码':device.followCustomers?'客户中心':device.knownOnly?'已有会话':
       device.includeArchived?'全部私聊':'未归档私聊'
   async function change(enabled){
@@ -288,24 +308,12 @@ function AccountSetting({item,setup,inspect,details}){
     }catch(e){warn(e.message)}
     finally{save(false)}
   }
-  return <article class="wa-setting" data-sync-account={account}>
-    <div class="wa-setting-row">
-      <strong><bdi>{boxNames[role]} · {account}</bdi></strong>
-      <span data-online={connected}>{status}</span>
-      {device?<button class="link" onClick={()=>inspect(role,account)}>查看聊天</button>:
-        item.savedPlan&&!manual?<button class="link" disabled={restoring} onClick={reconnect}
-          title="沿用上次接收范围，已读跟随消息设置">{restoring?'正在恢复…':'恢复接收'}</button>:
-        <button class="link" onClick={login}>继续登录</button>}
-    </div>
-    {device&&<div class="wa-setting-row">
-      <small>{range}{!room&&(device.media?' · 含附件':' · 仅文字')}</small>
-      {resume&&<label>自动恢复接收<input type="checkbox" role="switch" aria-label={account+' 自动恢复接收'}
-        checked={!!device.autoResume} disabled={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
-    </div>}
-    {(alert||outgoing||item.failed>0)&&<button type="button" class="link" onClick={details}>
-      {outgoing&&!device?(item.unconfirmed+item.sending)+' 条待确认':outgoing||item.health.description||(item.failed>0?'近 7 天有发送失败':'有消息需要核对')} · 查看详情</button>}
+  return <div class="wa-setting-row">
+    <small>{range}{!room&&(device.media?' · 含附件':' · 仅文字')}</small>
+    {resume&&<label>自动恢复接收<input type="checkbox" role="switch" aria-label={account+' 自动恢复接收'}
+      checked={!!device.autoResume} disabled={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
     {error&&<small role="alert">{error}</small>}
-  </article>
+  </div>
 }
 
 function MessagePreferences(){
