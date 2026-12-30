@@ -137,7 +137,7 @@ public static partial class Workspace
         Quote? ReplyTo,string? UnconfirmedAt=null,string? RepeatAt=null,string? OriginalDraft=null)
     {
         // Keep the device id separate from the UI's approval and polling token.
-        // Only a confirmed direct text send may reserve an id before dispatch.
+        // Direct text and attachments reserve this id only after confirmation.
         internal string? Submission {get;init;}
         internal string StoredOperation => Submission==null ? Operation :
             $"device:{Generation}:{CustomerId}:{Submission}:{FileToken}";
@@ -275,8 +275,9 @@ public static partial class Workspace
                     item=item with {OriginalDraft=item.Draft,Draft=item.Text};
                 }
                 // A crash after writing to the helper can bypass FinishSend. Commit
-                // the identity with the duplicate guard before handing off the text.
-                if(direct && item.Bytes==null && item.ReplyTo==null)
+                // the identity with the duplicate guard before handing off the
+                // payload. For files, ConfirmEcho also checks the attachment bytes.
+                if(direct && item.ReplyTo==null)
                     item=item with {Submission=Guid.NewGuid().ToString("N").ToUpperInvariant()};
                 if(waiting)sql.Exec("""
                     INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')

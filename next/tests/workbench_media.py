@@ -273,6 +273,46 @@ def check(context, home, runtime, shots):
         expect(chat.locator(".message.outgoing").filter(has_text="price.txt")).to_contain_text("报价单说明")
         assert not other_device.commands("media-send") and not other_device.commands("send")
         assert len(device.commands("media-send")) == 3
+
+        # The helper lost its response after dispatch. This is not a failed
+        # transfer: the file stays reviewable and the composer must not retry.
+        caption = "中断后待核对"
+        draft.fill(caption)
+        transfer("drop")
+        expect(staged).to_contain_text("price.txt")
+        approve.check()
+        button("在线发送").click()
+        confirm(attachment=True)
+        held = command("media-send", count=4)
+        assert held["id"] != retry["id"] and held["text"] == caption
+        device.emit("private-command-error", id=held["id"], dispatched=True)
+        warning = chat.locator(".compose .seat-warning")
+        expect(warning).to_contain_text("相同内容已禁止重发")
+        expect(draft).to_have_value(caption)
+        expect(draft).not_to_be_editable()
+        expect(button("移除草稿附件")).to_have_count(0)
+        staged.click()
+        expect(modal.locator("pre")).to_have_text("sample price")
+        page.keyboard.press("Escape")
+        button("聊天菜单", page).click()
+        page.get_by_text("发送异常", exact=True).filter(visible=True).click()
+        expect(review).to_contain_text("1 条待确认")
+        expect(review).to_contain_text("结果未确认")
+        review.get_by_role("button", name="关闭").click()
+        device.emit("private-media", key=held["id"], phone=CONTACT, outgoing=True, at=int(time()),
+                    name=held["name"], data=held["data"], mime=held["mime"], caption=caption, ack=0)
+        echo = chat.locator(".message.outgoing").filter(has_text=caption)
+        expect(echo).to_contain_text("price.txt")
+        expect(staged).to_contain_text("price.txt")
+        expect(warning).to_be_visible()
+        device.emit("desktop-ack", phone=CONTACT, outgoing=True, id=held["id"], ack=2)
+        expect(warning).to_have_count(0)
+        expect(staged).to_have_count(0)
+        expect(draft).to_have_value("")
+        expect(draft).to_be_editable()
+        expect(echo).to_have_count(1)
+        assert len(device.commands("media-send")) == 4 and len(device.commands("send")) == 1
+        assert not other_device.commands("media-send") and not other_device.commands("send")
         assert not errors, errors
     except Exception:
         print("page errors", errors, page.locator("body").inner_text()[-1400:])
@@ -294,4 +334,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=which("chromium"))
         check(browser.new_context(offline=True, viewport=dict(width=1500, height=950)), home, runtime, args.shots)
         browser.close()
-    print("PASS attachment review and notice return, isolated failed file, manual retry on original account")
+    print("PASS attachment review, isolated manual retry, interrupted file retained until echo + receipt, no resend")
