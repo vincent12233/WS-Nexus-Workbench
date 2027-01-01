@@ -46,6 +46,16 @@ def media(call, device, room, other, attachment):
     assert len(sent) == 1 and sent[0]["quote"] == dict(
         id="ASKED", outgoing=False, sender="+12025550133", text="请问多少钱？"), sent
     assert not any(r.get("files") for r in device.commands("watch-groups")[-1]["groups"])
+    # Bubbles show this computer's copy of the original, in this group only.
+    device.incoming(FIRST, "价目看到了", id="REPLY", replyTo="ASKED")
+    device.incoming(FIRST, "回复未知消息", id="REPLY2", replyTo="NOT-HERE")
+    page = wait(lambda: call("assistant.room", **room), lambda p: p["unread"] == 2)
+    shown = {m["text"]: m["reply"] for m in page["messages"]}
+    original = dict(id=asked["id"], outgoing=False, sender="+12025550133", text="请问多少钱？", filename="")
+    assert shown["价目如下"] == shown["价目看到了"] == original, shown
+    assert shown["回复未知消息"] == {} and shown["请问多少钱？"] is None
+    ids = sorted(m["id"] for m in page["messages"] if m["unread"])
+    call("assistant.room", **room, op="read", visible=ids, last=ids[-1])
 
     # Opening attachments replaces any prepared text approval and stays in this group.
     content = draft(call, room, "附件说明")
@@ -255,7 +265,7 @@ def ui(home, binary, env):
             sent, = device.commands("group-send")
             assert sent["text"] == "确认后发出" and sent["jid"] == FIRST
             thread = page.locator(".direct-thread")
-            asked = thread.locator(".message").filter(has_text="群里提问")
+            asked = thread.locator(".message:not(.outgoing)").filter(has_text="群里提问")
             sender = asked.locator(".live-author")
             expect(sender).to_have_text("+12025550133")
             expect(asked.locator("time")).to_have_text(re.compile(r"^\d\d:\d\d$"))
@@ -272,6 +282,14 @@ def ui(home, binary, env):
             expect(confirm).to_have_count(0, timeout=15000)
             expect(thread.locator(".chat-quote")).to_have_count(0)
             assert device.commands("group-send")[-1]["quote"]["text"] == "群里提问"
+            replied = thread.locator(".message.outgoing").filter(has_text="引用后回复")
+            expect(replied.locator(".reply-quote")).to_contain_text("+12025550133")
+            replied.locator(".reply-quote").click()
+            expect(asked).to_be_in_viewport()
+            # The result is shown clear of the composer.
+            notice = page.locator(".notice")
+            if notice.count():
+                assert notice.bounding_box()["y"] < 60
 
             # Attachments ask once for this group. The text below becomes the caption.
             click("添加群附件")

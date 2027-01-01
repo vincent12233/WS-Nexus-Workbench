@@ -302,7 +302,7 @@ public static partial class Assistant
                    CASE WHEN s.external IS NOT NULL AND {SeatOnline.VisibleSender} THEN s.external END,s.ack,coalesce(d.phase,''),
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
-                   {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge}
+                   {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
@@ -324,7 +324,7 @@ public static partial class Assistant
             ) ORDER BY m.stamp DESC,coalesce(s.quiet,0)>={SeatOnline.Backfill},m.id DESC
             """),r=>new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),sender=r.GetString(2),text=r.GetString(3),time=r.GetString(4),
                 unread=!r.GetBoolean(1) && !r.GetBoolean(5) && r.GetInt64(0)>room.last,
-                delivery=r.GetBoolean(1)?RoomDelivery(r,6):"",filename=r.GetString(9),size=r.GetInt32(10),
+                delivery=r.GetBoolean(1)?RoomDelivery(r,6):"",reply=MessageReplies.Read(r,22),filename=r.GetString(9),size=r.GetInt32(10),
                 author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
@@ -917,11 +917,11 @@ public static partial class Assistant
                     ELSE (SELECT ack FROM wa_delivery WHERE message=p.message) END END,
                 coalesce(f.filename,''),
                 NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)),
-                EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id)
-            """+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
+                EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id),
+            """+MessageReplies.Waiting+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
             r=>new {id=r.GetInt32(0),account=r.GetString(1),phone=r.GetString(2),external=r.GetString(3),stamp=r.GetString(4),
                 outgoing=r.GetBoolean(5),body=r.GetString(6),archived=r.GetBoolean(7),threadId=r.GetInt32(8),name=r.GetString(9),inactive=r.GetBoolean(10),
-                generation=r.GetInt32(11),unread=r.GetBoolean(17),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
+                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(6)),
                 canQuote=r.GetBoolean(16)&&r.GetString(15)==""&&!DeviceImport.PrivacyNotice(r.GetString(6))&&r.GetString(3).StartsWith("wa:",StringComparison.Ordinal)&&
@@ -1555,6 +1555,7 @@ public static partial class Assistant
                         if(op!="edit")
                         {
                             sql.Exec("DELETE FROM wa_reaction WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
+                            sql.Exec("DELETE FROM wa_reply WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM as_meta WHERE message=$p0",id);
                             sql.Exec("INSERT INTO maintenance_cleared(message,stamp) VALUES($p0,$p1)",id,Stamp());
                         }

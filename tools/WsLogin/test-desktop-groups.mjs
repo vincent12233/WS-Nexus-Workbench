@@ -966,6 +966,8 @@ test('room attention uses only current participant and message context, never vi
         assert.deepEqual(delivered.filter(row=>row.mentionsMe).map(row=>row.id),['both','wrapped','mention']);
         assert.deepEqual(delivered.filter(row=>row.quotedOwnId).map(row=>[row.id,row.quotedOwnId]),
             [['both','original'],['wrapped','before']]);
+        assert.deepEqual(delivered.filter(row=>row.replyTo).map(row=>[row.id,row.replyTo]),
+            [['both','original'],['wrapped','before'],['other','original'],['sent','original'],['self','original'],['self-alt','original']]);
         assert(!JSON.stringify(delivered).includes('not part of the reply'));
     }
 });

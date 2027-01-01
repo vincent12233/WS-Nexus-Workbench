@@ -128,6 +128,15 @@ def check(context, home, runtime, shots):
         button("在线发送").click()
         submit("First reply", CONTACT, 2)
 
+        # A reply shows the stored original, and says so when it is not here.
+        device.private("Yes, this one", key="REPLY", replyTo="PENDING")
+        device.private("And that one", key="REPLY2", replyTo="NOT-HERE")
+        quoted = thread.locator(".message").filter(has_text="Yes, this one").locator(".reply-quote")
+        expect(quoted).to_contain_text("Pending question")
+        quoted.click()
+        expect(thread.locator(".message").filter(has_text="And that one").locator(".reply-quote")).to_have_text("引用的原消息不在本机")
+        shot("third-replies")
+
         # An uncertain result may only be reconciled, never resubmitted.
         draft.fill("Check this one")
         button("在线发送").click()

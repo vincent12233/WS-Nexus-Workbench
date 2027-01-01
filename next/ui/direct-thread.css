@@ -187,6 +187,7 @@
 .direct-desk .direct-thread .direct-media small { display:block; padding:6px 5px; color:var(--thread-quiet) }
 .direct-desk .direct-thread .message>.direct-bubble .member-author { display:flex; align-items:center; gap:6px }
 .direct-desk .direct-thread .message>.direct-bubble .live-author[data-tone] { color:var(--tone) }
+.direct-desk .direct-thread .reply-quote[data-tone] { --quote:var(--tone) }
 .direct-desk .direct-thread {
   & [data-tone="0"] { --tone:#007f67 } & [data-tone="1"] { --tone:#a8431f }
   & [data-tone="2"] { --tone:#6741b8 } & [data-tone="3"] { --tone:#0a68a8 }
@@ -207,3 +208,5 @@
 }
 .direct-desk .direct-thread .live-outbox .live-author { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 .direct-desk .direct-thread .live-outbox small { color:var(--thread-quiet); font-size:11px }
+/* A result must not cover the composer that produced it. */
+.shell:has(.screen:not([hidden]) .direct-desk)>.notice { top:6px; bottom:auto; max-height:calc(var(--bar-height) - 12px) }

@@ -259,6 +259,7 @@ internal static class SeatOnline
                         """,link.Id,row.Id);
                     if(original>0)Assistant.QueueGroupReply(sql,original,link.Id,link.Jid,row);
                 }
+                MessageReplies.SaveRoom(sql,link.Id,row.Id,row.ReplyTo);
                 if(!row.FromMe)incomingDuplicates?.Add(row.Id);
                 duplicate++;
                 continue;
@@ -271,6 +272,7 @@ internal static class SeatOnline
             if(row.At==gapEnd)mode=quiet || row.FromMe?Backfill:RecoveredTie;
             sql.Exec("INSERT INTO seat_seen(room,external,message,ack,quiet) VALUES($p0,$p1,$p2,$p3,$p4)",
                 link.Id,row.Id,latest,row.FromMe?row.Ack:null,mode);
+            MessageReplies.SaveRoom(sql,link.Id,row.Id,row.ReplyTo);
             if(row.Bytes!=null)
                 sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,$p1,$p2)",latest,row.Filename,row.Bytes);
             if(row.FromMe && row.Ack>0)ConfirmEcho(sql,link.Id,row.Id);
@@ -461,7 +463,7 @@ internal static class SeatOnline
             if(result==null || result.Ack==-1)throw Changed();
             // If a poll won the race, use that same message and retain its newer receipt.
             var link=new Link(item.Id,item.Jid,item.Title,"",0);
-            Save(sql,item.Seat,link,[new(result.Id,item.Body,true,result.At,item.Seat.Account,result.Ack)],0);
+            Save(sql,item.Seat,link,[new(result.Id,item.Body,true,result.At,item.Seat.Account,result.Ack,ReplyTo:item.ReplyTo?.Id??"")],0);
             sql.Exec("""
                 UPDATE seat_delivery SET message=(SELECT message FROM seat_seen WHERE room=$p1 AND external=$p2)
                 WHERE operation=$p0

@@ -839,6 +839,26 @@ function BubbleMedia({item,pinned,...source}){
   </div>
 }
 
+// Jump to a message already on the page and mark it for a moment.
+function showMessage(pane,id){
+  const row=pane?.querySelector(`[data-live-id="${Number(id)}"]`)
+  if(!row)return false
+  row.scrollIntoView({block:'center'})
+  row.animate?.([{background:'color-mix(in srgb,var(--accent) 24%,transparent)'},{background:'transparent'}],1400)
+  return true
+}
+// The excerpt is this computer's own copy of the original. A sender's version
+// of it is never shown, so a missing original is stated instead of guessed.
+function ReplyQuote({reply,name,tone,locate}){
+  if(!reply.id)return <div class="reply-quote" data-missing=""><span>引用的原消息不在本机</span></div>
+  const [label,Icon]=reply.filename?mediaTypes[fileMime(reply.filename)?.split('/')[0]]||mediaTypes.document:[]
+  return <button type="button" class="reply-quote" data-tone={reply.outgoing?null:tone} title="查看原消息" aria-label={'查看原消息 · '+(reply.outgoing?'我':name)}
+    onClick={()=>locate(reply.id)}>
+    <strong>{reply.outgoing?'我':name}</strong>
+    <span>{Icon&&<Icon/>}{messageBody(reply)||label}</span>
+  </button>
+}
+
 // A stable colour tells members apart, as on the phone. It never identifies anyone.
 function senderTone(sender){
   let sum=0
@@ -846,7 +866,7 @@ function senderTone(sender){
   return sum%8
 }
 
-function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,children}) {
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,locate,children}) {
   const {outgoing,time,change,preserved} = message
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
     <div><Undo/>消息已撤回</div><time>{time}</time>
@@ -867,6 +887,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
     {!direct&&author}
     <div class={direct?'direct-bubble':null}>
       {direct&&author}
+      {message.reply&&<ReplyQuote reply={message.reply} name={contact.name} locate={locate}/>}
       {media}
       {message.privacyNotice?<PrivacyNotice value={text}/>:start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
       {message.filename&&!media&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
@@ -2070,6 +2091,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 <BubbleMedia item={message} pinned={atBottom} {...identity} scope={fileScope}/>:null} continued={direct&&message.day===messages[i-1]?.day&&message.outgoing===messages[i-1]?.outgoing}
                 contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
                 quote={direct&&!multi.length&&message.canQuote&&quote}
+                locate={id=>showMessage(scroller.current,id)||load(id)}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
                 toggle={()=>setMulti(selectedIds.includes(message.id)?selectedIds.filter(id=>id!==message.id):[...selectedIds,message.id])}
@@ -2801,14 +2823,21 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       {page?.rows?.map((row,index)=>{
         const author=<span class="live-author" data-quiet={direct?'':null}>{row.outgoing?'我 · '+privateLabel(role)+' '+account:'对方 · '+phone}</span>
         const day=row.stamp.slice(0,10)
+        const quotable=(compose||canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile
+        const quoteRow=()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}
         const time=<time title={row.stamp}>{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
-          {(compose||canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}}>引用回复</button>}</time>
+          {!direct&&quotable&&<button class="link" onClick={quoteRow}>引用回复</button>}</time>
         const media=direct&&bubbleMedia(row)
         return <>{direct&&day!==page.rows[index-1]?.stamp.slice(0,10)&&<div class="date-rule">{dayLabel(day)}</div>}
           <div key={row.id} data-live-id={row.id} data-outgoing={row.outgoing} data-unread-live={!!row.unread} class={'message'+(row.outgoing?' outgoing':'')}>
             {!direct&&author}
+            {direct&&quotable&&<span class="direct-actions">
+              <button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={quoteRow}><Undo/></button>
+            </span>}
             <div class={direct?'direct-bubble':null}>{direct&&author}
+              {row.reply&&<ReplyQuote reply={row.reply} name={phone}
+                locate={id=>showMessage(scroller.current,id)||notify('原消息不在当前页，请点「更早的消息」查找。')}/>}
               {media&&<BubbleMedia item={row} pinned={bottom} waiting={{account,phone}}/>}
               {row.filename&&!media&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
               {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?row.body:null}{direct&&time}
@@ -4618,6 +4647,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
             <span>{highlight(m.author.name||m.sender,find)}</span>{m.author.name&&m.author.name!==m.sender&&<small>{highlight(m.sender,find)}</small>}
           </button>:<span class="live-author" data-quiet={m.outgoing||role==='third'?'':null} data-tone={m.outgoing?null:senderTone(m.sender)}>
             {m.outgoing?'我 · '+account:highlight(m.sender||'未核实成员',find)}</span>}
+          {m.reply&&<ReplyQuote reply={m.reply} name={m.reply.sender} tone={senderTone(m.reply.sender||'')}
+            locate={id=>showMessage(box.current,id)||locate(id)}/>}
           {m.filename&&(media?<BubbleMedia item={m} pinned={atBottom} room={request}/>:
             <button class="chat-attachment" aria-expanded={preview===m.id} onClick={()=>setPreview(preview===m.id?0:m.id)}>
               <FileLabel item={m} query={find}/><ChevronDown/>

@@ -309,7 +309,7 @@ internal sealed partial class DeviceImport
                     quotedOwnId=WahaClient.RoomKey(group,true,key);
             }
             return body.Length>16000?null:new(WahaClient.RoomKey(group,text.FromMe,text.Id),body,text.FromMe,text.At,sender,
-                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name,MentionsMe:mentionsMe,QuotedOwnId:quotedOwnId);
+                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name,MentionsMe:mentionsMe,QuotedOwnId:quotedOwnId,ReplyTo:text.ReplyTo);
         }
 
         static WahaClient.Message? DeviceText(JsonElement packet)=>DeviceText(packet,false) is { } row
@@ -325,7 +325,7 @@ internal sealed partial class DeviceImport
             string body=packet.TryGetProperty(file?"caption":"body",out var value) && value.ValueKind==JsonValueKind.String?value.GetString()!:"";
             if(!file && string.IsNullOrWhiteSpace(body) || body.Length>16000 || body.Contains('\0'))return null;
             bool outgoing=direction.GetBoolean();
-            return new(id,body,outgoing,at,outgoing?DirectClient.Ack(packet):null);
+            return new(id,body,outgoing,at,outgoing?DirectClient.Ack(packet):null,ReplyTo:MessageReplies.Key(packet,id));
         }
     }
 }

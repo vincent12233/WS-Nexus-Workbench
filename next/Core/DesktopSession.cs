@@ -9,7 +9,7 @@ public sealed class DesktopSession : IDisposable
     // Native host capability. A web request cannot turn the legacy sender back on.
     internal WorkbenchSettings? Workbench { get; init; }
     public bool ChromeChat { get=>Workbench==null ? field : Workbench.Current==ChatMode.Chrome; init; }
-    public const int SchemaVersion = 17;
+    public const int SchemaVersion = 18;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -51,7 +51,8 @@ public sealed class DesktopSession : IDisposable
         13 => Assistant.GroupReplySchema + "\n" + GroupPictures.Schema + "\nPRAGMA user_version=14;\n" + Upgrade(14),
         14 => Groups.RegistrationSchema + "\nPRAGMA user_version=15;\n" + Upgrade(15),
         15 => Workspace.ArchiveSchema + "\nPRAGMA user_version=16;\n" + Upgrade(16),
-        16 => Workspace.PrivateFlagsSchema + "\nPRAGMA user_version=17;",
+        16 => Workspace.PrivateFlagsSchema + "\nPRAGMA user_version=17;\n" + Upgrade(17),
+        17 => MessageReplies.Schema + "\nPRAGMA user_version=18;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -485,7 +486,7 @@ public sealed class DesktopSession : IDisposable
                 Groups.Schema, Assistant.Schema, Automation.Schema, Desk.Schema, Analytics.Schema, MixedImport.Schema,
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
                 SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
-                Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, Workspace.PrivateFlagsSchema, $"PRAGMA user_version={SchemaVersion};");
+                Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, Workspace.PrivateFlagsSchema, MessageReplies.Schema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

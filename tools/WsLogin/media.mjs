@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {privateAck,privateContent,privateMessage} from './private-chat.mjs';
+import {privateAck,privateContent,privateMessage,replyKey} from './private-chat.mjs';
 
 export const limit=8*1024*1024;
 const fields={image:'imageMessage',document:'documentMessage',audio:'audioMessage',video:'videoMessage'};
@@ -38,7 +38,8 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
             if(!Number.isSafeInteger(size) || size<1 || size>limit){issue('size');return;}
             const ack=room?undefined:privateAck(item);
             const info=room?{...room,id:k.id,at,outgoing:false}:{phone,key:k.id,outgoing:k.fromMe,ack,archived,history:history||undefined,reactions:item.desktopReactions};
-            const row={...info,...(room && groupContext?.(item,msg.contextInfo)),notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
+            const replyTo=replyKey(item,content,jid=>jid===(room?.jid ?? phone.slice(1)+'@s.whatsapp.net') || jid===k.remoteJid);
+            const row={...info,...(room && groupContext?.(item,msg.contextInfo)),...replyTo && {replyTo},notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
                 mime:(msg.mimetype||mime).slice(0,120),caption:typeof msg.caption==='string'?msg.caption.slice(0,16000):''};
             if(!permits(row))return;
             for(const entry of pending.values()){

@@ -83,7 +83,7 @@ def check(home):
         for item in index["rows"]:
             result = verify(call, id=item["id"])
             assert result["digest"] == item["digest"]
-            assert result["version"] == 17
+            assert result["version"] == 18
         call("maintenance.verifyBackup", original="../workspace.db", expect_error="副本已变化")
         call("maintenance.verifyBackup", id=auto, original="both", expect_error="一份")
         call("maintenance.verifyBackup", expect_error="一份")

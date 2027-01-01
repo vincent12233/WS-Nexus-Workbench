@@ -1,4 +1,6 @@
 """Windows direct third-party replies in a disposable database with a synthetic device."""
+from time import time
+
 from capture import PASSWORD
 from device import CONTACT, OTHER, SELF, grant, poll
 from device_direct import until
@@ -112,6 +114,17 @@ def verify(call, runtime):
     proof = payload(waiting(), "first reply")
     assert call("send.prepare", **proof, quoteId=asked["id"])["quote"]["text"] == "more"
     send(dict(proof, quoteId=asked["id"]), quote=dict(id="SECOND", text="more", outgoing=False))
+    # Show this computer's own copy of the original. An unknown or malformed
+    # reference never discards the message, and never shows the sender's version.
+    device.private("about yours", key="ANSWER", replyTo="FIRST")
+    device.private("about another", key="LOST", replyTo="NOT-HERE")
+    device.private("malformed", key="ODD", replyTo="bad key@x")
+    page = wait(lambda: pending(call), lambda p: p["total"] == 7)
+    replies = {r["body"]: r["reply"] for r in page["rows"]}
+    first = next(r["id"] for r in page["rows"] if r["body"] == "inbound")
+    assert replies["about yours"] == dict(id=first, outgoing=False, text="inbound", filename="")
+    assert replies["first reply"]["text"] == "more" and replies["about another"] == {}
+    assert replies["malformed"] is None and replies["inbound"] is None
     assert not pending(call)["composer"]["draft"] and not call("workspace.snapshot")["customerCount"]
 
     # A manual link changes the routing proof. Neither the last pending
@@ -134,11 +147,20 @@ def verify(call, runtime):
     changed = dict(linked, lastId=page["lastId"])
     reject("workspace.draft", dict(changed, text="no", expectedDraft=page["draft"]), *wrong)
     call("workspace.draft", **changed, text="new text", expectedDraft=page["draft"])
+    shown = {m["text"]: m["reply"] for m in page["messages"]}
     asked = next(m for m in page["messages"] if m["text"] == "inbound")
+    assert shown["about yours"] == dict(id=asked["id"], outgoing=False, text="inbound", filename="")
+    assert shown["first reply"]["text"] == "more" and shown["about another"] == {} and shown["malformed"] is None
     assert asked["canQuote"]
     send(dict(payload(changed, "new text"), quoteId=asked["id"]), quote=dict(id="FIRST", text="inbound", outgoing=False))
     page = call("workspace.thread", **linked)
     assert not page["draft"] and page["messages"][-1]["text"] == "new text"
+    assert page["messages"][-1]["reply"]["id"] == asked["id"]
+    # Recalling the original also recalls every excerpt of it.
+    device.emit("desktop-change", phone=CONTACT, id="FIRST", outgoing=False, change="revoke", at=int(time()))
+    page = wait(lambda: call("workspace.thread", **linked),
+                lambda p: next(m for m in p["messages"] if m["id"] == asked["id"])["change"] == "revoke")
+    assert all("inbound" not in (m["text"], (m["reply"] or {}).get("text")) for m in page["messages"])
     changed = dict(linked, lastId=page["lastId"])
     call("workspace.draft", **changed, text="uncertain")
     proof = payload(changed, "uncertain")

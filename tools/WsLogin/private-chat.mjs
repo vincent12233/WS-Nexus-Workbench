@@ -66,6 +66,16 @@ export function privateContent(item,peer,lid){
     return parsed?.message;
 }
 
+// The id of the message this one replies to. Never read the quoted text or the
+// author: the desktop shows its own stored copy. A status or another chat is not a reply here.
+export function replyKey(item,message,same){
+    const context=Object.values(message??{}).find(field=>field && typeof field==='object' && field.contextInfo?.stanzaId)?.contextInfo;
+    const id=context?.stanzaId;
+    if(typeof id!=='string' || id.length>160 || id===item.key?.id || /[\s@\p{Cc}\p{Cs}]|^[A-F0-9]{64}$/u.test(id) ||
+        context.remoteJid && !same(base(context.remoteJid)))return;
+    return id;
+}
+
 const validEmoji=text=>typeof text==='string' && (text==='' || /^(?:\p{RGI_Emoji}|\p{Extended_Pictographic})$/v.test(text));
 
 // A reaction's key describes its author. The enclosing key identifies the original message.
@@ -119,7 +129,9 @@ export function privateText(item,peer,lid) {
         (template?.hydratedTemplate??template?.hydratedFourRowTemplate)?.hydratedContentText ||
         message.locationMessage?.comment || message.liveLocationMessage?.caption || message.groupInviteMessage?.caption || poll?.name;
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
+    const replyTo=replyKey(item,message,jid=>jid===peer || !!lid && jid===lid);
     return {phone:'+'+peer.split('@')[0],key:key.id,body,outgoing:key.fromMe,at,ack:privateAck(item),
+        ...replyTo && {replyTo},
         ...item.desktopReactions && {reactions:item.desktopReactions}};
 }
 
