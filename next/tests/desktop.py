@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, time
 from pathlib import Path
 
 from roster_ui import group_chat_ui
@@ -102,7 +103,9 @@ def check(context, tmp, first):
             snap("entry")
             click("打开示例工作区")
             expect(find(".inbox .review")).to_have_count(3)
-            expect(find(".metrics strong")).to_have_text(["7","1","36"])
+            # The sample places its conversations, and today's enrichment, on the previous day before 09:32.
+            enriched = "1" if datetime.now().time() >= time(9,32) else "0"
+            expect(find(".metrics strong")).to_have_text(["7",enriched,"36"])
             for palette in ("indigo","berry"):
                 for mode in ("light","dark"):
                     for i, view in enumerate(("home","chat","phone")):
