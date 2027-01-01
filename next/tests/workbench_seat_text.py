@@ -332,6 +332,27 @@ def ui(home, binary, env):
                 page.screenshot(path=shots / "group-thread.png")
                 page.evaluate("document.querySelector('.shell').classList.add('dark')")
                 page.screenshot(path=shots / "group-dark.png", animations="disabled")
+            # A bar can leave the composer and a taller one arrive before the next frame.
+            # Nobody scrolled, so the latest message stays in view.
+            top, clamped, gap = pane.evaluate("""async pane => {
+                const {style} = pane.closest('.direct-thread').querySelector('.compose')
+                const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+                await settle()
+                // Scroll anchoring usually hides this. It has no anchor right after a page refresh.
+                pane.style.overflowAnchor = 'none'
+                style.paddingBottom = '48px'
+                await settle()
+                const top = pane.scrollTop
+                style.paddingBottom = ''
+                const clamped = pane.scrollTop
+                style.paddingBottom = '72px'
+                await settle()
+                const gap = pane.scrollHeight-pane.scrollTop-pane.clientHeight
+                style.paddingBottom = pane.style.overflowAnchor = ''
+                await settle()
+                return [top, clamped, gap]
+            }""")
+            assert clamped < top and gap < 5, (top, clamped, gap)
             # A voice note uses the same attachment grant and review.
             click("录制语音")
             expect(thread.get_by_role("group", name="录音")).to_contain_text("录音中")

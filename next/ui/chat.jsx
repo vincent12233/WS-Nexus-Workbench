@@ -1231,12 +1231,18 @@ function usePinnedEnd(ref,enabled=true) {
   const bottom=useRef(true)
   useLayoutEffect(()=>{
     const pane=ref.current
-    let height=pane.clientHeight,top=pane.scrollTop
+    let height=pane.clientHeight,top=pane.scrollTop,input=-1e4
+    // One composer bar can replace another within a frame. The pane grows, the
+    // browser clamps the offset, and the pane shrinks before any event arrives.
+    // With a new height, a lower offset means reading back only after real input.
+    const touched=()=>{input=performance.now()}
+    const gestures=['wheel','touchmove','pointerdown','keydown']
+    const held=()=>pane.scrollTop>=top||pane.clientHeight!==height&&performance.now()-input>500
     const measure=()=>{
       // The new-message bar shrinks the pane. Scroll anchoring can fire a
       // scroll event before ResizeObserver and make a pinned reader look
       // 48px away from the end. Never pull back a reader scrolling up.
-      if(enabled&&bottom.current&&pane.clientHeight<height&&pane.scrollTop>=top)
+      if(enabled&&bottom.current&&pane.clientHeight<height&&held())
         pane.scrollTop=pane.scrollHeight
       height=pane.clientHeight
       top=pane.scrollTop
@@ -1246,12 +1252,16 @@ function usePinnedEnd(ref,enabled=true) {
     }
     const observer=new ResizeObserver(()=>{
       if(!enabled)return
-      if(bottom.current&&pane.scrollTop>=top)pane.scrollTop=pane.scrollHeight
+      if(bottom.current&&held())pane.scrollTop=pane.scrollHeight
       measure()
     })
     observer.observe(pane)
     pane.addEventListener('scroll',measure)
-    return ()=>{observer.disconnect();pane.removeEventListener('scroll',measure)}
+    for(const type of gestures)pane.addEventListener(type,touched,{passive:true})
+    return ()=>{
+      observer.disconnect();pane.removeEventListener('scroll',measure)
+      for(const type of gestures)pane.removeEventListener(type,touched)
+    }
   },[enabled])
   return bottom
 }
