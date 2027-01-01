@@ -332,9 +332,12 @@ npm --prefix next/ui run build
 dotnet run --project next/Checks -c Release
 dotnet build next/Bridge -c Release
 python next/tests/regression.py
+npm --prefix tools/WsLogin ci --ignore-scripts
+node --test tools/WsLogin/test-*.mjs
+go -C tools/WsNative test ./...
 ```
 
-`regression.py` 逐项运行桌面流程，任一失败会在末尾列出并返回非零状态。设置 `REGRESSION_SHARD=2/4` 可只运行第二个四分之一。拉取请求由 GitHub 在 Linux 自动运行以上检查，不生成安装包，也不创建标签或 Release。可传独立截图目录，也可单独执行其中的脚本。`interruption.py` 仅结束自身创建的临时 Bridge，检查写入中断及回执丢失。网页试用、旧版本升级与交叉编译产物另测。
+`regression.py` 逐项运行桌面流程，任一失败会在末尾列出并返回非零状态。设置 `REGRESSION_SHARD=2/4` 可只运行第二个四分之一。`windows_archive_upgrade.py` 需要 Windows 隔离测试环境，在其他系统上自动跳过并提示。拉取请求由 GitHub 在 Linux 自动运行以上检查，不生成安装包，也不创建标签或 Release。可传独立截图目录，也可单独执行其中的脚本。`interruption.py` 仅结束自身创建的临时 Bridge，检查写入中断及回执丢失。网页试用、旧版本升级与交叉编译产物另测。
 
 用 `python next/tests/ai_inbox_ui.py` 在临时加密工作区验证来信分析、人工核对、跟进预览、草稿保护和暂停。用 `python next/tests/ai_concurrent.py` 验证两种后台任务轮流调用及独立计数。两项检查均使用本机模拟服务，无需在线密钥。
 
