@@ -310,10 +310,16 @@ export function ReceiverOptions({device}){
   }
   return <div class="wa-setting-row">
     <small>{range}{!room&&(device.media?' · 含附件':' · 仅文字')}</small>
-    {resume&&<label>自动恢复接收<input type="checkbox" role="switch" aria-label={account+' 自动恢复接收'}
-      checked={!!device.autoResume} disabled={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
+    {resume&&<label>自动恢复接收<Switch aria-label={account+' 自动恢复接收'}
+      checked={!!device.autoResume} busy={saving} onChange={e=>change(e.currentTarget.checked)}/></label>}
     {error&&<small role="alert">{error}</small>}
   </div>
+}
+
+// A disabled field loses the focus, and the browser then drops the next Escape.
+// While its change is being saved, a switch only ignores further clicks.
+function Switch({busy,...props}){
+  return <input type="checkbox" role="switch" {...props} aria-busy={busy||undefined} onClick={e=>{if(busy)e.preventDefault()}}/>
 }
 
 function MessagePreferences(){
@@ -340,8 +346,8 @@ function MessagePreferences(){
           ['sync','同步已读到手机','所有账号 · 读完新消息后对方可能看到已读']].map(([field,label,note])=>
     <div key={field} class="wa-setting-row wa-policy">
       <small id={'wa-'+field}>{note}</small>
-      <label>{label}<input type="checkbox" role="switch" aria-describedby={'wa-'+field}
-        disabled={!prefs||busy} checked={!!prefs?.[field]} onChange={e=>set(field,e.currentTarget.checked)}/></label>
+      <label>{label}<Switch aria-describedby={'wa-'+field}
+        disabled={!prefs} busy={busy} checked={!!prefs?.[field]} onChange={e=>set(field,e.currentTarget.checked)}/></label>
     </div>)
 }
 
@@ -410,7 +416,7 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
       {window.nexusWorkbenchMode==='direct'&&<MessagePreferences/>}
       {window.nexusWorkbenchMode==='direct'&&<div class="wa-setting-row">
         <small id="wa-enter">仅助理私聊文字 · 发出前不再核对</small>
-        <label>回车直接发送<input type="checkbox" role="switch" aria-describedby="wa-enter" checked={enterSends} disabled={savingEnter}
+        <label>回车直接发送<Switch aria-describedby="wa-enter" checked={enterSends} busy={savingEnter}
           onChange={async e=>{
             const input=e.currentTarget
             saveEnter(true)
@@ -420,7 +426,7 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
       </div>}
       <div class="wa-setting-row">
         <small>{setDesktopAlerts?'提醒新消息和跟进，隐藏聊天内容':'由管理后台统一设置'}</small>
-        <label>桌面通知<input type="checkbox" role="switch" checked={desktopAlerts} disabled={savingAlerts||!setDesktopAlerts}
+        <label>桌面通知<Switch checked={desktopAlerts} disabled={!setDesktopAlerts} busy={savingAlerts}
           onChange={async e=>{
             const enabled=e.currentTarget.checked
             saveAlerts(true)
