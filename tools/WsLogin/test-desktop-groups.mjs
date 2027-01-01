@@ -243,7 +243,11 @@ export default function makeSocket(config){
             if(event.membersRead)ev.emit('message-receipt.update',event.membersRead);
             if(event.reaction)ev.emit('messages.reaction',event.reaction);
             if(event.alias)ev.emit('lid-mapping.update',event.alias);
-            setImmediate(()=>mark('flushed'));
+            // Each unresolved row yields one turn before the next. Flush only after
+            // the last row, or a mapping sent next can overtake it on a busy host.
+            let turns=event.ack?.length??0;
+            const flush=()=>turns-->0?setImmediate(flush):mark('flushed');
+            setImmediate(flush);
             return;
         }
         if(event?.chatHeaders){
