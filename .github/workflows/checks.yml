@@ -83,6 +83,8 @@ jobs:
       - run: npm --prefix next/ui ci
       - run: npm --prefix next/ui run build
       - run: dotnet build next/Bridge -c Release
+      # Workbench scenarios rebuild this fixture with --no-restore.
+      - run: dotnet build next/Checks -c Release
       # The scenarios look up "chromium" on PATH. Use the build made for this Playwright.
       - name: Install Playwright and its Chromium
         run: |
