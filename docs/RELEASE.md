@@ -4,9 +4,23 @@ GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修�
 
 ## Windows x64 发布准备
 
-在同一个提交中同步 `next/Directory.Build.props`、`next/ui/package.json`、`next/ui/package-lock.json`（根版本及空包名的版本）和 `next/Mac/Info.plist` 的产品版本号。合入 main 后，不要预先创建标签。仅接受本仓库 [内部构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/packages.yml) 在 main 最新提交上成功生成的归档，保留期为 7 天。记录对应的数字归档 ID，工作流运行 ID 与归档 ID 不同。
+在同一个提交中同步 `next/Directory.Build.props`、`next/ui/package.json`、`next/ui/package-lock.json`（根版本及空包名的版本）和 `next/Mac/Info.plist` 的产品版本号。合入 main 后，不要预先创建标签。仅接受本仓库 [内部构建](https://github.com/vincent12233/WS-Nexus-Workbench/actions/workflows/packages.yml) 在 main 最新提交上成功生成的归档，保留期为 7 天。记录对应的数字归档 ID，工作流运行 ID 与归档 ID 不同。
 
 使用 Windows 11 x64 发布机，准备 PowerShell 7.4+、Python 3.11+、Windows SDK SignTool、7-Zip 和 WebView2。当前用户的个人证书库必须有与 `Assets/ReleaseSigner.cer` 配对的有效证书和私钥。通过 Git Credential Manager 登录，或在当前进程提供具有仓库内容和 Actions 写入权限的 `GH_TOKEN`。密钥保留在发布机上，不要上传私钥或提交凭据。
+
+### v0.5.0 首次从 Workbench 发布
+
+0.5.0 起由 `vincent12233/WS-Nexus-Workbench` 发布，0.4.3 及更早版本属于原仓库 `WS-Nexus-Desktop`。首次发布时本仓库没有 Latest，脚本只在 GitHub 明确返回 404 时以 `v0.4.3` 作为版本下限，其他错误一律停止。发布后改为比对本仓库的 Latest。
+
+发布前逐项确认：
+
+1. GitHub Actions 可以运行，拉取请求检查已通过，合入后 main 上「Publish stable Windows release」的 `check` 任务也已通过。
+2. 在[本仓库规则](https://github.com/vincent12233/WS-Nexus-Workbench/settings/rules)中建立标签保护，拦截 `v主版本.次版本.修订号` 以外的标签，并禁止更新和删除已有标签。原仓库的规则不会随代码迁移。
+3. 签名按[签名政策](CODE_SIGNING.md)使用 SignPath。在本仓库配置来源验证、三个 Actions 变量和 `SIGNPATH_API_TOKEN`。原项目证书例外不包含 0.5.0，一键发布工具也不支持此版本。如需使用，须另行批准并修改政策与脚本。
+4. 签名电脑上的项目私钥仍用于授权发布摘要。从新仓库重新克隆 main，不要在原仓库的工作目录中发布。
+5. 在 Windows 上单独运行 `next/tests/windows_archive_upgrade.py`，用 0.4.3 的隔离测试桥验证 v15 升级。
+
+本版资料库为 v17。升级前的加密副本、回退限制和旧版下载方式见[升级到 0.5.0](../next/Windows/README.md#升级到-050)。企业后台须先于安装包升级，见[切换顺序](next/enterprise-readiness.md#从-043-及更早版本切换到-050)。
 
 ### v0.4.1 Windows 本机构建与签名
 
@@ -116,10 +130,10 @@ pwsh -NoProfile -File ./scripts/release-windows.ps1 -ArtifactId <数字归档ID>
 脚本自动查找所需工具，默认使用 `python`。使用原项目证书的版本封装安装器时会查找本机的 NSIS 3.13，如未找到，会下载指定版本并校验压缩包的 SHA-256。必要时可用 `-SignTool`、`-MakeNsis`（仅限上文列出的原项目证书版本）、`-SevenZip` 和 `-Python` 指定可执行文件的完整路径。
 
 1. 核对构建来源、提交、版本、摘要、发布者和时间戳。上文列出的自签名版本须核对原项目证书，使用 SignPath 的版本须核对 SignPath Foundation 和 Windows 信任链。脚本比较安装器与 ZIP 的内容，用临时资料检查安装、启动、同版切换与回退。
-2. 指定 `-Publish` 后，脚本新建非公开草稿，上传安装器、完整 ZIP 和 SHA256SUMS.txt，回下载校验，并在本机为提交、草稿 ID 和三个附件摘要签名。它自动触发 [正式发布](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml)。如果上传失败，检查并处理遗留草稿，切勿从网页直接发布。
-3. 等待发布任务成功，再核对 [Latest](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)、下载链接和文件摘要。云端只验证签名和元数据，不执行草稿程序。仅当 main 未变、附件与签名一致且版本仍可用时，才设置 `draft=false`、`prerelease=false` 和 `make_latest=true`。普通推送仅检查发布规则，不会发布软件。
+2. 指定 `-Publish` 后，脚本新建非公开草稿，上传安装器、完整 ZIP 和 SHA256SUMS.txt，回下载校验，并在本机为提交、草稿 ID 和三个附件摘要签名。它自动触发 [正式发布](https://github.com/vincent12233/WS-Nexus-Workbench/actions/workflows/publish-stable.yml)。如果上传失败，检查并处理遗留草稿，切勿从网页直接发布。
+3. 等待发布任务成功，再核对 [Latest](https://github.com/vincent12233/WS-Nexus-Workbench/releases/latest)、下载链接和文件摘要。云端只验证签名和元数据，不执行草稿程序。仅当 main 未变、附件与签名一致且版本仍可用时，才设置 `draft=false`、`prerelease=false` 和 `make_latest=true`。普通推送仅检查发布规则，不会发布软件。
 
-[标签保护规则](https://github.com/vincent12233/WS-Nexus-Desktop/rules/29840381) 拦截常见非正式标签。GitHub 网页仍允许有写权限的人手动设置发布类型，请统一使用以上流程。可在仓库根目录执行 `./scripts/check-release-policy.ps1` 离线检查规则。
+[标签保护规则](https://github.com/vincent12233/WS-Nexus-Workbench/settings/rules) 须在首次发布前建立，用于拦截非正式标签。GitHub 网页仍允许有写权限的人手动设置发布类型，请统一使用以上流程。可在仓库根目录执行 `./scripts/check-release-policy.ps1` 离线检查规则。
 
 ## 其他分发方式
 
@@ -154,7 +168,7 @@ bash scripts/macos-package.sh --official
 
 脚本通过 `MAC_SIGN_IDENTITY` 和 `MAC_NOTARY_PROFILE` 指定钥匙串里的身份和配置名称。它为应用和 DMG 签名、请求 Apple 公证并装订票据，检查签名、挂载镜像和演示工作区。确认 Apple 芯片版与 Intel 版分别通过真正安装、启动、旧库读取、系统权限和退出测试。
 
-## Windows 手动安装版 0.2.27
+## Windows 手动安装版 0.2.27（原仓库）
 
 [正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27) 使用 [Windows 原生构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/runs/50123370456) 的 Release 输出。应用源码提交为 `be3722788fac88609fee4c8f87ad3b8da8a1ddb0`，GitHub 构建归档 SHA-256 为 `4b9ab5eb643ff75d18183f77430ccb38f8d744e1d20681ce4842c94f797bb099`。
 
