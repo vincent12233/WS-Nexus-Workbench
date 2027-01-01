@@ -18,7 +18,8 @@ GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修�
 2. 在[本仓库规则](https://github.com/vincent12233/WS-Nexus-Workbench/settings/rules)中建立标签保护，拦截 `v主版本.次版本.修订号` 以外的标签，并禁止更新和删除已有标签。原仓库的规则不会随代码迁移。
 3. 签名按[签名政策](CODE_SIGNING.md)使用 SignPath。在本仓库配置来源验证、三个 Actions 变量和 `SIGNPATH_API_TOKEN`。原项目证书例外不包含 0.5.0，一键发布工具也不支持此版本。如需使用，须另行批准并修改政策与脚本。
 4. 签名电脑上的项目私钥仍用于授权发布摘要。从新仓库重新克隆 main，不要在原仓库的工作目录中发布。
-5. 在 Windows 上单独运行 `next/tests/windows_archive_upgrade.py`，用 0.4.3 的隔离测试桥验证 v15 升级。
+5. 核对拉取请求的「Windows upgrade and setup checks」已通过。它在 Windows 上用旧版测试桥验证 v15、v16 资料库升级，并演练安装和回退。
+6. 运行「Build desktop packages (internal)」并选择 Acceptance，取得独立验收包，按[真机验收单](next/acceptance-0.5.0.md)完成测试后再签名。验收包不能作为发布附件。
 
 本版资料库为 v17。升级前的加密副本、回退限制和旧版下载方式见[升级到 0.5.0](../next/Windows/README.md#升级到-050)。企业后台须先于安装包升级，见[切换顺序](next/enterprise-readiness.md#从-043-及更早版本切换到-050)。
 
