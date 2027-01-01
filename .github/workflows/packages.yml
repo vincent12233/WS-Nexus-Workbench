@@ -5,7 +5,7 @@ on:
       platforms:
         type: choice
         description: 选择要构建的平台
-        options: [all, macOS, Windows, Apple, Intel]
+        options: [all, macOS, Windows, Apple, Intel, Acceptance]
         default: Windows
       signpath:
         type: boolean
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.platforms != 'Acceptance'
     name: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -39,7 +39,7 @@ jobs:
           CONFIGURED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_POLICY_SLUG != '' && secrets.SIGNPATH_API_TOKEN != '' }}
         run: |
           if ($env:PLATFORM -cne 'Windows' -or $env:CONFIGURED -ne 'true' -or
-              $env:GITHUB_REPOSITORY -cne 'vincent12233/WS-Nexus-Desktop') {
+              $env:GITHUB_REPOSITORY -cne 'vincent12233/WS-Nexus-Workbench') {
             throw 'SignPath requires Windows and an approved, configured project.'
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,6 +158,50 @@ jobs:
         with:
           name: Signed-Windows-X64
           path: build/final/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  # Unsigned side-by-side pack for real-device acceptance. Its own data folder and
+  # artifact name keep it away from daily workspaces and from the release scripts.
+  acceptance:
+    if: inputs.platforms == 'Acceptance' && inputs.signpath == false
+    name: Windows acceptance pack
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the regular package
+        run: ./scripts/windows-package.ps1
+      - name: Rehearse its installation with synthetic data
+        run: dotnet run --project next/tests/WindowsSetup -c Release -- "$PWD/build/windows"
+      - name: Install, switch and roll back the regular package
+        run: ./scripts/check-windows-install.ps1 build/windows
+      - name: Build the separate acceptance pack
+        run: >-
+          python -X utf8 scripts/windows-acceptance.py "$env:RUNNER_TEMP/accept" --runtime build/windows
+          --runtime-sha256 (Get-FileHash build/windows/Nexus.files.sha256).Hash
+      - name: Install, switch and roll back the acceptance pack
+        run: ./scripts/check-windows-install.ps1 "$env:RUNNER_TEMP/accept/windows"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Acceptance-Windows-x64
+          path: ${{ runner.temp }}/accept/WS-Nexus-Windows-x64-*.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

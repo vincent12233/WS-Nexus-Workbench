@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {privateAck,privateContent,privateMessage} from './private-chat.mjs';
+import {privateAck,privateContent,privateMessage,replyKey} from './private-chat.mjs';
 
 export const limit=8*1024*1024;
 const fields={image:'imageMessage',document:'documentMessage',audio:'audioMessage',video:'videoMessage'};
@@ -38,7 +38,8 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
             if(!Number.isSafeInteger(size) || size<1 || size>limit){issue('size');return;}
             const ack=room?undefined:privateAck(item);
             const info=room?{...room,id:k.id,at,outgoing:false}:{phone,key:k.id,outgoing:k.fromMe,ack,archived,history:history||undefined,reactions:item.desktopReactions};
-            const row={...info,...(room && groupContext?.(item,msg.contextInfo)),notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
+            const replyTo=replyKey(item,content,jid=>jid===(room?.jid ?? phone.slice(1)+'@s.whatsapp.net') || jid===k.remoteJid);
+            const row={...info,...(room && groupContext?.(item,msg.contextInfo)),...replyTo && {replyTo},notify,at,kind,name:(msg.fileName||fallback).slice(0,160),
                 mime:(msg.mimetype||mime).slice(0,120),caption:typeof msg.caption==='string'?msg.caption.slice(0,16000):''};
             if(!permits(row))return;
             for(const entry of pending.values()){
@@ -128,7 +129,13 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
     function recheck(){
         for(const [token,entry] of pending)if(!permits(entry.row))pending.delete(token);
     }
-    return {offer,take,clear,recheck,group:(item,room,readKey)=>offer(item,'',true,false,false,room,readKey)};
+    // A file recalled while it waits or downloads was never saved, so the desktop
+    // has nothing to update. Stop it here, for its author or a verified admin only.
+    function recall(jid,id,authors){
+        for(const [token,{row,readKey}] of pending)
+            if(row.jid===jid && row.id===id && (!authors || authors.some(who=>who===row.author || who===readKey?.sender)))pending.delete(token);
+    }
+    return {offer,take,clear,recheck,recall,group:(item,room,readKey)=>offer(item,'',true,false,false,room,readKey)};
 }
 
 export async function sendMedia(socket,cmd,group,onDispatch){
@@ -144,7 +151,8 @@ export async function sendMedia(socket,cmd,group,onDispatch){
     if(!bytes.length || bytes.length>limit)throw Error('invalid attachment length');
     const content={[cmd.kind]:bytes,mimetype:cmd.mime};
     if(caption)content.caption=caption;
-    if(cmd.kind==='audio')content.ptt=true;
+    // Phones play only Opus voice notes. Other audio keeps the ordinary player.
+    if(cmd.kind==='audio')content.ptt=cmd.mime.startsWith('audio/ogg');
     if(cmd.kind==='document')content.fileName=cmd.name;
     const peer=group??cmd.phone.slice(1)+'@s.whatsapp.net';
     onDispatch?.();

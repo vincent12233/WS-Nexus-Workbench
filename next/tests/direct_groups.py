@@ -135,6 +135,12 @@ for await (const line of createInterface({input:process.stdin})){
         if(file)assert(text.length<=1024)
         if(text==='refuse'||text==='interrupt')emit('group-send-error',{jid,token,id,dispatched:text==='interrupt'})
         else emit('group-text',{jid,token,id,body:file?'[附件] '+file.name+(text?'\n'+text:''):text,submitted:true,outgoing:true,author:'我',at:Math.floor(Date.now()/1000)})
+    }else if(q.action==='group-change'){
+        const {jid,token,id,originalId,change,text,outgoing,sender}=q
+        assert(!monitor && watch.get(jid)===token && token && typeof text==='string')
+        assert(['react','edit','revoke'].includes(change) && (outgoing?sender==='':change==='react' && sender))
+        if(text==='refuse'||text==='interrupt')emit('group-send-error',{jid,token,id,dispatched:text==='interrupt'})
+        else emit('group-changed',{jid,token,id,originalId,change,text,outgoing,at:change==='react'?Date.now():Math.floor(Date.now()/1000)})
     }else assert.fail(q.action)
 }
 """

@@ -781,6 +781,7 @@ public static partial class Maintenance
         "ws_group_filing" or "ws_filing_review" or "ws_held_phone" => 15,
         "wa_archive" => 16,
         "wa_chat_flags" => 17,
+        "wa_reply" or "seat_reply" or "seat_change" or "seat_reaction" => 18,
         _ => 1
     };
 
@@ -1168,6 +1169,9 @@ public static partial class Maintenance
               AND id IN (SELECT message FROM maintenance_cleared);
             UPDATE as_pending SET body='' WHERE account=$p0 AND message IN (SELECT message FROM maintenance_cleared);
             DELETE FROM wa_reaction WHERE pending IN (
+                SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
+            );
+            DELETE FROM wa_reply WHERE pending IN (
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             """,account);

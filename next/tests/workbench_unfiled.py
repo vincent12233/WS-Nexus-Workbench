@@ -108,6 +108,10 @@ def check(context, home, runtime):
                     dict(account="B"), dict(approval=-1), dict(generation=-1), dict(replyHead=0),
                     dict(latestPendingId=0), dict(confirm=False), dict(threadId=1)]:
             rpc("device.enableSend", reject=True, **(grant | bad))
+        button("插入表情").click()
+        button("👍", thread.get_by_role("group", name="选择表情")).click()
+        expect(draft).to_have_value("👍")
+        page.keyboard.press("Escape")
         draft.fill("Reply without a profile")
         draft.press("Enter")
         button("开启本次回复并预览", modal).click()

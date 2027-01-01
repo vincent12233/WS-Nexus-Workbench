@@ -44,7 +44,7 @@ internal sealed partial class WahaClient
 
     internal static string Mime(string filename)=>Path.GetExtension(filename).ToLowerInvariant() switch {
         ".jpg" or ".jpeg"=>"image/jpeg", ".png"=>"image/png", ".webp"=>"image/webp",
-        ".wav"=>"audio/wav", ".mp3"=>"audio/mpeg", ".mp4"=>"video/mp4", ".pdf"=>"application/pdf", ".txt"=>"text/plain",
+        ".ogg"=>"audio/ogg; codecs=opus", ".wav"=>"audio/wav", ".mp3"=>"audio/mpeg", ".mp4"=>"video/mp4", ".pdf"=>"application/pdf", ".txt"=>"text/plain",
         ".xlsx"=>"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         _=>throw new Failure("不支持此附件类型。")
     };
@@ -53,7 +53,7 @@ internal sealed partial class WahaClient
     internal static string MediaKind(string mime,string text)=>mime switch {
         "image/jpeg" or "image/png" or "image/webp"=>"image",
         "video/mp4"=>"video",
-        "audio/wav" or "audio/mpeg" when text==""=>"audio",
+        "audio/ogg; codecs=opus" or "audio/wav" or "audio/mpeg" when text==""=>"audio",
         _=>"document"
     };
 

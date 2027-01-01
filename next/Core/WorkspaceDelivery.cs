@@ -505,6 +505,7 @@ public static partial class Workspace
                 sql.Exec("INSERT OR IGNORE INTO wa_incoming(pending) VALUES($p0)",message);
             if(!waiting)Adopt(sql,item.Operation,message);
             UpdateAck(sql,item.Account,item.Phone,external,ack);
+            MessageReplies.Save(sql,item.Account,item.Phone,external,item.ReplyTo?.Id);
             if(item.Bytes!=null)
                 sql.Exec(waiting?"""
                     INSERT OR IGNORE INTO wa_waiting_media(pending,filename,attachment) VALUES($p0,$p1,$p2)

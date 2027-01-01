@@ -1,3 +1,4 @@
+import { Fragment } from 'preact'
 import {applyChatAction} from './chat-actions.jsx'
 import {AccountTabs,accountViewKey,DirectWelcome,unreadTotal} from './direct-desk.jsx'
 import {OwnAccount} from './own-account.jsx'
@@ -23,7 +24,9 @@ import { ChatFollowUp } from './business.jsx'
 import { Photo } from './customers.jsx'
 import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
-import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
+import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
+import { RoomChange, RoomReactions } from './room-changes.jsx'
+import { ownReaction } from './room-reactions.mjs'
 import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, usePhrasePicker, useReplyTransfers } from './online-send.jsx'
 import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
 import { fillPhrase } from './phrases.js'
@@ -39,6 +42,8 @@ import Smartphone from '~icons/tabler/device-mobile'
 import Clock from '~icons/tabler/clock-hour-4'
 import Paperclip from '~icons/tabler/paperclip'
 import Pencil from '~icons/tabler/pencil'
+import Recall from '~icons/tabler/trash'
+import Smile from '~icons/tabler/mood-smile'
 import ImageIcon from '~icons/tabler/photo'
 import VideoIcon from '~icons/tabler/video'
 import AudioIcon from '~icons/tabler/wave-sine'
@@ -46,6 +51,8 @@ import DocumentIcon from '~icons/tabler/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { SyncCenter } from './sync-center.jsx'
+import { EmojiPicker } from './emoji.jsx'
+import { Voice, VoiceNote } from './voice.jsx'
 import { restoreInboxReceiver } from './receiver-sessions.js'
 import {atReadingEnd,readPayload,roomPageRead,showUnread,watchReading} from './reading-coverage.mjs'
 import {useChatWindow} from './chat-window.jsx'
@@ -819,28 +826,85 @@ function FileLabel({item:{filename,size},query}){
   </span>
 }
 
-function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,children}) {
+// Pictures and voice notes belong in the bubble. Read them only near the
+// viewport. Video, text and documents still open on an explicit click.
+const bubbleMedia=({filename})=>!!filename&&/^(image|audio)\//.test(fileMime(filename)||'')
+function BubbleMedia({item,pinned,...source}){
+  const [near,show]=useState(false)
+  const box=useRef()
+  useEffect(()=>{
+    const view=new IntersectionObserver(([entry])=>{
+      if(!entry.isIntersecting)return
+      view.disconnect();show(true)
+    },{root:box.current.closest('.messages'),rootMargin:'240px 0px'})
+    view.observe(box.current)
+    return ()=>view.disconnect()
+  },[])
+  return <div ref={box} class="direct-media" data-kind={fileMime(item.filename).split('/')[0]} title={item.filename}>
+    {near&&<Attachment {...source} id={item.id} inline pinned={pinned}/>}
+  </div>
+}
+
+// Jump to a message already on the page and mark it for a moment.
+function showMessage(pane,id){
+  const row=pane?.querySelector(`[data-live-id="${Number(id)}"]`)
+  if(!row)return false
+  row.scrollIntoView({block:'center'})
+  row.animate?.([{background:'color-mix(in srgb,var(--accent) 24%,transparent)'},{background:'transparent'}],1400)
+  return true
+}
+// The excerpt is this computer's own copy of the original. A sender's version
+// of it is never shown, so a missing original is stated instead of guessed.
+// The quote shares the bubble with the reply. Its own element keeps the reply selectable and readable alone.
+const replyBody=(reply,body)=>reply&&body?<span>{body}</span>:body
+
+function ReplyQuote({reply,name,tone,locate}){
+  if(!reply.id)return <div class="reply-quote" data-missing=""><span>引用的原消息不在本机</span></div>
+  const [label,Icon]=reply.filename?mediaTypes[fileMime(reply.filename)?.split('/')[0]]||mediaTypes.document:[]
+  return <button type="button" class="reply-quote" data-tone={reply.outgoing?null:tone} title="查看原消息" aria-label={'查看原消息 · '+(reply.outgoing?'我':name)}
+    onClick={()=>locate(reply.id)}>
+    <strong>{reply.outgoing?'我':name}</strong>
+    <span>{Icon&&<Icon/>}{messageBody(reply)||label}</span>
+  </button>
+}
+
+// A stable colour tells members apart, as on the phone. It never identifies anyone.
+function senderTone(sender){
+  let sum=0
+  for(const ch of sender)sum=(sum*31+ch.codePointAt(0))%997
+  return sum%8
+}
+
+const RevokedNote=()=><span class="revoked-note"><Undo/>消息已撤回</span>
+
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,locate,react,children}) {
   const {outgoing,time,change,preserved} = message
+  const [reacting,setReacting]=useState(false)
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
-    <div><Undo/>消息已撤回</div><time>{time}</time>
+    {direct?<div class="direct-bubble"><RevokedNote/><time>{time}</time></div>:<><div><Undo/>消息已撤回</div><time>{time}</time></>}
   </div>
   const text=messageBody(message)
   const start = keyword ? text.indexOf(keyword) : -1
-  const author=<span class="live-author">{outgoing?'我 · '+privateLabel(contact.role)+' '+contact.account:'对方 · '+contact.name}</span>
+  // One peer and one account are already named in the header.
+  const author=<span class="live-author" data-quiet={direct?'':null}>{outgoing?'我 · '+privateLabel(contact.role)+' '+contact.account:'对方 · '+contact.name}</span>
   const more=<button class="icon bubble-tools" aria-label="消息操作" title="消息操作" onClick={menu}><Ellipsis/></button>
   return <div class={'message'+(outgoing?' outgoing':'')+(checked?' checked':'')} data-continued={continued?'':null}
     onContextMenu={e=>{e.preventDefault();menu()}}>
     {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:direct?
       <span class="direct-actions">
         {quote&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={()=>quote(message)}><Undo/></button>}
+        {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting} onClick={()=>setReacting(!reacting)}><Smile/></button>}
         {suggest&&!message.privacyNotice&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
         {more}
       </span>:more}
     {!direct&&author}
     <div class={direct?'direct-bubble':null}>
       {direct&&author}
-      {message.privacyNotice?<PrivacyNotice value={text}/>:start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
-      {message.filename&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
+      {message.reply&&<ReplyQuote reply={message.reply} name={contact.name} locate={locate}/>}
+      {media}
+      {message.privacyNotice?<PrivacyNotice value={text}/>:replyBody(message.reply,
+        start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>)}
+      {message.filename&&!media&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
       {children}
@@ -852,6 +916,8 @@ function Message({contact,message, keyword, translation, demo, direct, continued
         {outgoing&&<Receipt delivery={message.delivery}/>}
       </time>}
     </div>
+    {react&&reacting&&<QuickReactions current={message.myReaction} close={()=>setReacting(false)}
+      choose={emoji=>{setReacting(false);react(emoji)}}/>}
     {(message.star||message.pin||message.reaction||message.myReaction||message.peerReaction)&&<small class="chat-markers">
       {message.star&&<span role="img" aria-label="已星标" title="已星标"><Star/></span>}
       {message.pin&&<span><Pin/>置顶</span>}
@@ -1165,12 +1231,18 @@ function usePinnedEnd(ref,enabled=true) {
   const bottom=useRef(true)
   useLayoutEffect(()=>{
     const pane=ref.current
-    let height=pane.clientHeight,top=pane.scrollTop
+    let height=pane.clientHeight,top=pane.scrollTop,input=-1e4
+    // One composer bar can replace another within a frame. The pane grows, the
+    // browser clamps the offset, and the pane shrinks before any event arrives.
+    // With a new height, a lower offset means reading back only after real input.
+    const touched=()=>{input=performance.now()}
+    const gestures=['wheel','touchmove','pointerdown','keydown']
+    const held=()=>pane.scrollTop>=top||pane.clientHeight!==height&&performance.now()-input>500
     const measure=()=>{
       // The new-message bar shrinks the pane. Scroll anchoring can fire a
       // scroll event before ResizeObserver and make a pinned reader look
       // 48px away from the end. Never pull back a reader scrolling up.
-      if(enabled&&bottom.current&&pane.clientHeight<height&&pane.scrollTop>=top)
+      if(enabled&&bottom.current&&pane.clientHeight<height&&held())
         pane.scrollTop=pane.scrollHeight
       height=pane.clientHeight
       top=pane.scrollTop
@@ -1180,12 +1252,16 @@ function usePinnedEnd(ref,enabled=true) {
     }
     const observer=new ResizeObserver(()=>{
       if(!enabled)return
-      if(bottom.current&&pane.scrollTop>=top)pane.scrollTop=pane.scrollHeight
+      if(bottom.current&&held())pane.scrollTop=pane.scrollHeight
       measure()
     })
     observer.observe(pane)
     pane.addEventListener('scroll',measure)
-    return ()=>{observer.disconnect();pane.removeEventListener('scroll',measure)}
+    for(const type of gestures)pane.addEventListener(type,touched,{passive:true})
+    return ()=>{
+      observer.disconnect();pane.removeEventListener('scroll',measure)
+      for(const type of gestures)pane.removeEventListener(type,touched)
+    }
   },[enabled])
   return bottom
 }
@@ -1328,6 +1404,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const pause=device?.phase==='reconnecting'?'正在重连':device?.archiveWaiting?'核对接收范围':''
   const connection=pause||(!device?'未连接':device.recovering?'正在补收':!direct&&device.autoRead?'已连接 · 自动回传已读':device.send?'已连接 · 可发送':'已连接 · 仅接收')
   const sendTicket=device?.send&&!pause?device.ticket+'/'+device.approval:''
+  // The third-party channel has no edit, revoke or reaction path.
+  const changeTicket=direct&&contact.role==='third'?'':sendTicket
   // The open thread can refresh before its inbox row. Require both to show the same recipient context.
   const canReview=!waiting&&!drafts.notice&&!failure&&!history.anchor&&!excerpt&&contact.lastId===last&&!unread&&!!contact.phone
   const replying=incoming===null
@@ -1356,13 +1434,16 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     disabled:!!(busy||tool||panel||drawer||drafts.notice||drafts.file||!replying)
   })
   const choice=bilingualActive&&!fileDraft?bilingual.choice:null
+  // Opt-in, and only for words exactly as typed to a private customer. Translations,
+  // files and anything that may already have been sent are still reviewed first.
+  const enterSends=direct&&!demo&&contact.role==='assistant'&&options.enterSends===true&&directText&&choice?.mode!=='translated'
   const outgoing=fileDraft||thirdText?draft.trim():direct?selectedText(draft,choice):''
   const tooLong=!!drafts.file&&draftLength>1024
   // An old pending send must still be reviewable, even if its caption predates the limit.
   const canPrepare=online&&!transfer&&hasReply&&canReview&&!pause&&(!tooLong||(direct?reconciling:!!history.deliveryWarning))&&
     (!direct||directReady&&!fileOpen&&(fileDraft?
       fileGrant&&!quoted&&(reconciling||!draftLength||captionApproved):!!outgoing))
-  const quote=online&&!thirdText&&!reconciling&&!history?.readOnly&&!drafts.file&&(!direct||directReady&&!busy&&!drafts.notice&&!failure)?message=>{
+  const quote=online&&!reconciling&&!history?.readOnly&&!drafts.file&&(!direct||directReady&&!busy&&!drafts.notice&&!failure)?message=>{
     setQuoted(message);setTool(null);setMulti([])
     requestAnimationFrame(()=>editor.current?.focus())
   }:null
@@ -1462,7 +1543,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       }
       const saved=!history&&quotes.get(threadId)
       let original
-      if(!thirdText&&saved&&!data.readOnly&&!data.draftFile&&saved.draft===data.draft&&saved.scope===quoteScope(data.generation)){
+      if(saved&&!data.readOnly&&!data.draftFile&&saved.draft===data.draft&&saved.scope===quoteScope(data.generation)){
         const source=page=>page.messages.find(m=>m.id===saved.id)
         original=source(data)??await request('thread',{anchor:saved.id}).then(source,()=>null)
       }
@@ -1817,8 +1898,9 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         direct?'已开启文字回复，草稿未发送。请先预览并核对。':'已开启回复，草稿未发送。点击发送或按回车直接发送。',true)
     })
   }
-  function prepareOnline() {
+  function prepareOnline(from) {
     if(!canPrepare||tool)return
+    const instant=from==='enter'&&enterSends
     const epoch=sendEpoch.current
     if(device&&!device.send)return openGrant()
     run(async()=>{
@@ -1843,47 +1925,48 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         if(direct&&preview)checkPreview(proof,preview,sender,reconciling,drafts.file)
         local.clear()
         const item={proof,preview,reason,sendTicket,approval:lease,language:choice?.language,directText}
-        if(direct||!preview||preview.unconfirmedAt||preview.repeatAt){
+        if(direct&&!instant||!preview||preview.unconfirmedAt||preview.repeatAt){
           setTool({online:item})
           held=!!lease&&!!preview
-        }else await submitReply(item)
+        }else if(direct)await deliver(item)
+        else await submitReply(item)
       }finally{
         if(!held&&approval.current===lease)cancelApproval()
       }
     })
   }
+  function approved(item,action){
+    if(!direct)return action()
+    if(!mounted.current||!canPrepare||!device?.send||item.sendTicket!==sendTicket||
+        item.approval!==approval.current||item.proof.expectedDraft!==draft||item.preview.text!==outgoing)
+      throw Error('发送授权或外发内容已改变，请重新核对。')
+    checkPreview(item.proof,item.preview,device.phone,reconciling,drafts.file)
+    return item.approval.submitPrivate({...threadRef,epoch:sendEpoch.current},action)
+  }
+  async function deliver(item,repeat){
+    try{
+      await approved(item,()=>submitReply(item,repeat))
+      if(mounted.current)setTool(null)
+    }catch(e){
+      // The bridge may have persisted the reviewed translation before the
+      // renderer lost its response. Never revert it or retry automatically.
+      if(direct&&mounted.current){
+        try{
+          const data=await request('thread')
+          if(!mounted.current)return
+          drafts.load(data.draft,data.draftFile)
+          replaceHistory(data)
+        }catch{if(mounted.current){reloadDraft.current=true;setFailure('无法核实提交结果，请先刷新会话。')}}
+      }
+      if(mounted.current)setTool({online:{...item,outcome:e.message}})
+    }finally{cancelApproval()}
+  }
   function submitOnline(verified,repeat) {
     run(async()=>{
       const item=tool.online
-      function submit(action){
-        if(!direct)return action()
-        if(!mounted.current||!canPrepare||!device?.send||item.sendTicket!==sendTicket||
-            item.approval!==approval.current||item.proof.expectedDraft!==draft||item.preview.text!==outgoing)
-          throw Error('发送授权或外发内容已改变，请重新核对。')
-        checkPreview(item.proof,item.preview,device.phone,reconciling,drafts.file)
-        return item.approval.submitPrivate({...threadRef,epoch:sendEpoch.current},action)
-      }
-      if(!item.preview.unconfirmedAt){
-        try{
-          await submit(()=>submitReply(item,repeat))
-          if(mounted.current)setTool(null)
-        }catch(e){
-          // The bridge may have persisted the reviewed translation before the
-          // renderer lost its response. Never revert it or retry automatically.
-          if(direct&&mounted.current){
-            try{
-              const data=await request('thread')
-              if(!mounted.current)return
-              drafts.load(data.draft,data.draftFile)
-              replaceHistory(data)
-            }catch{if(mounted.current){reloadDraft.current=true;setFailure('无法核实提交结果，请先刷新会话。')}}
-          }
-          if(mounted.current)setTool({online:{...item,outcome:e.message}})
-        }finally{cancelApproval()}
-        return
-      }
+      if(!item.preview.unconfirmedAt)return deliver(item,repeat)
       let result
-      try{result=await submit(()=>sendOnce(item,verified))}
+      try{result=await approved(item,()=>sendOnce(item,verified))}
       catch(e){result={error:e.message}}
       finally{cancelApproval()}
       if(!mounted.current)return
@@ -1987,7 +2070,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
         e.preventDefault()
         if(e.repeat)return
-        if(direct&&!demo)prepareOnline()
+        if(direct&&!demo)prepareOnline('enter')
         else if(!online)send(e)
         else if(device||e.ctrlKey||e.metaKey)prepareOnline()
         else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
@@ -2037,16 +2120,20 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           return <div key={message.id} data-live-id={message.id} data-outgoing={message.outgoing} data-unread-live={!!message.unreadLive} ref={located?anchor:source?quoteSource:null} class={located?'chat-anchor':source?'chat-source':null} tabIndex={located||source?-1:null}>
             {message.day!==messages[i-1]?.day && <div class="date-rule">{dayLabel(message.day)}</div>}
             <div ref={evidence?proof:null} class={evidence?'evidence':''} tabIndex={evidence?-1:null}>
-              <Message direct={direct} continued={direct&&message.day===messages[i-1]?.day&&message.outgoing===messages[i-1]?.outgoing}
+              <Message direct={direct} media={direct&&bubbleMedia(message)?
+                <BubbleMedia item={message} pinned={atBottom} {...identity} scope={fileScope}/>:null} continued={direct&&message.day===messages[i-1]?.day&&message.outgoing===messages[i-1]?.outgoing}
                 contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
                 quote={direct&&!multi.length&&message.canQuote&&quote}
+                locate={id=>showMessage(scroller.current,id)||load(id)}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
+                react={direct&&changeTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
+                  emoji=>setTool({items:[message],react:emoji}):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
                 toggle={()=>setMulti(selectedIds.includes(message.id)?selectedIds.filter(id=>id!==message.id):[...selectedIds,message.id])}
                 suggest={!thirdText && !restricted && !history.readOnly && !message.outgoing && !message.preserved && canSuggest ? ()=>setSelected(message.id) : null}>
                 {bilingualActive&&translation&&!message.translation&&!message.outgoing&&!message.filename&&
                   !message.preserved&&message.change!=='revoke'&&bilingual.bubble(message)}
-                {!multi.length&&message.filename&&fileMime(message.filename)&&<>
+                {!multi.length&&message.filename&&fileMime(message.filename)&&!(direct&&bubbleMedia(message))&&<>
                   <button class="link chat-inline" aria-expanded={previewId===message.id}
                     onClick={()=>setPreviewId(previewId===message.id?0:message.id)}>
                     <ChevronDown/>{previewId===message.id?'收起预览':'就地预览'}
@@ -2081,9 +2168,9 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         {!history?.readOnly&&!restricted&&!reconciling&&<button class="icon" disabled={!canRemove} aria-label="移除草稿附件"
           title="移除草稿附件" onClick={removeAttachment}><X/></button>}
         {online&&direct&&<small class={tooLong?'attention':''} role="status">原文说明 {draftLength} / 1024
-          {tooLong?' · 请缩短说明':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 将按文件发送':' · 不翻译'}</small>}
+          {tooLong?' · 请缩短说明':draftLength>0&&/\.(mp3|wav|ogg)$/i.test(drafts.file.filename)?' · 将按文件发送':' · 不翻译'}</small>}
         {online&&!direct&&<small class={tooLong?'attention':''} role="status">附言 {draftLength} / 1024
-          {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
+          {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav|ogg)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
       </div>}
       {history?.readOnly||restricted ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history?.deleted}
         reason={rebound?'发件账号绑定已改变，请复制保留文字并重新打开会话。':
@@ -2147,7 +2234,10 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           {fileDraft&&!thirdText&&directSender&&!fileGrant&&<button class="link direct-attach" type="button"
             disabled={!directReady||!canReview} onClick={needFileGrant}><Paperclip/>开启附件发送</button>}
           {bilingualActive&&!fileDraft&&bilingual.composer}
+          {direct&&replying&&<EmojiPicker disabled={waiting||!!drafts.notice}/>}
           {direct&&input}
+          {directSender&&!thirdText&&replying&&<VoiceNote hidden={draftLength>0||!!fileDraft||!!quoted||reconciling} ready={canSelect&&!draftLength}
+            granted={!!fileGrant} requestGrant={needFileGrant} stage={stageFiles} notify={notify}/>}
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
@@ -2162,7 +2252,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
             unread||newer||history?.anchor||excerpt?'请先阅读最新消息':
             fileDraft?(draftLength?'附件和原文说明将一起发送':'只发送附件，不附文字'):
             fileGrant&&!hasReply?'也可粘贴或拖入文件 · 最大 8 MiB':
-            '回车预览 · 核对后发送 · Shift + 回车换行'}</small>:
+            enterSends?'回车直接发送 · Shift + 回车换行':'回车预览 · 核对后发送 · Shift + 回车换行'}</small>:
           <small>{replying&&extra.block&&'拦截中文 · '}{trial?'云端临时记录，不外发':demo?'仅本地模拟':!replying?'仅本机记录来信，不外发':
             device?.send?'回车发送 · Shift + 回车换行':device?'仅接收 · 可开启发送':'未连接 · 回车不发送'}
           </small>}
@@ -2190,7 +2280,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         refresh().catch(e=>notify(e.message))
       }}
       authorized={async()=>{setExtra(await call('assistant.tools',identity));await refresh()}} close={()=>setTool(null)}/>:
-    tool?.enable?<EnableReplies direct={direct} connection={tool.enable} busy={busy} close={()=>setTool(null)} previewText={tool.previewText}
+    tool?.enable?<EnableReplies direct={direct} enterSends={contact.role==='assistant'&&options.enterSends===true} connection={tool.enable} busy={busy} close={()=>setTool(null)} previewText={tool.previewText}
       submit={enableReplies} media={direct&&!thirdText&&device?.media} requireFiles={tool.requireFiles} upgrade={tool.upgrade} error={tool.error}/>:
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>{cancelApproval();setTool(null)}}
       manage={()=>{cancelApproval();setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}>
@@ -2201,7 +2291,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       close={()=>{local.clear();setTool(null)}}/>:tool?.phrases?<PhraseManager account={contact.account} role={contact.role} close={()=>setTool(null)}
       changed={next=>setExtra(prev=>({...prev,phrases:next.phrases,assistantName:next.name}))}/>:tool&&<ChatTools managePhrases={()=>setTool({phrases:true})} names={names} {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={direct||history?.readOnly}
       textOnlyDevice={backupDevice(device)} contactsPaused={device?.archiveWaiting||device?.archiveLimited}
-      generation={history?.generation} sendTicket={direct?'':sendTicket} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
+      generation={history?.generation} sendTicket={changeTicket} directRead={direct} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
       quote={quote} fileScope={fileScope}
       historySearch={historySearch} locate={(id,select)=>{setTool(null);load(id,select)}}
       close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null}/>}
@@ -2384,7 +2474,7 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
 // Unlinked numbers have no thread or customer id. Bind the review to the
 // observed inbox head and the receiving connection. Never use the legacy
 // waiting composer's submit-on-Enter path in the direct workbench.
-function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active,device,transfers,notify,refresh,quoted,setQuoted}) {
+function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active,device,transfers,notify,refresh,quoted,setQuoted,enterSends}) {
   const {generation,draft:initial,draftFile,pendingReply,deliveryWarning}=page.composer
   const {latestPendingId,replyHead}=page
   const assistant=role==='assistant',label=privateLabel(role)
@@ -2411,6 +2501,8 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     file&&!device.media?'本次连接未开启媒体附件。':''
   const ready=active&&!locked&&!issue&&!drafts.notice
   const canSubmit=ready&&!!(draft.trim()||file)
+  const directText=!file&&!deliveryWarning&&!pendingReply
+  const instant=assistant&&enterSends&&directText
   const context=useMemo(()=>({}),[account,phone,generation,latestPendingId,replyHead,active,latest,
     page.unread,pendingReply,deliveryWarning,device?.ticket,device?.approval,device?.phone,device?.media,
     sender,draft,file?.token,quoted?.id,!!drafts.notice])
@@ -2493,7 +2585,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
       window.dispatchEvent(new Event('nexus-inbox-draft'))
     })
   }
-  function prepare(){
+  function prepare(from){
     if(tool||!canSubmit)return
     run(async at=>{
       if(!device.send||file&&!filesAllowed)return enable(at,!!file)
@@ -2504,7 +2596,9 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
       if(!live.current)return
       lease.check({...ref,epoch:epoch.current})
       checkPreview(proof,preview,device.phone,pendingReply,file)
-      setTool({epoch:at,online:{proof,preview,approval:lease,directText:!file&&!deliveryWarning&&!pendingReply}})
+      const item={proof,preview,approval:lease,directText}
+      if(from==='enter'&&instant&&!preview.unconfirmedAt&&!preview.repeatAt)return deliver(at,item)
+      setTool({epoch:at,online:item})
     })
   }
   function authorize(files){
@@ -2533,26 +2627,26 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     const timer=setTimeout(()=>{setGrant(null);notify('授权尚未同步，请核对连接。')},grant.expires-Date.now())
     return ()=>clearTimeout(timer)
   },[context,grant,device?.send,busy])
+  async function deliver(at,item,verified,repeat){
+    if(!device.send||item.approval!==approval.current||item.proof.connection!==device.ticket||
+        item.proof.approval!==device.approval||item.proof.expectedDraft!==draft)
+      throw Error('发送授权或草稿已改变，请重新核对。')
+    checkPreview(item.proof,item.preview,device.phone,pendingReply,file)
+    try{
+      await item.approval.submitPrivate({...ref,epoch:at},async()=>{
+        if(!item.preview.unconfirmedAt)return transfers.submit(item,repeat)
+        const result=await sendOnce(item,verified)
+        if(result.phase!=='resolved')throw Error('核对结果未能保存。')
+        await reload()
+        notify('已登记手机核对结果，没有发送消息。',true)
+      })
+    }catch(error){
+      if(live.current)try{await reload()}catch{setFailure(true)}
+      throw error
+    }finally{if(live.current)close()}
+  }
   function submit(verified,repeat){
-    run(async at=>{
-      const item=tool.online
-      if(!device.send||item.approval!==approval.current||item.proof.connection!==device.ticket||
-          item.proof.approval!==device.approval||item.proof.expectedDraft!==draft)
-        throw Error('发送授权或草稿已改变，请重新核对。')
-      checkPreview(item.proof,item.preview,device.phone,pendingReply,file)
-      try{
-        await item.approval.submitPrivate({...ref,epoch:at},async()=>{
-          if(!item.preview.unconfirmedAt)return transfers.submit(item,repeat)
-          const result=await sendOnce(item,verified)
-          if(result.phase!=='resolved')throw Error('核对结果未能保存。')
-          await reload()
-          notify('已登记手机核对结果，没有发送消息。',true)
-        })
-      }catch(error){
-        if(live.current)try{await reload()}catch{setFailure(true)}
-        throw error
-      }finally{if(live.current)close()}
-    })
+    run(at=>deliver(at,tool.online,verified,repeat))
   }
   return <>
     <form class="compose" data-direct="" onSubmit={e=>e.preventDefault()} {...fileDrop(assistant&&ready&&!file&&!quoted&&!pendingReply,attachment)}>
@@ -2577,18 +2671,22 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
           <button type="button" class="icon direct-attach" aria-label="添加附件" title="添加附件"
             disabled={!ready||!!file||!!quoted||pendingReply} onClick={()=>attachment()}><Paperclip/></button>
         </>}
+        <EmojiPicker disabled={locked||!sender||failure||pendingReply}/>
         <textarea aria-label="回复草稿" data-chat-draft="" rows="1" maxLength={16000} placeholder="输入文字消息"
           value={draft} readOnly={locked||!sender||failure||pendingReply} onBlur={flush}
           onPaste={assistant?pasteFiles(attachment):undefined}
           onInput={e=>drafts.type(e.currentTarget.value)} onKeyDown={e=>{
             if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
               e.preventDefault()
-              if(!e.repeat&&!grant)prepare()
+              if(!e.repeat&&!grant)prepare('enter')
             }
           }}/>
+        {assistant&&<VoiceNote hidden={!!draft.trim()||!!file||!!quoted||!!pendingReply} ready={ready&&!draft.trim()&&!file&&!quoted&&!pendingReply&&!tool}
+          granted={!!filesAllowed} requestGrant={()=>attachment()} stage={attachment} notify={notify}/>}
         <small role="status" class={!issue&&!grant&&device?.send&&!pendingReply?'direct-keys':''}>
           {issue||(grant?'正在核对发送授权…':!device.send?'仅接收 · 可开启本次文字回复':
-          pendingReply?'仅登记手机核对结果，不会重新发送':'回车预览 · 核对后发送 · Shift + 回车换行')}</small>
+          pendingReply?'仅登记手机核对结果，不会重新发送':
+          instant?'回车直接发送 · Shift + 回车换行':'回车预览 · 核对后发送 · Shift + 回车换行')}</small>
         <button class="btn primary" type="button" aria-label="在线发送" aria-keyshortcuts="Enter Control+Enter Meta+Enter"
           data-round={device?.send&&!pendingReply?'':null} disabled={!canSubmit||!!grant} onClick={prepare}>
           <Send/><span>{!device?.send?'开启回复':pendingReply?'核对上次发送':'预览发送'}</span>
@@ -2597,14 +2695,17 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     </form>
     {drafts.dialog}
     {tool?.file?<Modal title={tool.file.filename} close={close}><Attachment waiting={identity} expectedFile={tool.file.token}/></Modal>:
-      tool?.enable?<EnableReplies direct connection={tool.enable} busy={busy} close={close}
+      tool?.enable?<EnableReplies direct enterSends={assistant&&enterSends} connection={tool.enable} busy={busy} close={close}
       media={tool.files} requireFiles={tool.files} upgrade={tool.files&&device?.send}
       previewText={!tool.files&&!deliveryWarning&&!pendingReply} submit={authorize}/>:
-      tool?.online&&<OnlineSend item={tool.online} busy={busy} close={close} submit={submit}/>}
+      tool?.online&&<OnlineSend item={tool.online} busy={busy} close={close} submit={submit}>
+        {file&&tool.online.preview?.fileToken===file.token&&fileMime(file.filename)&&
+          <Attachment waiting={identity} expectedFile={file.token} review/>}
+      </OnlineSend>}
   </>
 }
 
-function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct}) {
+function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct,enterSends}) {
   const frame=useChatWindow()
   const online=!demo&&!trial&&connections.rows.find(r=>r.role===role&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
@@ -2769,17 +2870,26 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     <div class="messages" ref={scroller} inert={!!page?.loading} aria-busy={!!page?.loading}>
       {page?.total>offset+pendingSize&&<button class="link older" onClick={()=>move(pendingSize)}>更早的消息</button>}
       {page?.rows?.map((row,index)=>{
-        const author=<span class="live-author">{row.outgoing?'我 · '+privateLabel(role)+' '+account:'对方 · '+phone}</span>
+        const author=<span class="live-author" data-quiet={direct?'':null}>{row.outgoing?'我 · '+privateLabel(role)+' '+account:'对方 · '+phone}</span>
         const day=row.stamp.slice(0,10)
+        const quotable=(compose||canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile
+        const quoteRow=()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}
         const time=<time title={row.stamp}>{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
-          {(compose||localRead&&canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}}>引用回复</button>}</time>
+          {!direct&&quotable&&<button class="link" onClick={quoteRow}>引用回复</button>}</time>
+        const media=direct&&bubbleMedia(row)
         return <>{direct&&day!==page.rows[index-1]?.stamp.slice(0,10)&&<div class="date-rule">{dayLabel(day)}</div>}
           <div key={row.id} data-live-id={row.id} data-outgoing={row.outgoing} data-unread-live={!!row.unread} class={'message'+(row.outgoing?' outgoing':'')}>
             {!direct&&author}
+            {direct&&quotable&&<span class="direct-actions">
+              <button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={quoteRow}><Undo/></button>
+            </span>}
             <div class={direct?'direct-bubble':null}>{direct&&author}
-              {row.filename&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
-              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?row.body:null}{direct&&time}
+              {row.reply&&<ReplyQuote reply={row.reply} name={phone}
+                locate={id=>showMessage(scroller.current,id)||notify('原消息不在当前页，请点「更早的消息」查找。')}/>}
+              {media&&<BubbleMedia item={row} pinned={bottom} waiting={{account,phone}}/>}
+              {row.filename&&!media&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
+              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,row.body):null}{direct&&time}
             </div>{!direct&&time}
           </div></>
       })}
@@ -2800,7 +2910,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     </div>:
     page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
     canReply?<DirectWaitingReply key={page.composer.generation} active={active&&!preview&&!review}
-      {...{role,account,phone,lastPendingId,page,latest,device,transfers,notify,refresh,quoted,setQuoted}}/>:
+      {...{role,account,phone,lastPendingId,page,latest,device,transfers,notify,refresh,quoted,setQuoted,enterSends}}/>:
     direct?<div class="direct-pending">
       {thirdText?<ReadOnlyDraft reason={page.composer.draftFile?'三方私聊仅支持文字回复，无法发送含附件的草稿。':
         '暂不可回复。请核对号码归属，并确认此三方账号已收到对方来信。'} draft={page.composer.draft}/>:
@@ -3423,6 +3533,7 @@ function ChatInbox(props) {
     chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>}
     {syncOpen&&active&&<SyncCenter sends={syncOpen==='sends'} connections={props.connections} notify={props.notify} close={()=>setSyncOpen(false)}
       setup={props.direct?target=>{setSyncOpen(false);connect(target)}:null}
+      enterSends={options.enterSends===true} setEnterSends={enabled=>configure({enterSends:enabled})}
       desktopAlerts={!!options.notifications}
       setDesktopAlerts={props.webAdmin?.state?.connected&&!props.webAdmin.state.graceEnded?null:enabled=>configure({notifications:enabled})}
       openThread={(id,messageId,customerId,account)=>{
@@ -3493,7 +3604,7 @@ function ChatInbox(props) {
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
-    {unlinked&&unlinked.role===role&&!paused?<WaitingThread positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&unlinked.role===role&&!paused?<WaitingThread enterSends={options.enterSends===true} positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
       current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator||!!connecting||!!syncOpen||!!login} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
@@ -3567,14 +3678,14 @@ const pasteFiles=stage=>e=>{
   stage(e.clipboardData.files)
 }
 
-const fileTypes='.png,.jpg,.jpeg,.webp,.mp3,.wav,.mp4,.pdf,.txt,.xlsx'
+const fileTypes='.png,.jpg,.jpeg,.webp,.mp3,.wav,.ogg,.mp4,.pdf,.txt,.xlsx'
 async function attachmentData(file) {
   if(!file?.size||file.size>8388608)throw Error('请选择不超过 8 MiB 的非空附件。')
   if(!fileTypes.split(',').some(ext=>file.name.toLowerCase().endsWith(ext)))throw Error('支持的附件格式：'+fileTypes)
   return {filename:file.name,data:await fileBase64(file)}
 }
 
-function Attachment({threadId,id,expectedFile,customerId,account,scope,content,inline,room,waiting,review}) {
+function Attachment({threadId,id,expectedFile,customerId,account,scope,content,inline,pinned,room,waiting,review}) {
   const [file,setFile]=useState(null)
   const [error,setError]=useState('')
   const [zoom,setZoom]=useState(false)
@@ -3585,6 +3696,11 @@ function Attachment({threadId,id,expectedFile,customerId,account,scope,content,i
     // Keep a growing preview visible unless the reader scrolled away.
     const pane=el.closest('.messages')
     const size=new ResizeObserver(()=>{
+      // A picture that loads by itself may only extend the end being followed.
+      if(pinned){
+        if(pinned.current)pane.scrollTop=pane.scrollHeight
+        return
+      }
       const box=pane.getBoundingClientRect(),rect=el.getBoundingClientRect()
       if(rect.top>=box.top&&rect.top<=box.bottom+12&&rect.bottom>box.bottom)
         pane.scrollTop+=Math.min(rect.top-box.top,rect.bottom-box.bottom+8)
@@ -3626,9 +3742,11 @@ function Attachment({threadId,id,expectedFile,customerId,account,scope,content,i
         {file.mime==='video/mp4'&&<video class="chat-image" controls playsInline preload="metadata" aria-label={file.filename} src={file.url}/>}
         {file.preview&&<pre class="chat-file-preview">{file.preview}</pre>}
       </>}
-      {!content&&!review&&(!inline||room)&&<button class="link" onClick={()=>downloadFile(file.filename,file.blob,file.mime)}>{trial?'导出附件':'导出本机附件'}</button>}
+      {!content&&!review&&(!inline||room)&&!(pinned&&file.mime.startsWith('image'))&&<button class="link" onClick={()=>downloadFile(file.filename,file.blob,file.mime)}>{trial?'导出附件':'导出本机附件'}</button>}
     </div>
-    {zoom&&<Photo title={file.filename} alt={file.filename} src={file.url} close={()=>setZoom(false)}/>}
+    {zoom&&<Photo title={file.filename} alt={file.filename} src={file.url} close={()=>setZoom(false)}>
+      {pinned&&<button class="link" onClick={()=>downloadFile(file.filename,file.blob,file.mime)}>导出本机附件</button>}
+    </Photo>}
   </>
 }
 
@@ -3731,8 +3849,25 @@ function ChatSearch({threadId,forward,pick,targets=[],role,account,attachment,me
 }
 
 const reactionLabels={'👍':'赞','❤️':'爱心','😂':'大笑','😮':'惊讶','😢':'难过','🙏':'感谢','👏':'鼓掌'}
+const onlineReactions=['👍','❤️','😂','😮','😢','🙏']
+// Opens below the bubble, in the flow, so a short pane can never clip it.
+// A choice only opens the preview. Nothing is sent from here.
+function QuickReactions({current,choose,close}){
+  const box=useRef()
+  useLayoutEffect(()=>{
+    box.current.scrollIntoView({block:'nearest'})
+    box.current.querySelector('button').focus({preventScroll:true})
+  },[])
+  return <div ref={box} class="quick-reactions" role="group" aria-label="选择回应"
+    onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close()}}}>
+    {onlineReactions.map(emoji=><button type="button" key={emoji} aria-pressed={current===emoji}
+      aria-label={(current===emoji?'移除回应 ':'回应 ')+reactionLabels[emoji]} title={current===emoji?'移除回应':reactionLabels[emoji]}
+      onClick={()=>choose(current===emoji?'':emoji)}>{emoji}</button>)}
+  </div>
+}
+
 function ReactionPicker({online=false,current,busy,choose}){
-  const items=online?['👍','❤️','😂','😮','😢','🙏']:['👍','❤️','👏','🙏']
+  const items=online?onlineReactions:['👍','❤️','👏','🙏']
   return <div class="chat-reactions" role="group" aria-label={online?'在线回应':'仅本机可见的回应'}>
     <small>{online?'在线回应':'仅本机可见'}</small>
     {items.map(emoji=><button key={emoji} aria-label={reactionLabels[emoji]} title={reactionLabels[emoji]}
@@ -3741,7 +3876,7 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
-function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names}) {
+function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names}) {
   const {threadId,account,id:customerId,role='assistant'}=contact
   const label=privateLabel(role)
   const third=role==='third'
@@ -3806,6 +3941,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
       show('confirmChange')
     })
   }
+  useEffect(()=>{if(tool.react!=null)prepareChange('react',tool.react)},[])
   function confirmChange(){
     run(async()=>{
       setError('')
@@ -3869,7 +4005,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   const heading={onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
   return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!changing||!busy)close()}} wide={tab==='history'}>
     <div class="as-form chat-actions" ref={toolsPane}>
-      {readOnly?<small>{quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
+      {readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
         {Object.entries({home:'常用工具',history:'查找历史',phrases:'常用语和附件',status:third?'接收状态':'接收与翻译状态'}).map(([key,label])=>
           <button key={key} class="link" aria-pressed={key===tab} onClick={()=>show(key)}>{label}</button>)}
       </div>}
@@ -3975,22 +4111,22 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
           </>}
         </div>
         {!readOnly&&transferIssue&&<p>{transferIssue}</p>}
-        {!readOnly&&!cleared&&message&&<>
+        {(!readOnly||directRead)&&!cleared&&message&&<>
           {!textOnlyDevice&&remote?.react&&!remote.pending&&<ReactionPicker online current={remote.myReaction} busy={busy} choose={v=>prepareChange('react',v)}/>}
-          <ReactionPicker current={message.reaction} busy={busy} choose={v=>change('reaction',v)}/>
+          {!readOnly&&<ReactionPicker current={message.reaction} busy={busy} choose={v=>change('reaction',v)}/>}
         </>}
-        {!readOnly&&<div class="chat-record-tools">
+        {(!readOnly||directRead&&(remote?.pending||remote?.edit||remote?.revoke))&&<div class="chat-record-tools">
           {remote&&(remote.pending?
             <button class="attention" onClick={()=>show('verifyChange')}><CircleAlert/>核对上次变更</button>:<>
-              {remote.read&&<button disabled={busy||!sendTicket} onClick={()=>prepareChange('read')}><DoubleCheck/>回传已读</button>}
+              {remote.read&&!directRead&&<button disabled={busy||!sendTicket} onClick={()=>prepareChange('read')}><DoubleCheck/>回传已读</button>}
               {!textOnlyDevice&&remote.edit&&<button disabled={busy} onClick={()=>show('onlineEdit',message.text)}><Pencil/>在线编辑</button>}
               {!textOnlyDevice&&remote.revoke&&<button disabled={busy} onClick={()=>prepareChange('revoke')}><Undo/>在线撤回</button>}
             </>)}
-          {access==='local'&&message&&<>
+          {!readOnly&&access==='local'&&message&&<>
             {!message.filename&&<button onClick={()=>show('edit',message.text)}>编辑回复</button>}
             <button onClick={()=>show('recall')}>本机撤回</button>
           </>}
-          {access==='evidence'?<small>已用于资料核对或业务记录，原文受保护。</small>:
+          {readOnly?null:access==='evidence'?<small>已用于资料核对或业务记录，原文受保护。</small>:
             cleared?<small>所选消息已清理，请重新选择。</small>:
             access&&!remote?.pending&&<button class="attention" onClick={()=>show('delete')}>本机删除</button>}
         </div>}
@@ -4197,7 +4333,7 @@ function RoomDesk({direct,unifiedList,emptyFeed,thirdLink,positions,id,roomAncho
         <small>{boxNames[role]} · {account}</small></div>
       <dl>
         <dt>接收状态</dt><dd>{!seat.enabled?'已停用':row?.watching.includes(id)?pending||'接收中':'仅本机'}</dd>
-        <dt>发送权限</dt><dd>{direct?(row?.textRooms?.includes(id)?'已授权本群文字回复':'当前只读'):seat.enabled&&row?.watching.includes(id)&&row.send&&!pending?'已授权':'仅本地记录'}</dd>
+        <dt>发送权限</dt><dd>{direct?(row?.fileRooms?.includes(id)?'已授权本群文字和附件':row?.textRooms?.includes(id)?'已授权本群文字回复':'当前只读'):seat.enabled&&row?.watching.includes(id)&&row.send&&!pending?'已授权':'仅本地记录'}</dd>
       </dl>
       {!privateChat&&members?.id===id&&members.rows.length>0&&<details class="room-speakers" open>
         <summary>本页发言成员 · {members.rows.length}</summary>
@@ -4230,6 +4366,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     showMembers({id,rows:[...names].sort((a,b)=>b[1]-a[1])})
   },[page,id,role,hideInfo])
   const located=useRef(),search=useRef(),enter=useRef(false)
+  const [searching,setSearching]=useState(false)
+  useLayoutEffect(()=>{if(searching)search.current?.focus()},[searching])
   const {incoming,sender,setIncoming}=useIncoming(notes,{role,account,id})
   const [busy,setBusy]=useState(false)
   const box=useRef()
@@ -4240,7 +4378,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   const deferred=pendingUnread!=null
   const [updates,sync]=useState(0)
   const watching=row?.watching.includes(id)
-  const picker=useRef(),editor=useRef()
+  const picker=useRef(),pictures=useRef(),editor=useRef()
   const [quoted,setQuoted]=useState(null)
   const quoteKey='room:'+id
   const directSeat=direct&&(role==='support'||role==='vip')
@@ -4248,11 +4386,18 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     row.catalogReady&&row.generation===page?.generation&&page?.enabled&&page.jid&&row.phone?
     {ticket:row.ticket,generation:row.generation,approval:row.approval,expectedSender:row.phone,id,jid:page.jid,title:page.title}:null
   const textGrant=!!textProof&&row.textRooms?.includes(id)
+  // One open reaction bar and one change dialog for the whole room.
+  const [reacting,setReacting]=useState(0)
+  const [changing,setChanging]=useState(null)
+  useEffect(()=>{if(!textGrant)setReacting(0)},[textGrant])
   const draftProof=useRef(null)
   if(textGrant)draftProof.current=textProof
   const ticket=directSeat?(textGrant?row.ticket:null):watching&&row.send&&enabled&&page?.enabled?row.ticket:null
   const [selection,select]=useState(null)
-  const fileGrant=!direct&&watching&&row.send&&row.sendFiles?row.ticket:null
+  const fileGrant=directSeat?(textGrant&&row.fileRooms?.includes(id)?row.ticket:null):
+    !direct&&watching&&row.send&&row.sendFiles?row.ticket:null
+  const [access,setAccess]=useState(false)
+  useEffect(()=>{if(!textGrant||fileGrant)setAccess(false)},[textGrant,fileGrant])
   const attachment=fileGrant&&selection?.ticket===fileGrant?selection.file:null
   useEffect(()=>{
     if(selection&&selection.ticket!==fileGrant)select(null)
@@ -4311,7 +4456,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     if(e.key==='Escape'&&(results||hasFilter)){
       e.preventDefault()
       if(results)setView(results)
-      else {show();search.current.focus()}
+      else {show();search.current?.focus()}
     }else if(hasFilter&&field&&e.key==='Enter'){
       e.preventDefault()
       if(!current)enter.current=true
@@ -4323,7 +4468,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       const down=e.key==='ArrowDown'
       const index=field?(down?0:buttons.length-1):buttons.indexOf(e.target)+(down?1:-1)
       const target=buttons[index]||search.current
-      target.focus()
+      target?.focus()
     }
   }
   const hiddenUnread=latest&&page.unread>pending.length
@@ -4364,7 +4509,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         }
         drafts.load(r.draft)
         const saved=quotes.get(quoteKey)
-        if(!directSeat&&saved&&watching&&saved.message.ticket===row.ticket&&saved.draft===r.draft)setQuoted(saved.message)
+        if(saved&&watching&&(!directSeat||row.textRooms?.includes(id))&&saved.message.ticket===row.ticket&&
+            saved.draft===r.draft)setQuoted(saved.message)
       }
       defer(null);setPage({...r,view})
     }).catch(e=>{
@@ -4432,12 +4578,16 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     } catch(e){notify(e.message)} finally{setBusy(false)}
   }
   const text=incoming??drafts.draft
-  const withCaption=!!attachment&&!!selection.caption
+  // The direct composer shows one message: the file with the text below it.
+  const withCaption=!!attachment&&(directSeat?!!text.trim():!!selection.caption)
   const caption=withCaption?text.trim():''
   const invalidCaption=withCaption&&(!caption||caption.length>1024)
-  const canAttach=!!fileGrant&&canSend&&incoming===null&&!busy&&!attachment&&!quoted
+  const canSelect=(directSeat?textGrant:!!fileGrant)&&canSend&&incoming===null&&!busy&&!attachment&&!quoted
+  const canAttach=!!fileGrant&&canSelect
   async function stageFiles(files){
-    if(!files.length||!fileGrant||busy)return
+    if(!files.length||busy)return
+    if(directSeat&&canSelect&&!fileGrant)return setAccess(true)
+    if(!fileGrant)return
     if(quoted)return notify('请先取消在线引用，再添加附件。')
     if(attachment)return notify('请先移除现有群附件。')
     if(!canAttach)return notify('请先回到最新会话的回复草稿。')
@@ -4530,9 +4680,85 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     } catch(e){ notify(e.message) } finally {setBusy(false)}
   }
   const older=current&&!unreadOnly&&page.more&&<button class="link older" onClick={()=>show(query,offset+50,false,view.pinned,true)}>更早的消息</button>
+  function pickedFile(e){
+    stageFiles(e.currentTarget.files)
+    e.currentTarget.value=''
+  }
+  const editorField=rows=><textarea ref={editor} data-chat-draft={incoming===null?'':null} aria-label={incoming===null?'回复草稿':'来信原文'}
+    placeholder={directSeat?'输入消息':incoming===null?'输入回复草稿':'录入来信原文'} rows={rows} value={text} maxLength={16000} readOnly={busy} aria-invalid={invalidCaption}
+    onKeyDown={e=>{
+      if(e.key!=='Enter'||e.defaultPrevented||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return
+      if(incoming!==null||role==='third'||!page.jid)return
+      e.preventDefault()
+      if(e.repeat)return
+      if(!canSend)return notify('当前群聊暂不可发送，草稿已保留。')
+      prepare()
+    }}
+    onInput={e=>type(e.currentTarget.value)} onBlur={drafts.flush}
+    onPaste={(fileGrant||directSeat)&&incoming===null?pasteFiles(stageFiles):null}/>
+  // The same bubble as a private chat, with a name for each member.
+  function roomBubble(m,i,all){
+    const previous=all[i-1],day=m.time.slice(0,10)
+    const newDay=day!==previous?.time.slice(0,10)
+    const find=page.view.query
+    const media=bubbleMedia(m)
+    const idle=!!ticket&&!backfill.active
+    const react=idle&&textGrant&&m.canReact,mine=ownReaction(m.reactions,account)
+    const modify=(change,text='')=>{setReacting(0);setChanging({message:m,change,text,previous:mine})}
+    return <Fragment key={m.id}>
+      {newDay&&<div class="date-rule">{dayLabel(day)}</div>}
+      <div data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread}
+        data-continued={!newDay&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
+        class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
+        ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
+        {idle&&(m.canQuote&&!attachment||react)&&<span class="direct-actions">
+          {m.canQuote&&!attachment&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
+          {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting===m.id} disabled={busy}
+            onClick={()=>setReacting(reacting===m.id?0:m.id)}><Smile/></button>}
+          {react&&m.canEdit&&<button type="button" class="icon" title="编辑消息" aria-label="编辑消息" disabled={busy} onClick={()=>modify('edit')}><Pencil/></button>}
+          {react&&m.canRevoke&&<button type="button" class="icon" title="为全群撤回" aria-label="撤回消息" disabled={busy} onClick={()=>modify('revoke')}><Recall/></button>}
+        </span>}
+        <div class="direct-bubble">
+          {m.author&&!m.outgoing?<button class="live-author member-author" data-tone={senderTone(m.sender)} title={'查看客户档案 · '+m.sender}
+            onClick={()=>go('customers',{customerId:m.author.id})}>
+            {m.author.hasPhoto?<RowPortrait member key={m.author.id+'/'+m.author.version} contact={m.author}/>:
+              <Avatar contact={{...m.author,avatar:avatarUrl(m.author.avatar)}}/>}
+            <span>{highlight(m.author.name||m.sender,find)}</span>{m.author.name&&m.author.name!==m.sender&&<small>{highlight(m.sender,find)}</small>}
+          </button>:<span class="live-author" data-quiet={m.outgoing||role==='third'?'':null} data-tone={m.outgoing?null:senderTone(m.sender)}>
+            {m.outgoing?'我 · '+account:highlight(m.sender||'未核实成员',find)}</span>}
+          {m.reply&&<ReplyQuote reply={m.reply} name={m.reply.sender} tone={senderTone(m.reply.sender||'')}
+            locate={id=>showMessage(box.current,id)||locate(id)}/>}
+          {m.filename&&(media?<BubbleMedia item={m} pinned={atBottom} room={request}/>:
+            <button class="chat-attachment" aria-expanded={preview===m.id} onClick={()=>setPreview(preview===m.id?0:m.id)}>
+              <FileLabel item={m} query={find}/><ChevronDown/>
+            </button>)}
+          {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
+          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,highlight(messageBody(m),find))}
+          <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
+            {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
+        </div>
+        {react&&reacting===m.id&&<QuickReactions current={mine} close={()=>setReacting(0)} choose={emoji=>modify('react',emoji)}/>}
+        <RoomReactions message={m} account={account}/>
+        {(find||page.view.kind)&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}
+        {!trial&&enabled&&page.enabled&&m.canMarkReply&&<GroupReplyActions {...{role,account,id,notify}}
+          message={m} generation={page.generation} disabled={busy||!current}
+          refresh={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
+      </div>
+    </Fragment>
+  }
+  const tools=<>
+    {role!=='third'&&page&&<SeatHistory {...{role,account,id,notify}} name={page.name} readOnly={!enabled||!page.enabled}
+      done={()=>{show();refresh()}}/>}
+    <label class="find"><Search/><SearchInput inputRef={search} class="room-find" type="search" aria-label="查找历史消息" aria-keyshortcuts="Control+F Meta+F"
+      placeholder="查找历史消息" maxLength={240} value={query} title="Ctrl+F 查找发言人或原文，↑↓ 选择，Enter 查看上下文"
+      onCompositionStart={()=>enter.current=false} onBlur={()=>enter.current=false} onInput={e=>{enter.current=false;show(e.currentTarget.value,0,false,false,true)}}/></label>
+    <select class="control room-category" aria-label="历史类别" value={categoryKey} onChange={e=>chooseCategory(e.currentTarget.value)}>
+      {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+    </select>
+  </>
   const unread=liveUnread??pendingUnread??page?.unread
   const badge=unread>0&&<span role="status">{unread} 条未读</span>
-  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={navigate} {...fileDrop(canAttach,stageFiles)}>
+  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={navigate} {...fileDrop(canSelect,stageFiles)}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
@@ -4541,16 +4767,13 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         <h2 title={page?.title}>{page?.title||page?.name}</h2>
       </>}<span class="status">{account} · #{id}</span>{frame.control}
       {hideInfo&&<button class="icon room-info-toggle" aria-label="展开会话资料" onClick={()=>collapseInfo(false)}><Users/></button>}
-      {role!=='third'&&page&&<SeatHistory {...{role,account,id,notify}} name={page.name} readOnly={!enabled||!page.enabled}
-        done={()=>{show();refresh()}}/>}
-      <label class="find"><Search/><SearchInput inputRef={search} class="room-find" type="search" aria-label="查找历史消息" aria-keyshortcuts="Control+F Meta+F"
-        placeholder="查找历史消息" maxLength={240} value={query} title="Ctrl+F 查找发言人或原文，↑↓ 选择，Enter 查看上下文"
-        onCompositionStart={()=>enter.current=false} onBlur={()=>enter.current=false} onInput={e=>{enter.current=false;show(e.currentTarget.value,0,false,false,true)}}/></label>
-      <select class="control room-category" aria-label="历史类别" value={categoryKey} onChange={e=>chooseCategory(e.currentTarget.value)}>
-        {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
-      </select></header>
+      {direct?<button class="icon chat-find" aria-label="查找当前会话" title="查找当前会话 · Ctrl+F" aria-keyshortcuts="Control+F Meta+F"
+        aria-expanded={searching} onClick={()=>{if(searching&&(hasFilter||results))show();setSearching(!searching)}}><Search/></button>:tools}</header>
+    {direct&&searching&&<div class="chat-pending-search">{tools}</div>}
     {role!=='third'&&!trial&&enabled&&page?.enabled&&page.jid&&<SeatStatus key={row?.ticket} {...{row,page,id,watching,directory,manage,notify}} backfill={!busy&&backfill.start}/>}
     {backfill.dialog}
+    {changing&&<RoomChange key={changing.message.id+changing.change} target={changing} proof={textGrant?textProof:null} row={row}
+      notify={notify} close={()=>setChanging(null)} changed={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
     {backfill.link}
     {hiddenUnread&&readableRoom&&<button type="button" class="link seat-unread" onClick={()=>show('',0,true)}>按接收顺序查看 {page.unread} 条未读</button>}
     {!!pending.length&&!hiddenUnread&&latest&&watching&&!!(row?.autoRead||row?.phoneRead)&&<ReadingGuide pane={box}/>}
@@ -4564,7 +4787,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     </div>}
     <div class="messages" ref={box} aria-busy={!current} inert={!current}>
       {latest&&older}
-      {page?.messages.map(m=><div key={m.id} data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread} class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
+      {direct?page?.messages.map(roomBubble):page?.messages.map(m=><div key={m.id} data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread} class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
         {m.author&&!m.outgoing?<button class="live-author member-author" title={'查看客户档案 · '+m.sender}
           onClick={()=>go('customers',{customerId:m.author.id})}>
@@ -4572,7 +4795,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
             <Avatar contact={{...m.author,avatar:avatarUrl(m.author.avatar)}}/>}
           <span>{m.author.name||m.sender}</span>{m.author.name&&m.author.name!==m.sender&&<small>{m.sender}</small>}
         </button>:<span class="live-author">{m.outgoing?'我 · '+account:'对方 · '+(m.sender||'未核实成员')}</span>}
-        <div class={direct?'direct-bubble':null}>
+        <div>
           {m.filename&&<button class="chat-attachment" aria-expanded={preview===m.id}
             onClick={()=>setPreview(preview===m.id?0:m.id)}>
             <FileLabel item={m} query={page.view.query}/><ChevronDown/>
@@ -4580,7 +4803,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
           {m.privacyNotice?<PrivacyNotice value={m.text}/>:highlight(messageBody(m),page.view.query)}
           {preview===m.id&&<Attachment room={request} id={m.id} inline/>}
         </div>
-        {!directSeat&&ticket&&m.canQuote&&!attachment&&incoming===null&&!backfill.active&&<button class="icon bubble-tools"
+        {ticket&&m.canQuote&&!attachment&&incoming===null&&!backfill.active&&<button class="icon bubble-tools"
           title="在线引用回复" aria-label="在线引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
         <time>{highlight(m.sender,page.view.query)} · {m.time}{m.outgoing&&m.delivery&&<strong class="seat-delivery"><Receipt delivery={m.delivery}/></strong>}
           {(page.view.query||page.view.kind)&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}</time>
@@ -4602,24 +4825,41 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       locate={()=>setView({query:'',anchor:quoted.id,pinned:true})}
       cancel={()=>{setQuoted(null);editor.current.focus()}}/>}
     {page && (textProof&&!textGrant?<SeatStatus key={[row.ticket,row.approval,id,page.jid,page.title].join('/')}
-      row={row} page={page} textProof={textProof} notify={notify}/>:page.enabled && (enabled||textGrant) ? <form class="compose" onSubmit={record}>
+      row={row} page={page} textProof={textProof} notify={notify}/>:page.enabled && (enabled||textGrant) ? <form class="compose" onSubmit={record} data-direct={directSeat?'':null}>
       {ticket&&incoming===null&&<SendRoute from={account} to={(page.title||page.name)+' · #'+id}/>}
       {local.statusLine(record)}
       {page.deliveryWarning&&<div class="seat-warning" role="status">{page.deliveryWarning}</div>}
       {incoming===null&&drafts.copies()}
       {incoming===null && drafts.notice}
       {incoming!==null&&role!=='third'&&<input class="control" placeholder="群内发言人" value={sender} maxLength={120} required onInput={e=>setIncoming(incoming,e.currentTarget.value)}/>}
-      <textarea ref={editor} data-chat-draft={incoming===null?'':null} aria-label={incoming===null?'回复草稿':'来信原文'}
-        placeholder={incoming===null?'输入回复草稿':'录入来信原文'} rows={3} value={text} maxLength={16000} readOnly={busy} aria-invalid={invalidCaption}
-        onKeyDown={e=>{
-          if(e.key!=='Enter'||e.defaultPrevented||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return
-          if(incoming!==null||role==='third'||!page.jid)return
-          e.preventDefault()
-          if(e.repeat)return
-          if(!canSend)return notify('当前群聊暂不可发送，草稿已保留。')
-          prepare()
-        }}
-        onInput={e=>type(e.currentTarget.value)} onBlur={drafts.flush} onPaste={fileGrant&&incoming===null?pasteFiles(stageFiles):null}/>
+      {directSeat&&attachment&&<div class="chat-draft-attachment" data-direct="">
+        <FileLabel item={attachment}/>
+        <button type="button" class="icon" aria-label="移除群附件" title="移除群附件" disabled={busy} onClick={()=>select(null)}><X/></button>
+        <small role="status" class={invalidCaption?'attention':''}>{caption?'说明 '+caption.length+' / 1024'+
+          (caption.length>1024?' · 请缩短说明':/\.(mp3|wav|ogg)$/i.test(attachment.filename)?' · 音频将作为文件发送':''):'只发送附件 · 可在下方输入说明'}</small>
+      </div>}
+      {directSeat?<footer class="chat-reply-actions">
+        {fileGrant&&<>
+          <input type="file" hidden ref={picker} accept={fileTypes} aria-label="选择群附件" onChange={pickedFile}/>
+          <input type="file" hidden ref={pictures} accept=".png,.jpg,.jpeg,.webp" aria-label="选择群图片" onChange={pickedFile}/>
+          <button type="button" class="link direct-attach" aria-label="添加群图片" title="选择 PNG、JPG 或 WebP 图片，最大 8 MiB"
+            disabled={!canSelect} onClick={()=>pictures.current.click()}><ImageIcon/></button>
+        </>}
+        <button type="button" class="link direct-attach" aria-label="添加群附件" disabled={!canSelect}
+          title={!fileGrant?'授权在此群发送图片和文件':page.needsFileReview?'重新选择原文件以核对上次附件':'选择、粘贴或拖入附件，最大 8 MiB。切换会话后需重选。'}
+          onClick={()=>fileGrant?picker.current.click():setAccess(true)}><Paperclip/></button>
+        <EmojiPicker disabled={busy}/>
+        {editorField(1)}
+        <VoiceNote hidden={!!text.trim()||!!attachment||!!quoted} ready={canSelect&&!text.trim()}
+          granted={!!fileGrant} requestGrant={()=>setAccess(true)} stage={stageFiles} notify={notify}/>
+        <small role="status" class={canSend&&!page.deliveryWarning?'direct-keys':''}>{canSend?'回车预览 · 确认后发送至全群':'请返回最新消息再发送'}</small>
+        <button class="btn primary" type="button" data-round={page.needsReview||page.deliveryWarning?null:''}
+          aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送" disabled={busy||!canSend||invalidCaption||!attachment&&!text.trim()}
+          title={latest?'以 '+account+' 发送至 '+page.title:'请先返回最新记录'} onClick={prepare}>
+          <Send/><span>{page.needsReview?'核对上次发送':page.deliveryWarning?'重新发送':'预览发送'}</span>
+        </button>
+      </footer>:<>
+      {editorField(3)}
       {fileGrant&&!quoted&&incoming===null&&<input type="file" hidden ref={picker} accept={fileTypes} aria-label="选择群附件"
         onChange={e=>{stageFiles(e.currentTarget.files);e.currentTarget.value=''}}/>}
       {attachment?<div class="seat-file">
@@ -4628,7 +4868,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
           <label class="seat-caption"><input type="checkbox" checked={withCaption} disabled={busy}
             onChange={e=>select({...selection,caption:e.currentTarget.checked})}/>将回复草稿作为附件说明</label>
           <small role="status" class={invalidCaption?'seat-caption-error':''}>{!withCaption?'仅发送附件，保留文字草稿。':
-            !caption?'请在上方输入说明。':caption.length+' / 1024 字'+(caption.length>1024?'，请缩短说明。':/\.(mp3|wav)$/i.test(attachment.filename)?' · 音频将作为文件发送':'')}</small>
+            !caption?'请在上方输入说明。':caption.length+' / 1024 字'+(caption.length>1024?'，请缩短说明。':/\.(mp3|wav|ogg)$/i.test(attachment.filename)?' · 音频将作为文件发送':'')}</small>
         </div>
         <button type="button" class="icon" aria-label="移除群附件" disabled={busy} onClick={()=>select(null)}><X/></button>
         <button type="button" class="btn chat-send" disabled={busy||!canSend||invalidCaption} aria-label="发送附件" title={latest?'发送附件至 '+page.title:'请先返回最新记录'} onClick={prepare}>{page.needsFileReview?'核对上次附件':'发送附件'}</button>
@@ -4647,8 +4887,10 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
           <Send/>{page.needsFileReview?'发送':page.needsReview?'核对上次发送':page.deliveryWarning?'重新发送':'发送'}
         </button>}
       </div>}
+      </>}
     </form>:<ReadOnlyDraft draft={drafts.draft} incoming={incoming} deleted={deleted}
-      reason={direct?(role==='third'?'三方历史当前只读，可查找和复制消息。':'仅在线设备直连且正在接收的群可开启文字回复。'):null}/>)}
+      reason={direct?(role==='third'?'三方历史当前只读，可查找和复制消息。':'仅在线设备直连且正在接收的群可开启回复。'):null}/>)}
+    {access&&textProof&&<RoomReplyAccess files {...{row,page,notify}} proof={textProof} close={()=>setAccess(false)}/>}
     {review&&active&&review.row.ticket===row?.ticket&&<SeatSend {...{busy,submit}} item={review} close={()=>setReview(null)}>
       {review.proof.file&&!/\.(pdf|xlsx)$/i.test(review.proof.file.filename)&&<Attachment content={review.proof.file}/>}
     </SeatSend>}
@@ -4712,103 +4954,6 @@ function ChatCategories({customerId,afterChange}) {
     </button>)}</div>
     <input placeholder="新名单名称" maxLength={80} value={name} onInput={e=>setName(e.currentTarget.value)}/>
     <button class="btn" disabled={!name.trim()} onClick={()=>change(null)}>创建并加入名单</button>
-    {error&&<p role="alert">{error}</p>}
-  </>
-}
-
-// Decode the host's recording into the same mono WAV format on both desktop hosts.
-async function voiceFile(chunks) {
-  const rate=16000
-  const audio=await new OfflineAudioContext(1,1,rate).decodeAudioData(await new Blob(chunks).arrayBuffer())
-  const samples=audio.getChannelData(0).subarray(0,rate*240)
-  if(!samples.length||samples.length*2+44>8388608) throw new Error('invalid recording')
-  const wave=new DataView(new ArrayBuffer(44+samples.length*2))
-  function label(at,s){for(let i=0;i<s.length;i++)wave.setUint8(at+i,s.charCodeAt(i))}
-  label(0,'RIFF');wave.setUint32(4,wave.byteLength-8,true);label(8,'WAVEfmt ')
-  wave.setUint32(16,16,true);wave.setUint16(20,1,true);wave.setUint16(22,1,true)
-  wave.setUint32(24,rate,true);wave.setUint32(28,rate*2,true);wave.setUint16(32,2,true);wave.setUint16(34,16,true)
-  label(36,'data');wave.setUint32(40,samples.length*2,true)
-  for(let i=0;i<samples.length;i++)wave.setInt16(44+i*2,Math.max(-1,Math.min(1,samples[i]))*32767,true)
-  return new File([wave],'voice-'+Date.now()+'.wav',{type:'audio/wav'})
-}
-
-function Voice({save,stage,busy,online}) {
-  const active=useRef(null)
-  const [state,setState]=useState('')
-  const [seconds,setSeconds]=useState(0)
-  const [error,setError]=useState('')
-  function stop(discard=false) {
-    const current=active.current
-    if(!current)return
-    clearInterval(current.timer)
-    if(discard){
-      active.current=null
-      if(current.url)URL.revokeObjectURL(current.url)
-      setState('');setSeconds(0)
-    } else setState('准备试听')
-    if(current.recorder?.state==='recording')current.recorder.stop()
-    current.stream?.getTracks().forEach(track=>track.stop())
-  }
-  useLayoutEffect(()=>{
-    const discard=()=>stop(true)
-    const hidden=()=>{if(document.hidden)discard()}
-    window.addEventListener('nexus-lock',discard)
-    document.addEventListener('visibilitychange',hidden)
-    return ()=>{
-      window.removeEventListener('nexus-lock',discard)
-      document.removeEventListener('visibilitychange',hidden)
-      discard()
-    }
-  },[])
-  async function start(e) {
-    if(!e.isTrusted||active.current)return
-    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder||!window.OfflineAudioContext)
-      return setError('当前窗口不支持录音。请返回并选择 MP3 或 WAV 文件。')
-    const current=active.current={}
-    setError('');setState('等待麦克风授权')
-    try {
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}})
-      if(active.current!==current){stream.getTracks().forEach(t=>t.stop());return}
-      current.stream=stream
-      const recorder=current.recorder=new MediaRecorder(stream,{audioBitsPerSecond:48000})
-      const chunks=[]
-      recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-      recorder.onerror=()=>{if(active.current===current){stop(true);setError('录音中断，请重试。')}}
-      recorder.onstop=async()=>{
-        if(active.current!==current)return
-        clearInterval(current.timer);stream.getTracks().forEach(t=>t.stop())
-        try {
-          const file=await voiceFile(chunks)
-          if(active.current!==current)return
-          current.file=file;current.url=URL.createObjectURL(file);setState('试听')
-        } catch {if(active.current===current){stop(true);setError('录音为空、过长或无法播放，请重新录制。')}}
-      }
-      recorder.start()
-      setState('录音中')
-      const started=Date.now()
-      current.timer=setInterval(()=>{
-        const elapsed=Math.floor((Date.now()-started)/1000)
-        setSeconds(elapsed)
-        if(elapsed>=240)stop()
-      },500)
-    } catch {
-      if(active.current===current){stop(true);setError('没有获得麦克风权限或设备不可用。可返回并选择音频文件。')}
-    }
-  }
-  return <>
-    <h3>录制本机语音</h3>
-    <p>点「开始录音」才会请求麦克风。每段最多 4 分钟、8 MiB。「确认保存录音」只记录在本机。</p>
-    {stage&&online&&<small>要发语音，请将录音加入回复草稿并留空正文。开启媒体和发送权限后，先核对收件人，再点「发送」直接发出。</small>}
-    {!state?<button class="btn primary" data-nexus-record="true" onClick={start}>开始录音</button>:<>
-      <p role="status">{state} · {seconds} 秒</p>
-      {state==='试听'&&<audio controls src={active.current.url}/>}
-      <div class="form-actions">
-        <button class="btn" disabled={busy} onClick={()=>stop(true)}>丢弃录音</button>
-        {state==='录音中'&&<button class="btn primary" onClick={()=>stop()}>停止录音</button>}
-        {state==='试听'&&stage&&<button class="btn" disabled={busy} onClick={()=>stage(active.current.file)}>加入当前回复草稿</button>}
-        {state==='试听'&&<button class="btn primary" disabled={busy} onClick={()=>save(active.current.file)}>确认保存录音</button>}
-      </div>
-    </>}
     {error&&<p role="alert">{error}</p>}
   </>
 }

@@ -822,7 +822,7 @@ public static partial class Workspace
                 SELECT m.id,m.body,m.translation,m.outgoing,m.stamp,coalesce(m.id=r.answer,0),
                     coalesce(a.star,0),coalesce(a.pin,0),coalesce(a.reaction,''),coalesce(a.filename,''),d.phase,d.ack,
                     {QuoteExternal},p.phone,coalesce(ch.kind,''),coalesce(ch.preserved,0),{ReactionFields},
-                    EXISTS(SELECT 1 FROM wa_waiting_unread u WHERE u.pending=p.id)
+                    EXISTS(SELECT 1 FROM wa_waiting_unread u WHERE u.pending=p.id),{MessageReplies.Thread}
                 """;
             const string sql = fields+"\n"+"""
                 FROM ws_message m LEFT JOIN as_meta a ON a.message=m.id
@@ -837,7 +837,7 @@ public static partial class Workspace
                 id = r.GetInt32(0), text = r.GetString(1), translation = r.GetString(2),
                 outgoing = r.GetBoolean(3), time = r.GetString(4)[11..], day = r.GetString(4)[..10],
                 evidence = r.GetBoolean(5), star=r.GetBoolean(6), pin=r.GetBoolean(7),
-                myReaction=r.GetString(16), peerReaction=r.GetString(17),unreadLive=r.GetBoolean(18),
+                myReaction=r.GetString(16), peerReaction=r.GetString(17),unreadLive=r.GetBoolean(18),reply=MessageReplies.Read(r,19),
                 reaction=r.GetString(8), filename=r.GetString(9), change=r.GetString(14), preserved=r.GetBoolean(15),
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(1)),
                 canQuote=!r.IsDBNull(12) && r.GetString(9)=="" && !DeviceImport.PrivacyNotice(r.GetString(1)) &&

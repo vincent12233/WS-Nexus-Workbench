@@ -166,6 +166,36 @@ internal static class SeatOnlineChecks
         SeatOnline.Finish(db,sending,"sent",new(sent.Id,sent.At,1));
         Check(DraftValue()=="" && Save([sent with {Ack=2}])==(0,1,0) && View().GetProperty("messages").EnumerateArray()
             .Single(m=>m.Text("text")=="正常发送").Text("delivery")=="已送达","已确认成功清空同一草稿并跟进回执");
+        // Changes follow the same exclusions as messages, and a recall removes the stored file too.
+        bool Change(string key,string kind,string who=sender,string text="",long at=now,bool admin=false,string phone="")
+        {
+            using var tx=db.BeginTransaction();
+            bool saved=SeatChanges.Apply(new ModuleDb(db,tx),id,jid,new(key,who==account,who,kind,text,at,admin,phone));
+            tx.Commit();
+            return saved;
+        }
+        JsonElement Shown(long row)=>View().GetProperty("messages").EnumerateArray().Single(m=>m.Int("id")==row);
+        Save([In("C",now+1)]);
+        long changed=sql.Id("SELECT message FROM seat_seen WHERE room=$p0 AND external=$p1",id,"false_"+jid+"_C");
+        Check(!Change("C","react","+910000000002","👍") && Change("C","react",text:"👍",at:now*1000) &&
+            !Change("C","react",text:"🙏",at:now*1000-1) && Shown(changed).GetProperty("reactions").GetArrayLength()==1,
+            "排除成员与较早的回应不生效");
+        sql.Exec("INSERT INTO crm_excluded(phone,reason) VALUES($p0,'测试')",sender);
+        Check(Shown(changed).GetProperty("reactions").GetArrayLength()==0 && !Change("C","revoke"),"后来排除的成员回应随即隐藏");
+        sql.Exec("DELETE FROM crm_excluded WHERE phone=$p0",sender);
+        Check(!Change("C","edit",account,"冒名") && !Change("C","revoke","+910000000008") && !Change("none","revoke") &&
+            Change("C","edit",text:"改后",at:now+2) && !Change("C","edit",text:"旧改动",at:now+2) &&
+            Save([In("C",now+1)],now)==(0,1,0) && Shown(changed).Text("text")=="改后","只有原发言人可改，重收原文不覆盖");
+        sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,'x.txt',x'00')",changed);
+        Check(!Change("C","edit","777777777@lid","附件说明",now+3,phone:"+910000000008") &&
+            !Change("C","edit","777777777@lid","附件说明",now+3,phone:sender),"匿名标识须对应原发言号码，附件不可编辑");
+        Save([new("false_"+jid+"_D","[附件] y.txt",false,now+1,sender)]);
+        Check(!Change("D","revoke","777777777@lid",phone:"+910000000002") && !Change("D","revoke","777777777@lid") &&
+            Change("D","revoke","777777777@lid",phone:sender),"匿名标识以核实号码撤回自己的附件");
+        Check(Change("C","revoke","+910000000008",admin:true) &&
+            !Change("C","edit",text:"复活",at:now+9) && Shown(changed).Text("text")==SeatChanges.Revoked &&
+            sql.Id("SELECT (SELECT count(*) FROM seat_media WHERE message=$p0)+(SELECT count(*) FROM seat_reaction WHERE message=$p0)",changed)==0,
+            "撤回清除正文、附件和回应且不可恢复");
         Draft("撤权前草稿");
         approved=Preview();
         Account(new {code=account,role,operation="revoke",revision=1,confirm=true});

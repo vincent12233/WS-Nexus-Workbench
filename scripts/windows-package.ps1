@@ -41,7 +41,8 @@ try {
     # Verify the official archive before extraction. Device.targets pins both extracted files.
     python -X utf8 next/Device/prepare-node.py $NodeArchive $node
     $uninstaller = Join-Path $build 'Nexus.Uninstall.exe'
-    $version = ([xml](Get-Content next/Directory.Build.props -Raw)).Project.PropertyGroup.Version
+    . "$PSScriptRoot/stable-release.ps1"
+    $version = Get-StableVersion
     $revision = git rev-parse HEAD
     @"
 using System.Reflection;
@@ -81,7 +82,6 @@ using System.Reflection;
     # original workstation. The unsigned rehearsal executable never enters dist or a release.
     $rehearseInstaller = $false
     if (!$signed -and $env:GITHUB_ACTIONS -ceq 'true') {
-        . "$PSScriptRoot/stable-release.ps1"
         $rehearseInstaller = (Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64'
     }
     if ($rehearseInstaller) {

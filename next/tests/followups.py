@@ -77,6 +77,8 @@ def run(context, directory, restart=False):
         expect(tasks.locator(".bz-calendar")).to_be_visible()
         expect(tasks.locator(".bz-calendar [data-today=true]")).to_be_enabled()
         tasks.locator(".bz-calendar [data-today=true]").click()
+        # The month's cards stay until the selected day arrives.
+        expect(tasks.locator(".bz-calendar .bz-task-card")).to_have_count(1)
         expect(tasks.locator(".bz-calendar .bz-task-card")).to_contain_text("下次复查资料")
         click("列表", tasks)
         click("今日", tasks)

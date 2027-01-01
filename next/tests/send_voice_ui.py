@@ -62,7 +62,7 @@ def check(context, home, mock):
         assert not mock.posts
         record()
         click("加入当前回复草稿")
-        expect(chat.locator(".chat-pending-file")).to_contain_text(".wav")
+        expect(chat.locator(".chat-pending-file")).to_contain_text(".ogg")
         draft = chat.get_by_label("回复草稿", exact=True)
         draft.fill("sample")
         expect(chat.locator(".chat-draft-attachment")).to_contain_text("按文档发送")
@@ -79,9 +79,9 @@ def check(context, home, mock):
         expect(chat.locator(".person")).to_contain_text("我：")
         assert len(mock.posts) == 1
         path, body = mock.posts[0]
-        assert path == "/api/sendVoice" and body["convert"] is True and body["file"]["mimetype"] == "audio/wav"
+        assert path == "/api/sendVoice" and body["convert"] is True and body["file"]["mimetype"] == "audio/ogg; codecs=opus"
         data = b64decode(body["file"]["data"])
-        assert data.startswith(b"RIFF") and data[8:12] == b"WAVE" and 44 < len(data) <= 8388608
+        assert data.startswith(b"OggS") and data[28:36] == b"OpusHead" and 200 < len(data) <= 8388608
         expect(chat.locator(".chat-pending-file")).to_have_count(0)
         original = chat.locator(".message").filter(has_text="Earlier text")
         original.get_by_label("消息操作").click()
@@ -116,4 +116,4 @@ if __name__ == "__main__":
         check(browser.new_context(offline=True, permissions=["microphone"], viewport={"width": 1366, "height": 824}),
               home, mock)
         browser.close()
-    print("PASS synthetic microphone, WAV preview, offline record and one-click voice reply over loopback")
+    print("PASS synthetic microphone, voice preview, offline record and one-click voice reply over loopback")

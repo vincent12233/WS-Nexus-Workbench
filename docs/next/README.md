@@ -6,7 +6,7 @@
 
 本次连接已授权时，核对发件账号和接收方后，点「发送」或按 Enter 直接提交普通回复，Shift + Enter 换行。遇到疑似重复的私聊消息或上次发送结果不明时，仍需核对，三方私聊仅在本机记录。已有 v13 资料库无需迁移。
 
-参见[操作手册](../../next/README.md#消息工作台操作说明)、[未读计数测试](../../next/tests/live_counts.py)、[四栏交互测试](../../next/tests/live_inbox.py)和 [Windows 签名与安装说明](../../next/Windows/README.md#检查下载包)。可下载版本以 [GitHub 正式发布页](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)为准。
+参见[操作手册](../../next/README.md#消息工作台操作说明)、[未读计数测试](../../next/tests/live_counts.py)、[四栏交互测试](../../next/tests/live_inbox.py)和 [Windows 签名与安装说明](../../next/Windows/README.md#检查下载包)。可下载版本以 [GitHub 正式发布页](https://github.com/vincent12233/WS-Nexus-Workbench/releases/latest)为准。
 
 ## 历史开发记录
 

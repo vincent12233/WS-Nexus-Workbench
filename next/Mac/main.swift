@@ -18,7 +18,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private var draining = false
     private var failed = false
     private var exports: [ObjectIdentifier: (file: URL, target: URL, replace: Bool)] = [:]
-    private let exportTypes = ["csv","tsv","txt","json","vcf","xlsx","png","jpg","jpeg","webp","wav","mp3","pdf","wsbackup","wsnx"]
+    private let exportTypes = ["csv","tsv","txt","json","vcf","xlsx","png","jpg","jpeg","webp","wav","mp3","ogg","pdf","wsbackup","wsnx"]
     private var statusItem: NSStatusItem?
     private var picker: NSSavePanel?
     private var unlocked = false

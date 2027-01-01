@@ -25,9 +25,9 @@ internal sealed partial class DeviceImport
     {
         if(!jobs.TryGetValue(args.Text("ticket",40),out var job) || job.Role is not ("support" or "vip") ||
            job.Account!=args.Text("account",30) || job.Role!=args.Text("role",20) ||
-           args.Flag("sendFiles") || args.Flag("autoRead") || args.Int("quoteId")!=0 ||
-           args.TryGetProperty("file",out _) || args.TryGetProperty("data",out _) ||
-           args.TryGetProperty("filename",out _))throw Changed();
+           args.Flag("sendFiles") && action!="seat.enableText" || args.Flag("autoRead") ||
+           action is "seat.enableText" or "assistant.room" or "seat.changePrepare" or "seat.changeStart" && (args.Int("quoteId")!=0 || args.TryGetProperty("file",out _)) ||
+           args.TryGetProperty("data",out _) || args.TryGetProperty("filename",out _))throw Changed();
         job.CheckAccess(db);
         job.RequireRoomText(db,args,action=="seat.enableText");
         if(action=="seat.enableText")
@@ -36,6 +36,7 @@ internal sealed partial class DeviceImport
             return job.Progress();
         }
         if(action=="assistant.room")return Assistant.Run(db,action,args);
+        if(action is "seat.changePrepare" or "seat.changeStart")return RoomChange(db,job,action,args);
         return SeatAction(db,action,args,workbenchText:true);
     }
 
@@ -103,6 +104,8 @@ internal sealed partial class DeviceImport
             // This subscription is replaced on reconnect or a new watch. Its grant
             // never enters a saved receive plan or the account-wide send switch.
             public (string Ticket,int Approval,string Connection)? TextGrant;
+            // An explicit extension of TextGrant. It has no meaning once that lapses.
+            public bool FileGrant;
             public SeatOnline.Link? Link;
             public readonly PageScan Pages=new();
             public int Position;
@@ -284,7 +287,9 @@ internal sealed partial class DeviceImport
         bool HasRoomText(Subscription grant)=>grant.TextGrant!=null && RoomOnline(grant) &&
             grant.TextGrant==(Ticket,ApprovalVersion,rooms!.Connection);
 
-        int[] GrantedTextRooms()=>rooms?.Watching.Values.Where(HasRoomText).Select(g=>g.Id).ToArray()??[];
+        bool HasRoomFiles(Subscription grant)=>grant.FileGrant && HasRoomText(grant);
+
+        int[] GrantedRooms(Func<Subscription,bool> allowed)=>rooms?.Watching.Values.Where(allowed).Select(g=>g.Id).ToArray()??[];
 
         internal WorkbenchCapabilities RoomTextStatus(SqliteConnection db,JsonElement chat,bool restarting)
         {
@@ -295,7 +300,8 @@ internal sealed partial class DeviceImport
                 chat.Text("jid",64,link.Jid)!=link.Jid)throw Changed();
             string reason=restarting?DirectWorkbench.Restart:!HasRoomText(grant)?"请先为本群开启文字回复。":
                 Sending!=null?"此账号正在发送，请稍候。":"";
-            return new("direct",DirectClient.Primary,reason==""?[]:[reason],CanReceive:true,CanSend:reason=="");
+            return new("direct",DirectClient.Primary,reason==""?[]:[reason],CanReceive:true,CanSend:reason=="",
+                CanSendFiles:reason=="" && HasRoomFiles(grant),CanQuote:reason=="");
         }
 
         public void RequireRoomText(SqliteConnection db,JsonElement args,bool enable)
@@ -310,12 +316,21 @@ internal sealed partial class DeviceImport
             if(link.Jid!=grant.Group.group || link.Title!=grant.Group.title)throw Changed();
             if(enable)
             {
-                if(!args.Flag("confirm") || Sending!=null || HasRoomText(grant))throw Changed();
-                sql.Log("授权逐条发送群文字",Account+" · 群 #"+grant.Id+" · 当前在线连接");
+                bool files=args.Flag("sendFiles");
+                if(!args.Flag("confirm") || Sending!=null || (files?HasRoomFiles(grant):HasRoomText(grant)))throw Changed();
+                sql.Log(files?"授权逐条发送群文字和附件":"授权逐条发送群文字",Account+" · 群 #"+grant.Id+" · 当前在线连接");
                 // Lock cancelled the old sender. Renew only the cancellation
                 // source here, never the account-wide text or file grant.
                 if(cancelSend.IsCancellationRequested){cancelSend.Dispose();cancelSend=new();}
                 grant.TextGrant=(Ticket,approval,state.Connection);
+                bool changed=files || grant.FileGrant;
+                grant.FileGrant=files;
+                if(changed)
+                {
+                    // A prepared text approval must not survive a wider grant.
+                    state.Approval="";
+                    SetDeviceWatches(state);
+                }
                 return;
             }
             if(!HasRoomText(grant))throw new InvalidOperationException("请先为当前连接的这个群开启文字回复。");
@@ -333,7 +348,8 @@ internal sealed partial class DeviceImport
                 workbenchText && (version!=args.Int("approval",-1) || !HasRoomText(grant)) ||
                 begin && (state.ApprovedVersion!=version || state.Approval=="" || state.Approval!=args.Text("operation",32)))throw Changed();
             state.Approval="";
-            var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",!workbenchText && sendFiles,direct!=null);
+            var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",
+                workbenchText?HasRoomFiles(grant):sendFiles,direct!=null);
             if(!begin){state.Approval=item.Operation;state.ApprovedVersion=version;}
             return item;
         }

@@ -51,7 +51,7 @@ internal static class PackageFeedChecks
         var token=new string('a',43);
         var data=zip;
         var protocol="WS-Nexus-Desktop/stable/signpath/v2";
-        var valid=string.Join('\n',protocol,"vincent12233/WS-Nexus-Desktop","531","v999.5.4",
+        var valid=string.Join('\n',protocol,"vincent12233/WS-Nexus-Workbench","531","v999.5.4",
             new string('b',40),stem+"-Setup.exe sha256:"+digest,stem+".zip sha256:"+digest,"SHA256SUMS.txt sha256:"+digest);
         byte[] Metadata(string text,bool corrupt=false)
         {
@@ -84,6 +84,18 @@ internal static class PackageFeedChecks
             Metadata(valid.Replace(".zip ",".exe ")),Metadata(valid+"\n")})
         {
             metadata=bytes;
+            await Reject<InvalidDataException>(Latest);
+        }
+        // Releases up to 0.4.3 came from the original repository, later ones only from Workbench.
+        string Proof(string repo,string version)=>valid.Replace("WS-Nexus-Workbench",repo).Replace("999.5.4",version);
+        foreach(var (repo,version) in new[]{("WS-Nexus-Desktop","0.4.3"),("WS-Nexus-Workbench","0.4.4"),("WS-Nexus-Workbench","0.5.0")})
+        {
+            metadata=Metadata(Proof(repo,version));
+            Check((await Latest()).Version==new Version(version),"发布仓库与版本对应 "+version);
+        }
+        foreach(var (repo,version) in new[]{("WS-Nexus-Workbench","0.4.3"),("WS-Nexus-Desktop","0.4.4"),("WS-Nexus-Desktop","0.5.0")})
+        {
+            metadata=Metadata(Proof(repo,version));
             await Reject<InvalidDataException>(Latest);
         }
         metadata=Metadata(valid);

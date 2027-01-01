@@ -1,5 +1,5 @@
 import {batchNumbers} from './chat-history.mjs';
-import {privateAck,privateMessage,privateText,privacyPlaceholder} from './private-chat.mjs';
+import {privateAck,privateMessage,privateText,privacyPlaceholder,replyKey} from './private-chat.mjs';
 
 const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 const authorId=jid=>typeof jid==='string' && /^(?:[1-9]\d{6,14}@s\.whatsapp\.net|\d{1,22}@lid)$/.test(jid);
@@ -60,7 +60,8 @@ export function groupText(item,desktop,ownMember){
     // The SDK can merge another device's send status into its echo. Only a
     // confirmed member receipt can advance a group beyond server acceptance.
     const ack=desktop && fromMe?privateAck(item):undefined;
-    return {id,author,body,at,outgoing:!!fromMe,...signals,...(ack!==undefined && {ack:Math.min(ack,1)})};
+    const replyTo=desktop && replyKey(item,message,jid=>jid===item.key.remoteJid);
+    return {id,author,body,at,outgoing:!!fromMe,...signals,...replyTo && {replyTo},...(ack!==undefined && {ack:Math.min(ack,1)})};
 }
 
 // The SDK cache may still be cold on a new socket. A slow local read must
@@ -85,6 +86,7 @@ function mergeReplay(previous,row){
         previous.ack=best<2 && (previous.ack===-1 || row.ack===-1)?-1:best;
     }
     if(row.mentionsMe)previous.mentionsMe=true;
+    if(row.replyTo)previous.replyTo??=row.replyTo;
     if(row.quotedOwnId)previous.quotedOwnId??=row.quotedOwnId;
     if(row.reactions?.length){
         const latest=new Map(previous.reactions?.map(r=>[r.mine,r]));
@@ -208,7 +210,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                     if(pending!==job || !granted(job))return finish(job,'unavailable');
                     const parsed=privateText(original,peer,job.lid);
                     if(!parsed || parsed.body.length>16000 || parsed.body.includes('\0'))continue;
-                    row={id:parsed.key,body:parsed.body,at:parsed.at,outgoing:parsed.outgoing,ack:parsed.ack,reactions:parsed.reactions};
+                    row={id:parsed.key,body:parsed.body,at:parsed.at,outgoing:parsed.outgoing,ack:parsed.ack,reactions:parsed.reactions,replyTo:parsed.replyTo};
                 }
                 if(!row || row.at>job.anchor.at || !permitted(job,key,row.at))continue;
                 // A replay must not consume a slot and hide the recovery boundary.

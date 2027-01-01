@@ -46,7 +46,8 @@ def seed(call):
     reject("重新核对", file=FILE)
     reject("重新核对", sourceFile=dict(file, generation=99))
     reject("附件说明", value="x" * 1025)
-    reject("不支持", sourceFile=dict(file, filename="test.ogg"))
+    reject("不支持", sourceFile=dict(file, filename="test.unsupported"))
+    reject("原消息", sourceFile=dict(file, filename="test.ogg"))
     for change in (dict(version=2), dict(lastId=0), dict(id=1), dict(filename="other.txt")):
         reject("原消息", sourceFile=file | change)
     for number, reason in (("12025550101", "会话已变化"), ("12025550105", "原消息")):
