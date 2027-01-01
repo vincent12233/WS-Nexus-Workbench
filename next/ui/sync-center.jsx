@@ -345,10 +345,11 @@ function MessagePreferences(){
     </div>)
 }
 
-export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup,desktopAlerts,setDesktopAlerts}){
+export function SyncCenter({connections,close,go,notify,inspect,connect,openThread,sends=false,setup,desktopAlerts,setDesktopAlerts,enterSends,setEnterSends}){
   const [advanced,expand]=useState(sends||!setup)
   const [reviewAccount,review]=useState(null)
   const [savingAlerts,saveAlerts]=useState(false)
+  const [savingEnter,saveEnter]=useState(false)
   const [snapshot,update]=useState(null)
   const [filter,choose]=useState(sends?'sends':'all')
   const withFailures=filter==='sends'
@@ -407,6 +408,16 @@ export function SyncCenter({connections,close,go,notify,inspect,connect,openThre
     return <Modal title="消息设置" close={close}>
     <section class="wa-settings">
       {window.nexusWorkbenchMode==='direct'&&<MessagePreferences/>}
+      {window.nexusWorkbenchMode==='direct'&&<div class="wa-setting-row">
+        <small id="wa-enter">仅助理私聊文字 · 发出前不再核对</small>
+        <label>回车直接发送<input type="checkbox" role="switch" aria-describedby="wa-enter" checked={enterSends} disabled={savingEnter}
+          onChange={async e=>{
+            const input=e.currentTarget
+            saveEnter(true)
+            try{if(!await setEnterSends(input.checked))input.checked=enterSends}
+            finally{saveEnter(false)}
+          }}/></label>
+      </div>}
       <div class="wa-setting-row">
         <small>{setDesktopAlerts?'提醒新消息和跟进，隐藏聊天内容':'由管理后台统一设置'}</small>
         <label>桌面通知<input type="checkbox" role="switch" checked={desktopAlerts} disabled={savingAlerts||!setDesktopAlerts}

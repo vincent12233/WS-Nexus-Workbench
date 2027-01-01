@@ -1418,6 +1418,9 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     disabled:!!(busy||tool||panel||drawer||drafts.notice||drafts.file||!replying)
   })
   const choice=bilingualActive&&!fileDraft?bilingual.choice:null
+  // Opt-in, and only for words exactly as typed to a private customer. Translations,
+  // files and anything that may already have been sent are still reviewed first.
+  const enterSends=direct&&!demo&&contact.role==='assistant'&&options.enterSends===true&&directText&&choice?.mode!=='translated'
   const outgoing=fileDraft||thirdText?draft.trim():direct?selectedText(draft,choice):''
   const tooLong=!!drafts.file&&draftLength>1024
   // An old pending send must still be reviewable, even if its caption predates the limit.
@@ -1879,8 +1882,9 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         direct?'已开启文字回复，草稿未发送。请先预览并核对。':'已开启回复，草稿未发送。点击发送或按回车直接发送。',true)
     })
   }
-  function prepareOnline() {
+  function prepareOnline(from) {
     if(!canPrepare||tool)return
+    const instant=from==='enter'&&enterSends
     const epoch=sendEpoch.current
     if(device&&!device.send)return openGrant()
     run(async()=>{
@@ -1905,47 +1909,48 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         if(direct&&preview)checkPreview(proof,preview,sender,reconciling,drafts.file)
         local.clear()
         const item={proof,preview,reason,sendTicket,approval:lease,language:choice?.language,directText}
-        if(direct||!preview||preview.unconfirmedAt||preview.repeatAt){
+        if(direct&&!instant||!preview||preview.unconfirmedAt||preview.repeatAt){
           setTool({online:item})
           held=!!lease&&!!preview
-        }else await submitReply(item)
+        }else if(direct)await deliver(item)
+        else await submitReply(item)
       }finally{
         if(!held&&approval.current===lease)cancelApproval()
       }
     })
   }
+  function approved(item,action){
+    if(!direct)return action()
+    if(!mounted.current||!canPrepare||!device?.send||item.sendTicket!==sendTicket||
+        item.approval!==approval.current||item.proof.expectedDraft!==draft||item.preview.text!==outgoing)
+      throw Error('发送授权或外发内容已改变，请重新核对。')
+    checkPreview(item.proof,item.preview,device.phone,reconciling,drafts.file)
+    return item.approval.submitPrivate({...threadRef,epoch:sendEpoch.current},action)
+  }
+  async function deliver(item,repeat){
+    try{
+      await approved(item,()=>submitReply(item,repeat))
+      if(mounted.current)setTool(null)
+    }catch(e){
+      // The bridge may have persisted the reviewed translation before the
+      // renderer lost its response. Never revert it or retry automatically.
+      if(direct&&mounted.current){
+        try{
+          const data=await request('thread')
+          if(!mounted.current)return
+          drafts.load(data.draft,data.draftFile)
+          replaceHistory(data)
+        }catch{if(mounted.current){reloadDraft.current=true;setFailure('无法核实提交结果，请先刷新会话。')}}
+      }
+      if(mounted.current)setTool({online:{...item,outcome:e.message}})
+    }finally{cancelApproval()}
+  }
   function submitOnline(verified,repeat) {
     run(async()=>{
       const item=tool.online
-      function submit(action){
-        if(!direct)return action()
-        if(!mounted.current||!canPrepare||!device?.send||item.sendTicket!==sendTicket||
-            item.approval!==approval.current||item.proof.expectedDraft!==draft||item.preview.text!==outgoing)
-          throw Error('发送授权或外发内容已改变，请重新核对。')
-        checkPreview(item.proof,item.preview,device.phone,reconciling,drafts.file)
-        return item.approval.submitPrivate({...threadRef,epoch:sendEpoch.current},action)
-      }
-      if(!item.preview.unconfirmedAt){
-        try{
-          await submit(()=>submitReply(item,repeat))
-          if(mounted.current)setTool(null)
-        }catch(e){
-          // The bridge may have persisted the reviewed translation before the
-          // renderer lost its response. Never revert it or retry automatically.
-          if(direct&&mounted.current){
-            try{
-              const data=await request('thread')
-              if(!mounted.current)return
-              drafts.load(data.draft,data.draftFile)
-              replaceHistory(data)
-            }catch{if(mounted.current){reloadDraft.current=true;setFailure('无法核实提交结果，请先刷新会话。')}}
-          }
-          if(mounted.current)setTool({online:{...item,outcome:e.message}})
-        }finally{cancelApproval()}
-        return
-      }
+      if(!item.preview.unconfirmedAt)return deliver(item,repeat)
       let result
-      try{result=await submit(()=>sendOnce(item,verified))}
+      try{result=await approved(item,()=>sendOnce(item,verified))}
       catch(e){result={error:e.message}}
       finally{cancelApproval()}
       if(!mounted.current)return
@@ -2049,7 +2054,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       if(e.key==='Enter'&&!e.defaultPrevented&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
         e.preventDefault()
         if(e.repeat)return
-        if(direct&&!demo)prepareOnline()
+        if(direct&&!demo)prepareOnline('enter')
         else if(!online)send(e)
         else if(device||e.ctrlKey||e.metaKey)prepareOnline()
         else notify('未连接，草稿已保留。如需仅在本机记录，请点击「记录回复」。')
@@ -2229,7 +2234,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
             unread||newer||history?.anchor||excerpt?'请先阅读最新消息':
             fileDraft?(draftLength?'附件和原文说明将一起发送':'只发送附件，不附文字'):
             fileGrant&&!hasReply?'也可粘贴或拖入文件 · 最大 8 MiB':
-            '回车预览 · 核对后发送 · Shift + 回车换行'}</small>:
+            enterSends?'回车直接发送 · Shift + 回车换行':'回车预览 · 核对后发送 · Shift + 回车换行'}</small>:
           <small>{replying&&extra.block&&'拦截中文 · '}{trial?'云端临时记录，不外发':demo?'仅本地模拟':!replying?'仅本机记录来信，不外发':
             device?.send?'回车发送 · Shift + 回车换行':device?'仅接收 · 可开启发送':'未连接 · 回车不发送'}
           </small>}
@@ -2451,7 +2456,7 @@ function WaitingComposer({role,account,phone,lastPendingId,directoryGeneration,p
 // Unlinked numbers have no thread or customer id. Bind the review to the
 // observed inbox head and the receiving connection. Never use the legacy
 // waiting composer's submit-on-Enter path in the direct workbench.
-function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active,device,transfers,notify,refresh,quoted,setQuoted}) {
+function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active,device,transfers,notify,refresh,quoted,setQuoted,enterSends}) {
   const {generation,draft:initial,draftFile,pendingReply,deliveryWarning}=page.composer
   const {latestPendingId,replyHead}=page
   const assistant=role==='assistant',label=privateLabel(role)
@@ -2478,6 +2483,8 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     file&&!device.media?'本次连接未开启媒体附件。':''
   const ready=active&&!locked&&!issue&&!drafts.notice
   const canSubmit=ready&&!!(draft.trim()||file)
+  const directText=!file&&!deliveryWarning&&!pendingReply
+  const instant=assistant&&enterSends&&directText
   const context=useMemo(()=>({}),[account,phone,generation,latestPendingId,replyHead,active,latest,
     page.unread,pendingReply,deliveryWarning,device?.ticket,device?.approval,device?.phone,device?.media,
     sender,draft,file?.token,quoted?.id,!!drafts.notice])
@@ -2560,7 +2567,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
       window.dispatchEvent(new Event('nexus-inbox-draft'))
     })
   }
-  function prepare(){
+  function prepare(from){
     if(tool||!canSubmit)return
     run(async at=>{
       if(!device.send||file&&!filesAllowed)return enable(at,!!file)
@@ -2571,7 +2578,9 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
       if(!live.current)return
       lease.check({...ref,epoch:epoch.current})
       checkPreview(proof,preview,device.phone,pendingReply,file)
-      setTool({epoch:at,online:{proof,preview,approval:lease,directText:!file&&!deliveryWarning&&!pendingReply}})
+      const item={proof,preview,approval:lease,directText}
+      if(from==='enter'&&instant&&!preview.unconfirmedAt&&!preview.repeatAt)return deliver(at,item)
+      setTool({epoch:at,online:item})
     })
   }
   function authorize(files){
@@ -2600,26 +2609,26 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     const timer=setTimeout(()=>{setGrant(null);notify('授权尚未同步，请核对连接。')},grant.expires-Date.now())
     return ()=>clearTimeout(timer)
   },[context,grant,device?.send,busy])
+  async function deliver(at,item,verified,repeat){
+    if(!device.send||item.approval!==approval.current||item.proof.connection!==device.ticket||
+        item.proof.approval!==device.approval||item.proof.expectedDraft!==draft)
+      throw Error('发送授权或草稿已改变，请重新核对。')
+    checkPreview(item.proof,item.preview,device.phone,pendingReply,file)
+    try{
+      await item.approval.submitPrivate({...ref,epoch:at},async()=>{
+        if(!item.preview.unconfirmedAt)return transfers.submit(item,repeat)
+        const result=await sendOnce(item,verified)
+        if(result.phase!=='resolved')throw Error('核对结果未能保存。')
+        await reload()
+        notify('已登记手机核对结果，没有发送消息。',true)
+      })
+    }catch(error){
+      if(live.current)try{await reload()}catch{setFailure(true)}
+      throw error
+    }finally{if(live.current)close()}
+  }
   function submit(verified,repeat){
-    run(async at=>{
-      const item=tool.online
-      if(!device.send||item.approval!==approval.current||item.proof.connection!==device.ticket||
-          item.proof.approval!==device.approval||item.proof.expectedDraft!==draft)
-        throw Error('发送授权或草稿已改变，请重新核对。')
-      checkPreview(item.proof,item.preview,device.phone,pendingReply,file)
-      try{
-        await item.approval.submitPrivate({...ref,epoch:at},async()=>{
-          if(!item.preview.unconfirmedAt)return transfers.submit(item,repeat)
-          const result=await sendOnce(item,verified)
-          if(result.phase!=='resolved')throw Error('核对结果未能保存。')
-          await reload()
-          notify('已登记手机核对结果，没有发送消息。',true)
-        })
-      }catch(error){
-        if(live.current)try{await reload()}catch{setFailure(true)}
-        throw error
-      }finally{if(live.current)close()}
-    })
+    run(at=>deliver(at,tool.online,verified,repeat))
   }
   return <>
     <form class="compose" data-direct="" onSubmit={e=>e.preventDefault()} {...fileDrop(assistant&&ready&&!file&&!quoted&&!pendingReply,attachment)}>
@@ -2651,12 +2660,13 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
           onInput={e=>drafts.type(e.currentTarget.value)} onKeyDown={e=>{
             if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
               e.preventDefault()
-              if(!e.repeat&&!grant)prepare()
+              if(!e.repeat&&!grant)prepare('enter')
             }
           }}/>
         <small role="status" class={!issue&&!grant&&device?.send&&!pendingReply?'direct-keys':''}>
           {issue||(grant?'正在核对发送授权…':!device.send?'仅接收 · 可开启本次文字回复':
-          pendingReply?'仅登记手机核对结果，不会重新发送':'回车预览 · 核对后发送 · Shift + 回车换行')}</small>
+          pendingReply?'仅登记手机核对结果，不会重新发送':
+          instant?'回车直接发送 · Shift + 回车换行':'回车预览 · 核对后发送 · Shift + 回车换行')}</small>
         <button class="btn primary" type="button" aria-label="在线发送" aria-keyshortcuts="Enter Control+Enter Meta+Enter"
           data-round={device?.send&&!pendingReply?'':null} disabled={!canSubmit||!!grant} onClick={prepare}>
           <Send/><span>{!device?.send?'开启回复':pendingReply?'核对上次发送':'预览发送'}</span>
@@ -2672,7 +2682,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
   </>
 }
 
-function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct}) {
+function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct,enterSends}) {
   const frame=useChatWindow()
   const online=!demo&&!trial&&connections.rows.find(r=>r.role===role&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
@@ -2877,7 +2887,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     </div>:
     page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
     canReply?<DirectWaitingReply key={page.composer.generation} active={active&&!preview&&!review}
-      {...{role,account,phone,lastPendingId,page,latest,device,transfers,notify,refresh,quoted,setQuoted}}/>:
+      {...{role,account,phone,lastPendingId,page,latest,device,transfers,notify,refresh,quoted,setQuoted,enterSends}}/>:
     direct?<div class="direct-pending">
       {thirdText?<ReadOnlyDraft reason={page.composer.draftFile?'三方私聊仅支持文字回复，无法发送含附件的草稿。':
         '暂不可回复。请核对号码归属，并确认此三方账号已收到对方来信。'} draft={page.composer.draft}/>:
@@ -3500,6 +3510,7 @@ function ChatInbox(props) {
     chatUnread={props.chatUnread} go={props.go} webSwitch={props.webSwitch} replies={replies} showWaiting={showWaiting} openSync={()=>setSyncOpen(true)}/>}
     {syncOpen&&active&&<SyncCenter sends={syncOpen==='sends'} connections={props.connections} notify={props.notify} close={()=>setSyncOpen(false)}
       setup={props.direct?target=>{setSyncOpen(false);connect(target)}:null}
+      enterSends={options.enterSends===true} setEnterSends={enabled=>configure({enterSends:enabled})}
       desktopAlerts={!!options.notifications}
       setDesktopAlerts={props.webAdmin?.state?.connected&&!props.webAdmin.state.graceEnded?null:enabled=>configure({notifications:enabled})}
       openThread={(id,messageId,customerId,account)=>{
@@ -3570,7 +3581,7 @@ function ChatInbox(props) {
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
-    {unlinked&&unlinked.role===role&&!paused?<WaitingThread positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&unlinked.role===role&&!paused?<WaitingThread enterSends={options.enterSends===true} positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
       current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator||!!connecting||!!syncOpen||!!login} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :

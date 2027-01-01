@@ -23,7 +23,7 @@ def check(context, home, runtime, shots):
         ticket = call("device.probe", **access, **scope, me=SELF, consent=True)["ticket"]
         assert poll(call, ticket)["phase"] == "ready"
         call("device.start", **scope, role="third", ticket=ticket, confirm=True, background=True, resume=True)
-        call("desk.save", revision=0, options={"start": "chat"})
+        call("desk.save", revision=0, options={"start": "chat", "enterSends": True})
 
     device = HistoryDevice(runtime).profile(SELF)
     page, process, errors = workbench(context, home, device=True)
