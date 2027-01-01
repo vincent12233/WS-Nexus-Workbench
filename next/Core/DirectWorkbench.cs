@@ -107,6 +107,15 @@ internal static class DirectWorkbench
             if(check)return new {available=false,phone="",reason};
             throw new InvalidOperationException(reason);
         }
+        if(action is "send.changeStatus" or "send.changePrepare" or "send.changeStart" or "send.changeResolve")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            // Phone reads follow the single switch in settings, never a message menu.
+            if(args.Text("role",20,"assistant")!="assistant" || args.Flag("waiting") || args.Text("change",20)=="read" ||
+                !device.HasDirectAssistant(args.Text("account",30),null))
+                throw new InvalidOperationException(Restricted);
+            return null;
+        }
         if(action is "workspace.draft" or "workspace.read")
         {
             if(args.Text("role",20,"assistant")!="assistant" || new ModuleDb(db).Id("""

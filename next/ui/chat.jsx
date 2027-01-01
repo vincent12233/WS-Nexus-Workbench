@@ -40,6 +40,7 @@ import Smartphone from '~icons/tabler/device-mobile'
 import Clock from '~icons/tabler/clock-hour-4'
 import Paperclip from '~icons/tabler/paperclip'
 import Pencil from '~icons/tabler/pencil'
+import Smile from '~icons/tabler/mood-smile'
 import ImageIcon from '~icons/tabler/photo'
 import VideoIcon from '~icons/tabler/video'
 import AudioIcon from '~icons/tabler/wave-sine'
@@ -849,6 +850,9 @@ function showMessage(pane,id){
 }
 // The excerpt is this computer's own copy of the original. A sender's version
 // of it is never shown, so a missing original is stated instead of guessed.
+// The quote shares the bubble with the reply. Its own element keeps the reply selectable and readable alone.
+const replyBody=(reply,body)=>reply&&body?<span>{body}</span>:body
+
 function ReplyQuote({reply,name,tone,locate}){
   if(!reply.id)return <div class="reply-quote" data-missing=""><span>引用的原消息不在本机</span></div>
   const [label,Icon]=reply.filename?mediaTypes[fileMime(reply.filename)?.split('/')[0]]||mediaTypes.document:[]
@@ -866,8 +870,9 @@ function senderTone(sender){
   return sum%8
 }
 
-function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,locate,children}) {
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,locate,react,children}) {
   const {outgoing,time,change,preserved} = message
+  const [reacting,setReacting]=useState(false)
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
     <div><Undo/>消息已撤回</div><time>{time}</time>
   </div>
@@ -881,6 +886,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
     {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:direct?
       <span class="direct-actions">
         {quote&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={()=>quote(message)}><Undo/></button>}
+        {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting} onClick={()=>setReacting(!reacting)}><Smile/></button>}
         {suggest&&!message.privacyNotice&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
         {more}
       </span>:more}
@@ -889,7 +895,8 @@ function Message({contact,message, keyword, translation, demo, direct, continued
       {direct&&author}
       {message.reply&&<ReplyQuote reply={message.reply} name={contact.name} locate={locate}/>}
       {media}
-      {message.privacyNotice?<PrivacyNotice value={text}/>:start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>}
+      {message.privacyNotice?<PrivacyNotice value={text}/>:replyBody(message.reply,
+        start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>)}
       {message.filename&&!media&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
@@ -902,6 +909,8 @@ function Message({contact,message, keyword, translation, demo, direct, continued
         {outgoing&&<Receipt delivery={message.delivery}/>}
       </time>}
     </div>
+    {react&&reacting&&<QuickReactions current={message.myReaction} close={()=>setReacting(false)}
+      choose={emoji=>{setReacting(false);react(emoji)}}/>}
     {(message.star||message.pin||message.reaction||message.myReaction||message.peerReaction)&&<small class="chat-markers">
       {message.star&&<span role="img" aria-label="已星标" title="已星标"><Star/></span>}
       {message.pin&&<span><Pin/>置顶</span>}
@@ -1378,6 +1387,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const pause=device?.phase==='reconnecting'?'正在重连':device?.archiveWaiting?'核对接收范围':''
   const connection=pause||(!device?'未连接':device.recovering?'正在补收':!direct&&device.autoRead?'已连接 · 自动回传已读':device.send?'已连接 · 可发送':'已连接 · 仅接收')
   const sendTicket=device?.send&&!pause?device.ticket+'/'+device.approval:''
+  // The third-party channel has no edit, revoke or reaction path.
+  const changeTicket=direct&&contact.role==='third'?'':sendTicket
   // The open thread can refresh before its inbox row. Require both to show the same recipient context.
   const canReview=!waiting&&!drafts.notice&&!failure&&!history.anchor&&!excerpt&&contact.lastId===last&&!unread&&!!contact.phone
   const replying=incoming===null
@@ -2093,6 +2104,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 quote={direct&&!multi.length&&message.canQuote&&quote}
                 locate={id=>showMessage(scroller.current,id)||load(id)}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
+                react={direct&&changeTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
+                  emoji=>setTool({items:[message],react:emoji}):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
                 toggle={()=>setMulti(selectedIds.includes(message.id)?selectedIds.filter(id=>id!==message.id):[...selectedIds,message.id])}
                 suggest={!thirdText && !restricted && !history.readOnly && !message.outgoing && !message.preserved && canSuggest ? ()=>setSelected(message.id) : null}>
@@ -2253,7 +2266,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       close={()=>{local.clear();setTool(null)}}/>:tool?.phrases?<PhraseManager account={contact.account} role={contact.role} close={()=>setTool(null)}
       changed={next=>setExtra(prev=>({...prev,phrases:next.phrases,assistantName:next.name}))}/>:tool&&<ChatTools managePhrases={()=>setTool({phrases:true})} names={names} {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={direct||history?.readOnly}
       textOnlyDevice={backupDevice(device)} contactsPaused={device?.archiveWaiting||device?.archiveLimited}
-      generation={history?.generation} sendTicket={direct?'':sendTicket} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
+      generation={history?.generation} sendTicket={changeTicket} directRead={direct} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
       quote={quote} fileScope={fileScope}
       historySearch={historySearch} locate={(id,select)=>{setTool(null);load(id,select)}}
       close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null}/>}
@@ -2840,7 +2853,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
                 locate={id=>showMessage(scroller.current,id)||notify('原消息不在当前页，请点「更早的消息」查找。')}/>}
               {media&&<BubbleMedia item={row} pinned={bottom} waiting={{account,phone}}/>}
               {row.filename&&!media&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
-              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?row.body:null}{direct&&time}
+              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,row.body):null}{direct&&time}
             </div>{!direct&&time}
           </div></>
       })}
@@ -3799,8 +3812,25 @@ function ChatSearch({threadId,forward,pick,targets=[],role,account,attachment,me
 }
 
 const reactionLabels={'👍':'赞','❤️':'爱心','😂':'大笑','😮':'惊讶','😢':'难过','🙏':'感谢','👏':'鼓掌'}
+const onlineReactions=['👍','❤️','😂','😮','😢','🙏']
+// Opens below the bubble, in the flow, so a short pane can never clip it.
+// A choice only opens the preview. Nothing is sent from here.
+function QuickReactions({current,choose,close}){
+  const box=useRef()
+  useLayoutEffect(()=>{
+    box.current.scrollIntoView({block:'nearest'})
+    box.current.querySelector('button').focus({preventScroll:true})
+  },[])
+  return <div ref={box} class="quick-reactions" role="group" aria-label="选择回应"
+    onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close()}}}>
+    {onlineReactions.map(emoji=><button type="button" key={emoji} aria-pressed={current===emoji}
+      aria-label={(current===emoji?'移除回应 ':'回应 ')+reactionLabels[emoji]} title={current===emoji?'移除回应':reactionLabels[emoji]}
+      onClick={()=>choose(current===emoji?'':emoji)}>{emoji}</button>)}
+  </div>
+}
+
 function ReactionPicker({online=false,current,busy,choose}){
-  const items=online?['👍','❤️','😂','😮','😢','🙏']:['👍','❤️','👏','🙏']
+  const items=online?onlineReactions:['👍','❤️','👏','🙏']
   return <div class="chat-reactions" role="group" aria-label={online?'在线回应':'仅本机可见的回应'}>
     <small>{online?'在线回应':'仅本机可见'}</small>
     {items.map(emoji=><button key={emoji} aria-label={reactionLabels[emoji]} title={reactionLabels[emoji]}
@@ -3809,7 +3839,7 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
-function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names}) {
+function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names}) {
   const {threadId,account,id:customerId,role='assistant'}=contact
   const label=privateLabel(role)
   const third=role==='third'
@@ -3874,6 +3904,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
       show('confirmChange')
     })
   }
+  useEffect(()=>{if(tool.react!=null)prepareChange('react',tool.react)},[])
   function confirmChange(){
     run(async()=>{
       setError('')
@@ -3937,7 +3968,7 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
   const heading={onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
   return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!changing||!busy)close()}} wide={tab==='history'}>
     <div class="as-form chat-actions" ref={toolsPane}>
-      {readOnly?<small>{quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
+      {readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
         {Object.entries({home:'常用工具',history:'查找历史',phrases:'常用语和附件',status:third?'接收状态':'接收与翻译状态'}).map(([key,label])=>
           <button key={key} class="link" aria-pressed={key===tab} onClick={()=>show(key)}>{label}</button>)}
       </div>}
@@ -4043,22 +4074,22 @@ function ChatTools({tool,generation,sendTicket,textOnlyDevice,contactsPaused,quo
           </>}
         </div>
         {!readOnly&&transferIssue&&<p>{transferIssue}</p>}
-        {!readOnly&&!cleared&&message&&<>
+        {(!readOnly||directRead)&&!cleared&&message&&<>
           {!textOnlyDevice&&remote?.react&&!remote.pending&&<ReactionPicker online current={remote.myReaction} busy={busy} choose={v=>prepareChange('react',v)}/>}
-          <ReactionPicker current={message.reaction} busy={busy} choose={v=>change('reaction',v)}/>
+          {!readOnly&&<ReactionPicker current={message.reaction} busy={busy} choose={v=>change('reaction',v)}/>}
         </>}
-        {!readOnly&&<div class="chat-record-tools">
+        {(!readOnly||directRead&&(remote?.pending||remote?.edit||remote?.revoke))&&<div class="chat-record-tools">
           {remote&&(remote.pending?
             <button class="attention" onClick={()=>show('verifyChange')}><CircleAlert/>核对上次变更</button>:<>
-              {remote.read&&<button disabled={busy||!sendTicket} onClick={()=>prepareChange('read')}><DoubleCheck/>回传已读</button>}
+              {remote.read&&!directRead&&<button disabled={busy||!sendTicket} onClick={()=>prepareChange('read')}><DoubleCheck/>回传已读</button>}
               {!textOnlyDevice&&remote.edit&&<button disabled={busy} onClick={()=>show('onlineEdit',message.text)}><Pencil/>在线编辑</button>}
               {!textOnlyDevice&&remote.revoke&&<button disabled={busy} onClick={()=>prepareChange('revoke')}><Undo/>在线撤回</button>}
             </>)}
-          {access==='local'&&message&&<>
+          {!readOnly&&access==='local'&&message&&<>
             {!message.filename&&<button onClick={()=>show('edit',message.text)}>编辑回复</button>}
             <button onClick={()=>show('recall')}>本机撤回</button>
           </>}
-          {access==='evidence'?<small>已用于资料核对或业务记录，原文受保护。</small>:
+          {readOnly?null:access==='evidence'?<small>已用于资料核对或业务记录，原文受保护。</small>:
             cleared?<small>所选消息已清理，请重新选择。</small>:
             access&&!remote?.pending&&<button class="attention" onClick={()=>show('delete')}>本机删除</button>}
         </div>}
@@ -4654,7 +4685,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
               <FileLabel item={m} query={find}/><ChevronDown/>
             </button>)}
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
-          {m.privacyNotice?<PrivacyNotice value={m.text}/>:highlight(messageBody(m),find)}
+          {m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,highlight(messageBody(m),find))}
           <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&<Receipt delivery={m.delivery}/>}</time>
         </div>

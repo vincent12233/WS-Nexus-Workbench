@@ -107,6 +107,20 @@
 @media (hover:none) {
   .direct-desk .direct-thread .direct-actions { opacity:1 }
 }
+.direct-desk .direct-thread .quick-reactions {
+  display:flex; width:max-content; max-width:100%; margin-top:4px; padding:3px 6px; border-radius:22px;
+  background:var(--thread-paper); box-shadow:0 1px 6px #0b141a33;
+}
+.direct-desk .direct-thread .outgoing .quick-reactions { margin-left:auto }
+.direct-desk .direct-thread .quick-reactions button {
+  width:36px; height:36px; padding:0; border:0; border-radius:50%; background:none; font-size:20px; line-height:1;
+}
+.direct-desk .direct-thread .quick-reactions button:is(:hover,[aria-pressed=true]) { background:color-mix(in srgb,var(--thread-ink) 10%,transparent) }
+/* Reactions sit on the lower edge of the bubble, as on the phone. */
+.direct-desk .direct-thread .message>.chat-markers { position:relative; margin:-5px 8px 0 }
+.direct-desk .direct-thread .chat-markers .chat-react {
+  background:var(--thread-paper); color:var(--thread-ink); border-color:transparent; box-shadow:var(--thread-shadow); font-size:12px;
+}
 
 /* The normal editor stays one line. Keep routing, warnings and grants visible. */
 .direct-desk .chat .chat-center.direct-thread>.compose {
