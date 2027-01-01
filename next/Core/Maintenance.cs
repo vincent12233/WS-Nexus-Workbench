@@ -781,7 +781,7 @@ public static partial class Maintenance
         "ws_group_filing" or "ws_filing_review" or "ws_held_phone" => 15,
         "wa_archive" => 16,
         "wa_chat_flags" => 17,
-        "wa_reply" or "seat_reply" => 18,
+        "wa_reply" or "seat_reply" or "seat_change" or "seat_reaction" => 18,
         _ => 1
     };
 

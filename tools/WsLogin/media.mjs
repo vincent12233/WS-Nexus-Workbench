@@ -129,7 +129,13 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember,onRead
     function recheck(){
         for(const [token,entry] of pending)if(!permits(entry.row))pending.delete(token);
     }
-    return {offer,take,clear,recheck,group:(item,room,readKey)=>offer(item,'',true,false,false,room,readKey)};
+    // A file recalled while it waits or downloads was never saved, so the desktop
+    // has nothing to update. Stop it here, for its author or a verified admin only.
+    function recall(jid,id,authors){
+        for(const [token,{row,readKey}] of pending)
+            if(row.jid===jid && row.id===id && (!authors || authors.some(who=>who===row.author || who===readKey?.sender)))pending.delete(token);
+    }
+    return {offer,take,clear,recheck,recall,group:(item,room,readKey)=>offer(item,'',true,false,false,room,readKey)};
 }
 
 export async function sendMedia(socket,cmd,group,onDispatch){

@@ -26,7 +26,7 @@ internal sealed partial class DeviceImport
         if(!jobs.TryGetValue(args.Text("ticket",40),out var job) || job.Role is not ("support" or "vip") ||
            job.Account!=args.Text("account",30) || job.Role!=args.Text("role",20) ||
            args.Flag("sendFiles") && action!="seat.enableText" || args.Flag("autoRead") ||
-           action is "seat.enableText" or "assistant.room" && (args.Int("quoteId")!=0 || args.TryGetProperty("file",out _)) ||
+           action is "seat.enableText" or "assistant.room" or "seat.changePrepare" or "seat.changeStart" && (args.Int("quoteId")!=0 || args.TryGetProperty("file",out _)) ||
            args.TryGetProperty("data",out _) || args.TryGetProperty("filename",out _))throw Changed();
         job.CheckAccess(db);
         job.RequireRoomText(db,args,action=="seat.enableText");
@@ -36,6 +36,7 @@ internal sealed partial class DeviceImport
             return job.Progress();
         }
         if(action=="assistant.room")return Assistant.Run(db,action,args);
+        if(action is "seat.changePrepare" or "seat.changeStart")return RoomChange(db,job,action,args);
         return SeatAction(db,action,args,workbenchText:true);
     }
 

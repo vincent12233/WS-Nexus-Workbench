@@ -70,7 +70,7 @@ internal static class SeatOnline
     {
         var row=sql.Rows($"""
             SELECT s.external,m.outgoing,m.sender,m.body FROM seat_seen s JOIN as_room_message m ON m.id=s.message
-            WHERE s.room=$p0 AND m.room=s.room AND s.message=$p1 AND {VisibleSender}
+            WHERE s.room=$p0 AND m.room=s.room AND s.message=$p1 AND {VisibleSender} AND NOT {SeatChanges.IsRevoked}
             """,r=>new Quote(r.GetString(0),r.GetBoolean(1),r.GetString(2),r.GetString(3)),link.Id,message).SingleOrDefault();
         if(row==null || QuoteKey(link.Jid,row.Id,row.Outgoing,row.Text) is not {} key)throw Changed();
         return row with {Id=key};
@@ -234,7 +234,9 @@ internal static class SeatOnline
             var known=sql.Scalar("""
                 SELECT CASE WHEN m.room<>$p0 OR m.outgoing<>$p2 THEN -1
                     WHEN m.sender=$p4 AND (m.body=$p3 OR EXISTS(
-                        SELECT 1 FROM seat_media f WHERE f.message=m.id AND m.body='[附件] '||f.filename||char(10)||$p3))
+                        SELECT 1 FROM seat_media f WHERE f.message=m.id AND m.body='[附件] '||f.filename||char(10)||$p3)
+                        -- The platform can replay the original after its edit or recall.
+                        OR EXISTS(SELECT 1 FROM seat_change c WHERE c.message=m.id))
                     THEN 1 ELSE 0 END
                 FROM seat_seen s JOIN as_room_message m ON m.id=s.message WHERE s.room=$p0 AND s.external=$p1
                 """,link.Id,row.Id,row.FromMe,row.Body,sender);
@@ -256,6 +258,7 @@ internal static class SeatOnline
                 {
                     long original=sql.Id("""
                         SELECT message FROM seat_seen WHERE room=$p0 AND external=$p1 AND quiet IN (0,3)
+                          AND NOT EXISTS(SELECT 1 FROM seat_change c WHERE c.message=seat_seen.message AND c.kind='revoke')
                         """,link.Id,row.Id);
                     if(original>0)Assistant.QueueGroupReply(sql,original,link.Id,link.Jid,row);
                 }

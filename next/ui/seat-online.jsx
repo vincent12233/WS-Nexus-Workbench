@@ -14,7 +14,7 @@ export function seatPending(row) {
   return row.catalogReady?'':'正在读取群目录'
 }
 
-function Destination({row,room}) {
+export function Destination({row,room}) {
   return <dl class="chat-routing">
     <dt>账号</dt><dd>{label(row)} <bdi>{row.phone}</bdi></dd>
     <dt>在线群</dt><dd><strong>{room.title}</strong><bdi>{room.jid}</bdi></dd>

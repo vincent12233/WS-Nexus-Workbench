@@ -302,13 +302,17 @@ public static partial class Assistant
                    CASE WHEN s.external IS NOT NULL AND {SeatOnline.VisibleSender} THEN s.external END,s.ack,coalesce(d.phase,''),
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
-                   {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room}
+                   {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room},
+                   {SeatChanges.Kind},{SeatChanges.Reactions}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
             LEFT JOIN ws_customer c ON m.outgoing=0 AND s.external IS NOT NULL
               AND m.sender GLOB '+[1-9]*' AND c.phone=m.sender AND {EligiblePhone} AND {UniqueProfile}
             """;
+        // Only an original with a verified platform key can be reacted to, edited or recalled.
+        bool RoomChangeable(SqliteDataReader r)=>room.enabled && !r.IsDBNull(6) && r.GetString(23)!="revoke" &&
+            (r.IsDBNull(7) || r.GetInt32(7)!=-1) && DirectClient.ReferenceKey(r.GetString(6),room.jid,r.GetBoolean(1),true)!=null;
         var (historyKind,historyMedia)=HistoryFilters.Parse(args);
         var historyCategory=HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
         var messages=sql.Rows(select+(unreadOnly ? """
@@ -328,7 +332,12 @@ public static partial class Assistant
                 author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
-                canQuote=!r.IsDBNull(6) && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
+                change=r.GetString(23),reactions=SeatChanges.Read(r,24),
+                canReact=RoomChangeable(r),
+                canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(9)=="" &&
+                    !DeviceImport.PrivacyNotice(r.GetString(3)) && SeatChanges.Recent(r.GetString(4),SeatChanges.EditMinutes),
+                canRevoke=RoomChangeable(r) && r.GetBoolean(1) && SeatChanges.Recent(r.GetString(4),SeatChanges.RevokeMinutes),
+                canQuote=!r.IsDBNull(6) && r.GetString(23)!="revoke" && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
                 canMarkReply=room.enabled && role is "support" or "vip" && r.GetBoolean(16),
                 groupReply=!room.enabled || role is not ("support" or "vip") || !r.GetBoolean(16) || r.IsDBNull(17)?null:
                     new {reason=r.GetString(17),owner=r.GetString(18),done=r.GetBoolean(19),version=r.GetInt32(20),

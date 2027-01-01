@@ -69,7 +69,8 @@ internal static class MessageReplies
         if(original!="")
             sql.Exec("""
                 INSERT OR IGNORE INTO seat_reply(message,original)
-                SELECT message,$p2 FROM seat_seen WHERE room=$p0 AND external=$p1
+                SELECT message,$p2 FROM seat_seen m WHERE room=$p0 AND external=$p1
+                  AND NOT EXISTS(SELECT 1 FROM seat_change c WHERE c.message=m.message AND c.kind='revoke')
                 """,room,external,original);
     }
 }

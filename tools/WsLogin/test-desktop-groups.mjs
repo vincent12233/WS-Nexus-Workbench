@@ -473,6 +473,17 @@ export default function makeSocket(config){
     },waitForMessage(id){
         return new Promise(resolve=>ws.once('TAG:'+id,resolve));
     },async sendMessage(remoteJid,{text,document,fileName,mimetype,caption,edit,delete:remove,react},{messageId,quoted}){
+        if(remoteJid===jid && (react || edit || remove)){
+            const target=react?.key??edit??remove;
+            mark('room-change '+JSON.stringify(target));
+            if(config.emitOwnEvents!==false || target.remoteJid!==jid)throw Error('invalid target');
+            const attrs={class:'message',id:messageId,from:jid};
+            if(text==='rejected' || react?.text==='😢')attrs.error='479';
+            ws.emit('TAG:'+messageId,text==='timeout'?undefined:{tag:'ack',attrs});
+            const control=react?{reactionMessage:react}:{protocolMessage:{key:target,type:edit?14:0,
+                ...edit && {editedMessage:{extendedTextMessage:{text}}}}};
+            return {key:{id:messageId,remoteJid,fromMe:true},messageTimestamp:1730000000,message:control};
+        }
         if(react){
             mark('react');
             if(config.emitOwnEvents!==false || remoteJid!==peer || react.key.remoteJid!==peer ||
@@ -1005,6 +1016,27 @@ test('group media requires a current watch, mapped sender and per-file approval'
     assert.equal(calls.filter(c=>c==='group-download').length,1);
 });
 
+test('a file recalled by its author or an admin before its download is never delivered',{timeout:10000},async t=>{
+    const {until,calls,packets,watch,write,simulate,directory}=await run(t,true);
+    watch([{jid,token,media:true}]);await directory();
+    const sample=[42],fileSha256=[...createHash('sha256').update(Buffer.from(sample)).digest()];
+    const file=id=>({key:{remoteJid:jid,id,participant:'33:2@lid',fromMe:false},messageTimestamp:1730000000,
+        message:{imageMessage:{sample,fileLength:1,fileSha256}}});
+    const recall=(id,participant,key)=>({key:{remoteJid:jid,id:'D-'+id+participant,participant,fromMe:false},messageTimestamp:1730000001,
+        message:{protocolMessage:{type:0,key:{remoteJid:jid,id,...key}}}});
+    // A member claiming someone else's file as their own changes nothing here.
+    simulate({upsert:[file('OWN'),file('KEPT'),recall('OWN','33@lid',{fromMe:true}),recall('KEPT','12025550102@s.whatsapp.net',{fromMe:true})]});
+    await until('flushed');
+    await new Promise(resolve=>setTimeout(resolve,50));
+    const changes=packets.filter(p=>p.state==='group-change');
+    assert.deepEqual(changes.map(p=>[p.id,p.author,p.phone]).sort(),[['KEPT','12025550102@s.whatsapp.net',undefined],['OWN','33@lid','12025550101@s.whatsapp.net']]);
+    for(const id of ['OWN','KEPT'])
+        write({action:'group-media-fetch',allow:true,request:packets.find(p=>p.state==='group-media-offer' && p.id===id).request});
+    assert.equal((await until('group-media')).id,'KEPT');
+    assert.equal(packets.filter(p=>p.state==='group-media').length,1);
+    assert.equal(calls.filter(c=>c==='group-download').length,1);
+});
+
 test('only verified room attachments can join a visible text read, preserving their original sender',{timeout:10000},async t=>{
     const {until,calls,packets,watch,write,simulate,directory}=await run(t,true);
     watch([{jid,token,media:true}]);await directory();
@@ -1387,6 +1419,84 @@ test('group replies require a verified participant and a matching quote in the s
         assert.equal((await until('group-send-error')).dispatched,true);
     }
     assert.equal(calls.filter(c=>c==='send').length,5);
+});
+
+test('group reactions, edits and recalls carry their real author and reach only a current watch',{timeout:10000},async t=>{
+    const {until,watch,simulate,packets,directory}=await run(t,true);
+    const peer='12025550101@s.whatsapp.net',member='12025550102@s.whatsapp.net',at=1730000000;
+    const make=(id,participant,message,fromMe=false,rest={})=>({key:{remoteJid:jid,id,participant,fromMe},messageTimestamp:at,message,...rest});
+    const react=(id,participant,emoji,key,...rest)=>make(id,participant,{reactionMessage:{key:{remoteJid:jid,id:'TEXT',...key},text:emoji,senderTimestampMs:at*1000+5}},...rest);
+    const revoke=(id,participant,key,...rest)=>make(id,participant,{protocolMessage:{type:0,key:{remoteJid:jid,id:'TEXT',...key}}},...rest);
+    const edit=(id,participant,editedMessage,...rest)=>make(id,participant,{protocolMessage:{type:14,key:{remoteJid:jid,id:'TEXT',fromMe:true},
+        editedMessage,timestampMs:(at+9)*1000+7}},...rest);
+    const collect=async rows=>{
+        const start=packets.length;
+        simulate({upsert:rows});await until('flushed');
+        return packets.slice(start).filter(row=>row.state.startsWith('group-'));
+    };
+    const change=react('R1',peer,'👍',{fromMe:true});
+    assert.deepEqual(await collect([change]),[]);
+    watch([{jid,token}]);await directory();
+    const fields=rows=>rows.map(({state,connectionId,sourceIdentity,...row})=>{assert.equal(state,'group-change');return row;});
+    assert.deepEqual(fields(await collect([change,react('R2',member,'',{fromMe:false,participant:peer}),react('R3',undefined,'🙏',{},true)])),[
+        {jid,token,id:'TEXT',author:peer,outgoing:false,change:'react',emoji:'👍',at:at*1000+5},
+        {jid,token,id:'TEXT',author:member,outgoing:false,change:'react',emoji:'',at:at*1000+5},
+        {jid,token,id:'TEXT',author:'我',outgoing:true,change:'react',emoji:'🙏',at:at*1000+5}]);
+    const wrapped=edit('E2','38:3@lid',{extendedTextMessage:{text:'second'}});
+    wrapped.message={editedMessage:{message:wrapped.message}};
+    assert.deepEqual(fields(await collect([edit('E1',member,{conversation:'first'}),wrapped])),[
+        {jid,token,id:'TEXT',author:member,outgoing:false,change:'edit',body:'first',at:at+9},
+        {jid,token,id:'TEXT',author:'38@lid',outgoing:false,change:'edit',body:'second',at:at+9}]);
+    // The mock directory names only the owner and the first peer as admins.
+    const recalls=await collect([revoke('D1',member,{fromMe:true}),revoke('D2',peer,{fromMe:false,participant:member}),
+        revoke('D3',member,{fromMe:false,participant:peer}),revoke('D4','38@lid',{fromMe:false,participant:peer}),
+        revoke('D5',undefined,{fromMe:false,participant:peer},true)]);
+    assert.deepEqual(fields(recalls).map(row=>[row.author,row.outgoing,row.change,row.admin]).sort(),
+        [[member,false,'revoke',undefined],[peer,false,'revoke',true],['我',true,'revoke',undefined]].sort());
+    const timed=edit('X1',member,{extendedTextMessage:{text:'secret',contextInfo:{expiration:86400}}});
+    const envelope=edit('X2',member,{conversation:'secret'});
+    envelope.message={ephemeralMessage:{message:envelope.message}};
+    assert.deepEqual(await collect([timed,envelope,edit('X3',member,{imageMessage:{caption:'caption'}}),edit('X4',member,{conversation:' '}),
+        react('X5',member,'not one emoji',{}),react('X6',member,'👍',{remoteJid:'987654321@g.us'}),react('X7',member,'👍',{id:'bad id'}),
+        react('TEXT',member,'👍',{}),make('X8',member,{protocolMessage:{type:3,key:{id:'TEXT'}}})]),[]);
+    // The SDK folds a buffered edit into the original. Keep the current text, then mark it as edited.
+    const folded=await collect([make('TEXT',member,{editedMessage:{message:{conversation:'latest'}}}),edit('E3',member,{conversation:'latest'})]);
+    assert.deepEqual(folded.map(row=>[row.state,row.id,row.body]),[['group-text','TEXT','latest'],['group-change','TEXT','latest']]);
+    watch([]);await directory();
+    assert.deepEqual(await collect([change]),[]);
+});
+
+test('an outgoing group change names a verified original and is confirmed by the server only',{timeout:10000},async t=>{
+    const {until,calls,watch,write,simulate,directory}=await run(t,true);
+    watch([{jid,token}]);await directory();
+    simulate({upsert:[{key:{remoteJid:jid,id:'IN',participant:'6789:4@lid',fromMe:false},message:{conversation:'hello'},messageTimestamp:1730000000}]});
+    await until('group-text');
+    let sequence=0;
+    const send=fields=>{
+        const id=String(++sequence).padStart(32,'0');
+        write({action:'group-change',jid,token,id,originalId:'OWN',change:'edit',text:'next',outgoing:true,...fields});
+        return id;
+    };
+    const own={remoteJid:jid,fromMe:true,id:'OWN'};
+    for(const [fields,key] of [[{},own],[{change:'revoke',text:''},own],[{change:'react',text:'👍'},own],
+        // The participant comes from the delivered message, not from the stored sender.
+        [{change:'react',text:'🙏',originalId:'IN',outgoing:false,sender:'+12025550101'},{remoteJid:jid,fromMe:false,id:'IN',participant:'6789@lid'}],
+        [{change:'react',text:'',originalId:'OLD',outgoing:false,sender:'+12025550101'},{remoteJid:jid,fromMe:false,id:'OLD',participant:'12025550101@s.whatsapp.net'}]]){
+        const id=send(fields),result=await until('group-changed');
+        assert.equal(result.id,id);assert.equal(result.outgoing,key.fromMe);assert(result.at>0);
+        assert.deepEqual(JSON.parse(calls.findLast(call=>call.startsWith('room-change ')).slice(12)),key);
+    }
+    const before=calls.length;
+    for(const bad of [{text:' '},{change:'revoke'},{change:'react',text:'words'},{change:'other'},{outgoing:false},{originalId:'a b'},
+        {token:'b'.repeat(32)},{change:'react',text:'👍',outgoing:false,originalId:'OLD',sender:'nobody'}]){
+        const id=send(bad),error=await until('group-send-error');
+        assert.equal(error.id,id);assert.equal(error.dispatched,false);
+    }
+    assert(!calls.slice(before).some(call=>call.startsWith('room-change ')));
+    for(const fields of [{text:'rejected'},{text:'timeout'},{change:'react',text:'😢'}]){
+        send(fields);
+        assert.equal((await until('group-send-error')).dispatched,true);
+    }
 });
 
 test('group attachments require a separate grant and allow one confirmed caption',{timeout:15000},async t=>{

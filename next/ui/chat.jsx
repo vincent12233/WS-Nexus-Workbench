@@ -25,6 +25,8 @@ import { Photo } from './customers.jsx'
 import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
+import { RoomChange, RoomReactions } from './room-changes.jsx'
+import { ownReaction } from './room-reactions.mjs'
 import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, usePhrasePicker, useReplyTransfers } from './online-send.jsx'
 import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
 import { fillPhrase } from './phrases.js'
@@ -40,6 +42,7 @@ import Smartphone from '~icons/tabler/device-mobile'
 import Clock from '~icons/tabler/clock-hour-4'
 import Paperclip from '~icons/tabler/paperclip'
 import Pencil from '~icons/tabler/pencil'
+import Recall from '~icons/tabler/trash'
 import Smile from '~icons/tabler/mood-smile'
 import ImageIcon from '~icons/tabler/photo'
 import VideoIcon from '~icons/tabler/video'
@@ -872,11 +875,13 @@ function senderTone(sender){
   return sum%8
 }
 
+const RevokedNote=()=><span class="revoked-note"><Undo/>消息已撤回</span>
+
 function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,locate,react,children}) {
   const {outgoing,time,change,preserved} = message
   const [reacting,setReacting]=useState(false)
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
-    <div><Undo/>消息已撤回</div><time>{time}</time>
+    {direct?<div class="direct-bubble"><RevokedNote/><time>{time}</time></div>:<><div><Undo/>消息已撤回</div><time>{time}</time></>}
   </div>
   const text=messageBody(message)
   const start = keyword ? text.indexOf(keyword) : -1
@@ -4371,6 +4376,10 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     row.catalogReady&&row.generation===page?.generation&&page?.enabled&&page.jid&&row.phone?
     {ticket:row.ticket,generation:row.generation,approval:row.approval,expectedSender:row.phone,id,jid:page.jid,title:page.title}:null
   const textGrant=!!textProof&&row.textRooms?.includes(id)
+  // One open reaction bar and one change dialog for the whole room.
+  const [reacting,setReacting]=useState(0)
+  const [changing,setChanging]=useState(null)
+  useEffect(()=>{if(!textGrant)setReacting(0)},[textGrant])
   const draftProof=useRef(null)
   if(textGrant)draftProof.current=textProof
   const ticket=directSeat?(textGrant?row.ticket:null):watching&&row.send&&enabled&&page?.enabled?row.ticket:null
@@ -4683,14 +4692,21 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     const newDay=day!==previous?.time.slice(0,10)
     const find=page.view.query
     const media=bubbleMedia(m)
+    const idle=!!ticket&&!backfill.active
+    const react=idle&&textGrant&&m.canReact,mine=ownReaction(m.reactions,account)
+    const modify=(change,text='')=>{setReacting(0);setChanging({message:m,change,text,previous:mine})}
     return <Fragment key={m.id}>
       {newDay&&<div class="date-rule">{dayLabel(day)}</div>}
       <div data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread}
         data-continued={!newDay&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
         class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
-        {ticket&&m.canQuote&&!attachment&&!backfill.active&&<span class="direct-actions">
-          <button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>
+        {idle&&(m.canQuote&&!attachment||react)&&<span class="direct-actions">
+          {m.canQuote&&!attachment&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
+          {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting===m.id} disabled={busy}
+            onClick={()=>setReacting(reacting===m.id?0:m.id)}><Smile/></button>}
+          {react&&m.canEdit&&<button type="button" class="icon" title="编辑消息" aria-label="编辑消息" disabled={busy} onClick={()=>modify('edit')}><Pencil/></button>}
+          {react&&m.canRevoke&&<button type="button" class="icon" title="为全群撤回" aria-label="撤回消息" disabled={busy} onClick={()=>modify('revoke')}><Recall/></button>}
         </span>}
         <div class="direct-bubble">
           {m.author&&!m.outgoing?<button class="live-author member-author" data-tone={senderTone(m.sender)} title={'查看客户档案 · '+m.sender}
@@ -4707,10 +4723,12 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
               <FileLabel item={m} query={find}/><ChevronDown/>
             </button>)}
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
-          {m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,highlight(messageBody(m),find))}
-          <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.time.slice(11,16)}
-            {m.outgoing&&m.delivery&&<Receipt delivery={m.delivery}/>}</time>
+          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,highlight(messageBody(m),find))}
+          <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
+            {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
         </div>
+        {react&&reacting===m.id&&<QuickReactions current={mine} close={()=>setReacting(0)} choose={emoji=>modify('react',emoji)}/>}
+        <RoomReactions message={m} account={account}/>
         {(find||page.view.kind)&&<button class="link room-hit" ref={m.id===hit?located:null} onClick={()=>locate(m.id)}>查看上下文</button>}
         {!trial&&enabled&&page.enabled&&m.canMarkReply&&<GroupReplyActions {...{role,account,id,notify}}
           message={m} generation={page.generation} disabled={busy||!current}
@@ -4744,6 +4762,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     {direct&&searching&&<div class="chat-pending-search">{tools}</div>}
     {role!=='third'&&!trial&&enabled&&page?.enabled&&page.jid&&<SeatStatus key={row?.ticket} {...{row,page,id,watching,directory,manage,notify}} backfill={!busy&&backfill.start}/>}
     {backfill.dialog}
+    {changing&&<RoomChange key={changing.message.id+changing.change} target={changing} proof={textGrant?textProof:null} row={row}
+      notify={notify} close={()=>setChanging(null)} changed={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
     {backfill.link}
     {hiddenUnread&&readableRoom&&<button type="button" class="link seat-unread" onClick={()=>show('',0,true)}>按接收顺序查看 {page.unread} 条未读</button>}
     {!!pending.length&&!hiddenUnread&&latest&&watching&&!!(row?.autoRead||row?.phoneRead)&&<ReadingGuide pane={box}/>}

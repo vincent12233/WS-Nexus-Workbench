@@ -812,13 +812,13 @@ internal sealed partial class DirectClient : IDisposable
         return !row.TryGetProperty(field,out _) || TryFlag(row,field,out value);
     }
 
-    static bool TryFlag(JsonElement row,string field,out bool value)
+    internal static bool TryFlag(JsonElement row,string field,out bool value)
     {
         row.TryGetProperty(field,out var flag);
         value=flag.ValueKind==JsonValueKind.True;
         return flag.ValueKind is JsonValueKind.True or JsonValueKind.False;
     }
-    static bool ReactionTime(long at)=>at>=1_230_768_000_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+86_400_000;
+    internal static bool ReactionTime(long at)=>at>=1_230_768_000_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+86_400_000;
     static WahaClient.Reaction? Reaction(JsonElement row)=>
         row.ValueKind==JsonValueKind.Object && TryFlag(row,"mine",out var mine) &&
         row.TryGetProperty("at",out var stamp) && stamp.ValueKind==JsonValueKind.Number && stamp.TryGetInt64(out var at) &&

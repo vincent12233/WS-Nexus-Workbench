@@ -116,6 +116,9 @@
   width:36px; height:36px; padding:0; border:0; border-radius:50%; background:none; font-size:20px; line-height:1;
 }
 .direct-desk .direct-thread .quick-reactions button:is(:hover,[aria-pressed=true]) { background:color-mix(in srgb,var(--thread-ink) 10%,transparent) }
+/* A recalled message keeps its place, without words or tools. */
+.direct-desk .direct-thread .revoked-note { display:inline-flex; align-items:center; gap:5px; color:var(--thread-quiet); font-style:italic }
+.direct-desk .direct-thread .revoked-note svg { width:15px; height:15px }
 /* Reactions sit on the lower edge of the bubble, as on the phone. */
 .direct-desk .direct-thread .message>.chat-markers { position:relative; margin:-5px 8px 0 }
 .direct-desk .direct-thread .chat-markers .chat-react {

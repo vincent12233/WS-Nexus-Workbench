@@ -14,6 +14,7 @@ import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from '.
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
+import {foldedEdit,groupAdmins,roomChange,sendRoomChange} from './room-changes.mjs';
 import {matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
@@ -1866,6 +1867,22 @@ function connect(restore){
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
         listenRoomReceipts:listener=>{observeRoomReceipt=listener;},
         groupChat,watch:jid=>watchSelection.get(jid),selected});
+    let groupFileWork;
+    const isGroupAdmin=roomInbox?groupAdmins(current):null;
+    async function forwardChange(jid,token,{admin,...change}){
+        const {author,outgoing}=change,recall=change.change==='revoke';
+        if(admin && !await isGroupAdmin(jid,author))return;
+        // Files are stored under the verified phone behind an opaque identity.
+        let phone;
+        if(!outgoing && isLid(author))try{
+            const number=privateNumber(await current.signalRepository.lidMapping.getPNForLID(author));
+            if(number)phone=number+'@s.whatsapp.net';
+        }catch{}
+        if(recall)await groupFileWork;
+        if(!selected(jid,token))return;
+        if(recall)files?.recall(jid,change.id,outgoing || admin?null:[author,phone].filter(Boolean));
+        emit('group-change',{jid,token,...change,...admin && {admin},...phone && {phone}});
+    }
     if(groupChat)current.ev.on('messages.upsert',async ({messages,type})=>{
         const received=type==='notify' || type==='append';
         if(!live() || (desktopGroups && !received))return;
@@ -1877,7 +1894,7 @@ function connect(restore){
             if(roomInbox && fromMe && recentSends.get(id))await Promise.resolve();
             if(!token || !await allowed(jid,null,item.messageTimestamp))continue;
             if(!live() || watchSelection.get(jid)!==token || (haveDirectory && !joined.has(jid)))continue;
-            const row=groupText(item,desktopGroups,ownMember);
+            const row=groupText(roomInbox?foldedEdit(item):item,desktopGroups,ownMember);
             if(roomInbox && fromMe && recentSends.has(id) && !takeRoomEcho(item,row,jid,token))continue;
             if(row){
                 if(desktopGroups && !fromMe)rememberRoom(jid,token,id,row.author,row.at);
@@ -1885,8 +1902,11 @@ function connect(restore){
                 // establish arrival after the grant despite a skewed sender clock.
                 emit('group-text',{jid,token,...row,notify:received,fresh:desktopGroups && type==='notify' || undefined});
                 onRead?.(item,{jid,token,at:row.at});
+                continue;
             }
-            else if(files && mediaRooms.has(jid))void groupFile(item,jid,token,type==='notify');
+            const change=roomInbox && roomChange(item);
+            if(change)void forwardChange(jid,token,change);
+            else if(files && mediaRooms.has(jid))groupFileWork=Promise.allSettled([groupFileWork,groupFile(item,jid,token,type==='notify')]).then(()=>{});
         }
     });
     if(!privateMode)control=async cmd=>{
@@ -1934,6 +1954,20 @@ function connect(restore){
                 }
             }catch{/* Do not retry or expose platform response data. */}
             if(active())emit('monitor-result',{...receipt,ok,dispatched:true});
+            return;
+        }
+        if(roomInbox && cmd.action==='group-change'){
+            const {jid,token,id,originalId,change,text,outgoing,sender}=cmd;
+            if(attempted(id))return;
+            if(!selected(jid,token) || !firstAttempt(id))throw Error('invalid group change');
+            // Prefer the participant exactly as this socket received it. The stored
+            // sender stands in for a message from an earlier connection.
+            const received=roomKeys.get(jid+'|'+originalId);
+            const participant=received?.token===token && !received.conflict?received.participant:
+                typeof sender==='string' && sender.startsWith('+')?sender.slice(1)+'@s.whatsapp.net':sender;
+            const at=await sendRoomChange(current,cmd,participant,()=>{cmd.dispatched=true;});
+            if(!selected(jid,token))throw Error('unconfirmed change');
+            emit('group-changed',{jid,token,id,originalId,change,text,outgoing,at});
             return;
         }
         if(cmd.action==='group-send'){

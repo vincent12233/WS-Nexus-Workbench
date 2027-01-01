@@ -154,6 +154,7 @@ internal sealed partial class DeviceImport
             if(!device.PacketsReady)return;
             var received=new List<(Subscription Grant,string Id)>();
             var batch=new List<(Subscription Grant,WahaClient.RoomMessage Message,bool Live)>();
+            var changes=new List<(Subscription Grant,SeatChanges.Change Change)>();
             for(int i=0;i<Limit && device.TrySeatPacket(state.Connection,out var packet);i++)
             {
                 if(packet.Text("state")=="group-discovery")
@@ -208,6 +209,12 @@ internal sealed partial class DeviceImport
                     }
                     continue;
                 }
+                if(kind=="group-change")
+                {
+                    if(SeatChanges.Parse(packet,phone,Account) is {} change)changes.Add((grant,change));
+                    else invalid++;
+                    continue;
+                }
                 bool file=kind!="group-text";
                 if(file && !grant.Media)continue;
                 if(kind=="group-media-error"){device.NoteMediaIssue();continue;}
@@ -233,7 +240,7 @@ internal sealed partial class DeviceImport
                     received.Add((grant,receipt.ToString("D")));
                 batch.Add((grant,row,notify));
             }
-            if(batch.Count==0 || !device.CanSaveSeat)return;
+            if(batch.Count==0 && changes.Count==0 || !device.CanSaveSeat)return;
 
             var beforeCommit=new ModuleDb(db);
             var checkpoint=AutoResume && !Native && !replayPending ? StageText(db,new([],batch
@@ -261,6 +268,9 @@ internal sealed partial class DeviceImport
                 skipped+=count.skipped;
                 duplicate+=count.duplicate;
             }
+            // A change follows its original, which can be in this same batch.
+            foreach(var (grant,change) in changes)
+                if(Current(state,grant))SeatChanges.Apply(sql,grant.Id,grant.Group.group,change);
             if(!device.CanSaveSeat)return;
             bool changed=sql.Id("SELECT total_changes()")!=before;
             tx.Commit();

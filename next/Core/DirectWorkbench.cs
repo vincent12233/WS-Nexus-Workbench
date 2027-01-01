@@ -51,7 +51,7 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return ReadInboxPage(db,device,action,args);
         }
-        if(action is "seat.enableText" or "seat.prepare" or "seat.send" or "seat.resolve" ||
+        if(action is "seat.enableText" or "seat.prepare" or "seat.send" or "seat.resolve" or "seat.changePrepare" or "seat.changeStart" ||
             action=="assistant.room" && args.Text("op")=="draft" && args.Text("role") is "support" or "vip")
         {
             if(restarting)throw new InvalidOperationException(Restart);

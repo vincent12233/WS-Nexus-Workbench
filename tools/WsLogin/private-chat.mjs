@@ -76,7 +76,7 @@ export function replyKey(item,message,same){
     return id;
 }
 
-const validEmoji=text=>typeof text==='string' && (text==='' || /^(?:\p{RGI_Emoji}|\p{Extended_Pictographic})$/v.test(text));
+export const validEmoji=text=>typeof text==='string' && (text==='' || /^(?:\p{RGI_Emoji}|\p{Extended_Pictographic})$/v.test(text));
 
 // A reaction's key describes its author. The enclosing key identifies the original message.
 export function privateReaction(key,reaction){
