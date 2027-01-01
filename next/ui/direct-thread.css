@@ -138,8 +138,9 @@
 }
 .direct-desk .direct-thread .compose[data-direct]>.live-route bdi:first-child { color:var(--thread-accent) }
 .direct-desk .direct-thread .compose .chat-reply-actions {
-  display:grid; grid-template-columns:auto auto auto minmax(0,1fr) auto;
-  grid-template-areas:"file image language draft button" "settings settings settings settings settings" "status status status status status";
+  display:grid; grid-template-columns:auto auto auto auto minmax(0,1fr) auto;
+  grid-template-areas:"emoji emoji emoji emoji emoji emoji" "file image smile language draft button"
+    "settings settings settings settings settings settings" "status status status status status status";
   align-items:center; gap:0; margin:0; padding:0; border:0;
 }
 .direct-desk .direct-thread .compose .chat-reply-actions>textarea {
@@ -149,6 +150,20 @@
 .direct-desk .direct-thread .compose .chat-reply-actions>small {
   grid-area:status; font-size:12px; white-space:normal; margin:4px 10px 0;
 }
+.direct-desk .direct-thread .chat-reply-actions .emoji-toggle { grid-area:smile; width:36px; height:36px; border-radius:50%; color:var(--thread-ink) }
+.direct-desk .direct-thread .chat-reply-actions .emoji-toggle svg { width:22px; height:22px }
+.direct-desk .direct-thread .chat-reply-actions .emoji-toggle:is(:hover,[aria-expanded=true]) { background:var(--thread-hover); color:var(--thread-accent) }
+.direct-desk .direct-thread .emoji-picker { display:contents }
+.direct-desk .direct-thread .emoji-panel {
+  grid-area:emoji; max-height:min(34vh,260px); overflow-y:auto; margin-bottom:6px; padding:2px 6px 8px;
+  border-bottom:1px solid color-mix(in srgb,var(--thread-ink) 12%,transparent);
+}
+.direct-desk .direct-thread .emoji-panel strong { display:block; margin:8px 4px 2px; color:var(--thread-quiet); font-size:12px; font-weight:500 }
+.direct-desk .direct-thread .emoji-panel section>div { display:grid; grid-template-columns:repeat(auto-fill,38px) }
+.direct-desk .direct-thread .emoji-panel button {
+  display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:10px; background:none; font-size:22px; line-height:1;
+}
+.direct-desk .direct-thread .emoji-panel button:hover { background:var(--thread-hover) }
 .direct-desk .direct-thread .chat-reply-actions .direct-attach { grid-area:file }
 .direct-desk .direct-thread .chat-reply-actions .direct-attach:has(+.direct-attach) { grid-area:image }
 .direct-desk .direct-thread .compose .chat-reply-actions .direct-attach[aria-label],

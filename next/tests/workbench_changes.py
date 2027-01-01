@@ -3,6 +3,7 @@
 Every change is previewed first. Nothing leaves before the confirmation, and a result
 the platform has not confirmed blocks a second attempt until the phone was checked.
 """
+import re
 import sys
 from pathlib import Path
 from shutil import which
@@ -97,11 +98,14 @@ def check(context, home, runtime, shots=None):
         bubble(QUESTION).hover()
         expect(button("回应", bubble(QUESTION))).to_have_count(0)
         rpc("send.changeStatus", reject=True, **source(QUESTION))
-        draft.fill("稍等")
+        draft.fill("稍等x")
         draft.press("Enter")
         button("开启本次回复并预览", modal).click()
         button("保留草稿", modal).click()
         expect(modal).not_to_be_visible()
+        # The cursor comes back with the focus. Keys work without another click.
+        page.keyboard.press("Backspace")
+        expect(draft).to_have_value("稍等")
         assert rpc("send.changeStatus", **source(QUESTION))["react"]
         # Phone reads stay under the single switch in settings.
         connection = rpc("device.list")["rows"][0]
@@ -112,6 +116,36 @@ def check(context, home, runtime, shots=None):
         rpc("send.changePrepare", reject=True, **(source(QUESTION, change="react", text="👍") | dict(account="B")))
         rpc("send.changePrepare", reject=True, **source(QUESTION, change="revoke", text=""))
         rpc("send.changePrepare", reject=True, **source(LATE, change="edit", text="改写"))
+
+        # Emoji go to the cursor like typing. Choosing one only edits the draft.
+        draft.press("End")
+        draft.press("ArrowLeft")
+        button("插入表情").click()
+        panel = thread.get_by_role("group", name="选择表情")
+        expect(panel).to_be_in_viewport(ratio=1)
+        button("🙏", panel).click()
+        button("👍", panel).click()
+        expect(draft).to_have_value("稍🙏👍等")
+        expect(draft).to_be_focused()
+        if shots:
+            page.screenshot(path=shots / "changes-emoji.png", animations="disabled")
+        page.keyboard.press("Escape")
+        expect(panel).to_have_count(0)
+        expect(modal).not_to_be_visible()
+        draft.press("Control+z")
+        expect(draft).not_to_have_value("稍🙏👍等")
+        draft.fill("稍等")
+        # Keyboard users stay in the panel until they leave it.
+        button("插入表情").focus()
+        page.keyboard.press("Enter")
+        button("✅", panel).focus()
+        page.keyboard.press("Enter")
+        expect(draft).to_have_value(re.compile("^.*✅.*$"))
+        expect(button("✅", panel)).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(draft).to_be_focused()
+        draft.fill("稍等")
+        assert not device.commands("send")
 
         # A reaction is chosen beside the bubble and confirmed in the usual preview.
         bubble(QUESTION).hover()

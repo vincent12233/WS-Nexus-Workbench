@@ -48,6 +48,7 @@ import DocumentIcon from '~icons/tabler/file-text'
 import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { SyncCenter } from './sync-center.jsx'
+import { EmojiPicker } from './emoji.jsx'
 import { restoreInboxReceiver } from './receiver-sessions.js'
 import {atReadingEnd,readPayload,roomPageRead,showUnread,watchReading} from './reading-coverage.mjs'
 import {useChatWindow} from './chat-window.jsx'
@@ -2212,6 +2213,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           {fileDraft&&!thirdText&&directSender&&!fileGrant&&<button class="link direct-attach" type="button"
             disabled={!directReady||!canReview} onClick={needFileGrant}><Paperclip/>开启附件发送</button>}
           {bilingualActive&&!fileDraft&&bilingual.composer}
+          {direct&&replying&&<EmojiPicker disabled={waiting||!!drafts.notice}/>}
           {direct&&input}
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
@@ -2642,6 +2644,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
           <button type="button" class="icon direct-attach" aria-label="添加附件" title="添加附件"
             disabled={!ready||!!file||!!quoted||pendingReply} onClick={()=>attachment()}><Paperclip/></button>
         </>}
+        <EmojiPicker disabled={locked||!sender||failure||pendingReply}/>
         <textarea aria-label="回复草稿" data-chat-draft="" rows="1" maxLength={16000} placeholder="输入文字消息"
           value={draft} readOnly={locked||!sender||failure||pendingReply} onBlur={flush}
           onPaste={assistant?pasteFiles(attachment):undefined}
@@ -4796,6 +4799,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         <button type="button" class="link direct-attach" aria-label="添加群附件" disabled={!canSelect}
           title={!fileGrant?'授权在此群发送图片和文件':page.needsFileReview?'重新选择原文件以核对上次附件':'选择、粘贴或拖入附件，最大 8 MiB。切换会话后需重选。'}
           onClick={()=>fileGrant?picker.current.click():setAccess(true)}><Paperclip/></button>
+        <EmojiPicker disabled={busy}/>
         {editorField(1)}
         <small role="status" class={canSend&&!page.deliveryWarning?'direct-keys':''}>{canSend?'回车预览 · 确认后发送至全群':'请返回最新消息再发送'}</small>
         <button class="btn primary" type="button" data-round={page.needsReview||page.deliveryWarning?null:''}
