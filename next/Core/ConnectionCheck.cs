@@ -170,7 +170,8 @@ internal sealed class ConnectionCheck : IDisposable
     }
 
     // Same endpoint and proxy choice as the helpers. The socket is aborted right after the upgrade.
-    internal static async Task<string> Probe(Uri service,Uri? proxy,CancellationToken cancel,int timeout=Timeout)
+    internal static async Task<string> Probe(Uri service,Uri? proxy,CancellationToken cancel,int timeout=Timeout,
+        HttpMessageInvoker? transport=null)
     {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(timeout);
@@ -180,7 +181,7 @@ internal sealed class ConnectionCheck : IDisposable
         socket.Options.CollectHttpResponseDetails=true;
         try
         {
-            await socket.ConnectAsync(service,limit.Token);
+            await socket.ConnectAsync(service,transport,limit.Token);
             socket.Abort();
             return "ok";
         }
