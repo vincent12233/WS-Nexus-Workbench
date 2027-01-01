@@ -49,6 +49,7 @@ import { DeviceBook, bookScope } from './device-book.jsx'
 import { DeviceImport, ActiveConnections } from './device.jsx'
 import { SyncCenter } from './sync-center.jsx'
 import { EmojiPicker } from './emoji.jsx'
+import { Voice, VoiceNote } from './voice.jsx'
 import { restoreInboxReceiver } from './receiver-sessions.js'
 import {atReadingEnd,readPayload,roomPageRead,showUnread,watchReading} from './reading-coverage.mjs'
 import {useChatWindow} from './chat-window.jsx'
@@ -2152,9 +2153,9 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         {!history?.readOnly&&!restricted&&!reconciling&&<button class="icon" disabled={!canRemove} aria-label="移除草稿附件"
           title="移除草稿附件" onClick={removeAttachment}><X/></button>}
         {online&&direct&&<small class={tooLong?'attention':''} role="status">原文说明 {draftLength} / 1024
-          {tooLong?' · 请缩短说明':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 将按文件发送':' · 不翻译'}</small>}
+          {tooLong?' · 请缩短说明':draftLength>0&&/\.(mp3|wav|ogg)$/i.test(drafts.file.filename)?' · 将按文件发送':' · 不翻译'}</small>}
         {online&&!direct&&<small class={tooLong?'attention':''} role="status">附言 {draftLength} / 1024
-          {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
+          {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav|ogg)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
       </div>}
       {history?.readOnly||restricted ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history?.deleted}
         reason={rebound?'发件账号绑定已改变，请复制保留文字并重新打开会话。':
@@ -2220,6 +2221,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           {bilingualActive&&!fileDraft&&bilingual.composer}
           {direct&&replying&&<EmojiPicker disabled={waiting||!!drafts.notice}/>}
           {direct&&input}
+          {directSender&&!thirdText&&replying&&<VoiceNote hidden={draftLength>0||!!fileDraft||!!quoted||reconciling} ready={canSelect&&!draftLength}
+            granted={!!fileGrant} requestGrant={needFileGrant} stage={stageFiles} notify={notify}/>}
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
@@ -2262,7 +2265,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
         refresh().catch(e=>notify(e.message))
       }}
       authorized={async()=>{setExtra(await call('assistant.tools',identity));await refresh()}} close={()=>setTool(null)}/>:
-    tool?.enable?<EnableReplies direct={direct} connection={tool.enable} busy={busy} close={()=>setTool(null)} previewText={tool.previewText}
+    tool?.enable?<EnableReplies direct={direct} enterSends={contact.role==='assistant'&&options.enterSends===true} connection={tool.enable} busy={busy} close={()=>setTool(null)} previewText={tool.previewText}
       submit={enableReplies} media={direct&&!thirdText&&device?.media} requireFiles={tool.requireFiles} upgrade={tool.upgrade} error={tool.error}/>:
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>{cancelApproval();setTool(null)}}
       manage={()=>{cancelApproval();setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}>
@@ -2663,6 +2666,8 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
               if(!e.repeat&&!grant)prepare('enter')
             }
           }}/>
+        {assistant&&<VoiceNote hidden={!!draft.trim()||!!file||!!quoted||!!pendingReply} ready={ready&&!draft.trim()&&!file&&!quoted&&!pendingReply&&!tool}
+          granted={!!filesAllowed} requestGrant={()=>attachment()} stage={attachment} notify={notify}/>}
         <small role="status" class={!issue&&!grant&&device?.send&&!pendingReply?'direct-keys':''}>
           {issue||(grant?'正在核对发送授权…':!device.send?'仅接收 · 可开启本次文字回复':
           pendingReply?'仅登记手机核对结果，不会重新发送':
@@ -2675,10 +2680,13 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     </form>
     {drafts.dialog}
     {tool?.file?<Modal title={tool.file.filename} close={close}><Attachment waiting={identity} expectedFile={tool.file.token}/></Modal>:
-      tool?.enable?<EnableReplies direct connection={tool.enable} busy={busy} close={close}
+      tool?.enable?<EnableReplies direct enterSends={assistant&&enterSends} connection={tool.enable} busy={busy} close={close}
       media={tool.files} requireFiles={tool.files} upgrade={tool.files&&device?.send}
       previewText={!tool.files&&!deliveryWarning&&!pendingReply} submit={authorize}/>:
-      tool?.online&&<OnlineSend item={tool.online} busy={busy} close={close} submit={submit}/>}
+      tool?.online&&<OnlineSend item={tool.online} busy={busy} close={close} submit={submit}>
+        {file&&tool.online.preview?.fileToken===file.token&&fileMime(file.filename)&&
+          <Attachment waiting={identity} expectedFile={file.token} review/>}
+      </OnlineSend>}
   </>
 }
 
@@ -3655,7 +3663,7 @@ const pasteFiles=stage=>e=>{
   stage(e.clipboardData.files)
 }
 
-const fileTypes='.png,.jpg,.jpeg,.webp,.mp3,.wav,.mp4,.pdf,.txt,.xlsx'
+const fileTypes='.png,.jpg,.jpeg,.webp,.mp3,.wav,.ogg,.mp4,.pdf,.txt,.xlsx'
 async function attachmentData(file) {
   if(!file?.size||file.size>8388608)throw Error('请选择不超过 8 MiB 的非空附件。')
   if(!fileTypes.split(',').some(ext=>file.name.toLowerCase().endsWith(ext)))throw Error('支持的附件格式：'+fileTypes)
@@ -4798,7 +4806,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         <FileLabel item={attachment}/>
         <button type="button" class="icon" aria-label="移除群附件" title="移除群附件" disabled={busy} onClick={()=>select(null)}><X/></button>
         <small role="status" class={invalidCaption?'attention':''}>{caption?'说明 '+caption.length+' / 1024'+
-          (caption.length>1024?' · 请缩短说明':/\.(mp3|wav)$/i.test(attachment.filename)?' · 音频将作为文件发送':''):'只发送附件 · 可在下方输入说明'}</small>
+          (caption.length>1024?' · 请缩短说明':/\.(mp3|wav|ogg)$/i.test(attachment.filename)?' · 音频将作为文件发送':''):'只发送附件 · 可在下方输入说明'}</small>
       </div>}
       {directSeat?<footer class="chat-reply-actions">
         {fileGrant&&<>
@@ -4812,6 +4820,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
           onClick={()=>fileGrant?picker.current.click():setAccess(true)}><Paperclip/></button>
         <EmojiPicker disabled={busy}/>
         {editorField(1)}
+        <VoiceNote hidden={!!text.trim()||!!attachment||!!quoted} ready={canSelect&&!text.trim()}
+          granted={!!fileGrant} requestGrant={()=>setAccess(true)} stage={stageFiles} notify={notify}/>
         <small role="status" class={canSend&&!page.deliveryWarning?'direct-keys':''}>{canSend?'回车预览 · 确认后发送至全群':'请返回最新消息再发送'}</small>
         <button class="btn primary" type="button" data-round={page.needsReview||page.deliveryWarning?null:''}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送" disabled={busy||!canSend||invalidCaption||!attachment&&!text.trim()}
@@ -4828,7 +4838,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
           <label class="seat-caption"><input type="checkbox" checked={withCaption} disabled={busy}
             onChange={e=>select({...selection,caption:e.currentTarget.checked})}/>将回复草稿作为附件说明</label>
           <small role="status" class={invalidCaption?'seat-caption-error':''}>{!withCaption?'仅发送附件，保留文字草稿。':
-            !caption?'请在上方输入说明。':caption.length+' / 1024 字'+(caption.length>1024?'，请缩短说明。':/\.(mp3|wav)$/i.test(attachment.filename)?' · 音频将作为文件发送':'')}</small>
+            !caption?'请在上方输入说明。':caption.length+' / 1024 字'+(caption.length>1024?'，请缩短说明。':/\.(mp3|wav|ogg)$/i.test(attachment.filename)?' · 音频将作为文件发送':'')}</small>
         </div>
         <button type="button" class="icon" aria-label="移除群附件" disabled={busy} onClick={()=>select(null)}><X/></button>
         <button type="button" class="btn chat-send" disabled={busy||!canSend||invalidCaption} aria-label="发送附件" title={latest?'发送附件至 '+page.title:'请先返回最新记录'} onClick={prepare}>{page.needsFileReview?'核对上次附件':'发送附件'}</button>
@@ -4914,103 +4924,6 @@ function ChatCategories({customerId,afterChange}) {
     </button>)}</div>
     <input placeholder="新名单名称" maxLength={80} value={name} onInput={e=>setName(e.currentTarget.value)}/>
     <button class="btn" disabled={!name.trim()} onClick={()=>change(null)}>创建并加入名单</button>
-    {error&&<p role="alert">{error}</p>}
-  </>
-}
-
-// Decode the host's recording into the same mono WAV format on both desktop hosts.
-async function voiceFile(chunks) {
-  const rate=16000
-  const audio=await new OfflineAudioContext(1,1,rate).decodeAudioData(await new Blob(chunks).arrayBuffer())
-  const samples=audio.getChannelData(0).subarray(0,rate*240)
-  if(!samples.length||samples.length*2+44>8388608) throw new Error('invalid recording')
-  const wave=new DataView(new ArrayBuffer(44+samples.length*2))
-  function label(at,s){for(let i=0;i<s.length;i++)wave.setUint8(at+i,s.charCodeAt(i))}
-  label(0,'RIFF');wave.setUint32(4,wave.byteLength-8,true);label(8,'WAVEfmt ')
-  wave.setUint32(16,16,true);wave.setUint16(20,1,true);wave.setUint16(22,1,true)
-  wave.setUint32(24,rate,true);wave.setUint32(28,rate*2,true);wave.setUint16(32,2,true);wave.setUint16(34,16,true)
-  label(36,'data');wave.setUint32(40,samples.length*2,true)
-  for(let i=0;i<samples.length;i++)wave.setInt16(44+i*2,Math.max(-1,Math.min(1,samples[i]))*32767,true)
-  return new File([wave],'voice-'+Date.now()+'.wav',{type:'audio/wav'})
-}
-
-function Voice({save,stage,busy,online}) {
-  const active=useRef(null)
-  const [state,setState]=useState('')
-  const [seconds,setSeconds]=useState(0)
-  const [error,setError]=useState('')
-  function stop(discard=false) {
-    const current=active.current
-    if(!current)return
-    clearInterval(current.timer)
-    if(discard){
-      active.current=null
-      if(current.url)URL.revokeObjectURL(current.url)
-      setState('');setSeconds(0)
-    } else setState('准备试听')
-    if(current.recorder?.state==='recording')current.recorder.stop()
-    current.stream?.getTracks().forEach(track=>track.stop())
-  }
-  useLayoutEffect(()=>{
-    const discard=()=>stop(true)
-    const hidden=()=>{if(document.hidden)discard()}
-    window.addEventListener('nexus-lock',discard)
-    document.addEventListener('visibilitychange',hidden)
-    return ()=>{
-      window.removeEventListener('nexus-lock',discard)
-      document.removeEventListener('visibilitychange',hidden)
-      discard()
-    }
-  },[])
-  async function start(e) {
-    if(!e.isTrusted||active.current)return
-    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder||!window.OfflineAudioContext)
-      return setError('当前窗口不支持录音。请返回并选择 MP3 或 WAV 文件。')
-    const current=active.current={}
-    setError('');setState('等待麦克风授权')
-    try {
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}})
-      if(active.current!==current){stream.getTracks().forEach(t=>t.stop());return}
-      current.stream=stream
-      const recorder=current.recorder=new MediaRecorder(stream,{audioBitsPerSecond:48000})
-      const chunks=[]
-      recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-      recorder.onerror=()=>{if(active.current===current){stop(true);setError('录音中断，请重试。')}}
-      recorder.onstop=async()=>{
-        if(active.current!==current)return
-        clearInterval(current.timer);stream.getTracks().forEach(t=>t.stop())
-        try {
-          const file=await voiceFile(chunks)
-          if(active.current!==current)return
-          current.file=file;current.url=URL.createObjectURL(file);setState('试听')
-        } catch {if(active.current===current){stop(true);setError('录音为空、过长或无法播放，请重新录制。')}}
-      }
-      recorder.start()
-      setState('录音中')
-      const started=Date.now()
-      current.timer=setInterval(()=>{
-        const elapsed=Math.floor((Date.now()-started)/1000)
-        setSeconds(elapsed)
-        if(elapsed>=240)stop()
-      },500)
-    } catch {
-      if(active.current===current){stop(true);setError('没有获得麦克风权限或设备不可用。可返回并选择音频文件。')}
-    }
-  }
-  return <>
-    <h3>录制本机语音</h3>
-    <p>点「开始录音」才会请求麦克风。每段最多 4 分钟、8 MiB。「确认保存录音」只记录在本机。</p>
-    {stage&&online&&<small>要发语音，请将录音加入回复草稿并留空正文。开启媒体和发送权限后，先核对收件人，再点「发送」直接发出。</small>}
-    {!state?<button class="btn primary" data-nexus-record="true" onClick={start}>开始录音</button>:<>
-      <p role="status">{state} · {seconds} 秒</p>
-      {state==='试听'&&<audio controls src={active.current.url}/>}
-      <div class="form-actions">
-        <button class="btn" disabled={busy} onClick={()=>stop(true)}>丢弃录音</button>
-        {state==='录音中'&&<button class="btn primary" onClick={()=>stop()}>停止录音</button>}
-        {state==='试听'&&stage&&<button class="btn" disabled={busy} onClick={()=>stage(active.current.file)}>加入当前回复草稿</button>}
-        {state==='试听'&&<button class="btn primary" disabled={busy} onClick={()=>save(active.current.file)}>确认保存录音</button>}
-      </div>
-    </>}
     {error&&<p role="alert">{error}</p>}
   </>
 }

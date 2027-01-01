@@ -10,7 +10,7 @@ for(const kind of ['image','document','audio','video']){
         const item={messageTimestamp:100,key:{id,fromMe:true,remoteJid:peer},message:{[kind+'Message']:value}};
         const sender={sendMessage:async(jid,content,opts)=>{
             assert.equal(jid,peer);assert.equal(opts.messageId,id);assert.deepEqual(content[kind],bytes);
-            if(kind==='audio')assert.equal(content.ptt,true);if(kind==='document')assert.equal(content.fileName,'a.txt');
+            if(kind==='audio')assert.equal(content.ptt,false);if(kind==='document')assert.equal(content.fileName,'a.txt');
             return item;
         }};
         assert.equal(await sendMedia(sender,{id,phone,kind,name:'a.txt',mime:'application/octet-stream',data:bytes.toString('base64')}),100);
@@ -22,6 +22,15 @@ for(const kind of ['image','document','audio','video']){
         await inbox.take(events[0].token,true);assert.equal(downloads,1);
     });
 }
+test('only Opus in Ogg is sent as a voice note',async()=>{
+    for(const [mime,ptt] of [['audio/ogg; codecs=opus',true],['audio/mpeg',false],['audio/wav',false]]){
+        const socket={async sendMessage(_,content){
+            assert.equal(content.ptt,ptt);assert.equal(content.mimetype,mime);
+            return {key:{id,fromMe:true,remoteJid:peer},message:{audioMessage:{}},messageTimestamp:101};
+        }};
+        assert.equal(await sendMedia(socket,{id,phone,name:'a',mime,kind:'audio',data:'eA=='}),101);
+    }
+});
 test('a caption travels in the same platform message and must be confirmed intact',async()=>{
     const fields={id,phone,name:'a.mp4',mime:'video/mp4',kind:'video',data:'eA==',text:'说明\n第二行'};
     let calls=0;

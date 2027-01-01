@@ -1594,7 +1594,7 @@ public static partial class Assistant
     {
         var name=args.Text("filename",150);
         var data=args.Text("data",11184812);
-        if(!Regex.IsMatch(name,@"\A[\p{L}\p{N} _()（）.\-]+\.(png|jpe?g|webp|mp3|wav|mp4|pdf|txt|xlsx)\z",RegexOptions.IgnoreCase))
+        if(!Regex.IsMatch(name,@"\A[\p{L}\p{N} _()（）.\-]+\.(png|jpe?g|webp|mp3|wav|ogg|mp4|pdf|txt|xlsx)\z",RegexOptions.IgnoreCase))
             throw new ArgumentException("请检查文件名和文件类型。");
         byte[] bytes;
         try { bytes=Convert.FromBase64String(data); }
@@ -1602,6 +1602,10 @@ public static partial class Assistant
         if(bytes.Length is 0 or >8388608) throw new ArgumentException("请选择不超过 8 MiB 的非空附件。");
         if(name.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase) && !WahaClient.ValidMedia(bytes,"video.mp4"))
             throw new ArgumentException("请检查 MP4 文件格式。");
+        // Ogg goes out as a voice note. Phones play only Opus there, whose header opens the first page.
+        if(name.EndsWith(".ogg",StringComparison.OrdinalIgnoreCase) && !(WahaClient.ValidMedia(bytes,"voice.ogg") &&
+            bytes.Length>=36 && bytes.AsSpan(28,8).SequenceEqual("OpusHead"u8)))
+            throw new ArgumentException("仅支持 Opus 编码的 OGG 语音。");
         return (name,bytes);
     }
 

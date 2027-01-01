@@ -334,7 +334,7 @@ export function SeatSend({item,busy,submit,close,children}) {
         {previous&&<small>{preview.originalFilename?'上次文件名为「'+preview.originalFilename+'」。':'上次没有记录原文件名。'}文件内容一致。</small>}
         <small>{previous?(preview.text?'登记为已发出后记录文件名和说明，清除对应草稿。':'登记为已发出后只记录文件名和发送状态，保留文字草稿。'):
             preview.text?'发送成功后在本机会话中保存附件和说明，清除对应草稿。':'发送成功后在本机会话中保存附件，保留文字草稿。'}
-          {preview.text&&/\.(mp3|wav)$/i.test(preview.originalFilename||file)&&'音频随说明作为文件发送。'}</small>
+          {preview.text&&/\.(mp3|wav|ogg)$/i.test(preview.originalFilename||file)&&'音频随说明作为文件发送。'}</small>
       </div>:<textarea readOnly rows="5" aria-label="群消息内容" value={preview.text}/>}
       {item.other&&<p class="seat-warning">本次内容与上次待核对的消息不同。确认后将发出新消息。要登记上次结果，请恢复原文或重新选择原附件。</p>}
       {outcome?<p role="alert">{outcome}</p>:<>

@@ -145,7 +145,8 @@ export async function sendMedia(socket,cmd,group,onDispatch){
     if(!bytes.length || bytes.length>limit)throw Error('invalid attachment length');
     const content={[cmd.kind]:bytes,mimetype:cmd.mime};
     if(caption)content.caption=caption;
-    if(cmd.kind==='audio')content.ptt=true;
+    // Phones play only Opus voice notes. Other audio keeps the ordinary player.
+    if(cmd.kind==='audio')content.ptt=cmd.mime.startsWith('audio/ogg');
     if(cmd.kind==='document')content.fileName=cmd.name;
     const peer=group??cmd.phone.slice(1)+'@s.whatsapp.net';
     onDispatch?.();

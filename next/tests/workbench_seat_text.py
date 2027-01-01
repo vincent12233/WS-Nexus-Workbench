@@ -221,8 +221,9 @@ def ui(home, binary, env):
     command = ["dotnet", str(binary), "--workbench-fixture"]
     script = subprocess.check_output([*command, "script"], env=env, cwd=home, text=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=which("chromium"))
-        context = browser.new_context(offline=True, viewport={"width": 1440, "height": 900})
+        browser = pw.chromium.launch(executable_path=which("chromium"),
+                                     args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        context = browser.new_context(offline=True, permissions=["microphone"], viewport={"width": 1440, "height": 900})
         html = desktop.html.replace("<head>", "<head><script>" + script + "</script>", 1)
         with patch.object(desktop, "html", html):
             page, process, errors = desktop.connect(context, home, secure=True, test_command=[*command, "pipe"])
@@ -331,6 +332,23 @@ def ui(home, binary, env):
                 page.screenshot(path=shots / "group-thread.png")
                 page.evaluate("document.querySelector('.shell').classList.add('dark')")
                 page.screenshot(path=shots / "group-dark.png", animations="disabled")
+            # A voice note uses the same attachment grant and review.
+            click("录制语音")
+            expect(thread.get_by_role("group", name="录音")).to_contain_text("录音中")
+            page.wait_for_timeout(700)
+            click("完成录音")
+            expect(thread.locator(".chat-draft-attachment")).to_contain_text(".ogg")
+            assert len(device.commands("group-send")) == count + 1
+            draft.press("Enter")
+            expect(files.locator("audio")).to_be_visible()
+            files.get_by_role("checkbox").check()
+            click("确认发送附件")
+            expect(files).to_have_count(0, timeout=15000)
+            sent = device.commands("group-send")[-1]
+            assert (sent["jid"], sent["text"]) == (FIRST, "") and sent["file"]["kind"] == "audio"
+            assert sent["file"]["mime"] == "audio/ogg; codecs=opus"
+            assert b64decode(sent["file"]["data"])[28:36] == b"OpusHead"
+            expect(thread.locator(".message.outgoing").last.locator("audio")).to_be_visible()
             assert not device.commands("group-read") and not errors, errors
         except Exception:
             print(page.locator("body").inner_text()[-950:], errors)

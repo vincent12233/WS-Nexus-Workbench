@@ -421,7 +421,7 @@ public static class WahaClientChecks
             text.body.GetProperty("chatId").GetString()==ChatId && text.body.GetProperty("text").GetString()==Original &&
             !text.body.GetProperty("linkPreview").GetBoolean(),"文字保留原文和目标，回执必须对应当前会话");
         foreach(var (file,caption,path) in new[]{("附件.pdf",Original,"sendFile"),("照片.jpg","图片","sendImage"),
-            ("语音.wav","","sendVoice"),("音乐.mp3","说明","sendFile")})
+            ("语音.wav","","sendVoice"),("语音.ogg","","sendVoice"),("语音.ogg","说明","sendFile"),("音乐.mp3","说明","sendFile")})
         {
             byte[] bytes=[8,1,3,5];
             await client.Send(Me,Peer,caption,file,bytes,true,default);
@@ -432,7 +432,18 @@ public static class WahaClientChecks
                 (path=="sendVoice"?post.body.GetProperty("convert").GetBoolean():
                     post.body.GetProperty("caption").GetString()==caption),"单次附件请求、语音转换与说明");
         }
-        Check(posts.Count==5,"每次操作只发一个请求");
+        Check(posts.Count==7,"每次操作只发一个请求");
+        var opus=new byte[40];
+        "OggS"u8.CopyTo(opus);"OpusHead"u8.CopyTo(opus.AsSpan(28));
+        JsonElement Voice(byte[] data)=>JsonSerializer.SerializeToElement(new {filename="语音.ogg",data});
+        Check(Assistant.Attachment(Voice(opus)).bytes.Length==40 && WahaClient.Mime("语音.ogg")=="audio/ogg; codecs=opus","Opus 语音可作为附件");
+        foreach(byte[] other in new byte[][]{[..opus[..30]],[..opus[..28],0,..opus[29..]]})
+        {
+            bool refused=false;
+            try { Assistant.Attachment(Voice(other)); }
+            catch(ArgumentException e) { refused=e.Message.Contains("Opus"); }
+            Check(refused,"其他编码的 OGG 不作为语音发送");
+        }
         reply=()=>new(HttpStatusCode.Forbidden);
         await Reject(Send,"拒绝");
         reply=()=>Json(new {id,ack=-1});

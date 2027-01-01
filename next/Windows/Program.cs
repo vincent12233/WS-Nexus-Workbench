@@ -359,7 +359,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         if (!workspaceOpen || closeRequested || failed || !window.AppWindow.IsVisible || sender.Source != Address ||
             !e.DownloadOperation.Uri.StartsWith("blob:" + Address, StringComparison.Ordinal) ||
             extension is not (".csv" or ".tsv" or ".txt" or ".json" or ".vcf" or ".xlsx" or
-                ".png" or ".jpg" or ".jpeg" or ".webp" or ".wav" or ".mp3" or ".pdf" or ".wsbackup" or ".wsnx")) return;
+                ".png" or ".jpg" or ".jpeg" or ".webp" or ".wav" or ".mp3" or ".ogg" or ".pdf" or ".wsbackup" or ".wsnx")) return;
 
         var epoch = workspaceEpoch;
         var deferral = e.GetDeferral();

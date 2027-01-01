@@ -138,9 +138,10 @@
 }
 .direct-desk .direct-thread .compose[data-direct]>.live-route bdi:first-child { color:var(--thread-accent) }
 .direct-desk .direct-thread .compose .chat-reply-actions {
-  display:grid; grid-template-columns:auto auto auto auto minmax(0,1fr) auto;
-  grid-template-areas:"emoji emoji emoji emoji emoji emoji" "file image smile language draft button"
-    "settings settings settings settings settings settings" "status status status status status status";
+  display:grid; grid-template-columns:auto auto auto auto minmax(0,1fr) auto auto;
+  grid-template-areas:"emoji emoji emoji emoji emoji emoji emoji" "voice voice voice voice voice voice voice"
+    "file image smile language draft record button"
+    "settings settings settings settings settings settings settings" "status status status status status status status";
   align-items:center; gap:0; margin:0; padding:0; border:0;
 }
 .direct-desk .direct-thread .compose .chat-reply-actions>textarea {
@@ -153,7 +154,18 @@
 .direct-desk .direct-thread .chat-reply-actions .emoji-toggle { grid-area:smile; width:36px; height:36px; border-radius:50%; color:var(--thread-ink) }
 .direct-desk .direct-thread .chat-reply-actions .emoji-toggle svg { width:22px; height:22px }
 .direct-desk .direct-thread .chat-reply-actions .emoji-toggle:is(:hover,[aria-expanded=true]) { background:var(--thread-hover); color:var(--thread-accent) }
-.direct-desk .direct-thread .emoji-picker { display:contents }
+.direct-desk .direct-thread :is(.emoji-picker,.voice-note) { display:contents }
+.direct-desk .direct-thread .voice-start { grid-area:record; width:36px; height:36px; border-radius:50%; color:var(--thread-ink) }
+.direct-desk .direct-thread .voice-start:hover:enabled { background:var(--thread-hover); color:var(--thread-accent) }
+.direct-desk .direct-thread .voice-start svg { width:22px; height:22px }
+.direct-desk .direct-thread .voice-bar { grid-area:voice; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-bottom:6px; padding:0 4px; color:var(--thread-ink) }
+.direct-desk .direct-thread .voice-bar .icon { width:36px; height:36px; border-radius:50% }
+.direct-desk .direct-thread .voice-bar [data-live]::before {
+  content:""; display:inline-block; width:9px; height:9px; margin-right:8px; border-radius:50%; background:var(--alert);
+}
+.direct-desk .direct-thread .voice-bar time { color:var(--thread-quiet); font-variant-numeric:tabular-nums }
+.direct-desk .direct-thread .voice-bar audio { height:34px; flex:1 1 180px; min-width:0 }
+.direct-desk .direct-thread .voice-done { margin-left:auto; background:var(--thread-brand); color:#fff }
 .direct-desk .direct-thread .emoji-panel {
   grid-area:emoji; max-height:min(34vh,260px); overflow-y:auto; margin-bottom:6px; padding:2px 6px 8px;
   border-bottom:1px solid color-mix(in srgb,var(--thread-ink) 12%,transparent);
