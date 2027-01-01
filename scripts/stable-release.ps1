@@ -3,7 +3,9 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ProgressPreference = 'SilentlyContinue'
-$repo = 'vincent12233/WS-Nexus-Desktop'
+$repo = 'vincent12233/WS-Nexus-Workbench'
+# Last version of the original repository. WindowsReleaseProof.cs uses the same boundary.
+$lastDesktopTag = 'v0.4.3'
 $api = "https://api.github.com/repos/$repo"
 $pin = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
     (Resolve-Path "$PSScriptRoot/../Assets/ReleaseSigner.cer").Path)
@@ -12,13 +14,14 @@ $stablePattern = "\A$number\.$number\.$number\z"
 
 function Get-StableVersion {
     [xml]$props = Get-Content next/Directory.Build.props -Raw
-    $version = $props.Project.PropertyGroup.Version
+    # Other property groups may exist. Only one may declare the product version.
+    $version = @($props.SelectNodes('/Project/PropertyGroup/Version')).InnerText
     $lock = Get-Content next/ui/package-lock.json -Raw | ConvertFrom-Json -AsHashtable
     $plist = [xml](Get-Content next/Mac/Info.plist -Raw)
     $mac = $plist.SelectSingleNode("//key[text()='CFBundleShortVersionString']/following-sibling::string[1]").InnerText
     $versions = @($mac, $lock.version, $lock.packages[''].version,
         (Get-Content next/ui/package.json -Raw | ConvertFrom-Json).version)
-    if ($version -cnotmatch $stablePattern -or @($versions -cne $version).Count) {
+    if (@($version).Count -ne 1 -or $version -cnotmatch $stablePattern -or @($versions -cne $version).Count) {
         throw '请统一 Windows、界面、锁文件和 Mac 的三段式正式版本号。'
     }
     return $version
@@ -30,6 +33,14 @@ function Assert-NewVersion([string]$version, [string]$latest) {
         [version]$version -le [version]$latest.Substring(1)) {
         throw "只能发布高于 $latest 的新正式版。"
     }
+}
+
+# Only a confirmed 404 means that this repository has no release yet.
+function Get-LatestTag($Headers) {
+    $response = Invoke-WebRequest "$api/releases/latest" -Headers $Headers -SkipHttpErrorCheck
+    if ($response.StatusCode -eq 200) { return ($response.Content | ConvertFrom-Json).tag_name }
+    if ($response.StatusCode -eq 404) { return $lastDesktopTag }
+    throw "无法核实 Latest，GitHub 返回 $($response.StatusCode)。"
 }
 
 # Only these exact versions use the original Windows signing workstation. All other releases
@@ -184,15 +195,23 @@ function Get-ReleaseDescription([string]$version, [string]$commit) {
         }
         return "$changes`n`n下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。本版使用原项目自签名证书并附时间戳，Windows 可能提示未知发布者。请保留系统保护设置，无需导入证书。`n`n[签名说明](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)"
     }
-    return "WS Nexus 客户工作台支持消息、群组和客户资料管理。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请备份资料并完全退出旧版，下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。`n`n[Code signing policy](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)`n`nFree code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)"
+    $changes = 'WS Nexus 客户工作台支持消息、群组和客户资料管理。'
+    if ($version -ceq '0.5.0') {
+        $changes = @(
+            '消息工作台统一使用内置聊天。助理、三方、客服和 VIP 账号在应用内扫码，可同时在线接收，切换账号时保留各自的会话和草稿。0.4.3 在 Chrome 里的登录不能沿用，可能需要重新扫码。'
+            '助理私聊支持文字、引用和经授权的附件。三方私聊、客服群和 VIP 群支持逐条确认的文字回复。发送中断后不会自动重发，请先核对手机。双语翻译在本机离线处理。'
+            '首次解锁旧资料库会先保存加密副本，再升级至 v17。0.4.3 及更早版本无法打开 v17，Rollback.cmd 也不能降级资料库。升级前请另存加密备份和密码。'
+            '从本版起改由 WS-Nexus-Workbench 仓库发布。0.4.3 及更早版本无法在应用内获取本版，请手动下载安装。自建企业后台请先升级后台，再挂载本版。'
+        ) -join "`n`n"
+    }
+    return "$changes`n`n适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请备份资料并完全退出旧版，下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。`n`n[Code signing policy](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)`n`nFree code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)"
 }
 
 function Get-ReleasePlan([string]$commit) {
     $version = Get-StableVersion
     $main = Invoke-RestMethod "$api/branches/main" -Headers $headers
     if ($commit -cnotmatch '\A[0-9a-f]{40}\z' -or $main.commit.sha -cne $commit) { throw '请使用最新 main。' }
-    $latest = Invoke-RestMethod "$api/releases/latest" -Headers $headers
-    Assert-NewVersion $version $latest.tag_name
+    Assert-NewVersion $version (Get-LatestTag $headers)
     $tag = "v$version"
     $existing = Invoke-WebRequest "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
     if ($existing.StatusCode -ne 404) { throw "标签 $tag 已存在或无法核实，禁止覆盖。" }

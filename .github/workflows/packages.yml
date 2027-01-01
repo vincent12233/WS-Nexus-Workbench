@@ -39,7 +39,7 @@ jobs:
           CONFIGURED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_POLICY_SLUG != '' && secrets.SIGNPATH_API_TOKEN != '' }}
         run: |
           if ($env:PLATFORM -cne 'Windows' -or $env:CONFIGURED -ne 'true' -or
-              $env:GITHUB_REPOSITORY -cne 'vincent12233/WS-Nexus-Desktop') {
+              $env:GITHUB_REPOSITORY -cne 'vincent12233/WS-Nexus-Workbench') {
             throw 'SignPath requires Windows and an approved, configured project.'
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

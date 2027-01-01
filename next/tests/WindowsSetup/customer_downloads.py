@@ -39,8 +39,9 @@ def verify_copy(source, target):
                     "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:digest",
                     target / "release-proof.bin"], check=True)
     lines = (target / "release-proof.bin").read_text("ascii").splitlines()
-    assert len(lines) == 8 and lines[1] == "vincent12233/WS-Nexus-Desktop"
-    assert re.fullmatch(r"v\d+\.\d+\.\d+", lines[3])
+    assert len(lines) == 8 and re.fullmatch(r"v\d+\.\d+\.\d+", lines[3])
+    version = tuple(map(int, lines[3][1:].split(".")))
+    assert lines[1] == "vincent12233/WS-Nexus-" + ("Workbench" if version > (0, 4, 3) else "Desktop")
     stem = "WS-Nexus-" + lines[3][1:] + "-Windows-x64"
     expected = {}
     for filename, line in zip((stem + "-Setup.exe", stem + ".zip", SUMS), lines[5:], strict=True):

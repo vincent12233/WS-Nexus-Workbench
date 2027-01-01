@@ -231,6 +231,21 @@ Assert-Blocked { Assert-NewVersion '0.2.36' 'v0.2.35-rc' }
 Assert-NewVersion '0.2.35' 'v0.2.33'
 Assert-Blocked { Assert-NewVersion '0.2.35' 'v0.2.35' }
 Assert-NewVersion '0.10.0' 'v0.9.10'
+# Workbench starts without any release. Only a confirmed 404 may use the last Desktop version as the floor.
+& {
+    function Invoke-WebRequest { return $response }
+    $response = @{ StatusCode=404; Content='' }
+    if ((Get-LatestTag @{}) -cne 'v0.4.3') { throw '首次发布的版本下限错误。' }
+    Assert-NewVersion '0.5.0' (Get-LatestTag @{})
+    Assert-Blocked { Assert-NewVersion '0.4.3' (Get-LatestTag @{}) }
+    $response = @{ StatusCode=200; Content='{"tag_name":"v0.5.0"}' }
+    if ((Get-LatestTag @{}) -cne 'v0.5.0') { throw '未使用 Workbench Latest。' }
+    Assert-Blocked { Assert-NewVersion '0.5.0' (Get-LatestTag @{}) }
+    foreach ($status in 401,403,500) {
+        $response = @{ StatusCode=$status; Content='' }
+        Assert-Blocked { Get-LatestTag @{} }
+    }
+}
 Assert-NewVersion '0.2.30' 'v0.2.29'
 Assert-Blocked { Assert-NewVersion '0.2.30' 'v0.2.30' }
 Assert-NewVersion '0.2.33' 'v0.2.32'
@@ -252,7 +267,8 @@ foreach ($sample in '0.2.29','0.2.30','0.2.31','0.2.32','0.2.33','0.2.34','0.2.3
     }
     $proof = Get-ReleaseProof $plan $draft
     $expectedDomain = if ($sample -cin $projectVersions) { 'WS-Nexus-Desktop/stable/v1' } else { 'WS-Nexus-Desktop/stable/signpath/v2' }
-    if ([Text.Encoding]::UTF8.GetString($proof).Split("`n")[0] -cne $expectedDomain) { throw "发布签名版本错误 $sample" }
+    $head = [Text.Encoding]::UTF8.GetString($proof).Split("`n")
+    if ($head[0] -cne $expectedDomain -or $head[1] -cne 'vincent12233/WS-Nexus-Workbench') { throw "发布签名版本或仓库错误 $sample" }
 }
 $key = [Security.Cryptography.RSA]::Create(2048)
 $padding = [Security.Cryptography.RSASignaturePadding]::Pss

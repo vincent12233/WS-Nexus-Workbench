@@ -33,7 +33,7 @@ jobs:
 
   publish:
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'vincent12233/WS-Nexus-Desktop' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vincent12233/WS-Nexus-Workbench' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 5
     permissions:
