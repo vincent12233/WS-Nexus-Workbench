@@ -112,7 +112,7 @@ def until(check):
         result = check()
         if result:
             return result
-        sleep(.05)
+        desktop.pause()
     raise AssertionError('Timed out waiting for local linked-device simulation')
 
 

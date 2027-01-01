@@ -6,6 +6,7 @@ import sys
 import tempfile
 from datetime import datetime, time
 from pathlib import Path
+from time import sleep
 
 from roster_ui import group_chat_ui
 from playwright.sync_api import Page, expect, sync_playwright
@@ -31,8 +32,25 @@ def account_action(page, accounts, code, label):
     more_action(accounts, label, "更多操作 · " + (code or "监控号"))
 
 
+pages = []
+
+
+def pause(seconds=.05):
+    """Wait without stalling an open page.
+
+    Its requests are answered on this thread, only while Playwright runs. During a plain
+    sleep they stay unanswered, so the page could never do what the test is waiting for.
+    """
+    page = next((p for p in reversed(pages) if not p.is_closed()), None)
+    if page:
+        page.wait_for_timeout(seconds*1000)
+    else:
+        sleep(seconds)
+
+
 def connect(context, tmp, secure=False, *, test_command=None):
     page = context.new_page()
+    pages.append(page)
     if secure:
         # Windows serves the embedded document on this synthetic secure origin.
         page.route("https://ws-nexus.invalid/", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))

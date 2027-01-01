@@ -4,9 +4,10 @@ from itertools import count
 import json
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from time import monotonic, sleep, time
+from time import monotonic, time
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import desktop
 from capture import workspace
 from device import grant, poll, rejected
 
@@ -173,7 +174,7 @@ def wait(read, expected, timeout=20):
         state = read()
         if expected(state):
             return state
-        sleep(.05)
+        desktop.pause()
     raise AssertionError(state)
 
 
