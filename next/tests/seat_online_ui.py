@@ -115,7 +115,8 @@ def check(context, home, server):
         server.mode = "ok"
         button("发送附件").click()
         expect(confirm).to_have_count(0)
-        expect(messages).to_contain_text("[附件] " + name)
+        # The sent file is kept in its own bubble, not only its name.
+        expect(messages.locator(".message.outgoing .chat-attachment").last).to_contain_text(name)
         expect(draft).to_have_value("请人工确认")
         expect(chat.locator(".compose .seat-file")).to_have_count(0)
         assert len(server.posts) == 5
@@ -168,7 +169,8 @@ def check(context, home, server):
         button("发送附件").click()
         expect(confirm).to_have_count(0)
         expect(draft).to_have_value("")
-        expect(messages.locator(".message.outgoing").last).to_contain_text("[附件] " + name + "\n" + caption)
+        expect(messages.locator(".message.outgoing").last).to_contain_text(caption)
+        expect(messages.locator(".message.outgoing").last.locator(".chat-attachment")).to_contain_text(name)
         assert len(server.posts) == len(submitted) + 1 and server.posts[-1]["caption"] == caption
         page.set_viewport_size(dict(width=1280, height=800))
         draft.fill("请人工确认")

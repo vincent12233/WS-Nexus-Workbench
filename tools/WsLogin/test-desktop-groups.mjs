@@ -1414,6 +1414,23 @@ test('group attachments require a separate grant and allow one confirmed caption
     assert(!JSON.stringify(packets).includes(file.data));
 });
 
+test('one approved group can send attachments without opening the others',{timeout:10000},async t=>{
+    const {until,calls,watch,write}=await run(t,true);
+    const file={kind:'document',name:'example.txt',mime:'text/plain',data:Buffer.from('fixture').toString('base64')};
+    const send=id=>write({action:'group-send',id:id.repeat(32),jid,token,text:'',file});
+    watch([{jid,token,files:'true'}]);
+    send('A');
+    assert.equal((await until('group-send-error')).dispatched,false);
+    watch([{jid,token,files:true}]);
+    send('B');
+    assert.equal((await until('group-text')).body,'[附件] example.txt');
+    // The next selection replaces the grant.
+    watch([{jid,token}]);
+    send('C');
+    assert.equal((await until('group-send-error')).dispatched,false);
+    assert.deepEqual(calls.filter(s=>s.startsWith('send')),['send-file']);
+});
+
 test('monitor waits for a fresh watch before the first offline batch and restores the SDK listeners once',{timeout:10000},async t=>{
     const {until,watch,calls,packets,simulate,directory,identity}=await run(t,false,false,{preview:'monitor'});
     const count=event=>calls.filter(c=>c===event).length;

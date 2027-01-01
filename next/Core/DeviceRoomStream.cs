@@ -58,7 +58,9 @@ internal sealed partial class DeviceImport
             foreach(var grant in state.Watching.Values)state.ByGroup.Add(grant.Group.group,grant);
             if(state.Connection=="" || state.Connection!=direct!.Connection)return;
             direct.WatchGroups(state.Connection,state.ByGroup.Select(p=>(p.Key,p.Value.Token)),sendFiles:sendFiles,
-                receiveFiles:jid=>state.ByGroup[jid].Media,queueId:jid=>state.ByGroup[jid].QueueId,allRooms:allRooms);
+                receiveFiles:jid=>state.ByGroup[jid].Media,queueId:jid=>state.ByGroup[jid].QueueId,allRooms:allRooms,
+                roomFiles:jid=>state.ByGroup[jid] is {FileGrant:true} grant &&
+                    grant.TextGrant==(Ticket,ApprovalVersion,state.Connection));
         }
 
         void PollDeviceRooms(SqliteConnection db,RoomState state)

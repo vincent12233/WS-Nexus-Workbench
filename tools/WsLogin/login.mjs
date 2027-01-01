@@ -114,7 +114,9 @@ function connect(restore){
         const number=privateNumber(peer);
         return number && archiveGrant?.covers('+'+number) && !selfAddress(peer) && !selfAddress(alias);
     }
-    let groupFiles=false;
+    let groupFiles=false,groupFileRooms=new Set();
+    // Either the whole connection or only this explicitly approved group.
+    const sendsFiles=jid=>groupFiles || groupFileRooms.has(jid);
     let archiveWork,archiveRetry,finishArchiveAttempt,conversationList,refreshAfterKey=false;
     const firstArchiveAttempt=new Promise(resolve=>{finishArchiveAttempt=resolve;});
     const transportLive=()=>!stopped && socket===current;
@@ -1941,10 +1943,10 @@ function connect(restore){
             if(desktopGroups && attempted(id))return;
             if(!groupChat || cmd.connectionId!==connectionId || !selected(jid,token) ||
                 typeof id!=='string' || !/^[A-F0-9]{32}$/.test(id) || typeof text!=='string' ||
-                (file==null ? !text.trim() || text.length>16000 : !groupFiles || text.length>1024 || !file?.name) ||
+                (file==null ? !text.trim() || text.length>16000 : !sendsFiles(jid) || text.length>1024 || !file?.name) ||
                 (desktopGroups && text.includes('\0')))throw Error('invalid group send');
             if(desktopGroups)firstAttempt(id,recentSends);
-            if(!await allowed(jid) || !selected(jid,token) || (file && !groupFiles))throw Error('group unavailable');
+            if(!await allowed(jid) || !selected(jid,token) || (file && !sendsFiles(jid)))throw Error('group unavailable');
             const options={messageId:id};
             if(quote!=null){
                 if(!desktopGroups || file || typeof quote.id!=='string' || !quote.id || quote.id.length>140 || /[@\s\p{Cc}]/u.test(quote.id) ||
@@ -2000,6 +2002,7 @@ function connect(restore){
                 readMembers=cmd.members===true;
                 watchEvents=cmd.events===true;
                 groupFiles=groupChat && cmd.sendFiles===true;
+                groupFileRooms=new Set(groupChat?cmd.groups.filter(row=>row.files===true).map(row=>row.jid):[]);
                 if(files)mediaRooms=new Set(cmd.groups.filter(row=>row.media===true).map(row=>row.jid));
             }
             watchSelection=next;

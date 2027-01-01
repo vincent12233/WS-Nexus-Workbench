@@ -6,7 +6,8 @@ internal sealed partial class DirectClient
 {
     // Each watch replaces the whole selection. The monitor requires a live
     // selection. Seat messages are also checked against their original grant at commit.
-    sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles,bool Profiles,bool AllRooms);
+    sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles,bool Profiles,bool AllRooms,
+        HashSet<string> RoomFiles);
     volatile Selection? selection;
 
     // A disconnect can race a scheduled refresh. Each new connection
@@ -26,15 +27,18 @@ internal sealed partial class DirectClient
     }
 
     internal bool WatchGroups(string connectionId,IEnumerable<(string jid,string token)> groups,bool members=false,bool events=false,bool sendFiles=false,
-        Func<string,bool>? receiveFiles=null,bool profiles=false,Func<string,string>? queueId=null,bool allRooms=false)
+        Func<string,bool>? receiveFiles=null,bool profiles=false,Func<string,string>? queueId=null,bool allRooms=false,
+        Func<string,bool>? roomFiles=null)
     {
         if(!GroupConnection(connectionId))return false;
         if(role!="monitor" && (members || events) || profiles && !(members || events))
             throw new InvalidOperationException("仅专用监控号可接收名册和成员变动。");
         if(role=="monitor" && sendFiles)throw new InvalidOperationException("专用监控号不允许发送附件。");
-        var rows=groups.Select(x=>new {x.jid,x.token,media=receiveFiles?.Invoke(x.jid)==true}).ToArray();
+        var rows=groups.Select(x=>new {x.jid,x.token,media=receiveFiles?.Invoke(x.jid)==true,
+            files=role!="monitor" && Engine==Primary && roomFiles?.Invoke(x.jid)==true}).ToArray();
         allRooms=allRooms && role is "support" or "vip" && Engine==Primary;
-        selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles,allRooms);
+        selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles,allRooms,
+            rows.Where(x=>x.files).Select(x=>x.jid).ToHashSet());
         object selectionRows=Engine==Native && queueId!=null
             ? rows.Select(x=>new {x.jid,x.token,x.media,queueId=queueId(x.jid)}).ToArray() : rows;
         _=WriteGroups(new {action="watch-groups",connectionId,groups=selectionRows,members,events,sendFiles,profiles,allRooms,pictures=rows.Length>0},connectionId);
@@ -115,7 +119,7 @@ internal sealed partial class DirectClient
         string jid=item.Jid,text=item.Text;
         var reply=item.ReplyTo;
         if(!GroupConnection(connectionId) || role=="monitor" || !GroupsCatalog.GroupId(jid) || !Selected(connectionId,jid,token) ||
-            item.Seat.Role!=role || (item.Bytes!=null ? reply!=null || selection?.SendFiles!=true || text.Length>1024 : string.IsNullOrWhiteSpace(text)))
+            item.Seat.Role!=role || (item.Bytes!=null ? reply!=null || selection is not {} grant || !(grant.SendFiles || grant.RoomFiles.Contains(jid)) || text.Length>1024 : string.IsNullOrWhiteSpace(text)))
             throw new InvalidOperationException("请核对群聊、消息和接收授权。");
         object? file=null;
         if(item.Bytes!=null)

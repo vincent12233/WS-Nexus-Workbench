@@ -102,7 +102,7 @@ def check(context, home, runtime):
             dev.incoming(FIRST,"[一次性内容未保存]",fresh=True,author="12025550131@s.whatsapp.net")
             notice=chat.locator(".message").filter(has_text="[一次性内容未保存]")
             expect(notice.locator(".privacy-notice")).to_be_visible()
-            expect(notice.get_by_role("button",name="在线引用回复")).to_have_count(0)
+            expect(notice.get_by_role("button",name="引用回复")).to_have_count(0)
             chat.locator(".group-title").click()
             q=latest(code,1)
             answer(code,q,snapshot(code))

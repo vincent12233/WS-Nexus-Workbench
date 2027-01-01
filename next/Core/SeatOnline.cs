@@ -466,6 +466,12 @@ internal static class SeatOnline
                 UPDATE seat_delivery SET message=(SELECT message FROM seat_seen WHERE room=$p1 AND external=$p2)
                 WHERE operation=$p0
                 """,item.Operation,item.Id,result.Id);
+            // Show the sent file in its bubble. A poll that won the race has only its name.
+            if(item.Bytes!=null)
+                sql.Exec("""
+                    INSERT OR IGNORE INTO seat_media(message,filename,attachment)
+                    SELECT message,$p2,$p3 FROM seat_seen WHERE room=$p0 AND external=$p1
+                    """,item.Id,result.Id,item.Filename,item.Bytes);
             ClearDraft(sql,item,item.Operation);
         }
         sql.Log("在线群聊回复",phase switch {

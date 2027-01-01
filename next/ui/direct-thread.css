@@ -50,7 +50,7 @@
 .direct-desk .direct-thread>.chat-bar .chat-tools { order:1; rotate:90deg }
 
 /* Keep a conversation's own scroll container clear of the wallpaper and controls. */
-.direct-desk .chat.chat-private .chat-center.direct-thread>.messages {
+.direct-desk .chat:is(.chat-private,.chat-seats) .chat-center.direct-thread>.messages {
   background:transparent; padding:18px clamp(18px,6cqw,112px) 6px;
   color:var(--thread-ink); scrollbar-color:#84918f63 transparent;
 }
@@ -173,3 +173,37 @@
   .direct-desk .direct-thread>.chat-bar .chat-connection span { display:none }
   .direct-desk .chat .chat-center.direct-thread>.compose { margin:4px 8px 8px; padding:6px 8px }
 }
+
+/* Pictures and voice notes fill their bubble. The caption and time follow below. */
+.direct-desk .direct-thread .live-author[data-quiet] {
+  position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%);
+}
+.direct-desk .direct-thread .direct-media { margin:0 -4px 4px; max-width:338px; white-space:normal }
+.direct-desk .direct-thread .direct-media[data-kind=image] { min-width:min(190px,100%); min-height:120px }
+.direct-desk .direct-thread .direct-media[data-kind=audio] { width:min(290px,54cqw) }
+.direct-desk .direct-thread .direct-media .chat-enlarge { display:block; padding:0; border-radius:6px; overflow:hidden }
+.direct-desk .direct-thread .direct-media .chat-image { margin:0; border-radius:6px; max-height:min(330px,46vh); max-width:100% }
+.direct-desk .direct-thread .direct-media audio { margin:2px 0 0; width:100%; height:40px }
+.direct-desk .direct-thread .direct-media small { display:block; padding:6px 5px; color:var(--thread-quiet) }
+.direct-desk .direct-thread .message>.direct-bubble .member-author { display:flex; align-items:center; gap:6px }
+.direct-desk .direct-thread .message>.direct-bubble .live-author[data-tone] { color:var(--tone) }
+.direct-desk .direct-thread {
+  & [data-tone="0"] { --tone:#007f67 } & [data-tone="1"] { --tone:#a8431f }
+  & [data-tone="2"] { --tone:#6741b8 } & [data-tone="3"] { --tone:#0a68a8 }
+  & [data-tone="4"] { --tone:#a8326b } & [data-tone="5"] { --tone:#5d6a12 }
+  & [data-tone="6"] { --tone:#8a5300 } & [data-tone="7"] { --tone:#35609a }
+}
+.dark .direct-desk .direct-thread {
+  & [data-tone="0"] { --tone:#5fd6bb } & [data-tone="1"] { --tone:#f3a27f }
+  & [data-tone="2"] { --tone:#bba6f5 } & [data-tone="3"] { --tone:#7cc1f0 }
+  & [data-tone="4"] { --tone:#f19ac2 } & [data-tone="5"] { --tone:#c3d06c }
+  & [data-tone="6"] { --tone:#eebb6a } & [data-tone="7"] { --tone:#a3c3f0 }
+}
+.direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=pending],[data-state=member-delivered],[data-state=member-read],[data-state=unknown],[data-state=manual]) { font-size:0; gap:0 }
+.direct-desk .direct-thread .direct-bubble .chat-receipt[data-state=member-read] { color:#1396d4 }
+.direct-desk .direct-thread .live-outbox {
+  background:var(--thread-own); color:var(--thread-ink); border-radius:8px 0 8px 8px; box-shadow:var(--thread-shadow);
+  max-width:min(78%,calc(100% - 90px),68ch); padding:6px 9px; gap:0; font-size:14.5px; line-height:1.45;
+}
+.direct-desk .direct-thread .live-outbox .live-author { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.direct-desk .direct-thread .live-outbox small { color:var(--thread-quiet); font-size:11px }

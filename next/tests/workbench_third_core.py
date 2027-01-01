@@ -32,7 +32,7 @@ def verify(call, runtime):
         return dict(target, expectedSender=SELF, expectedDraft=draft, expectedFile="",
                     connection=row["ticket"], approval=row["approval"])
 
-    def send(proof, unknown=False):
+    def send(proof, unknown=False, quote=None):
         count = len(device.commands("send"))
         preview = call("send.prepare", **proof, allowReview=True)
         for key in ("account", "generation", "phone"):
@@ -47,7 +47,7 @@ def verify(call, runtime):
         result = call("send.start", **request)
         command = until(lambda: device.commands("send")[count:])[0]
         assert command["phone"] == CONTACT and command["text"] == proof["expectedDraft"]
-        assert not command.get("quote")
+        assert (command.get("quote") or None) == quote, command
         reject("send.start", request, {})
         call("send.poll", account="T", role="assistant", ticket=result["ticket"], reject=True)
         if not unknown:
@@ -79,7 +79,7 @@ def verify(call, runtime):
     assert page["composer"]["canReplyText"] and not page["composer"]["pendingReply"]
     target = waiting()
     wrong = [dict(role="assistant"), dict(role="support"), dict(account="A"), dict(generation=999),
-             dict(phone=OTHER), dict(autoRead=True), dict(sendFiles=True), dict(quoteId=1)]
+             dict(phone=OTHER), dict(autoRead=True), dict(sendFiles=True), dict(quoteId=999999)]
     local = dict(target, visible=[r["id"] for r in page["rows"]])
     reject("assistant.waitingRead", local, *wrong, dict(readTicket=ticket), dict(visible=[]))
     assert not call("assistant.waitingRead", **local)["stale"]
@@ -106,7 +106,12 @@ def verify(call, runtime):
     wait(lambda: pending(call), lambda p: p["total"] == 3)
     reject("send.start", dict(proof, operation=preview["operation"], confirm=True), {})
     assert not device.commands("send")
-    send(payload(waiting(), "first reply"))
+    # A quote must be a message of this conversation, before and after linking.
+    asked = next(r for r in pending(call)["rows"] if r["body"] == "more")
+    assert asked["canQuote"]
+    proof = payload(waiting(), "first reply")
+    assert call("send.prepare", **proof, quoteId=asked["id"])["quote"]["text"] == "more"
+    send(dict(proof, quoteId=asked["id"]), quote=dict(id="SECOND", text="more", outgoing=False))
     assert not pending(call)["composer"]["draft"] and not call("workspace.snapshot")["customerCount"]
 
     # A manual link changes the routing proof. Neither the last pending
@@ -125,11 +130,13 @@ def verify(call, runtime):
     assert page["draft"] == "linked reply"
     call("workspace.read", **linked, lastId=page["lastId"], latestInsert=page["latestInsert"])
     caps = call("workbench.capabilities", **linked, kind="thread", target=linked["threadId"])
-    assert caps["canSend"] and not any(caps[k] for k in ("canQuote", "canSendFiles", "canTranslate", "canMarkRead"))
+    assert caps["canSend"] and caps["canQuote"] and not any(caps[k] for k in ("canSendFiles", "canTranslate", "canMarkRead"))
     changed = dict(linked, lastId=page["lastId"])
     reject("workspace.draft", dict(changed, text="no", expectedDraft=page["draft"]), *wrong)
     call("workspace.draft", **changed, text="new text", expectedDraft=page["draft"])
-    send(payload(changed, "new text"))
+    asked = next(m for m in page["messages"] if m["text"] == "inbound")
+    assert asked["canQuote"]
+    send(dict(payload(changed, "new text"), quoteId=asked["id"]), quote=dict(id="FIRST", text="inbound", outgoing=False))
     page = call("workspace.thread", **linked)
     assert not page["draft"] and page["messages"][-1]["text"] == "new text"
     changed = dict(linked, lastId=page["lastId"])

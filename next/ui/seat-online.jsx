@@ -213,37 +213,46 @@ function Directory({row,initial,open,close}) {
   </Modal>
 }
 
-function RoomTextAccess({row,page,proof,notify}) {
-  const [open,ask]=useState(false)
+// Text and attachments are separate choices. Opening attachments later renews
+// the same group grant. Neither choice reaches another group or a saved plan.
+export function RoomReplyAccess({row,page,proof,notify,files,close}) {
+  const [withFiles,include]=useState(!!files)
   const [busy,lock]=useState(false)
   const [error,warn]=useState('')
   async function grant(){
     if(busy)return
     lock(true)
     try {
-      await call('seat.enableText',{...connection(row),...proof,confirm:true})
+      await call('seat.enableText',{...connection(row),...proof,confirm:true,...withFiles&&{sendFiles:true}})
       changed()
-      ask(false)
-      notify('已开启本群文字回复，发送前请逐条确认。',true)
+      close()
+      notify(withFiles?'已开启本群回复和附件，发送前请逐条确认。':'已开启本群回复，发送前请逐条确认。',true)
     }catch(e){warn(e.message)}
     finally{lock(false)}
   }
+  return <Modal title={files?'开启本群附件发送':'开启本群回复'} close={()=>{if(!busy)close()}}>
+    <div class="as-form chat-handoff">
+      <Destination row={row} room={page}/>
+      <p>仅允许此账号在本次连接中回复上方群聊，可引用消息，每条都需要你确认。不会自动回复。已读跟随消息设置。锁定或重连后需重新授权。</p>
+      <label><input type="checkbox" checked={withFiles} disabled={busy||files}
+        onChange={e=>include(e.currentTarget.checked)}/>同时允许在此群发送图片和文件</label>
+      {error&&<p role="alert">{error}</p>}
+      <div class="form-actions">
+        <button type="button" class="btn" disabled={busy} onClick={close}>取消</button>
+        <button type="button" class="btn primary" disabled={busy} onClick={grant}>{files?'允许发送附件':'允许本次连接回复此群'}</button>
+      </div>
+    </div>
+  </Modal>
+}
+
+function RoomTextAccess(props) {
+  const [open,ask]=useState(false)
   return <div class="compose">
     <div class="chat-reply-actions">
       <small>正在接收本群消息</small>
-      <button type="button" class="btn primary" onClick={()=>{warn('');ask(true)}}>开启本群文字回复</button>
+      <button type="button" class="btn primary" onClick={()=>ask(true)}>开启本群回复</button>
     </div>
-    {open&&<Modal title="开启本群文字回复" close={()=>{if(!busy)ask(false)}}>
-      <div class="as-form chat-handoff">
-        <Destination row={row} room={page}/>
-        <p>仅允许此账号在本次连接中向上方群聊发送文字，每条都需要你确认。不会自动回复或发送附件。已读跟随消息设置。锁定或重连后需重新授权。</p>
-        {error&&<p role="alert">{error}</p>}
-        <div class="form-actions">
-          <button type="button" class="btn" disabled={busy} onClick={()=>ask(false)}>取消</button>
-          <button type="button" class="btn primary" disabled={busy} onClick={grant}>允许本次连接回复此群</button>
-        </div>
-      </div>
-    </Modal>}
+    {open&&<RoomReplyAccess {...props} close={()=>ask(false)}/>}
   </div>
 }
 
@@ -269,7 +278,7 @@ function SeatReception({row,page,id,watching,directory,manage,notify,backfill}) 
       <Radio/>{page.name!==page.title&&page.name!==page.jid&&<strong title={page.name}>本地 · {page.name}</strong>}
       <bdi>{page.jid}</bdi>
       {!row?<button class="link" onClick={manage}>重新连接</button>:watching?<>
-        <span role="status" title={row.sendFiles?'可发送文字和附件':row.send?'可逐条发送文字':'仅接收'}>
+        <span role="status" title={row.sendFiles||row.fileRooms?.includes(id)?'可发送文字和附件':row.send||row.textRooms?.includes(id)?'可逐条发送文字':'仅接收'}>
           {seatPending(row)||(row.mediaRooms.includes(id)?'接收中 · 文字和附件':'接收中 · 仅文字')}
         </span>
         {backfill&&<button class="link" onClick={backfill}>从手机补收</button>}
@@ -323,7 +332,8 @@ export function SeatSend({item,busy,submit,close,children}) {
         {preview.text&&<textarea readOnly rows="3" aria-label="群附件说明" value={preview.text}/>}
         <details><summary>文件校验码 · SHA-256</summary><code>{preview.sha256}</code></details>
         {previous&&<small>{preview.originalFilename?'上次文件名为「'+preview.originalFilename+'」。':'上次没有记录原文件名。'}文件内容一致。</small>}
-        <small>{previous?'登记为已发出后':'发送成功后'}{preview.text?'记录文件名和说明，清除对应草稿。':'只记录文件名和发送状态，保留文字草稿。'}
+        <small>{previous?(preview.text?'登记为已发出后记录文件名和说明，清除对应草稿。':'登记为已发出后只记录文件名和发送状态，保留文字草稿。'):
+            preview.text?'发送成功后在本机会话中保存附件和说明，清除对应草稿。':'发送成功后在本机会话中保存附件，保留文字草稿。'}
           {preview.text&&/\.(mp3|wav)$/i.test(preview.originalFilename||file)&&'音频随说明作为文件发送。'}</small>
       </div>:<textarea readOnly rows="5" aria-label="群消息内容" value={preview.text}/>}
       {item.other&&<p class="seat-warning">本次内容与上次待核对的消息不同。确认后将发出新消息。要登记上次结果，请恢复原文或重新选择原附件。</p>}

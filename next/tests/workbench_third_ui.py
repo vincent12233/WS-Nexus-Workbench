@@ -56,7 +56,7 @@ def check(context, home, runtime, shots):
         expect(thread.locator(".live-route")).to_contain_text(SELF)
         expect(thread.locator(".live-route")).to_contain_text(phone)
         expect(draft).to_be_editable()
-        for name in ["引用回复", "添加草稿附件", "添加草稿图片", "本机双语翻译", "记录来信"]:
+        for name in ["添加草稿附件", "添加草稿图片", "本机双语翻译", "记录来信"]:
             expect(button(name)).to_have_count(0)
 
     def review(text, phone, sent):
