@@ -19,7 +19,7 @@ function seconds(value){
     return typeof value!=='boolean' && Number.isSafeInteger(at) && at>0 && at<=253402300799?at:0;
 }
 
-function edit(message,at,envelope){
+export function edit(message,at,envelope){
     if(!message || !at || message.messageContextInfo?.messageAssociation ||
         Object.keys(message).some(k=>!['conversation','extendedTextMessage','messageContextInfo'].includes(k)))return;
     // An edit in a disappearing chat must not smuggle the new body into storage.

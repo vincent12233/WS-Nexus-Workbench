@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 
-const source=pathToFileURL(path.resolve(process.argv[2],'auth.mjs'));
+const source=pathToFileURL(path.resolve(process.argv[2]??import.meta.dirname,'auth.mjs'));
 const {openAuth,inboxIdentity,inboxPhone}=await import(source);
 // Exercise the pinned SDK locally. A working filter after login cannot
 // retroactively negotiate phone history in the original pairing request.

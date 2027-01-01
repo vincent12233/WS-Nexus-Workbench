@@ -204,3 +204,16 @@ test('an invalid quote fails before dispatch and a mismatched confirmation never
     assert.ok(!events.includes('private-sent') && !events.includes('private-text'));
     channel.close();
 });
+test('a reply carries only the id of an original in this conversation, never its text or author',()=>{
+    const reply=(contextInfo,id='reply')=>privateText({...item(id,''),
+        message:{extendedTextMessage:{text:'answer',contextInfo}}},peer,'1001@lid');
+    const quote={stanzaId:'original',participant:peer,quotedMessage:{conversation:'secret',viewOnceMessage:{}}};
+    const row=reply(quote);
+    assert.equal(row.replyTo,'original');
+    assert(!JSON.stringify(row).includes('secret'));
+    for(const remoteJid of ['',peer,'1001@lid'])assert.equal(reply({...quote,remoteJid}).replyTo,'original');
+    for(const remoteJid of ['status@broadcast','123@g.us','12025550122@s.whatsapp.net'])assert.equal(reply({...quote,remoteJid}).replyTo,undefined);
+    for(const stanzaId of ['reply','has space','a@b','x'.repeat(161),'A'.repeat(64),42,undefined])
+        assert.deepEqual([reply({...quote,stanzaId}).body,reply({...quote,stanzaId}).replyTo],['answer',undefined]);
+    assert.equal(privateText(item('plain','text'),peer,'').replyTo,undefined);
+});

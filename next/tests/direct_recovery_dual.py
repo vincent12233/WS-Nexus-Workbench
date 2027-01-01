@@ -73,7 +73,6 @@ def check(call, runtime):
          revision=prior["revision"] + 1, confirm=True, expect_error="账号已变化")
     assert {r["account"]: r["ticket"] for r in call("device.list")["rows"]} == tickets
     assert status("A") == status("B") == "sending"
-    before_a = len(a.commands("add"))
     before_b = len(b.commands("add"))
     b.emit("reconnecting")
     until(lambda: call("device.poll", ticket=tickets["B"])["phase"] == "reconnecting")
@@ -82,6 +81,8 @@ def check(call, runtime):
     retry_start = monotonic()
     call("maintenance.account", operation="revoke", code="A", role="assistant",
          revision=prior["revision"], confirm=True)
+    # A slow machine may have retried A before the revocation. Nothing may start afterwards.
+    started_a, before_a = starts(a), len(a.commands("add"))
     immediate = call("device.list")
     assert [row["account"] for row in immediate["rows"]] == ["B"], immediate
     assert immediate["rows"][0]["ticket"] == tickets["B"]
@@ -142,7 +143,7 @@ def check(call, runtime):
     job, = active["rows"]
     assert (job["account"], job["ticket"], job["phase"]) == ("B", tickets["B"], "online")
     assert not active["errors"], active["errors"]
-    assert starts(a) == starts(b) == 1 and len(a.commands("add")) == before_a
+    assert starts(a) == started_a and starts(b) == 1 and len(a.commands("add")) == before_a
     assert len(b.commands("add")) == before_b + 1
     for code, device in devices.items():
         assert device.commands("send") == [commands[code]]

@@ -77,7 +77,7 @@ internal sealed partial class DesktopApp
         key.SetValue("UninstallString", "\"" + helper + "\"");
         key.SetValue("NoModify", 1);
         key.SetValue("NoRepair", 1);
-        key.SetValue("URLInfoAbout", "https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest");
+        key.SetValue("URLInfoAbout", "https://github.com/vincent12233/WS-Nexus-Workbench/releases/latest");
         key.SetValue("InstallDate", DateTime.Today.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
         var bytes = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
         key.SetValue("EstimatedSize", (int)((bytes + 1023) / 1024));

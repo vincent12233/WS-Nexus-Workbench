@@ -2,13 +2,25 @@
 
 WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看助理会话、群组动态和客户档案，核对聊天原文后再更新资料。工作区保存在本机，使用 SQLCipher 加密。
 
-**[下载 Windows 正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)**　·　[首次使用](docs/guide/README.md)　·　[操作手册](next/README.md)　·　[0.4.2 源码验收记录](docs/next/verification-0.4.2.md)
+**[下载 Windows 正式版](https://github.com/vincent12233/WS-Nexus-Workbench/releases/latest)**　·　[首次使用](docs/guide/README.md)　·　[操作手册](next/README.md)　·　[0.4.2 源码验收记录](docs/next/verification-0.4.2.md)
 
 ![消息工作台，左侧按业务状态筛选会话，右侧对照聊天原文核对客户资料](docs/guide/workbench-0.2.27.png)
 
 上图与[运行总览](docs/guide/overview-0.2.27.png)均为 0.2.27 桌面前端的示例工作区，使用虚构资料在 Chromium 中截取。
 
+## 0.5.0 源码变更
+
+- 消息工作台统一使用内置的双栏聊天。助理、三方、客服和 VIP 账号在应用内扫码，可同时在线接收，切换账号时保留各自的会话和草稿。不再需要 Chrome 窗口。0.4.3 在 Chrome 里的登录不能沿用，可能需要重新扫码。
+- 助理私聊支持文字、引用和经授权的附件。三方私聊支持逐条确认的文字和引用回复，客服群和 VIP 群还可按群单独授权发送附件。发送中断后不会自动重发，请先核对手机。
+- 可查看和修改账号自己的名称、简介和部分隐私选项。群主或管理员可修改群的发言和资料编辑权限。这些改动会同步到 WhatsApp。
+- 双语翻译在本机离线处理。限时消息和一次性内容只显示提示，不保存正文和附件。
+- **首次解锁旧资料库会先保存加密副本，再升级至 v18。0.4.3 及更早版本无法打开 v18。** 请先阅读[升级与回退](next/Windows/README.md#升级到-050)。操作方法见[消息工作台使用指南](docs/next/workbench-media.md)。
+- 从 0.5.0 起，正式版改在本仓库发布。正式安装包以[发布页](https://github.com/vincent12233/WS-Nexus-Workbench/releases)为准。
+
 ## 0.4.3 Windows 源码变更
+
+> 以下 Chrome 聊天方式仅适用于 0.4.3，0.5.0 已改为内置聊天。
+
 
 - 日常工作区的消息工作台使用本机 Google Chrome 独立窗口。四类账号分组管理，聊天与手机已读由 WhatsApp 官方网页版处理。首次使用需要扫码。WebView2 继续显示本地业务界面。
 - 可在「编辑布局」拖拽客户、跟进、翻译、话术等组件，按账号用途保存本机预设。可选的客户联动扩展需要单独安装。
@@ -149,7 +161,7 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 
 ## Windows 11 x64 正式版
 
-**[下载最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)**　·　[安装与回退说明](next/Windows/README.md)
+**[下载最新正式版](https://github.com/vincent12233/WS-Nexus-Workbench/releases/latest)**　·　[安装与回退说明](next/Windows/README.md)
 
 需要 Windows 11 x64（内部版本 22621 或更高）和 Microsoft Edge WebView2。安装包已包含 .NET、Windows App SDK、设备直连组件和 Node.js。
 
@@ -161,7 +173,7 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 Get-ChildItem -File | Where-Object Name -Match '^WS-Nexus-[0-9]+[.][0-9]+[.][0-9]+-Windows-x64-Setup[.]exe$' | Get-FileHash -Algorithm SHA256
 ```
 
-v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38、v0.2.39、v0.2.40、v0.3.1、v0.3.2、v0.3.3、v0.3.4 和 v0.4.0 的 Windows 签名策略沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
+v0.2.29、v0.2.30、v0.2.32、v0.2.33、v0.2.35、v0.2.36、v0.2.37、v0.2.38、v0.2.39、v0.2.40、v0.3.1、v0.3.2、v0.3.3、v0.3.4 和 v0.4.0 的 Windows 签名策略沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Workbench/releases/latest) 为准。
 
 上述版本的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
 

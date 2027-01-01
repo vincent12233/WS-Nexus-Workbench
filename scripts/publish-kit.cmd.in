@@ -6,7 +6,7 @@ set "EXPECTED=@COMMIT@"
 set "ARCHIVE=@ARTIFACT@"
 set "RUN=@RUN@"
 set "DIGEST=@DIGEST@"
-set "REPO=https://github.com/vincent12233/WS-Nexus-Desktop"
+set "REPO=https://github.com/vincent12233/WS-Nexus-Workbench"
 set "ERRORLEVEL="
 set "GIT_DIR="
 set "GIT_WORK_TREE="
@@ -80,6 +80,6 @@ pause
 exit /b 1
 :failed
 echo Stopped. If a publish request was submitted, check drafts and Actions before retrying.
-echo https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml
+echo %REPO%/actions/workflows/publish-stable.yml
 pause
 exit /b 1

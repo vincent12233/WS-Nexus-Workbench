@@ -797,7 +797,7 @@ internal sealed partial class DirectClient : IDisposable
     internal static int? Ack(JsonElement packet)=>packet.TryGetProperty("ack",out var status) && status.ValueKind==JsonValueKind.Number &&
         status.TryGetInt32(out int ack) && ack is >=-1 and <=4 ? ack : null;
     // The helper sends bare keys. Never trim a different key into an existing ID.
-    static string PacketKey(JsonElement item,string field="key")=>item.TryGetProperty(field,out var key) &&
+    internal static string PacketKey(JsonElement item,string field="key")=>item.TryGetProperty(field,out var key) &&
         key.ValueKind==JsonValueKind.String && key.GetString() is {Length:>0 and <=160} id &&
         !id.Any(c=>c=='@' || char.IsWhiteSpace(c) || char.IsControl(c))?id:"";
     // Protocol fields are already canonical. A malformed field must never
@@ -812,13 +812,13 @@ internal sealed partial class DirectClient : IDisposable
         return !row.TryGetProperty(field,out _) || TryFlag(row,field,out value);
     }
 
-    static bool TryFlag(JsonElement row,string field,out bool value)
+    internal static bool TryFlag(JsonElement row,string field,out bool value)
     {
         row.TryGetProperty(field,out var flag);
         value=flag.ValueKind==JsonValueKind.True;
         return flag.ValueKind is JsonValueKind.True or JsonValueKind.False;
     }
-    static bool ReactionTime(long at)=>at>=1_230_768_000_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+86_400_000;
+    internal static bool ReactionTime(long at)=>at>=1_230_768_000_000 && at<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+86_400_000;
     static WahaClient.Reaction? Reaction(JsonElement row)=>
         row.ValueKind==JsonValueKind.Object && TryFlag(row,"mine",out var mine) &&
         row.TryGetProperty("at",out var stamp) && stamp.ValueKind==JsonValueKind.Number && stamp.TryGetInt64(out var at) &&
@@ -950,7 +950,7 @@ internal sealed partial class DirectClient : IDisposable
             }
             if(!string.IsNullOrWhiteSpace(body))
                 rows.Add((phone,new(Key(phone,outgoing,id),body,outgoing,at,outgoing?Ack(item):null,name,bytes,archived,
-                    !batch && !history && notify,Reactions:Reactions(item)),connection));
+                    !batch && !history && notify,Reactions:Reactions(item),ReplyTo:MessageReplies.Key(item,id)),connection));
         }
         bool Consume((JsonElement Data,bool Archive) packet)
         {

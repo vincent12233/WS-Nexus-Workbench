@@ -210,6 +210,14 @@
 .chat-quote-link { min-height:32px; gap:6px }
 .chat-quote-link svg { color:var(--accent); width:16px; height:16px }
 .chat-quote-link:hover strong { text-decoration:underline; text-underline-offset:3px }
+/* The message a bubble replies to. The whole block leads back to it. */
+.reply-quote { --quote:var(--accent); display:grid; gap:1px; width:100%; min-width:120px; margin:0 0 5px; padding:5px 9px; border-radius:6px;
+  border-inline-start:4px solid var(--quote); background:color-mix(in srgb,currentColor 7%,transparent); font-size:13px; line-height:1.4; white-space:normal; text-align:start }
+.reply-quote strong { color:var(--quote); font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.reply-quote span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; overflow-wrap:anywhere; opacity:.85 }
+.reply-quote svg { width:14px; height:14px; vertical-align:-2px; margin-inline-end:4px }
+button.reply-quote:hover { background:color-mix(in srgb,currentColor 12%,transparent) }
+.reply-quote[data-missing] { --quote:var(--border); font-style:italic }
 .chat-handoff .chat-quote { white-space:pre-wrap; max-height:18vh; overflow:auto; overflow-wrap:anywhere }
 .chat-pending-file { color:var(--accent); min-height:32px }
 .chat-pending-file span { overflow:hidden; text-overflow:ellipsis }

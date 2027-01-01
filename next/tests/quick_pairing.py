@@ -224,7 +224,7 @@ def admin_ui(browser, home, runtime):
         fixture.emit("online")
         expect(page.get_by_alt_text("本机会话配对码")).to_have_count(0, timeout=15000)
         row = accounts.locator(".device-row").filter(has_text="WA002")
-        expect(row).to_contain_text("可直接发送", timeout=15000)
+        expect(row).to_contain_text("可发送文字", timeout=15000)
         expect(row).to_contain_text("已开启私聊已读回传")
         expect(row.get_by_label("下次解锁自动恢复接收")).to_be_checked()
         assert not fixture.commands("send") and not fixture.commands("desktop-read")

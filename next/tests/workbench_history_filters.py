@@ -193,6 +193,8 @@ def check(page, ids):
     row("客服搜索群").click()
     room = page.locator(".direct-desk .direct-thread")
     expect(room.locator(".message")).to_have_count(50)
+    room.get_by_role("button", name="查找当前会话", exact=True).click()
+    expect(room.get_by_role("searchbox", name="查找历史消息")).to_be_focused()
     select = room.get_by_label("历史类别", exact=True)
     select.select_option("link")
     expect(room.locator(".message")).to_have_count(50)
@@ -202,9 +204,9 @@ def check(page, ids):
     page.set_viewport_size({"width": 1030, "height": 760})
     expect(select).to_be_visible()
     assert select.evaluate("""el => {
-        const r = el.getBoundingClientRect(), bar = el.closest('header').getBoundingClientRect()
+        const r = el.getBoundingClientRect(), bar = el.closest('.chat-pending-search').getBoundingClientRect()
         return r.top >= bar.top && r.bottom <= bar.bottom && r.right <= bar.right
-    }"""), "Room history categories clipped by header"
+    }"""), "Room history categories clipped by search bar"
     if shots:
         page.screenshot(path=str(shots / "history-room-1030.png"), animations="disabled")
     page.set_viewport_size({"width": 1500, "height": 950})
@@ -227,6 +229,7 @@ def check(page, ids):
     row("VIP搜索群").click()
     room = page.locator(".direct-desk .direct-thread")
     expect(room.locator(".message")).to_have_count(5)
+    room.get_by_role("button", name="查找当前会话", exact=True).click()
     room.get_by_label("历史类别", exact=True).select_option("link")
     expect(room.locator(".message")).to_have_count(2)
     expect(room.locator(".message").first).to_contain_text("群链接")

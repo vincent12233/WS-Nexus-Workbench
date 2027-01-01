@@ -116,6 +116,7 @@ public static class Desk
         }
         var fields=new List<string>();
         if(Changed("notifications"))fields.Add("本机通知");
+        if(Changed("enterSends"))fields.Add("回车直接发送");
         if(Changed("idle"))fields.Add("自动锁定");
         if(Changed("windowsCloseToTray")||Changed("tray"))fields.Add("关闭窗口");
         if(Changed("legacyWeb"))fields.Add("旧版网页窗口");

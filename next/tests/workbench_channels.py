@@ -76,6 +76,7 @@ def check(context, home, runtime):
           const dispatch=window.dispatch
           window.alerts=[]
           window.dispatch=async req=>{
+            if(req.action==='desk.alerts')await new Promise(done=>setTimeout(done,window.slowAlerts||0))
             const result=await dispatch(req)
             if(req.action==='desk.alerts'&&result.result?.inboxUnread)window.alerts.push(result.result.inboxUnread)
             return result
@@ -88,9 +89,14 @@ def check(context, home, runtime):
         settings = page.get_by_role("dialog", name="消息设置")
         alerts = settings.get_by_role("switch", name="桌面通知")
         expect(alerts).not_to_be_checked()
+        # The switch keeps the focus while it saves, so Escape still closes the dialog.
+        page.evaluate("window.slowAlerts=1500")
         alerts.click()
         expect(alerts).to_be_checked()
+        expect(alerts).to_have_attribute("aria-busy", "true")
         page.keyboard.press("Escape")
+        expect(settings).to_have_count(0, timeout=1000)
+        page.evaluate("window.slowAlerts=0")
         for i, role in enumerate(ROLES):
             pair(role, "+1202555021" + str(i))
         expect(desk.locator(".direct-online")).to_have_text("在线 4 / 4")

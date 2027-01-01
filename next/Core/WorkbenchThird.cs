@@ -105,18 +105,19 @@ internal sealed partial class DeviceImport
             if(!job.ThirdOnline)throw Changed();
             bool canSend=!restart && job.ThirdGranted && job.Sending==null;
             return new("direct",DirectClient.Primary,canSend?[]:[restart?DirectWorkbench.Restart:NeedThird],
-                CanReceive:true,CanSend:canSend);
+                CanReceive:true,CanSend:canSend,CanQuote:canSend);
         }
         catch(InvalidOperationException e){return new("direct","",[e.Message]);}
     }
 
     internal object WorkbenchThird(SqliteConnection db,string action,JsonElement args)
     {
-        if(args.Flag("sendFiles") || args.Flag("autoRead") || args.Flag("remove") || args.Int("quoteId")!=0 ||
+        if(args.Flag("sendFiles") || args.Flag("autoRead") || args.Flag("remove") ||
+            args.Int("quoteId")!=0 && action is not ("send.prepare" or "send.start" or "send.resolve") ||
             args.Text("expectedFile",32)!="" || args.EnumerateObject().Any(p=>p.Name is "outgoingText" or "file" or
                 "filename" or "data" or "change" or "quote" or "jid") ||
             args.TryGetProperty("readTicket",out _) && (action is not ("workspace.read" or "assistant.waitingRead") || args.Int("readRevision")<=0))
-            throw new InvalidOperationException("三方私聊目前仅支持手动回复文字。");
+            throw new InvalidOperationException("三方私聊目前仅支持手动回复文字和引用。");
         if(action is "workspace.draft" or "workspace.read" or "assistant.waitingDraft" or "assistant.waitingRead")
             return Workspace.PrivateLocal(db,action,args,this);
         bool grant=action=="device.enableSend",check=action=="send.available";

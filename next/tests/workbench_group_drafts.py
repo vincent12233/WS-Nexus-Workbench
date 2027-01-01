@@ -78,8 +78,8 @@ def check(context, home, runtime):
 
     def enable(code, text="", jid=FIRST):
         expect(editor).to_have_count(0)
-        button("开启本群文字回复").click()
-        modal = page.get_by_role("dialog", name="开启本群文字回复")
+        button("开启本群回复").click()
+        modal = page.get_by_role("dialog", name="开启本群回复")
         for value in (TITLE, jid, PHONES[code]):
             expect(modal).to_contain_text(value)
         button("允许本次连接回复此群", modal).click()

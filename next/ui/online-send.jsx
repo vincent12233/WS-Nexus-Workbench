@@ -138,7 +138,7 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
   return {pending,submit,coordinator}
 }
 
-export function EnableReplies({connection,busy,close,submit,direct=false,media=false,upgrade=false,requireFiles=false,previewText=false,error}) {
+export function EnableReplies({connection,busy,close,submit,direct=false,media=false,upgrade=false,requireFiles=false,previewText=false,enterSends=false,error}) {
   const [checked,setChecked]=useState(false)
   const [files,setFiles]=useState(false)
   const title=upgrade?'开启附件发送':'开启在线回复'
@@ -149,7 +149,7 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
       <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?
         connection.role==='third'?'本次连接仅可向接收范围内的已关联客户及有来信的待关联号码回复文字，已读跟随消息设置。':'可回复本次接收范围内的客户和有来信的号码，不会自动建档。已读跟随消息设置。':
         '授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
-      <p>{quick?'开启本次文字回复后会预览当前草稿。每条消息都要你确认才会发出。':
+      <p>{quick?'开启本次文字回复后会预览当前草稿。'+(enterSends?'已打开「回车直接发送」，之后按回车会立即发出。':'每条消息都要你确认才会发出。'):
         direct?'授权不会发送现有草稿。点击发送或按回车先预览，核对后再发送。':
         '授权不会发送现有草稿。点击发送或按回车直接发出，Shift + 回车换行。'}</p>
       {upgrade?<small>文字回复已开启。</small>:!textOnly&&<label><input type="checkbox" checked={checked} disabled={busy}
@@ -206,7 +206,7 @@ export function OnlineSend({item,busy,close,manage,submit,children}) {
         {preview.text&&<textarea rows="5" dir="auto" readOnly aria-label="待发送内容" value={preview.text}/>}
         {preview.filename&&<span class="chat-send-filename"><FileUp/> <bdi dir="auto">{preview.filename}</bdi> · {Math.ceil(preview.size/1024)} KiB</span>}
         {children}
-        {preview.text&&/\.(wav|mp3)$/i.test(preview.filename)&&<small>附有文字的音频将按文件发送。</small>}
+        {preview.text&&/\.(wav|mp3|ogg)$/i.test(preview.filename)&&<small>附有文字的音频将按文件发送。</small>}
         {outcome?<p role="alert">{outcome}</p>:<>
           {previous&&<>
             <p>{previous} 的发送结果未知。请先查看发件手机上的这段对话，核对后仅登记结果。</p>

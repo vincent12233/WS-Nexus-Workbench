@@ -4,7 +4,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, time
 from pathlib import Path
+from time import sleep
 
 from roster_ui import group_chat_ui
 from playwright.sync_api import Page, expect, sync_playwright
@@ -30,8 +32,25 @@ def account_action(page, accounts, code, label):
     more_action(accounts, label, "更多操作 · " + (code or "监控号"))
 
 
+pages = []
+
+
+def pause(seconds=.05):
+    """Wait without stalling an open page.
+
+    Its requests are answered on this thread, only while Playwright runs. During a plain
+    sleep they stay unanswered, so the page could never do what the test is waiting for.
+    """
+    page = next((p for p in reversed(pages) if not p.is_closed()), None)
+    if page:
+        page.wait_for_timeout(seconds*1000)
+    else:
+        sleep(seconds)
+
+
 def connect(context, tmp, secure=False, *, test_command=None):
     page = context.new_page()
+    pages.append(page)
     if secure:
         # Windows serves the embedded document on this synthetic secure origin.
         page.route("https://ws-nexus.invalid/", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))
@@ -102,7 +121,9 @@ def check(context, tmp, first):
             snap("entry")
             click("打开示例工作区")
             expect(find(".inbox .review")).to_have_count(3)
-            expect(find(".metrics strong")).to_have_text(["7","1","36"])
+            # The sample places its conversations, and today's enrichment, on the previous day before 09:32.
+            enriched = "1" if datetime.now().time() >= time(9,32) else "0"
+            expect(find(".metrics strong")).to_have_text(["7",enriched,"36"])
             for palette in ("indigo","berry"):
                 for mode in ("light","dark"):
                     for i, view in enumerate(("home","chat","phone")):

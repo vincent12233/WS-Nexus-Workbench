@@ -147,10 +147,10 @@ def check(context, home, runtime, shots):
                     caption="Like this one.", notify=True, mime="image/png", name="sample.png",
                     data=b64encode(PNG).decode())
         photo = chat.locator(".message").filter(has_text="Like this one.")
-        button("就地预览", photo).click()
+        # Pictures load in the bubble without another click.
         expect(photo.get_by_alt_text("sample.png")).to_be_visible()
+        expect(button("就地预览", photo)).to_have_count(0)
         assert photo.locator("img").evaluate("img=>img.decode().then(()=>img.naturalWidth>0)")
-        button("收起预览", photo).click()
         button("添加草稿附件").click()
         expect(modal.get_by_label(files)).not_to_be_checked()
         expect(button("开启附件发送", modal)).to_be_disabled()
@@ -211,7 +211,8 @@ def check(context, home, runtime, shots):
         device.emit("private-uploaded", id=media["id"], at=int(time()))
         expect(draft).to_have_value("")
         expect(staged).to_have_count(0)
-        expect(chat.locator(".message.outgoing").filter(has_text="product.png")).to_contain_text("Sample no. 2")
+        uploaded = chat.locator(".message.outgoing").filter(has_text="Sample no. 2")
+        expect(uploaded.get_by_alt_text("product.png")).to_be_visible()
 
         transfer("drop")
         expect(staged).to_contain_text("price.txt")

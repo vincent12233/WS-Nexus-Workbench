@@ -73,7 +73,7 @@
 
 **建议按账号分批处理。** 只要有常驻连接，[接收任务](../../next/Core/DeviceImport.cs#L54)和[群组同步](../../next/Core/GroupSync.cs#L15)就可能一直显示有工作。判断空闲时应检查具体账号和文件的使用状态。正在发送、补收、写入消息或处理回执时先跳过该账号，稍后重试。其他账号可独立清理。扫描和删除不应长时间占用[接收消息共用的锁](../../next/Core/DesktopSession.cs#L87)。
 
-**磁盘空间和运行内存分开检查。** 清理磁盘缓存后，仍要验证多账号连续收发、切换和空闲时的内存变化。[隐藏网页](https://github.com/vincent12233/WS-Nexus-Desktop/blob/4c5a071a7cb0c97b82b5fcb6109b82bd26ff42dd/next/Windows/WebChatPane.cs#L72)需要维持连接，不能为释放内存强制关闭正在收信的账号。
+**磁盘空间和运行内存分开检查。** 清理磁盘缓存后，仍要验证多账号连续收发、切换和空闲时的内存变化。[隐藏网页](https://github.com/vincent12233/WS-Nexus-Workbench/blob/4c5a071a7cb0c97b82b5fcb6109b82bd26ff42dd/next/Windows/WebChatPane.cs#L72)需要维持连接，不能为释放内存强制关闭正在收信的账号。
 
 建议在数据维护中增加独立的「存储与性能」入口。现有[清除网页登录](../../next/ui/web-workbench.jsx#L481)会退出账号，不适合作为日常清理入口。
 
@@ -101,7 +101,7 @@
 | 窗口缩放后换了客户 | [客户中心](../../next/ui/customers.jsx#L1730)跨过 1090 像素宽度时重置预览，恢复宽屏可能自动选中首人。 | 选中非首位客户后缩放，再触发刷新，核对滚动位置、当前客户与草稿。 |
 | 后台刷新引起内容闪动 | [数据维护](../../next/ui/maintenance.jsx#L351)在重新读取时可能整块替换内容。 | 对比账号管理和备份页刷新时的布局，检查正在操作的按钮和输入焦点。 |
 | 清缓存误清登录 | [清除网页登录](../../next/ui/web-workbench.jsx#L481)会同时清除登录和缓存，网页草稿可能丢失。[接收恢复副本](../../next/Core/ReceiveCheckpoint.cs#L12)可能保存尚未写入资料库的消息。 | 建议仅列出可重新生成的缓存，预览容量并保护登录、草稿、消息、附件、备份及待补收记录。 |
-| 释放磁盘后内存仍高 | [隐藏网页](https://github.com/vincent12233/WS-Nexus-Desktop/blob/4c5a071a7cb0c97b82b5fcb6109b82bd26ff42dd/next/Windows/WebChatPane.cs#L80)会调低内存目标，仍可能保持连接。 | 分别测量磁盘和进程内存，比较多账号运行、空闲、切换和重连后的占用与收信情况。 |
+| 释放磁盘后内存仍高 | [隐藏网页](https://github.com/vincent12233/WS-Nexus-Workbench/blob/4c5a071a7cb0c97b82b5fcb6109b82bd26ff42dd/next/Windows/WebChatPane.cs#L80)会调低内存目标，仍可能保持连接。 | 分别测量磁盘和进程内存，比较多账号运行、空闲、切换和重连后的占用与收信情况。 |
 
 ## 切换稳定性与界面内容
 

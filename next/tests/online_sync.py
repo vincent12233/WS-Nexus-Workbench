@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import desktop
 from capture import workspace
 from device import CHATS, CONTACT, Handler, account, grant, jid, message, probe, rejected, server, sync
 
@@ -45,7 +46,7 @@ def wait(read, accept, timeout=35):
         if accept(value):
             return value
         assert monotonic() < deadline, value
-        sleep(.25)
+        desktop.pause(.25)
 
 
 def status(call, code, phase, rounds):

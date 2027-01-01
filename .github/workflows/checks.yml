@@ -22,6 +22,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/check-release-policy.ps1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
@@ -34,6 +36,27 @@ jobs:
       - run: npm --prefix next/ui run build
       - run: dotnet build next/Trial -c Release
       - run: dotnet run --project next/Checks -c Release
+
+  device:
+    name: Device component checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm --prefix tools/WsLogin ci --ignore-scripts
+      - run: npm --prefix tools/WsLogin audit --audit-level=high
+      - run: node --test tools/WsLogin/test-*.mjs
+      # The runner's Go fetches the toolchain pinned in go.mod.
+      - run: go vet ./... && go test ./...
+        working-directory: tools/WsNative
+        env:
+          GOTOOLCHAIN: auto
 
   desktop:
     name: Desktop scenarios ${{ matrix.shard }}
@@ -60,6 +83,8 @@ jobs:
       - run: npm --prefix next/ui ci
       - run: npm --prefix next/ui run build
       - run: dotnet build next/Bridge -c Release
+      # Workbench scenarios rebuild this fixture with --no-restore.
+      - run: dotnet build next/Checks -c Release
       # The scenarios look up "chromium" on PATH. Use the build made for this Playwright.
       - name: Install Playwright and its Chromium
         run: |
@@ -72,3 +97,45 @@ jobs:
         env:
           REGRESSION_SHARD: ${{ matrix.shard }}
         run: python -X utf8 next/tests/regression.py
+
+  windows:
+    name: Windows upgrade and setup checks
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: dotnet run --project next/tests/WindowsSetup -c Release
+      - run: dotnet run --project next/tests/WindowsSetup -c Release -p:NexusAcceptance=true
+      # The scenario helpers read the built page when they are imported.
+      - run: npm --prefix next/ui ci
+      - run: npm --prefix next/ui run build
+      - run: dotnet build next/Bridge -c Release
+      - run: python -m pip install --disable-pip-version-check playwright==1.66.1
+      # 051fac4 writes the same v15 workspace as 0.4.3. e6a94d7 writes v16.
+      - name: Upgrade disposable v15 and v16 workspaces
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($commit in '051fac4a14c3eb9c640807d021e082b2c8962d97','e6a94d70dc9c3bfc25ed15c7cfe1d954b253b90b') {
+            $old = "$env:RUNNER_TEMP/$commit"
+            git worktree add --detach $old $commit
+            dotnet build "$old/next/Bridge" -c Release
+            $env:PREVIOUS_BRIDGE = "$old/next/Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
+            python -X utf8 next/tests/windows_archive_upgrade.py
+          }

@@ -4,9 +4,10 @@ from itertools import count
 import json
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from time import monotonic, sleep, time
+from time import monotonic, time
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import desktop
 from capture import workspace
 from device import grant, poll, rejected
 
@@ -173,7 +174,7 @@ def wait(read, expected, timeout=20):
         state = read()
         if expected(state):
             return state
-        sleep(.05)
+        desktop.pause()
     raise AssertionError(state)
 
 
@@ -441,7 +442,8 @@ def check_archived(call, room, state):
     incoming = next(m for m in state["messages"] if m["canMarkReply"] and not m["outgoing"])
     archived = call("assistant.room", **room)
     assert not archived["enabled"]
-    assert archived["messages"] == [dict(m, canMarkReply=False) for m in state["messages"]]
+    assert archived["messages"] == [
+        dict(m, canMarkReply=False, canReact=False, canEdit=False, canRevoke=False) for m in state["messages"]]
     call("assistant.groupReplies", **room, op="mark", messageId=incoming["id"],
          generation=state["generation"], version=0, expect_error="变化")
 

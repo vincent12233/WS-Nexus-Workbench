@@ -12,6 +12,9 @@ def main():
     if not os.environ.get("PREVIOUS_BRIDGE"):
         print("未指定 PREVIOUS_BRIDGE，v7 升级兼容检查单独运行。", flush=True)
         separate.add("v7_compatibility")
+    if os.name != "nt":
+        print("windows_archive_upgrade 需要 Windows 隔离测试环境，请在 Windows 上单独运行。", flush=True)
+        separate.add("windows_archive_upgrade")
     cases = [f for f in sorted(folder.glob("*.py")) if f.stem not in separate]
     # REGRESSION_SHARD=2/4 runs every fourth case, starting from the second.
     shard, shards = map(int, os.environ.get("REGRESSION_SHARD", "1/1").split("/"))

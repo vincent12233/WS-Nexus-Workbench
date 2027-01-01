@@ -49,8 +49,15 @@ export function Modal({title,close,wide,side,children}) {
   const ref = useRef(null)
   useLayoutEffect(()=>{
     const dialog = ref.current
+    const field = document.activeElement
     dialog.showModal()
-    return ()=>dialog.close()
+    return ()=>{
+      // Closing returns only the focus. After a click in the dialog the field would
+      // look active but ignore typing, so put its cursor back as well.
+      const start=field?.selectionStart,end=field?.selectionEnd
+      dialog.close()
+      if(start!=null&&document.activeElement===field)field.setSelectionRange(start,end)
+    }
   },[])
   return <dialog class={wide?'modal-wide':''} data-side={side||undefined} ref={ref} aria-label={typeof title==='string'?title:undefined}
     onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current) close()}}>
