@@ -294,5 +294,10 @@ try {
 }
 & "$PSScriptRoot/check-release-download.ps1"
 & "$PSScriptRoot/check-publish-kit.ps1"
+# Directory.Build.props has several property groups, so reading .PropertyGroup.Version
+# returns more than one value. Every script must use the checked reader.
+$direct = Get-ChildItem $PSScriptRoot -Recurse -Filter *.ps1 | Select-String -Pattern ('PropertyGroup' + '\.Version') |
+    Where-Object { $_.Line -notmatch '^\s*#' }
+if ($direct) { throw "请改用 Get-StableVersion 读取版本号 $($direct.Path)" }
 & "$PSScriptRoot/check-verified-upgrade.ps1"
 Write-Host "正式版发布规则检查通过，源码版本 $version。"
