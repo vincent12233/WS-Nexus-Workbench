@@ -70,12 +70,18 @@ internal static class ConnectionChecks
         var sent=await good.Request;
         Check(sent.StartsWith("GET /ws/chat ") && !sent.Contains("Cookie",StringComparison.OrdinalIgnoreCase) && !sent.Contains("Authorization",StringComparison.OrdinalIgnoreCase),"请求不含身份资料");
 
+        // Keep the WebSocket handshake and error classification, but don't race
+        // the host resolver's retry interval against the probe timeout.
+        using var missingHost=new HttpMessageInvoker(new SocketsHttpHandler {
+            UseProxy=false,
+            ConnectCallback=(_,_)=>ValueTask.FromException<Stream>(new SocketException((int)SocketError.HostNotFound))
+        });
         var tests=new (string Expected,Func<Task<string>> Run)[]{
             ("rejected",()=>Probe(Local(Serve(_=>Status("403 Forbidden")).Port))),
             ("timeout",()=>Probe(Local(Serve(_=>"").Port),timeout:400)),
             ("proxy-auth",()=>Probe(remote,Serve(_=>Status("407 Proxy Authentication Required")).Port)),
             ("proxy-refused",()=>Probe(remote,Serve(_=>Status("403 Forbidden")).Port)),
-            ("dns",()=>Probe(remote)),
+            ("dns",()=>ConnectionCheck.Probe(remote,null,default,transport:missingHost)),
         };
         foreach(var (expected,run) in tests)
         {

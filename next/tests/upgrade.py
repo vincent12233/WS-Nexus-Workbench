@@ -14,8 +14,8 @@ from pathlib import Path
 if not sys.platform.startswith("linux"):
     raise SystemExit("Only Linux HOME/XDG isolation is supported for this test.")
 schema = int(sys.argv[2]) if len(sys.argv) > 2 else 2
-latest = 15
-assert 1 <= schema < latest
+latest = 18
+assert 1 <= schema <= 14
 old = Path(sys.argv[1]).resolve(strict=True)
 current = Path(__file__).resolve().parents[1] / "Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
 password = secrets.token_hex(16)
@@ -109,7 +109,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert call("registry.list")["total"] == 1
             assert call("workspace.snapshot")["total"] == 1
             report = call("maintenance.upgradeReport")
-            assert report["当前版本"]==latest and report["外键异常"]==0
+            assert report["当前版本"] == latest, (report["当前版本"], latest)
+            assert report["外键异常"] == 0
             assert report["升级前副本"][schema-1]["数量"]==1
             history = report["升级记录"]
             assert len(history)==1 and history[0]["previous"]==schema and history[0]["current"]==latest
