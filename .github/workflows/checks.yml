@@ -97,3 +97,38 @@ jobs:
         env:
           REGRESSION_SHARD: ${{ matrix.shard }}
         run: python -X utf8 next/tests/regression.py
+
+  windows:
+    name: Windows upgrade and setup checks
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: dotnet run --project next/tests/WindowsSetup -c Release
+      - run: dotnet run --project next/tests/WindowsSetup -c Release -p:NexusAcceptance=true
+      - run: dotnet build next/Bridge -c Release
+      - run: python -m pip install --disable-pip-version-check playwright==1.66.1
+      # 051fac4 writes the same v15 workspace as 0.4.3. e6a94d7 writes v16.
+      - name: Upgrade disposable v15 and v16 workspaces
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($commit in '051fac4a14c3eb9c640807d021e082b2c8962d97','e6a94d70dc9c3bfc25ed15c7cfe1d954b253b90b') {
+            $old = "$env:RUNNER_TEMP/$commit"
+            git worktree add --detach $old $commit
+            dotnet build "$old/next/Bridge" -c Release
+            $env:PREVIOUS_BRIDGE = "$old/next/Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
+            python -X utf8 next/tests/windows_archive_upgrade.py
+          }
