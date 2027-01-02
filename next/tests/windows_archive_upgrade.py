@@ -39,7 +39,7 @@ def check(home, previous):
         assert row["threadId"] == thread and row["draftPreview"] == "昨晚的草稿"
         assert not call("workspace.snapshot", **args, phoneArchive="archived")["contacts"]
         assert call("maintenance.preview", id=backup)["version"] == version_before
-        for version, item in [(version_before, backup), (18, call("maintenance.backup")["id"])]:
+        for version, item in [(version_before, backup), (19, call("maintenance.backup")["id"])]:
             deadline = monotonic() + 25
             result = call("maintenance.verifyBackup", id=item)
             while "ticket" in result:
