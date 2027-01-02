@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ephemeralPlaceholder,privateChannel,privateText,viewOncePlaceholder} from './private-chat.mjs';
+import {callItem,ephemeralPlaceholder,privateChannel,privateText,viewOncePlaceholder} from './private-chat.mjs';
 const phone='+12025550121',peer='12025550121@s.whatsapp.net';
 const item=(id,body,fromMe=false,at=100)=>({key:{remoteJid:peer,id,fromMe},messageTimestamp:at,message:{conversation:body}});
 test('reject group, third-party, status and media before text storage; one-time content becomes a placeholder',()=>{
@@ -138,6 +138,19 @@ test('extract visible message text, never the quoted author, poll choices, locat
     assert.equal(parse({contactMessage:null}),undefined);
     assert.equal(parse({viewOnceMessageV2Extension:{message:{conversation:hidden}}}),viewOncePlaceholder);
     assert.equal(parse({extendedTextMessage:{text:hidden,contextInfo:{expiration:86400}}}),ephemeralPlaceholder);
+});
+
+test('a call keeps its verified address and is never read from message content',()=>{
+    const call={chatId:'88@lid',callerPn:'12025550121@s.whatsapp.net',id:'C1',status:'offer',date:new Date(100000),isVideo:false};
+    assert.deepEqual(callItem(call),{key:{remoteJid:'88@lid',remoteJidAlt:peer,id:'C1',fromMe:false},
+        messageTimestamp:100,message:{},desktopCall:'voice'});
+    assert.equal(privateText(callItem(call),peer,'88@lid').body,'[语音来电，请在手机上查看]');
+    assert.equal(privateText(callItem(call),'12025550199@s.whatsapp.net','88@lid'),undefined);
+    assert.equal(callItem({...call,callerPn:'99@lid'}).key.remoteJidAlt,undefined);
+    for(const bad of [{status:'timeout'},{isGroup:true},{groupJid:'1@g.us'},{chatId:'1@g.us'},{chatId:undefined},{id:''},{id:7},{date:undefined},{date:new Date(NaN)}])
+        assert.equal(callItem({...call,...bad}),undefined);
+    assert.equal(callItem(undefined),undefined);
+    assert.equal(privateText({...item('x',''),message:{call:{callKey:'x'}}},peer,''),undefined);
 });
 
 test('desktop replies quote only the selected peer and capture the new text once',async()=>{

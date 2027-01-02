@@ -14,6 +14,18 @@ export function cardPlaceholder(message){
     const field=Object.keys(cards).find(name=>message?.[name] && typeof message[name]==='object');
     return field?`[${cards[field]}，请在手机上查看]`:'';
 }
+// A ringing private call, as an item of its chat. The desktop cannot answer it, and the event that ends
+// it does not say whether it was missed or taken on the phone, so only the call itself is recorded.
+// A group call names the caller's own address and must not appear in that private chat.
+const calls={voice:'语音来电',video:'视频来电'};
+export function callItem(call){
+    const chat=call?.chatId,pn=base(call?.callerPn),at=Math.floor(call?.date?.getTime?.()/1000);
+    if(call?.status!=='offer' || call.isGroup || call.groupJid || !/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(chat) ||
+        typeof call.id!=='string' || !/^[\w.-]{1,120}$/.test(call.id) || !Number.isSafeInteger(at) || at<=0)return;
+    return {key:{remoteJid:chat,id:call.id,fromMe:false,
+        ...chat.endsWith('@lid') && /^[1-9]\d{6,14}@s\.whatsapp\.net$/.test(pn) && {remoteJidAlt:pn}},
+        messageTimestamp:at,message:{},desktopCall:call.isVideo?'video':'voice'};
+}
 // WebMessageInfo.ephemeralStartTimestamp can be a protobuf Long. Its inherited
 // zero and the chat setting timestamp alone do not imply disappearing content.
 function positive(value){
@@ -137,7 +149,8 @@ export function privateText(item,peer,lid) {
         message.interactiveMessage?.body?.text || message.buttonsMessage?.contentText || message.listMessage?.description ||
         (template?.hydratedTemplate??template?.hydratedFourRowTemplate)?.hydratedContentText ||
         message.locationMessage?.comment || message.liveLocationMessage?.caption || message.groupInviteMessage?.caption || poll?.name;
-    const body=typeof shown==='string' && shown.trim()?shown:cardPlaceholder(message);
+    const body=typeof shown==='string' && shown.trim()?shown:
+        calls[item.desktopCall]?`[${calls[item.desktopCall]}，请在手机上查看]`:cardPlaceholder(message);
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     const replyTo=replyKey(item,message,jid=>jid===peer || !!lid && jid===lid);
     return {phone:'+'+peer.split('@')[0],key:key.id,body,outgoing:key.fromMe,at,ack:privateAck(item),

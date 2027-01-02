@@ -36,6 +36,8 @@ test('links are ordinary web addresses with their real host',()=>{
   assert.equal(nodes('https://a.com/中文 好')[0].text,'https://a.com/中文')
   assert.equal(webLink('https://a.com/x_(y)).').text,'https://a.com/x_(y)')
   assert.ok(webLink('https://аpple.com').disguised&&webLink('https://аpple.com').host.startsWith('xn--'))
+  for(const [url,opens] of [['https://example.com/x',true],['http://192.168.1.1/x',false],['https://0x7f.1/',false],
+    ['https://router.local/',false],['https://аpple.com',false]])assert.equal(webLink(url).opens,opens,url)
   for(const bad of ['https://','https://localhost','https://bank.com@evil.com','http://user:pass@a.com','www.','https://'+'a'.repeat(2100)+'.com'])
     assert.equal(webLink(bad),null,bad)
   for(const text of ['javascript:alert(1)','file:///c:/a','xhttps://a.com','ftp://a.com','tel:123'])assert.equal(formatMessage(text),null,text)

@@ -284,6 +284,9 @@ public sealed class DesktopSession : IDisposable
             if(action=="workbench.capabilities")return Workbench.Capabilities(db,device,model,args);
             return Workbench.Status(db,device,args,action=="workbench.setMode",gesture);
         }
+        // Opens nothing on its own: each address is shown and chosen in the app, and read from the saved message.
+        if(action=="message.openLink")
+            return usage==null?throw new InvalidOperationException("仅可在桌面版加密工作区打开网址。"):MessageLinks.Open(db,args);
         if(usage!=null && (ChromeChat || Workbench!=null) && action=="chrome.history")return ChromeHistory.Read(db,args);
         if(usage!=null && Workbench is {Current:ChatMode.Direct} direct &&
             DirectWorkbench.Enforce(db,device,action,ref args,direct.RestartRequired) is {} blocked)return blocked;

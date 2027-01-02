@@ -16,7 +16,7 @@ import {deviceContacts,ownProfile,portraitData,monitorProfiles,groupPictures} fr
 import {deskReceipts,readableId} from './receipts.mjs';
 import {peerPresence,roomPresence} from './presence.mjs';
 import {foldedEdit,groupAdmins,roomChange,sendRoomChange} from './room-changes.mjs';
-import {matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
+import {callItem,matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
 import {readRoster,membershipNotice,liveGroupSpeech} from './members.mjs';
@@ -1177,6 +1177,10 @@ function connect(restore){
         current.ev.on('lid-mapping.update',mapped);
         for(const scope of scopes)add(scope);
         current.ev.on('messages.upsert',receive);
+        if(desktopPrivate)current.ev.on('call',calls=>{
+            const messages=calls.map(callItem).filter(Boolean);
+            if(messages.length)void receive({messages,type:'notify'});
+        });
         async function receive({messages,type},retry,partition){
             const received=type==='notify' || type==='append';
             if(renewed && restore && received && !await checkPrivate())return;

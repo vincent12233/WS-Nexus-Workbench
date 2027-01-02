@@ -13,6 +13,28 @@ internal static class WebAdminChecks
         if(!ok)throw new InvalidOperationException("Web 管理测试未通过 · "+label);
     }
 
+    // An address in a message is opened only as it stands there, and only to a plain public name.
+    static void Links()
+    {
+        string? Open(string body,string written,string host)
+        {
+            try {return MessageLinks.Address(body,written,host);}
+            catch(InvalidOperationException) {return null;}
+        }
+        string Same(string url,string host)=>Open("看 "+url+" 谢谢",url,host)??"";
+        Check(Same("https://example.com/a_b?x=1&y='2'#z","example.com")=="https://example.com/a_b?x=1&y='2'#z" &&
+            Same("WWW.Example.com","www.example.com")=="https://www.example.com/" &&
+            Same("http://example.com:8080/中 文".Replace(" ",""),"example.com")=="http://example.com:8080/%E4%B8%AD%E6%96%87","消息网址");
+        Check(Open("看 https://example.com","https://other.com","other.com")==null &&
+            Open("看 https://example.com","https://example.com","other.com")==null,"网址须与原文和核对内容一致");
+        foreach(var (url,host) in new[]{("file:///etc/passwd",""),("javascript:alert(1)",""),("ms-settings:privacy",""),("calc.exe",""),
+            ("https://user:pass@example.com","example.com"),("https://bank.com@example.com","example.com"),("https://bank.com\\@example.com","bank.com"),
+            ("https://127.0.0.1/","127.0.0.1"),("https://0x7f.1/","0x7f.1"),("https://[::1]/","[::1]"),("https://localhost/","localhost"),
+            ("https://router.local/","router.local"),("https://xn--pple-43d.com/","xn--pple-43d.com"),("https://аpple.com/","аpple.com"),
+            ("https://example.com/\"a","example.com"),("https://example.com/"+new string('a',2100),"example.com")})
+            Check(Same(url,host)=="","不应打开 "+url[..Math.Min(40,url.Length)]);
+    }
+
     sealed class Server : HttpMessageHandler
     {
         internal readonly string Code=Guid.NewGuid().ToString("N");
@@ -73,6 +95,7 @@ internal static class WebAdminChecks
 
     internal static void Run(string directory)
     {
+        Links();
         var server=new Server();
         using var http=new HttpClient(server);
         using var host=new DesktopSession(directory,webTransport:http);

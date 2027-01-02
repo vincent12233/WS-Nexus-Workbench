@@ -45,6 +45,7 @@ import DoubleCheck from '~icons/tabler/checks'
 import Mic from '~icons/tabler/microphone'
 import CircleQuestion from '~icons/tabler/help-circle'
 import Smartphone from '~icons/tabler/device-mobile'
+import IncomingCall from '~icons/tabler/phone-incoming'
 import Clock from '~icons/tabler/clock-hour-4'
 import Paperclip from '~icons/tabler/paperclip'
 import Pencil from '~icons/tabler/pencil'
@@ -813,7 +814,7 @@ const mediaTypes={
 const previewMime={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg',ogg:'audio/ogg',opus:'audio/ogg',m4a:'audio/mp4',mp4:'video/mp4',txt:'text/plain'}
 const fileMime=name=>previewMime[name.split('.').pop().toLowerCase()]
 function PrivacyNotice({value}){
-  return <span class="privacy-notice" title="请在手机上查看">{/^\[(限时|一次性)/.test(value)?<Lock/>:<Smartphone/>}{value.startsWith('[')&&value.endsWith('，请在手机上查看]')?value.slice(1,-1):value}</span>
+  return <span class="privacy-notice" title="请在手机上查看">{/^\[(限时|一次性)/.test(value)?<Lock/>:/^\[(语音|视频)来电，/.test(value)?<IncomingCall/>:<Smartphone/>}{value.startsWith('[')&&value.endsWith('，请在手机上查看]')?value.slice(1,-1):value}</span>
 }
 
 // Recalled, cleared and limited messages have nothing of their own to pass on.
@@ -915,7 +916,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
       {message.reply&&<ReplyQuote reply={message.reply} name={contact.name} locate={locate}/>}
       {media}
       {message.privacyNotice?<PrivacyNotice value={text}/>:replyBody(message.reply,
-        text&&(direct?<MessageText {...{text,mark,notify}} find={keyword}/>:mark(text)))}
+        text&&(direct?<MessageText {...{text,mark,notify}} source={!demo&&{kind:'message',id:message.id}} find={keyword}/>:mark(text)))}
       {message.filename&&!media&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
@@ -2900,7 +2901,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
                 locate={id=>showMessage(scroller.current,id)||notify('原消息不在当前页，请点「更早的消息」查找。')}/>}
               {media&&<BubbleMedia item={row} pinned={bottom} waiting={{account,phone}}/>}
               {row.filename&&!media&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
-              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,direct&&row.body?<MessageText text={row.body} notify={notify}/>:row.body):null}{direct&&time}
+              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,direct&&row.body?<MessageText text={row.body} source={{kind:'pending',id:row.id}} notify={notify}/>:row.body):null}{direct&&time}
             </div>{!direct&&time}
           </div></>
       })}
@@ -4794,7 +4795,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
               <FileLabel item={m} query={find}/><ChevronDown/>
             </button>)}
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
-          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} find={find} notify={notify}
+          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} source={{kind:'room',id:m.id}} find={find} notify={notify}
             mark={part=>m.mentions.length?<Mentioned text={part} mentions={m.mentions}>{rest=>highlight(rest,find)}</Mentioned>:highlight(part,find)}/>)}
           <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>

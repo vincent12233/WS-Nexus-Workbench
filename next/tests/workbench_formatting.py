@@ -3,6 +3,7 @@ from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
 from time import time
+import os
 import sys
 
 from playwright.sync_api import expect, sync_playwright
@@ -17,7 +18,21 @@ from workbench_modes import workbench
 RICH = "*今日满减* _限今天_，原价 ~100~\n- 第一项\n- *第二项*\n> 昨天的话\n`CODE*1*` 3*4=12"
 
 
+def browser_log(home):
+    """Stand in for the system browser, so nothing is opened while testing."""
+    folder = Path(home) / "opener"
+    folder.mkdir()
+    log = folder / "opened"
+    log.touch()
+    opener = folder / "xdg-open"
+    opener.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{log}"\n')
+    opener.chmod(0o755)
+    os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
+    return lambda: log.read_text().splitlines()
+
+
 def check(context, home, runtime):
+    opened = browser_log(runtime)
     with workspace(home, create=True) as call:
         bind(call, "A", "assistant")
         call("assistant.authorize", account="A", archive=True, media=True)
@@ -47,6 +62,16 @@ def check(context, home, runtime):
         }""", text)
 
     try:
+        page.evaluate("""() => {
+          const dispatch = window.dispatch
+          let session, id = 930000
+          window.dispatch = async req => {
+            const result = await dispatch(req)
+            if (result.result?.session) session = result.result.session
+            return result
+          }
+          window.rawCall = ({action, args}) => dispatch({id: ++id, action, args, session})
+        }""")
         page.locator("input[name=password]").fill(PASSWORD)
         button("解锁并进入", page).click()
         if page.locator(".live-focus").is_visible():
@@ -80,7 +105,7 @@ def check(context, home, runtime):
         expect(bubble("普通").locator("strong,em,s")).to_have_count(0)
         shot("formatting")
 
-        # A link shows its real destination first. Nothing is opened from the workbench.
+        # A link shows its real destination first. Nothing is opened before that is confirmed.
         link = bubble("看 ").locator(".message-link")
         expect(link).to_have_text(["https://example.com/a_b_c?x=1", "www.example.org"])
         link.first.click()
@@ -94,10 +119,35 @@ def check(context, home, runtime):
         expect(fake).to_have_count(1)
         fake.click()
         expect(modal).to_contain_text("xn--")
+        expect(button("在浏览器打开", modal)).to_have_count(0)
         expect(modal.get_by_role("alert")).to_contain_text("仿冒")
         page.keyboard.press("Escape")
         expect(modal).not_to_be_visible()
-        assert len(context.pages) == 1
+        assert len(context.pages) == 1 and not opened()
+
+        # Each address is opened by its own click, in the system browser and never in this window.
+        link.last.click()
+        expect(modal).to_contain_text("www.example.org")
+        button("在浏览器打开", modal).click()
+        expect(modal).not_to_be_visible()
+        assert until(opened) == ["https://www.example.org/"] and len(context.pages) == 1
+
+        # The address is read from the message again. A page cannot name one of its own.
+        def refused(message, **changes):
+            args = dict(kind="pending", id=linked, text="www.example.org", host="www.example.org", confirm=True) | changes
+            args = {k: v for k, v in args.items() if v is not None}
+            result = page.evaluate("args => window.rawCall(args)", dict(action="message.openLink", args=args))
+            assert message in (result.get("error") or ""), result
+            assert len(opened()) == 1
+
+        linked = int(bubble("看 ").get_attribute("data-live-id"))
+        refused("重新核对", confirm=None)
+        refused("重新核对", kind="customer")
+        refused("重新核对", url="https://other.example")
+        refused("没有这个网址", text="https://other.example", host="other.example")
+        refused("没有这个网址", id=linked + 9999)
+        refused("不能从工作台打开", host="example.org")
+        refused("不能从工作台打开", text="file:///etc/passwd", host="")
 
         # The keys of WhatsApp Web mark the selected words. Without a selection they keep their workbench meaning.
         editor.fill("今天 优惠 有效")
@@ -124,6 +174,11 @@ def check(context, home, runtime):
         expect(button("引用回复", bubble("普通"))).to_have_count(1)
         shot("card")
 
+        device.private("[语音来电，请在手机上查看]", key="RING", at=int(time()) + 1)
+        expect(bubble("语音来电").locator(".privacy-notice")).to_have_text("语音来电，请在手机上查看")
+        expect(button("引用回复", bubble("语音来电"))).to_have_count(0)
+        shot("call")
+
         # The list preview has no marks either. The phone's own text is never changed.
         device.private("*重点* _看这里_", key="LAST", at=int(time()) + 2)
         expect(row).to_contain_text("对方：重点 看这里")
@@ -144,4 +199,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=which("chromium"))
         check(browser.new_context(offline=True, viewport={"width": 1500, "height": 950}), home, runtime)
         browser.close()
-    print("PASS text marks, lists, quotes and links are drawn without changing the text, links only show and copy their real address, cards arrive without content")
+    print("PASS text marks, lists, quotes and links are drawn without changing the text, links show their real address and open only after that, cards arrive without content")

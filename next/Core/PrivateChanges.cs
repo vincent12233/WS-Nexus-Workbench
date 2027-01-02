@@ -10,7 +10,8 @@ internal sealed partial class DeviceImport
     // A card, place or poll has no text of its own either: nothing to quote, edit, pass on or read as the customer's words.
     internal static bool PrivacyNotice(string body)=>body is "[限时消息未保存]" or "[一次性内容未保存]" or
         "[名片，请在手机上查看]" or "[位置，请在手机上查看]" or "[实时位置，请在手机上查看]" or "[投票，请在手机上查看]" or
-        "[群邀请，请在手机上查看]" or "[活动，请在手机上查看]" or "[商品，请在手机上查看]" or "[订单，请在手机上查看]";
+        "[群邀请，请在手机上查看]" or "[活动，请在手机上查看]" or "[商品，请在手机上查看]" or "[订单，请在手机上查看]" or
+        "[语音来电，请在手机上查看]" or "[视频来电，请在手机上查看]";
 
     sealed partial class Job
     {

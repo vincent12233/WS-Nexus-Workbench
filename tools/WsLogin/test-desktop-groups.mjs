@@ -241,7 +241,8 @@ export default function makeSocket(config){
             setImmediate(()=>mark('mixed-end'));
             return;
         }
-        if(event?.upsert || event?.alias || event?.ack || event?.reaction || event?.membersRead){
+        if(event?.calls)ev.emit('call',event.calls.map(call=>({...call,date:new Date(call.at*1000)})));
+        if(event?.calls || event?.upsert || event?.alias || event?.ack || event?.reaction || event?.membersRead){
             if(event.receipt)ws.emit('CB:receipt',{attrs:{from:event.from,id:event.receipt}});
             for(const attrs of event.rawReceipts??[])ws.emit('CB:receipt',{tag:'receipt',attrs});
             if(event.upsert && (!event.from || !config.shouldIgnoreJid(event.from)))
@@ -1968,6 +1969,21 @@ const archiveRows=packets=>packets.flatMap(p=>p.state==='private-text'?[p]:p.tex
 const directPeer='12025550101@s.whatsapp.net';
 const privateRow=(id,remoteJid=directPeer,remoteJidAlt)=>({
     key:{remoteJid,remoteJidAlt,id,fromMe:false},messageTimestamp:1730000000,message:{conversation:id}
+});
+
+test('a ringing private call is one dated line in the chat of its caller',{timeout:10000},async t=>{
+    const {write,until,simulate,packets}=await run(t,'private');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    const call={chatId:directPeer,from:directPeer,id:'CALL1',status:'offer',at:1730000000,isVideo:false,isGroup:false};
+    simulate({calls:[call]});await until('flushed');
+    simulate({calls:[{...call,id:'CALL2',isVideo:true}]});await until('flushed');
+    // How it ended is not known here, and a group call carries the caller's own address.
+    for(const other of [{status:'timeout'},{status:'terminate'},{status:'accept'},{status:'reject'},{status:'ringing'},
+        {id:'CALL3',isGroup:true},{id:'CALL4',groupJid:jid},{id:'CALL5',chatId:jid},{id:'bad id'},{id:'CALL6',at:0}]){
+        simulate({calls:[{...call,...other}]});await until('flushed');
+    }
+    assert.deepEqual(archiveRows(packets).map(x=>[x.key,x.body,x.outgoing,x.at]),[
+        ['CALL1','[语音来电，请在手机上查看]',false,1730000000],['CALL2','[视频来电，请在手机上查看]',false,1730000000]]);
 });
 
 test('private device pipe never includes a restricted body or media descriptor',{timeout:10000},async t=>{

@@ -17,6 +17,7 @@ from capture import PASSWORD
 from device_direct import until
 from direct_groups import FAKE, Fixture, bind, open_seat
 from seat_online import FIRST, SECOND, SELF, TITLE, VIP, draft, review, wait, watch
+from workbench_formatting import browser_log
 from workbench_media_core import run_fixture
 
 shots = Path(sys.argv[1]) if len(sys.argv) > 1 else None
@@ -159,6 +160,7 @@ def verify(call, runtime):
 
 
 def ui(home, binary, env):
+    opened = browser_log(home)
     device = Fixture(binary.parent / "Device").profile(
         SELF, group_info={FIRST: profile(FIRST, (ASKER, "提问者"), (OTHER, "王小明"), (QUIET, "李静"))})
     command = ["dotnet", str(binary), "--workbench-fixture"]
@@ -201,6 +203,10 @@ def ui(home, binary, env):
             marked = thread.locator(".message").filter(has_text="重要")
             expect(marked.locator("strong .room-mention")).to_have_text("@我")
             expect(marked.locator(".message-link")).to_have_text("https://example.com/a")
+            marked.locator(".message-link").click()
+            button("在浏览器打开", modal).click()
+            expect(modal).to_have_count(0)
+            assert until(opened) == ["https://example.com/a"]
             card = thread.locator(".message").last
             expect(card.locator(".privacy-notice")).to_have_text("位置，请在手机上查看")
             expect(button("转发", marked)).to_have_count(1)

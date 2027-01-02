@@ -11,6 +11,7 @@ from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
 from online_sync import wait
 from send_live import wait_for_result
+from workbench_formatting import browser_log
 
 
 def start(call, runtime, **options):
@@ -150,6 +151,24 @@ def cards(home, runtime):
         call("device.stop", ticket=ticket)
 
 
+def links(home, runtime):
+    # An address is read from the saved message, so a recalled one can no longer be opened.
+    opened = browser_log(home)
+    with workspace(home, create=True) as call:
+        target, device, ticket = start(call, runtime)
+        read = lambda: call("workspace.thread", **target)["messages"]
+        device.private("资料 https://example.com/a", key="LINK", at=int(time())-60)
+        row, = wait(read, lambda r: len(r) == 1)
+        link = dict(kind="message", id=row["id"], text="https://example.com/a", host="example.com", confirm=True)
+        call("message.openLink", **link)
+        assert until(opened) == ["https://example.com/a"]
+        change(device, "LINK")
+        wait(read, lambda r: r[0]["change"] == "revoke")
+        call("message.openLink", **link, expect_error="原消息已变化")
+        assert len(opened()) == 1
+        call("device.stop", ticket=ticket)
+
+
 def replay(home, runtime):
     with workspace(home, create=True) as call:
         target, device, ticket = start(call, runtime)
@@ -263,6 +282,8 @@ if __name__ == "__main__":
             privacy(limited,runtime)
         with TemporaryDirectory() as content:
             cards(content,runtime)
+        with TemporaryDirectory() as content:
+            links(content,runtime)
         with TemporaryDirectory() as other, workspace(other,create=True) as call:
             sending(call,runtime)
-    print("PASS private edits, revocation, live draft, cards without content, early changes, replay, isolation, linkage and restart")
+    print("PASS private edits, revocation, live draft, cards without content, links, early changes, replay, isolation, linkage and restart")

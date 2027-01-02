@@ -22,7 +22,11 @@ export function webLink(written){
     const url=new URL(/^www\./i.test(text)?'https://'+text:text)
     if(!/^https?:$/.test(url.protocol)||url.username||url.password||!/^[^.]+(\.[^.]+)+\.?$/.test(url.hostname)&&!url.hostname.startsWith('['))return null
     // Letters from another alphabet can imitate a known name, so show what is really opened.
-    return {text,href:url.href,host:url.hostname,disguised:/(^|\.)xn--/.test(url.hostname)}
+    const disguised=/(^|\.)xn--/.test(url.hostname)
+    // The core applies the same rule to the saved text before it opens anything.
+    const opens=!disguised&&/^([a-z\d]([a-z\d-]*[a-z\d])?\.)+[a-z][a-z\d-]*[a-z\d]$/.test(url.hostname)&&
+      !/\.(local|localhost|internal|lan|home|arpa)$/.test(url.hostname)
+    return {text,href:url.href,host:url.hostname,disguised,opens}
   }catch{return null}
 }
 
