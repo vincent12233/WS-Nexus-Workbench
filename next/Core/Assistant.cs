@@ -347,6 +347,7 @@ public static partial class Assistant
                 poll=MessagePolls.Read(r,26,names),star=r.GetBoolean(27),pin=r.GetBoolean(28),
                 canMark=room.enabled && role is "support" or "vip" && r.GetString(23)!="revoke",
                 canReact=RoomChangeable(r),
+                canPin=RoomChangeable(r) && !DeviceImport.PrivacyNotice(r.GetString(3)),
                 // An edit would drop the reminder of an addressed member. Use the phone for those.
                 canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(25)=="[]" && r.GetString(9)=="" &&
                     !DeviceImport.PrivacyNotice(r.GetString(3)) && SeatChanges.Recent(r.GetString(4),SeatChanges.EditMinutes),

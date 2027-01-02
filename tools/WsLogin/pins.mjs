@@ -33,3 +33,32 @@ export function storedPin(item){
     const by=key?.id && key.id!==item.key?.id && typeof key.fromMe==='boolean'?key:undefined;
     return {by,at,seconds:duration(type,info?.messageAddOnDurationInSecs)};
 }
+
+// The phone's own choices. Zero takes the pin off again.
+export const pinLength=seconds=>[0,86400,7*86400,LONGEST].includes(seconds);
+
+// Only the server's acknowledgement and the exact packet confirm a pin made here. Phones drop a pin by a
+// member without the right to edit a locked group, so the caller checks that before anything is sent.
+export async function sendPin(socket,key,id,seconds,from,dispatch){
+    const type=seconds?1:2;
+    dispatch();
+    const [ack,sent]=await Promise.all([socket.waitForMessage(id,20000),
+        socket.sendMessage(key.remoteJid,{pin:key,type,...seconds && {time:seconds}},{messageId:id})]);
+    const attrs=ack?.attrs,packet=sent?.message,pin=packet?.pinInChatMessage,at=milliseconds(pin?.senderTimestampMs);
+    if(ack?.tag!=='ack' || attrs?.class!=='message' || attrs.id!==id || attrs.error || !from(attrs) ||
+        sent?.key?.id!==id || sent.key.remoteJid!==key.remoteJid || sent.key.fromMe!==true ||
+        ['remoteJid','id','fromMe','participant'].some(name=>(pin?.key?.[name]||undefined)!==(key[name]||undefined)) ||
+        pin.type!==type || !at || Number(packet.messageContextInfo?.messageAddOnDurationInSecs??0)!==seconds)
+        throw Error('unconfirmed pin');
+    return at;
+}
+
+// In a locked group only an admin may pin. Whoever that is comes from a fresh answer of the server.
+export async function mayPin(socket,jid,read,wait=10000){
+    let timer;
+    const late=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('group unavailable')),wait);});
+    try{
+        const info=read(await Promise.race([socket.groupMetadata(jid),late]),jid);
+        return info.restrict===false || ['owner','admin'].includes(info.myRole);
+    }finally{clearTimeout(timer);}
+}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import test from 'node:test';
 import {proto} from '@whiskeysockets/baileys';
-import {isPin,pinChange,storedPin} from './pins.mjs';
+import {isPin,pinChange,pinLength,sendPin,storedPin} from './pins.mjs';
 import {deskReceipts} from './receipts.mjs';
 
 // Synthetic people only.
@@ -113,4 +113,21 @@ test('a stored pin arrives with its own message',async()=>{
     p.embedded({key:{remoteJid:peer,...key},pinInChat},{phone});
     p.embedded({key:{remoteJid:other,...key},pinInChat},{phone:'+12025550127'});
     assert.deepEqual(p.packets,[{...base,phone,archived:true,mine:true},{...base,phone}]);
+});
+
+test('the library builds the packet that a pin made here is checked against',async()=>{
+    const {generateWAMessage}=await import('@whiskeysockets/baileys');
+    const jid='12025550101@s.whatsapp.net',id='A'.repeat(32),key={remoteJid:jid,fromMe:false,id:'IN'};
+    const socket=(change=sent=>sent)=>({waitForMessage:async()=>({tag:'ack',attrs:{class:'message',id,from:jid}}),
+        sendMessage:async(to,content,options)=>change(await generateWAMessage(to,content,{...options,userJid:'12025550199@s.whatsapp.net'}))});
+    for(const seconds of [86400,604800,2592000,0]){
+        let wire;
+        const at=await sendPin(socket(sent=>wire=sent),key,id,seconds,()=>true,()=>{});
+        // What leaves here reads back as the same pin on the receiving side.
+        assert.deepEqual(pinChange({...wire,key:{...wire.key,fromMe:false}}),{target:wire.message.pinInChatMessage.key,mine:false,at,seconds});
+        assert.equal(wire.message.pinInChatMessage.key.id,'IN');
+    }
+    await assert.rejects(sendPin(socket(sent=>({...sent,key:{...sent.key,id:'B'.repeat(32)}})),key,id,0,()=>true,()=>{}));
+    await assert.rejects(sendPin(socket(),key,id,0,()=>false,()=>{}));
+    assert([0,86400,604800,2592000].every(pinLength) && ![1,-1,'86400',null].some(pinLength));
 });

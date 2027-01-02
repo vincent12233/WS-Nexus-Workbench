@@ -6,9 +6,9 @@ export const sharedPin=(pins,id)=>!!pins?.some(pin=>pin.shared&&pin.id===id)
 const origin=(pin,name)=>{
   if(!pin.shared)return ''
   const who=pin.peer?name:pin.by
-  return (pin.mine?'我':who&&who+' ')+'在手机上为所有人置顶'
+  return (pin.mine?'我':who&&who+' ')+'为所有人置顶'
 }
-// What was pinned for everyone on a phone, then the pins of this workspace. Each click opens one and then
+// What was pinned for everyone, then the pins of this workspace. Each click opens one and then
 // shows the next, as on the phone. Only a mark of this workspace can be taken off here.
 export function PinnedMessages({pins,name,locate,remove,disabled,children}){
   const [shown,show]=useState({})

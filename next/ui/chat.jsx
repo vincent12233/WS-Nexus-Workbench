@@ -32,6 +32,7 @@ import { RoomReceipts } from './room-receipts.jsx'
 import { MessagePoll, PollVoters } from './message-poll.jsx'
 import { PinnedMessages, sharedPin } from './pinned-messages.jsx'
 import { BubbleMarks, MarkButtons } from './message-marks.jsx'
+import { PinAll, PinLength, defaultPin, unpinNote } from './pin-length.jsx'
 import { JumpDate } from './jump-date.jsx'
 import { NewChat, canStartChat } from './new-chat.jsx'
 import { ownReaction } from './room-reactions.mjs'
@@ -4143,6 +4144,19 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
       show('confirmChange')
     })
   }
+  // Each length is previewed again, and only the latest preview can be confirmed.
+  const [pinLength,setPinLength]=useState(''),pinTurn=useRef(0)
+  async function preparePin(length){
+    const turn=++pinTurn.current
+    setError('');setPinLength(length)
+    try{
+      const proof={...original,change:'pin',text:length}
+      const preview=await call('send.changePrepare',proof)
+      if(turn!==pinTurn.current)return
+      setReview({proof,preview,sendTicket,turn})
+      show('confirmChange')
+    }catch(e){if(turn===pinTurn.current)setError(e.message)}
+  }
   useEffect(()=>{if(tool.react!=null)prepareChange('react',tool.react)},[])
   function confirmChange(){
     run(async()=>{
@@ -4205,8 +4219,9 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
     })
   }
   const preview=review?.preview
-  const editing=preview?.change==='edit',reacting=preview?.change==='react',seen=preview?.change==='read'
-  const actionLabel=seen?'回传已读':reacting?(preview.text?'在线回应':'移除回应'):editing?'在线编辑':'在线撤回'
+  const editing=preview?.change==='edit',reacting=preview?.change==='react',seen=preview?.change==='read',pinning=preview?.change==='pin',unpinning=preview?.change==='unpin'
+  const stalePin=pinning&&review.turn!==pinTurn.current
+  const actionLabel=seen?'回传已读':reacting?(preview.text?'在线回应':'移除回应'):pinning?'为所有人置顶':unpinning?'为所有人取消置顶':editing?'在线编辑':'在线撤回'
   const changing=['onlineEdit','confirmChange','verifyChange','changeResult'].includes(tab)
   const expired=tab==='confirmChange'&&review.sendTicket!==sendTicket
   const heading={onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
@@ -4332,11 +4347,13 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
           {!textOnlyDevice&&remote?.react&&!remote.pending&&<ReactionPicker online current={remote.myReaction} busy={busy} choose={v=>prepareChange('react',v)}/>}
           {!readOnly&&<ReactionPicker current={message.reaction} busy={busy} choose={v=>change('reaction',v)}/>}
         </>}
-        {(!readOnly||directRead&&(remote?.pending||remote?.edit||remote?.revoke))&&<div class="chat-record-tools">
+        {(!readOnly||directRead&&(remote?.pending||remote?.edit||remote?.revoke||remote?.pin))&&<div class="chat-record-tools">
           {remote&&(remote.pending?
             <button class="attention" onClick={()=>show('verifyChange')}><CircleAlert/>核对上次变更</button>:<>
               {remote.read&&!directRead&&<button disabled={busy||!sendTicket} onClick={()=>prepareChange('read')}><DoubleCheck/>回传已读</button>}
               {!textOnlyDevice&&remote.edit&&<button disabled={busy} onClick={()=>show('onlineEdit',message.text)}><Pencil/>在线编辑</button>}
+              {directRead&&remote.pin&&<button disabled={busy||!sendTicket} onClick={()=>remote.pinned?prepareChange('unpin'):preparePin(defaultPin)}>
+                <PinAll pinned={remote.pinned}/>{remote.pinned?'为所有人取消置顶':'为所有人置顶'}</button>}
               {!textOnlyDevice&&remote.revoke&&<button disabled={busy} onClick={()=>prepareChange('revoke')}><Undo/>在线撤回</button>}
             </>)}
           {!readOnly&&access==='local'&&message&&<>
@@ -4387,19 +4404,20 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
           </div>
         </>:tab==='changeResult'?null:<>
           <div><small>原消息</small><div class="as-preview">{message.filename&&<FileLabel item={message}/>}{message.text}</div></div>
-          {tab==='verifyChange'?<p>上次{remote?.pending?.startsWith('react:')?'在线回应':remote?.pending?.startsWith('edit:')?'编辑':'撤回'}未收到确认。请先核对手机。仅在确认未生效时解除限制，此操作不会重新提交。</p>:
+          {tab==='verifyChange'?<p>上次{remote?.pending?.startsWith('react:')?'在线回应':remote?.pending?.startsWith('pin:')?'置顶':remote?.pending?.startsWith('unpin:')?'取消置顶':remote?.pending?.startsWith('edit:')?'编辑':'撤回'}未收到确认。请先核对手机。仅在确认未生效时解除限制，此操作不会重新提交。</p>:
             seen?<p>仅为这条来信发送已读回执。对方可能看到蓝钩。{preview.direct?'仅支持当前连接近期同步的来信。':'仅支持 WAHA 的 NOWEB 和 GOWS 引擎。'}</p>:
             reacting?<div class="chat-reaction-review">
               <small>{!preview.text?'移除我在这条消息上的回应':preview.previous?'替换我的回应，对方可见':'回应这条消息，对方可见'}</small>
               <span>{preview.previous}{preview.previous&&preview.text&&<ArrowRight/>}{preview.text}</span>
-            </div>:editing?<div><small>修改后</small><div class="as-preview revised">{review.preview.text}</div></div>:
+            </div>:pinning?<PinLength value={pinLength} disabled={busy} choose={preparePin} replaces={!stalePin&&preview.replaces}/>:
+            unpinning?<p>{unpinNote(false)}</p>:editing?<div><small>修改后</small><div class="as-preview revised">{review.preview.text}</div></div>:
             <p>将向平台申请为所有人撤回这条消息。对方可能已经看过，撤回后无法恢复。
               {!review.preview.direct&&'部分 WAHA 引擎可能只在本机删除，请在手机核对。'}</p>}
           {expired&&!busy&&<small role="status">连接已变化，{editing?'请返回修改后重新核对。':'请取消后重新打开消息操作。'}</small>}
           <div class="form-actions">
             <button class="btn" disabled={busy} onClick={close}>取消</button>
             {tab==='confirmChange'&&editing&&<button class="btn" disabled={busy} onClick={()=>show('onlineEdit',review.preview.text)}>返回修改</button>}
-            <button class={'btn '+(seen||editing||reacting&&preview.text?'primary':'attention')} disabled={busy||expired||!sendTicket||tab==='verifyChange'&&!remote?.pending} onClick={confirmChange}>
+            <button class={'btn '+(seen||editing||pinning||reacting&&preview.text?'primary':'attention')} disabled={busy||expired||!sendTicket||stalePin||tab==='verifyChange'&&!remote?.pending} onClick={confirmChange}>
               {busy?'正在核对…':tab==='verifyChange'?'已在手机确认未生效':'确认'+actionLabel}
             </button>
           </div>
@@ -4994,6 +5012,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     const forward=textProof&&m.canForward&&!backfill.active
     const {star,pin}=marked?.rows[m.id]||m,canMark=directSeat&&m.canMark&&!backfill.active
     const react=idle&&textGrant&&m.canReact,mine=ownReaction(m.reactions,account)
+    const allPinned=sharedPin(page.pins,m.id)
     const modify=(change,text='')=>{setReacting(0);setChanging({message:m,change,text,previous:mine})}
     return <Fragment key={m.id}>
       {newDay&&<div class="date-rule">{dayLabel(day)}</div>}
@@ -5010,6 +5029,8 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
             onClick={()=>setReacting(reacting===m.id?0:m.id)}><Smile/></button>}
           {react&&m.canEdit&&<button type="button" class="icon" title="编辑消息" aria-label="编辑消息" disabled={busy} onClick={()=>modify('edit')}><Pencil/></button>}
           {react&&m.canRevoke&&<button type="button" class="icon" title="为全群撤回" aria-label="撤回消息" disabled={busy} onClick={()=>modify('revoke')}><Recall/></button>}
+          {react&&m.canPin&&<button type="button" class="icon" title={allPinned?'为全群取消置顶':'为全群置顶 · 全群可见'} aria-label={allPinned?'为全群取消置顶':'为全群置顶'} disabled={busy}
+            onClick={()=>modify(allPinned?'unpin':'pin')}><PinAll pinned={allPinned}/></button>}
           {m.canInspect&&<button type="button" class="icon" title="消息详情 · 谁已送达和已读" aria-label="消息详情" onClick={()=>{setReacting(0);setInspecting(m)}}><Info/></button>}
           {canMark&&<MarkButtons {...{star,pin}} disabled={busy} mark={(op,value)=>mark(op,m,value)}/>}
         </span>}
@@ -5030,7 +5051,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
           {m.change==='revoke'?<RevokedNote/>:m.poll?<MessagePoll poll={m.poll} inspect={()=>{setReacting(0);setPolling(m)}}/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} source={{kind:'room',id:m.id}} find={find} notify={notify}
             mark={part=>m.mentions.length?<Mentioned text={part} mentions={m.mentions}>{rest=>highlight(rest,find)}</Mentioned>:highlight(part,find)}/>)}
-          <time title={m.time} dateTime={m.time.replace(' ','T')}><BubbleMarks {...{star,pin}} shared={sharedPin(page.pins,m.id)}/>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
+          <time title={m.time} dateTime={m.time.replace(' ','T')}><BubbleMarks {...{star,pin}} shared={allPinned}/>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
         </div>
         {react&&reacting===m.id&&<QuickReactions current={mine} close={()=>setReacting(0)} choose={emoji=>modify('react',emoji)}/>}

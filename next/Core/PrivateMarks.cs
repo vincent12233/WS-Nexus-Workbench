@@ -86,7 +86,7 @@ internal static class PrivateMarks
 
     // Shown above the conversation: what is pinned for everyone, then the marks made here.
     internal static object[] Pins(ModuleDb sql,int thread)=>sql.Rows($"""
-        WITH shared AS MATERIALIZED ({PhonePins.Private("p.message","EXISTS(SELECT 1 FROM ws_message WHERE id=p.message AND thread=$p0)")})
+        WITH shared AS MATERIALIZED ({PhonePins.Private("p.message",PhonePins.PrivateChat)})
         SELECT m.id,m.outgoing,substr(m.body,1,300),coalesce(a.filename,''),
             EXISTS(SELECT 1 FROM as_pending p JOIN wa_poll q ON q.pending=p.id WHERE p.message=m.id),coalesce(a.pin,0)=1,s.person
         FROM (SELECT id FROM shared UNION SELECT k.message FROM as_meta k INDEXED BY as_pinned CROSS JOIN ws_message o ON o.id=k.message

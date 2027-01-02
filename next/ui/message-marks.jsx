@@ -13,8 +13,8 @@ export function MarkButtons({star,pin,mark,disabled}){
   </Fragment>
 }
 
-// Shared is a pin that somebody made for everyone on a phone.
+// Shared is a pin that somebody made for everyone in the chat.
 export const BubbleMarks=({star,pin,shared})=><Fragment>
   {star&&<span class="bubble-mark" role="img" aria-label="已星标" title="已星标 · 仅本机可见"><Star/></span>}
-  {(pin||shared)&&<span class="bubble-mark" role="img" aria-label={pin?'已置顶':'已在手机置顶'} title={[shared&&'已在手机上为所有人置顶',pin&&'已置顶 · 仅本机可见'].filter(Boolean).join('；')}><Pin/></span>}
+  {(pin||shared)&&<span class="bubble-mark" role="img" aria-label={pin?'已置顶':'已为所有人置顶'} title={[shared&&'已为所有人置顶',pin&&'已置顶 · 仅本机可见'].filter(Boolean).join('；')}><Pin/></span>}
 </Fragment>

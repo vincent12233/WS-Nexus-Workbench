@@ -167,7 +167,7 @@ def verify(call, runtime):
 
     def change(row, kind, text=""):
         proof = request(row, kind, text)
-        action = "desktop-react" if kind == "react" else "desktop-change"
+        action = {"react": "desktop-react", "pin": "desktop-pin", "unpin": "desktop-pin"}.get(kind, "desktop-change")
         count = len(device.commands(action))
         preview = call("send.changePrepare", **proof)
         assert preview["sender"] == SELF and len(device.commands(action)) == count
@@ -180,6 +180,9 @@ def verify(call, runtime):
         if kind == "react":
             device.emit("private-reacted", phone=CONTACT, id=command["id"], originalId=command["originalId"],
                         outgoing=command["outgoing"], emoji=text, at=int(now*1000))
+        elif action == "desktop-pin":
+            device.emit("private-pinned", phone=CONTACT, id=command["id"], originalId=command["originalId"],
+                        outgoing=command["outgoing"], seconds=int(text or 0), at=int(now*1000))
         else:
             device.emit("private-changed", phone=CONTACT, id=command["id"], originalId=command["originalId"],
                         outgoing=True, change=kind, body=text, at=int(now))
@@ -193,6 +196,11 @@ def verify(call, runtime):
            dict(change="edit"), dict(change="revoke", text=""), dict(expectedText="other"))
     change(peer_text, "react", "👍")
     assert rows()["more"]["myReaction"] == "👍"
+    shared = lambda: [(p["text"], p["mine"]) for p in call("workspace.thread", **linked)["pins"] if p["shared"]]
+    change(peer_text, "pin", "86400")
+    assert shared() == [("more", True)] and call("send.changeStatus", **request(peer_text, "pin"))["pinned"]
+    change(peer_text, "unpin")
+    assert not shared() and not call("send.changeStatus", **request(peer_text, "pin"))["pinned"]
     change(rows()["new text"], "edit", "better text")
     assert "new text" not in rows()
     change(rows()["better text"], "revoke")

@@ -195,7 +195,7 @@ internal sealed partial class DirectClient
                 WireText(data,"change")==change.Control && TryFlag(data,"outgoing",out var direction) && direction==change.Outgoing &&
                 data.TryGetProperty("text",out var text) && text.ValueKind==JsonValueKind.String && text.ValueEquals(change.Text) &&
                 data.TryGetProperty("at",out var moment) && moment.ValueKind==JsonValueKind.Number && moment.TryGetInt64(out long changed) &&
-                (change.Control=="react"?ReactionTime(changed):changed>=1_230_768_000 && changed<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400))
+                (change.Control=="react" || PhonePins.Is(change.Control)?ReactionTime(changed):changed>=1_230_768_000 && changed<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400))
                 change.Result.TrySetResult(new(WahaClient.RoomKey(change.Target,change.Outgoing,change.OriginalId),changed,null));
             else change.Result.TrySetException(Unknown());
             return false;
@@ -211,9 +211,11 @@ internal sealed partial class DirectClient
         // A contradictory local failure cannot authorize a resend after an
         // authenticated receipt for this socket, room, token and submission.
         if(matches && kind=="group-send-error" && !item.HasEvidence && TryFlag(data,"dispatched",out var dispatched) && !dispatched)
-            item.Result.TrySetException(new InvalidOperationException(WireText(data,"reason")=="mention"?
-                "无法核实被 @ 的成员仍在群里，未发出。请核对群成员后重试。":item.OriginalId==""?
-                "设备未发出群消息，请核对连接和当前群聊的发送授权。":"设备未提交此操作，请核对连接和当前群聊的发送授权。"));
+            item.Result.TrySetException(new InvalidOperationException(WireText(data,"reason") switch {
+                "mention"=>"无法核实被 @ 的成员仍在群里，未发出。请核对群成员后重试。",
+                "admin"=>"本群只允许管理员编辑群资料和置顶消息，未提交。",
+                _=>item.OriginalId==""?
+                "设备未发出群消息，请核对连接和当前群聊的发送授权。":"设备未提交此操作，请核对连接和当前群聊的发送授权。"}));
         else if(matches && kind=="group-text" && Selected(Connection,item.Target,item.Grant) &&
             TryFlag(data,"outgoing",out var mine) && mine && WireText(data,"author")=="我" &&
             WireText(data,"body",16000)==item.Text &&

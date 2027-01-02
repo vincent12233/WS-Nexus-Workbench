@@ -1,6 +1,7 @@
 import {privacyKind,validEmoji} from './private-chat.mjs';
 import {groupSender} from './desktop-history.mjs';
 import {edit,readableId} from './receipts.mjs';
+import {mayPin,pinLength,sendPin} from './pins.mjs';
 
 // Reactions, edits and recalls in a watched group. The packet that carries the
 // change names its author. The nested key only names the original message.
@@ -73,13 +74,20 @@ export function groupAdmins(socket,now=()=>performance.now()){
 
 // The server can refuse a late edit after sendMessage has already resolved.
 // Only its acknowledgement and the exact control packet confirm a change.
-export async function sendRoomChange(socket,cmd,participant,dispatch){
-    const {jid,id,originalId,change,text,outgoing}=cmd;
+export async function sendRoomChange(socket,cmd,participant,dispatch,read,valid){
+    const {jid,id,originalId,change,text,outgoing}=cmd,pinning=change==='pin' || change==='unpin';
+    const seconds=change==='pin'?Number(text):0;
     if(!/^[A-F0-9]{32}$/.test(id) || !readableId(originalId) || originalId===id || typeof outgoing!=='boolean' ||
-        (change==='react'?!validEmoji(text) || !outgoing && !identity.test(participant):
+        (pinning || change==='react') && !outgoing && !identity.test(participant) ||
+        (pinning?String(seconds||'')!==text || !pinLength(seconds) || !seconds!==(change==='unpin'):change==='react'?!validEmoji(text):
             !outgoing || (change==='edit'?typeof text!=='string' || !text.trim() || text.length>16000 || text.includes('\0'):
                 change!=='revoke' || text!=='')))throw Error('invalid change');
     const key={remoteJid:jid,fromMe:outgoing,id:originalId,...!outgoing && {participant}};
+    if(pinning){
+        if(!await mayPin(socket,jid,read)){cmd.reason='admin';throw Error('admins only');}
+        if(!valid())throw Error('group unavailable');
+        return sendPin(socket,key,id,seconds,attrs=>attrs.from===jid,dispatch);
+    }
     const at=Date.now();
     const content=change==='react'?{react:{key,text,senderTimestampMs:at}}:
         change==='edit'?{text,edit:key,linkPreview:null}:{delete:key};

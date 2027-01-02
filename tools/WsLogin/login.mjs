@@ -21,7 +21,7 @@ import {callItem,matchesSentText,privateChannel,privateContent,privateText,priva
 import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
 import {readRoster,membershipNotice,liveGroupSpeech} from './members.mjs';
-import {groupInfoEditor,groupInfoReader} from './group-info.mjs';
+import {groupInfo as readGroup,groupInfoEditor,groupInfoReader} from './group-info.mjs';
 import {mentionTargets,roomNotices} from './room-notices.mjs';
 
 // Keep library diagnostics off the machine-readable channel, including during session rotation.
@@ -1488,7 +1488,7 @@ function connect(restore){
             if(contacts && cmd.action==='desktop-contact')return contacts.lookup(cmd);
             if(presence && cmd.action==='desktop-presence')return presence.watch(cmd);
             if(checkNumber && cmd.action==='desktop-number')return checkNumber(cmd);
-            const reacting=cmd.action==='desktop-react',changing=reacting || cmd.action==='desktop-change';
+            const reacting=cmd.action==='desktop-react',changing=reacting || cmd.action==='desktop-pin' || cmd.action==='desktop-change';
             const reading=cmd.action==='desktop-read';
             const submitting=cmd.action==='send' || cmd.action==='media-send';
             const sending=changing || reading || submitting;
@@ -1533,6 +1533,7 @@ function connect(restore){
                 const at=await chat.change(cmd);
                 if(!active() || !includes(phone))return;
                 if(reacting)emit('private-reacted',{id,phone,originalId,outgoing:cmd.outgoing,emoji:cmd.emoji,at});
+                else if(cmd.action==='desktop-pin')emit('private-pinned',{id,phone,originalId,outgoing:cmd.outgoing,seconds:cmd.seconds,at});
                 else emit('private-changed',{id,phone,originalId,outgoing:true,change:text?'edit':'revoke',at});
                 return;
             }
@@ -2002,7 +2003,8 @@ function connect(restore){
             const received=roomKeys.get(jid+'|'+originalId);
             const participant=received?.token===token && !received.conflict?received.participant:
                 typeof sender==='string' && sender.startsWith('+')?sender.slice(1)+'@s.whatsapp.net':sender;
-            const at=await sendRoomChange(current,cmd,participant,()=>{cmd.dispatched=true;});
+            const at=await sendRoomChange(current,cmd,participant,()=>{cmd.dispatched=true;},
+                (meta,group)=>readGroup(meta,group,confirmedSelf),()=>live() && selected(jid,token));
             if(!selected(jid,token))throw Error('unconfirmed change');
             emit('group-changed',{jid,token,id,originalId,change,text,outgoing,at});
             return;

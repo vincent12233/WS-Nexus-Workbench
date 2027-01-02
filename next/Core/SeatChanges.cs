@@ -150,10 +150,17 @@ internal sealed partial class DeviceImport
         var sql=new ModuleDb(db);
         var (item,grant)=job.RoomChangeSource(sql,args);
         string kind=args.Text("change",10),text=args.Text("text",16000);
+        PhonePins.State? pin=null;
         if(kind=="react")
         {
             if(!Workspace.ValidReaction(text) || text==item.Mine)
                 throw new ArgumentException("请选择一个不同的表情，或移除自己的在线回应。");
+        }
+        else if(PhonePins.Is(kind))
+        {
+            if(PrivacyNotice(item.Body))throw new InvalidOperationException("这条消息不能为全群置顶，请在手机核对。");
+            PhonePins.Check(kind,text);
+            PhonePins.Allow(pin=PhonePins.Of(sql,true,item.Room,item.Message,item.Message),kind);
         }
         else if(kind is not ("edit" or "revoke") || kind=="revoke" && text!="")throw new ArgumentException("请重新选择编辑或撤回。");
         else if(!item.Outgoing)throw new InvalidOperationException("只能编辑或撤回本账号发出的群消息。");
@@ -166,12 +173,13 @@ internal sealed partial class DeviceImport
             Workspace.CheckReply(sql,0,text);
             Assistant.CheckFilled(text);
         }
-        string digest=SeatOnline.Hash(new {item,grant,kind,text,job.Ticket,job.ApprovalVersion});
+        string digest=SeatOnline.Hash(new {item,grant,kind,text,pin,job.Ticket,job.ApprovalVersion});
         if(action=="seat.changePrepare")
         {
             string token=Guid.NewGuid().ToString("N");
             roomChangeApproval=(token,digest,Environment.TickCount64+120_000);
-            return new {operation=token,id=item.Room,item.Jid,item.Title,item.Body,item.Sender,item.Outgoing,text,previous=item.Mine,change=kind,phone=job.Phone};
+            return new {operation=token,id=item.Room,item.Jid,item.Title,item.Body,item.Sender,item.Outgoing,text,previous=item.Mine,change=kind,phone=job.Phone,
+                replaces=pin?.Replaces>0?sql.Scalar("SELECT substr(body,1,300) FROM as_room_message WHERE id=$p0",pin.Replaces) as string:null};
         }
         if(!args.Flag("confirm") || approval.Digest!=digest || approval.Operation!=args.Text("operation",32) ||
             approval.Expires<Environment.TickCount64)
@@ -207,9 +215,12 @@ internal sealed partial class DeviceImport
             {
                 var link=SeatOnline.Read(sql,rooms!.Seat,item.Room);
                 if(link.Jid!=item.Jid || result?.Id!=WahaClient.RoomKey(item.Jid,item.Outgoing,item.Key))throw Changed();
-                SeatChanges.Apply(sql,item.Room,item.Jid,new(item.Key,true,Account,kind,text,result.At));
+                if(!PhonePins.Is(kind))SeatChanges.Apply(sql,item.Room,item.Jid,new(item.Key,true,Account,kind,text,result.At));
+                // A recall in the meantime has already taken the pin off.
+                else if(sql.Id($"SELECT 1 FROM as_room_message m WHERE m.id=$p0 AND m.room=$p1 AND NOT {SeatChanges.IsRevoked}",item.Message,item.Room)==1)
+                    PhonePins.Save(sql,true,item.Message,"me",result.At,PhonePins.Seconds(text));
             }
-            sql.Log(kind switch {"edit"=>"在线编辑群消息","react"=>text==""?"移除群消息回应":"在线回应群消息",_=>"在线撤回群消息"},
+            sql.Log(kind switch {"edit"=>"在线编辑群消息","pin"=>"为全群置顶消息","unpin"=>"为全群取消置顶","react"=>text==""?"移除群消息回应":"在线回应群消息",_=>"在线撤回群消息"},
                 Account+" · 群 #"+item.Room+" · "+phase switch {"sent"=>"平台已确认","failed"=>"未提交",_=>"结果未知，请在手机核对"});
             tx.Commit();
         }

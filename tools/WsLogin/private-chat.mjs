@@ -1,4 +1,5 @@
 import {pollCard} from './polls.mjs';
+import {pinLength,sendPin} from './pins.mjs';
 
 // Only the selected one-to-one conversation crosses the native application's stdio boundary.
 const base=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
@@ -229,12 +230,13 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
         close(){online=false;clearTimeout(historyTimer);},
         async change(cmd){
             const {id,originalId,text,emoji,outgoing}=cmd;
-            const reacting=cmd.action==='desktop-react';
+            const reacting=cmd.action==='desktop-react',pinning=cmd.action==='desktop-pin';
             if(!online || !active() || cmd.phone!==phone || typeof id!=='string' || !/^[A-F0-9]{32}$/.test(id) ||
                 typeof originalId!=='string' || !originalId || originalId===id || originalId.length>160 || /[@\s\p{Cc}]/u.test(originalId) ||
-                (reacting ? typeof outgoing!=='boolean' || !validEmoji(emoji) :
+                (pinning ? typeof outgoing!=='boolean' || !pinLength(cmd.seconds) : reacting ? typeof outgoing!=='boolean' || !validEmoji(emoji) :
                     typeof text!=='string' || text.length>16000 || text.includes('\0') || text && !text.trim()))throw Error('invalid change');
-            const key={remoteJid:peer,fromMe:reacting?outgoing:true,id:originalId};
+            const key={remoteJid:peer,fromMe:reacting||pinning?outgoing:true,id:originalId};
+            if(pinning)return sendPin(socket,key,id,cmd.seconds,attrs=>!attrs.participant && same(attrs.from),()=>{cmd.dispatched=true;});
             const at=Date.now();
             const content=reacting?{react:{key,text:emoji,senderTimestampMs:at}}:
                 text?{text,edit:key,linkPreview:null}:{delete:key};

@@ -254,7 +254,7 @@ def ui(home, binary, env):
             page.set_viewport_size({"width": 760, "height": 620})
             own.hover()
             actions = own.locator(".direct-actions")
-            expect(actions.get_by_role("button")).to_have_count(8)
+            expect(actions.get_by_role("button")).to_have_count(9)
             assert actions.evaluate("el => el.getBoundingClientRect().left >= el.closest('.messages').getBoundingClientRect().left")
             shot("actions")
             assert banner.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -265,10 +265,10 @@ def ui(home, binary, env):
             shot("dark")
             device.emit("desktop-pin", jid=FIRST, token=device.watch()[FIRST], id="UI52", outgoing=False, mine=False, phone=NAMED,
                         identity=NAMED[1:] + "@s.whatsapp.net", at=int(time() * 1000), seconds=86400)
-            expect(banner).to_contain_text("王经理 在手机上为所有人置顶")
+            expect(banner).to_contain_text("王经理 为所有人置顶")
             expect(banner).to_contain_text("1/4")
             expect(button("取消当前置顶", banner)).to_have_count(0)
-            expect(bubble("报名 52").get_by_role("img", name="已在手机置顶", exact=True)).to_have_count(1)
+            expect(bubble("报名 52").get_by_role("img", name="已为所有人置顶", exact=True)).to_have_count(1)
             shot("shared")
             device.emit("desktop-pin", jid=FIRST, token=device.watch()[FIRST], id="UI52", outgoing=False, mine=True,
                         at=int(time() * 1000) + 1, seconds=0)

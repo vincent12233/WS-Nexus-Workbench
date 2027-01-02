@@ -490,7 +490,17 @@ export default function makeSocket(config){
                 {id:peer,admin:'admin'},{id:'12025550102@s.whatsapp.net'}]};
     },waitForMessage(id){
         return new Promise(resolve=>ws.once('TAG:'+id,resolve));
-    },async sendMessage(remoteJid,{text,document,fileName,mimetype,caption,edit,delete:remove,react,mentions},{messageId,quoted}){
+    },async sendMessage(remoteJid,{text,document,fileName,mimetype,caption,edit,delete:remove,react,mentions,pin,type,time},{messageId,quoted}){
+        if(pin){
+            mark('pin '+JSON.stringify([pin,type,time??0]));
+            if(config.emitOwnEvents!==false || ![jid,peer].includes(remoteJid) || pin.remoteJid!==remoteJid)throw Error('invalid target');
+            const attrs={class:'message',id:messageId,from:remoteJid};
+            if(pin.id==='REJECTED')attrs.error='479';
+            if(pin.id==='ELSEWHERE')attrs.from='12025550102@s.whatsapp.net';
+            ws.emit('TAG:'+messageId,pin.id==='TIMEOUT'?undefined:{tag:'ack',attrs});
+            return {key:{id:messageId,remoteJid,fromMe:true},message:{pinInChatMessage:{key:pin,type:pin.id==='OTHER'?3-type:type,senderTimestampMs:Date.now()},
+                messageContextInfo:{messageAddOnDurationInSecs:pin.id==='LENGTH'?60:time??0}}};
+        }
         if(remoteJid===jid && (react || edit || remove)){
             const target=react?.key??edit??remove;
             mark('room-change '+JSON.stringify(target));
@@ -1586,6 +1596,55 @@ test('an outgoing group change names a verified original and is confirmed by the
         send(fields);
         assert.equal((await until('group-send-error')).dispatched,true);
     }
+});
+
+test('a pin for everyone needs a phone length, a verified original and the right to pin in that group',{timeout:20000},async t=>{
+    const group=await run(t,true),{until,calls,watch,write,simulate,directory}=group;
+    watch([{jid,token}]);await directory();
+    simulate({upsert:[{key:{remoteJid:jid,id:'IN',participant:'6789:4@lid',fromMe:false},message:{conversation:'hello'},messageTimestamp:1730000000}]});
+    await until('group-text');
+    let sequence=0;
+    const send=fields=>{
+        const id=String(++sequence).padStart(32,'0');
+        write({action:'group-change',jid,token,id,originalId:'OWN',change:'pin',text:'604800',outgoing:true,...fields});
+        return id;
+    };
+    const pins=()=>calls.filter(call=>call.startsWith('pin ')).map(call=>JSON.parse(call.slice(4)));
+    const own={remoteJid:jid,fromMe:true,id:'OWN'};
+    for(const [fields,packet] of [[{},[own,1,604800]],[{change:'unpin',text:''},[own,2,0]],
+        [{text:'86400',originalId:'IN',outgoing:false,sender:'+12025550101'},[{remoteJid:jid,fromMe:false,id:'IN',participant:'6789@lid'},1,86400]]]){
+        const id=send(fields),result=await until('group-changed','group-send-error');
+        assert.deepEqual([result.state,result.id,result.change,result.text],['group-changed',id,fields.change??'pin',fields.text??'604800']);
+        assert(result.at>1730000000000);
+        assert.deepEqual(pins().at(-1),packet);
+    }
+    const count=pins().length,failed=async dispatched=>{
+        const error=await until('group-send-error');
+        assert.equal(error.dispatched,dispatched);
+        return error.reason;
+    };
+    for(const bad of [{text:''},{text:'0'},{text:'60'},{text:'604800.0'},{change:'unpin',text:'604800'},{originalId:'a b'},{token:'b'.repeat(32)},
+        {outgoing:false,originalId:'OLD',sender:'nobody'}]){send(bad);assert.equal(await failed(false),undefined);}
+    assert.equal(pins().length,count);
+    for(const originalId of ['REJECTED','ELSEWHERE','TIMEOUT','OTHER','LENGTH']){send({originalId});await failed(true);}
+});
+
+test('only an admin can pin in a locked group, and nothing is sent without that answer',async()=>{
+    const {sendRoomChange}=await import('./room-changes.mjs');
+    const sent=[],cmd=()=>({jid,id:'A'.repeat(32),originalId:'OWN',change:'pin',text:'86400',outgoing:true});
+    const attempt=async(meta,valid=()=>true)=>{
+        const command=cmd(),socket={groupMetadata:async()=>{if(!meta)throw Error('offline');return meta;},
+            waitForMessage:async id=>({tag:'ack',attrs:{class:'message',id,from:jid}}),
+            sendMessage:async(remoteJid,{pin:key,type,time},{messageId:id})=>{sent.push(id);return {key:{remoteJid,id,fromMe:true},
+                message:{pinInChatMessage:{key,type,senderTimestampMs:Date.now()},messageContextInfo:{messageAddOnDurationInSecs:time}}};}};
+        const result=await sendRoomChange(socket,command,undefined,()=>{},info=>info,valid).then(()=>'sent',()=>command.reason??'refused');
+        return [result,sent.splice(0).length];
+    };
+    assert.deepEqual(await attempt({restrict:false,myRole:'member'}),['sent',1]);
+    for(const myRole of ['owner','admin'])assert.deepEqual(await attempt({restrict:true,myRole}),['sent',1]);
+    for(const meta of [{restrict:true,myRole:'member'},{restrict:null,myRole:''}])assert.deepEqual(await attempt(meta),['admin',0]);
+    assert.deepEqual(await attempt(undefined),['refused',0]);
+    assert.deepEqual(await attempt({restrict:false,myRole:'member'},()=>false),['refused',0]);
 });
 
 test('group attachments require a separate grant and allow one confirmed caption',{timeout:15000},async t=>{
@@ -3157,6 +3216,33 @@ test('private reaction controls require a matching ACK and target even for remov
     }
     assert.equal(calls.filter(c=>c==='react').length,5);
     assert(!packets.some(p=>['desktop-reaction','private-changed','private-text','private-sent'].includes(p.state)));
+});
+
+test('a private pin for everyone names the original, its side and the length, and needs a matching ACK',async t=>{
+    const {until,write,packets,calls}=await run(t,'private');
+    const phone='+12025550101',peer=phone.slice(1)+'@s.whatsapp.net';
+    const pin=(id,seconds,originalId='IN',outgoing=false,extra={})=>write({action:'desktop-pin',phone,id:id.repeat(32),originalId,outgoing,seconds,...extra});
+    const failed=async dispatched=>assert.equal((await until('private-command-error')).dispatched,dispatched);
+    const sent=()=>calls.filter(call=>call.startsWith('pin '));
+    write({action:'add',phone});
+    pin('1',86400,'IN',false,{connectionId:'old'});await failed(false);
+    pin('2',60);await failed(false);
+    pin('3','86400');await failed(false);
+    pin('4',86400,'a b');await failed(false);
+    pin('5',86400,'IN','no');await failed(false);
+    assert.equal(sent().length,0);
+    for(const [id,original] of [['6','REJECTED'],['7','ELSEWHERE'],['8','TIMEOUT'],['9','OTHER'],['0','LENGTH']]){pin(id,86400,original);await failed(true);}
+    for(const [id,seconds,original,outgoing] of [['A',2592000,'IN',false],['B',0,'SELF',true]]){
+        pin(id,seconds,original,outgoing);
+        const result=await until('private-pinned');
+        assert.deepEqual([result.phone,result.id,result.originalId,result.outgoing,result.seconds],[phone,id.repeat(32),original,outgoing,seconds]);
+        assert(result.at>1730000000000);
+        pin(id,seconds,original,outgoing);
+    }
+    assert.deepEqual(sent().slice(-2).map(call=>JSON.parse(call.slice(4))),[
+        [{remoteJid:peer,fromMe:false,id:'IN'},1,2592000],[{remoteJid:peer,fromMe:true,id:'SELF'},2,0]]);
+    assert.equal(sent().length,7);
+    assert(!packets.some(p=>['desktop-pin','private-text','private-sent'].includes(p.state)));
 });
 
 test('offline controls and reactions across PN/LID require one verified conversation',async t=>{

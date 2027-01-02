@@ -1,4 +1,4 @@
-"""React to, edit and revoke verified private messages in the message workbench.
+"""React to, edit, pin for everyone and revoke verified private messages in the message workbench.
 
 Every change is previewed first. Nothing leaves before the confirmation, and a result
 the platform has not confirmed blocks a second attempt until the phone was checked.
@@ -13,7 +13,7 @@ from time import time
 from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, workspace
-from device import CONTACT, SELF, grant, poll
+from device import CONTACT, OTHER, SELF, grant, poll
 from device_direct import temporary_device, until
 from device_history import HistoryDevice, seed_private
 from private_reactions import REACTION_DEVICE
@@ -198,6 +198,88 @@ def check(context, home, runtime, shots=None):
         if shots:
             page.mouse.move(1, 1)
             page.screenshot(path=shots / "changes-thread.png", animations="disabled")
+
+        # A pin for everyone is a choice of its own beside the local one. The phone's lengths, then one confirmation.
+        pinned = lambda: device.commands("desktop-pin")
+        banner = thread.get_by_role("region", name="置顶消息", exact=True)
+        shared = lambda: [p["text"] for p in read()["pins"] if p["shared"]]
+        for bad in (dict(text=""), dict(text="0"), dict(text="60"), dict(text="604801"), dict(change="unpin", text=""),
+                    dict(change="unpin", text="604800"), dict(waiting=True), dict(role="third"), dict(expectedText="别的")):
+            rpc("send.changePrepare", reject=True, **(source(QUESTION, change="pin", text="604800") | bad))
+        bubble(QUESTION).click(button="right")
+        button("为所有人置顶", modal).click()
+        length = modal.get_by_role("group", name="置顶时长")
+        expect(length.get_by_label("7 天")).to_be_checked()
+        for part in (QUESTION, SELF, CONTACT, "对方也会看到这条置顶"):
+            expect(modal).to_contain_text(part)
+        length.get_by_label("7 天").focus()
+        page.keyboard.press("ArrowRight")
+        expect(length.get_by_label("30 天")).to_be_checked()
+        expect(length.get_by_label("30 天")).to_be_focused()
+        expect(button("确认为所有人置顶", modal)).to_be_enabled()
+        expect(modal).not_to_contain_text("会被替换")
+        if shots:
+            page.screenshot(path=shots / "changes-pin.png", animations="disabled")
+        button("取消", modal).click()
+        assert not pinned()
+        bubble(QUESTION).click(button="right")
+        button("为所有人置顶", modal).click()
+        length.get_by_label("24 小时").check()
+        button("确认为所有人置顶", modal).click()
+        command, = until(pinned)
+        assert (command["phone"], command["originalId"], command["outgoing"], command["seconds"]) == (CONTACT, "ASK", False, 86400)
+        assert not shared()
+        answer = dict(phone=CONTACT, id=command["id"], originalId="ASK", outgoing=False, seconds=86400)
+        # Another length, side, original or time confirms nothing.
+        for wrong in (dict(seconds=604800), dict(seconds=None), dict(outgoing=True), dict(originalId="PLAN"), dict(phone=OTHER)):
+            device.emit("private-pinned", **(answer | wrong), at=int(time()*1000))
+        expect(modal).to_be_visible()
+        assert not shared()
+        device.emit("private-pinned", **answer, at=int(time()*1000))
+        expect(modal).not_to_be_visible()
+        expect(banner).to_contain_text("我为所有人置顶")
+        expect(banner).to_contain_text(QUESTION)
+        expect(button("取消当前置顶", banner)).to_have_count(0)
+        expect(bubble(QUESTION).get_by_role("img", name="已为所有人置顶", exact=True)).to_be_visible()
+        assert shared() == [QUESTION] and not any(p["local"] for p in read()["pins"])
+        rpc("send.changePrepare", reject=True, **source(QUESTION, change="pin", text="604800"))
+
+        # The phone keeps three. A further pin names the one that it replaces.
+        for index, key in enumerate(("PLAN", "LATE")):
+            device.emit("desktop-pin", phone=CONTACT, id=key, outgoing=True, mine=False, at=int(time()*1000)+index, seconds=604800)
+        expect(banner).to_contain_text("1/3")
+        device.private("地址发我一下", key="WHERE", at=now-5)
+        expect(bubble("地址发我一下")).to_be_visible()
+        bubble("地址发我一下").click(button="right")
+        button("为所有人置顶", modal).click()
+        expect(modal).to_contain_text("最早的一条会被替换")
+        expect(modal.locator(".as-preview").last).to_have_text(QUESTION)
+        if shots:
+            page.screenshot(path=shots / "changes-pin-replace.png", animations="disabled")
+        button("确认为所有人置顶", modal).click()
+        command = until(lambda: pinned()[1:])[0]
+        assert command["seconds"] == 604800
+        device.emit("private-command-error", id=command["id"], dispatched=True)
+        expect(modal).to_contain_text("结果尚未确认")
+        button("返回会话", modal).click()
+        rpc("send.changePrepare", reject=True, **source("地址发我一下", change="pin", text="604800"))
+        assert QUESTION in shared() and len(pinned()) == 2
+        # The phone's own notice of the same pin settles it.
+        device.emit("desktop-pin", phone=CONTACT, id="WHERE", outgoing=False, mine=True, at=int(time()*1000)+5, seconds=604800)
+        expect(banner).to_contain_text("地址发我一下")
+        page.wait_for_function("t => document.querySelector('.pinned-messages')?.innerText.includes(t)", arg="1/3")
+        assert QUESTION not in shared() and len(shared()) == 3
+        assert rpc("send.changeStatus", **source("地址发我一下"))["pending"] == ""
+        bubble("地址发我一下").click(button="right")
+        button("为所有人取消置顶", modal).click()
+        expect(modal).to_contain_text("将为双方取消这条置顶")
+        button("确认为所有人取消置顶", modal).click()
+        command = until(lambda: pinned()[2:])[0]
+        assert (command["originalId"], command["seconds"]) == ("WHERE", 0)
+        device.emit("private-pinned", phone=CONTACT, id=command["id"], originalId="WHERE", outgoing=False, seconds=0, at=int(time()*1000)+10)
+        expect(modal).not_to_be_visible()
+        expect(bubble("地址发我一下").get_by_role("img", name="已为所有人置顶", exact=True)).to_have_count(0)
+        assert "地址发我一下" not in shared() and len(pinned()) == 3 and not device.commands("send")
 
         # An unconfirmed revocation is never repeated on its own.
         bubble("好的，周五见。").click(button="right")

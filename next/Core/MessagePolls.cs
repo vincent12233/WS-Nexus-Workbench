@@ -325,7 +325,14 @@ internal sealed partial class DeviceImport
                     if(key.Pin)
                     {
                         string person=vote.Phone==""?key.Voter:Maintenance.IsExcluded(sql,vote.Phone)?"":vote.Phone;
-                        saved|=PhonePins.Save(sql,grant!=null,found[0].Id,person,vote.At,vote.Seconds);
+                        if(!PhonePins.Save(sql,grant!=null,found[0].Id,person,vote.At,vote.Seconds))continue;
+                        saved=true;
+                        // The same pin made on our phone settles an unconfirmed one from here.
+                        if(grant==null && person=="me")sql.Exec("""
+                            DELETE FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest=$p2 AND operation GLOB $p4
+                                AND phase IN ('sending','unknown') AND stamp<=strftime('%Y-%m-%d %H:%M:%f',$p3/1000.0,'unixepoch','localtime')
+                            """,Account,key.Target,Workspace.ChangeMarker(found[0].Id,vote.Seconds==0?"":vote.Seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                            vote.At,vote.Seconds==0?"unpin:*":"pin:*");
                         continue;
                     }
                     var poll=JsonSerializer.Deserialize<MessagePolls.Poll>(found[0].Data)!;

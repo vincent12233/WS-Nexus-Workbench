@@ -140,9 +140,10 @@ for await (const line of createInterface({input:process.stdin})){
     }else if(q.action==='group-change'){
         const {jid,token,id,originalId,change,text,outgoing,sender}=q
         assert(!monitor && watch.get(jid)===token && token && typeof text==='string')
-        assert(['react','edit','revoke'].includes(change) && (outgoing?sender==='':change==='react' && sender))
-        if(text==='refuse'||text==='interrupt')emit('group-send-error',{jid,token,id,dispatched:text==='interrupt'})
-        else emit('group-changed',{jid,token,id,originalId,change,text,outgoing,at:change==='react'?Date.now():Math.floor(Date.now()/1000)})
+        assert(['react','edit','revoke','pin','unpin'].includes(change) && (outgoing?sender==='':['react','pin','unpin'].includes(change) && sender))
+        if(existsSync(path('locked')) && change.endsWith('pin'))emit('group-send-error',{jid,token,id,dispatched:false,reason:'admin'})
+        else if(text==='refuse'||text==='interrupt')emit('group-send-error',{jid,token,id,dispatched:text==='interrupt'})
+        else emit('group-changed',{jid,token,id,originalId,change,text,outgoing,at:['react','pin','unpin'].includes(change)?Date.now():Math.floor(Date.now()/1000)})
     }else assert.fail(q.action)
 }
 """

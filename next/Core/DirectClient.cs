@@ -726,10 +726,10 @@ internal sealed partial class DirectClient : IDisposable
                     await inbox.Writer.WriteAsync((data.Clone(),false),stop.Token);
                     continue;
                 }
-                if(kind is "private-sent" or "private-uploaded" or "private-changed" or "private-reacted" or "private-read" or "private-command-error")
+                if(kind is "private-sent" or "private-uploaded" or "private-changed" or "private-reacted" or "private-pinned" or "private-read" or "private-command-error")
                 {
                     if(sending is not { } pending || PacketKey(data,"id")!=pending.Id)continue;
-                    if(kind is "private-changed" or "private-reacted" or "private-read")
+                    if(kind is "private-changed" or "private-reacted" or "private-pinned" or "private-read")
                     {
                         if(pending.OriginalId=="" || packetConnection=="" || archiveWaiting || !Includes(pending.Target) ||
                             data.Text("phone")!=pending.Target || PacketKey(data,"originalId")!=pending.OriginalId)continue;
@@ -739,13 +739,15 @@ internal sealed partial class DirectClient : IDisposable
                             if(pending.Control=="read")pending.Result.TrySetResult(new(key,0,null));
                             continue;
                         }
-                        bool reaction=kind=="private-reacted";
+                        bool reaction=kind=="private-reacted",pin=kind=="private-pinned";
                         if(!TryFlag(data,"outgoing",out var direction) || pending.Outgoing!=direction ||
-                            (reaction ? pending.Control!="react" || !data.TryGetProperty("emoji",out var emoji) ||
+                            (pin ? !PhonePins.Is(pending.Control) || !data.TryGetProperty("seconds",out var length) || length.ValueKind!=JsonValueKind.Number ||
+                                        !length.TryGetInt32(out int seconds) || seconds!=PhonePins.Seconds(pending.Text) :
+                             reaction ? pending.Control!="react" || !data.TryGetProperty("emoji",out var emoji) ||
                                         emoji.ValueKind!=JsonValueKind.String || !emoji.ValueEquals(pending.Text)
                                       : pending.Control is not ("edit" or "revoke") || data.Text("change")!=pending.Control))continue;
                         long at=data.GetProperty("at").GetInt64();
-                        if(reaction?ReactionTime(at):at>0)pending.Result.TrySetResult(new(key,at,null));
+                        if(reaction || pin?ReactionTime(at):at>0)pending.Result.TrySetResult(new(key,at,null));
                         else pending.Result.TrySetException(Unknown());
                     }
                     else if(kind=="private-command-error")
@@ -1072,6 +1074,7 @@ internal sealed partial class DirectClient : IDisposable
         object command=kind switch {
             "read"=>new {action="desktop-read",phone=peer,id,originalId,connectionId=connection},
             "react"=>new {action="desktop-react",phone=peer,id,originalId,outgoing,emoji=text,connectionId=connection},
+            "pin" or "unpin"=>new {action="desktop-pin",phone=peer,id,originalId,outgoing,seconds=PhonePins.Seconds(text),connectionId=connection},
             _=>new {action="desktop-change",phone=peer,id,originalId,text,connectionId=connection}
         };
         return Submit(pending,command,connection,token);

@@ -10,7 +10,7 @@ from outbound_changes import CHANGE_DEVICE
 from private_changes import change, start
 from send_live import wait_for_result
 
-REACTION_DEVICE = CHANGE_DEVICE.replace("'desktop-change'", "'desktop-change','desktop-react'")
+REACTION_DEVICE = CHANGE_DEVICE.replace("'desktop-change'", "'desktop-change','desktop-react','desktop-pin'")
 
 
 def check(home, runtime):
