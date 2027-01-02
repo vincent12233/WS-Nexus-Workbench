@@ -812,6 +812,8 @@ function PrivacyNotice({value}){
   return <span class="privacy-notice" title="请在手机上查看"><Lock/>{value}</span>
 }
 
+// Recalled, cleared and limited messages have nothing of their own to pass on.
+const canForward=m=>!m.privacyNotice&&m.change!=='revoke'&&!m.preserved&&(!!m.filename||!!m.text.trim())
 function messageBody({text,filename}){
   const marker='[附件] '+filename
   if(!filename)return text
@@ -879,7 +881,7 @@ function senderTone(sender){
 
 const RevokedNote=()=><span class="revoked-note"><Undo/>消息已撤回</span>
 
-function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,translate,task,notify,media,locate,react,children}) {
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,forward,translate,task,notify,media,locate,react,children}) {
   const {outgoing,time,change,preserved} = message
   const [reacting,setReacting]=useState(false)
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
@@ -895,6 +897,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
     {multi?<input type="checkbox" aria-label="选择消息" checked={checked} onChange={toggle}/>:direct?
       <span class="direct-actions">
         {quote&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={()=>quote(message)}><Undo/></button>}
+        {forward&&<button type="button" class="icon" title="转发" aria-label="转发" onClick={forward}><ArrowUpRight/></button>}
         {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting} onClick={()=>setReacting(!reacting)}><Smile/></button>}
         {suggest&&!message.privacyNotice&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
         {more}
@@ -2124,6 +2127,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 <BubbleMedia item={message} pinned={atBottom} {...identity} scope={fileScope}/>:null} continued={direct&&message.day===messages[i-1]?.day&&message.outgoing===messages[i-1]?.outgoing}
                 contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
                 quote={direct&&!multi.length&&message.canQuote&&quote}
+                forward={direct&&!demo&&!history.readOnly&&canForward(message)?()=>setTool({items:[message],tab:'forwardTo'}):null}
                 locate={id=>showMessage(scroller.current,id)||load(id)}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 react={direct&&sendTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
@@ -3754,7 +3758,7 @@ function highlight(text,query) {
   return <>{text.slice(0,start)}<mark>{text.slice(start,end)}</mark>{text.slice(end)}</>
 }
 
-function ChatSearch({threadId,forward,pick,targets=[],role,account,attachment,memory}) {
+function ChatSearch({threadId,forward,pick,targets=[],role,account,attachment,anyUnread,memory}) {
   const [filter,setFilter]=useState(memory?.current.filter||{})
   const input=useRef(),results=useRef(),pending=useRef(false)
   const query=filter.query||''
@@ -3829,8 +3833,8 @@ function ChatSearch({threadId,forward,pick,targets=[],role,account,attachment,me
     </div>}
     {error&&<p role="alert">{error}</p>}
     <div class="chat-results" ref={results} aria-busy={!ready&&!error} inert={!ready} onKeyDown={forward?null:navigate}>{forward?shown?.contacts.filter(c=>c.threadId!==threadId).map(c=>
-      <button key={c.threadId} aria-pressed={targets.includes(c.threadId)} disabled={c.hasDraft||account&&(c.unread||!c.lastId)||attachment&&!c.phone} onClick={()=>pick(c)}>
-        {targets.includes(c.threadId)&&<Check/>}{c.name} · {privateLabel(c.role)} {c.account}<small>{c.phone} {c.hasDraft?'已有草稿':account&&c.unread?'未读':account&&!c.lastId?'暂无消息':attachment&&!c.phone?'缺少号码':''}</small>
+      <button key={c.threadId} aria-pressed={targets.includes(c.threadId)} disabled={c.hasDraft||account&&(c.unread&&!anyUnread||!c.lastId)||attachment&&!c.phone} onClick={()=>pick(c)}>
+        {targets.includes(c.threadId)&&<Check/>}{c.name} · {privateLabel(c.role)} {c.account}<small>{c.phone} {c.hasDraft?'已有草稿':account&&c.unread&&!anyUnread?'未读':account&&!c.lastId?'暂无消息':attachment&&!c.phone?'缺少号码':''}</small>
       </button>):
       shown?.rows.map(m=><button key={m.id} aria-current={memory.current.id===m.id?'true':null} onClick={()=>{memory.current.id=m.id;pick(m)}}>
         <small>{m.star&&<span role="img" aria-label="星标"><Star/></span>}{m.pin&&<span role="img" aria-label="置顶"><Pin/></span>}{m.stamp} · {m.outgoing?'回复':'来信'} {m.change&&changeLabel(m)+' · '}{m.external||'本机'}</small>
@@ -3958,6 +3962,17 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
       await afterChange(null,'metadata')
     })
   }
+  function forwardTo(target){
+    run(async()=>{
+      setError('')
+      const result=await call('workbench.forward',{role,account,generation,threadId,customerId,phone:contact.phone,
+        messageId:message.id,expectedText:message.text,expectedName:message.filename||'',
+        target:{threadId:target.threadId,customerId:target.id,version:target.version,phone:target.phone}})
+      close()
+      notify('已写入 '+target.name+' 的草稿，未发送。请核对后发送。',true)
+      openChat(result.threadId,true)
+    })
+  }
   function change(op,value='',other={}) {
     run(async()=>{
       const updated=await call('assistant.message',{threadId,customerId,account,ids,op,value,...other})
@@ -3999,10 +4014,10 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
   const actionLabel=seen?'回传已读':reacting?(preview.text?'在线回应':'移除回应'):editing?'在线编辑':'在线撤回'
   const changing=['onlineEdit','confirmChange','verifyChange','changeResult'].includes(tab)
   const expired=tab==='confirmChange'&&review.sendTicket!==sendTicket
-  const heading={onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
+  const heading={forwardTo:'转发消息',onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
   return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!changing||!busy)close()}} wide={tab==='history'}>
     <div class="as-form chat-actions" ref={toolsPane}>
-      {readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
+      {tab==='forwardTo'?null:readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
         {Object.entries({home:'常用工具',history:'查找历史',phrases:'常用语和附件',status:third?'接收状态':'接收与翻译状态'}).map(([key,label])=>
           <button key={key} class="link" aria-pressed={key===tab} onClick={()=>show(key)}>{label}</button>)}
       </div>}
@@ -4093,6 +4108,7 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
           {message&&!cleared&&<button onClick={()=>locate(message.id)}><MapPin/>定位原消息</button>}
           {message?.translation&&<button onClick={()=>copy(message.translation)}><Copy/>复制译文</button>}
           {!cleared&&quote&&message?.canQuote&&<button onClick={()=>quote(message)}><Undo/>在线引用回复</button>}
+          {directRead&&!demo&&message&&!cleared&&canForward(message)&&<button onClick={()=>show('forwardTo')}><ArrowUpRight/>转发</button>}
           {readOnly||cleared||items.some(m=>m.privacyNotice)?<button onClick={()=>show('history')}><Search/>查找历史</button>:<>
           {!!body&&<button disabled={!!incoming} onClick={()=>put('> '+body.replaceAll('\n','\n> ')+'\n')}><Clipboard/>{message?.canQuote?'把原文插入草稿':'引用回复'}</button>}
           {message?.filename?<button disabled={!!transferIssue} onClick={()=>show('forwardFile')}><Paperclip/>转存附件为草稿</button>:
@@ -4127,6 +4143,12 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
             cleared?<small>所选消息已清理，请重新选择。</small>:
             access&&!remote?.pending&&<button class="attention" onClick={()=>show('delete')}>本机删除</button>}
         </div>}
+      </>}
+      {tab==='forwardTo'&&message&&<>
+        {message.filename&&<FileLabel item={message}/>}
+        {messageBody(message)&&<div class="as-preview">{messageBody(message)}</div>}
+        <small>选择{label} {account} 的另一个会话。内容会写入空白草稿并打开该会话，核对后再发送。</small>
+        <ChatSearch forward role={role} account={account} anyUnread attachment threadId={threadId} pick={forwardTo}/>
       </>}
       {tab==='forwardFile'&&<>
         <div class="as-preview">附件 · {message.filename}</div>

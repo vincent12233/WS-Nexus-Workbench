@@ -1,0 +1,65 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace Nexus;
+
+public static partial class Workspace
+{
+    // Copy one message into another conversation's empty draft. Nothing leaves this
+    // computer here: the target keeps its own grant, preview and recipient checks.
+    internal static object Forward(SqliteConnection db,JsonElement args)
+    {
+        string role=Text(args,"role",20),account=Text(args,"account",30);
+        if(role is not ("assistant" or "third") || !args.TryGetProperty("target",out var to) || to.ValueKind!=JsonValueKind.Object ||
+            args.EnumerateObject().Any(p=>p.Name is not ("role" or "account" or "generation" or "threadId" or "customerId" or
+                "phone" or "messageId" or "expectedText" or "expectedName" or "target")))
+            throw new ArgumentException("请重新选择要转发的消息和会话。");
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        int thread=Number(args,"threadId"),target=Number(to,"threadId"),id=Number(args,"messageId");
+        string peer=Text(to,"phone",24);
+        // The account, role and generation come from the source alone, so a target can never belong to another sender.
+        var recipient=JsonSerializer.SerializeToElement(new {role,account,generation=Number(args,"generation",-1),
+            threadId=target,customerId=Number(to,"customerId")});
+        if(target==thread || !DirectFileOwner(sql,args,Text(args,"phone",24)) || !DirectFileOwner(sql,recipient,peer))throw Changed();
+        RequireIdentity(sql,args);
+        RequireWritable(sql,thread);
+        RequireWritable(sql,target);
+        if(role=="third")RequireThirdRecipient(sql,recipient,peer);
+
+        // Recalled, cleared and limited messages have no text or file of their own to pass on.
+        var source=sql.Rows("""
+            SELECT m.body,coalesce(a.filename,''),a.attachment FROM ws_message m LEFT JOIN as_meta a ON a.message=m.id
+            WHERE m.id=$p0 AND m.thread=$p1 AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
+              AND NOT EXISTS(SELECT 1 FROM as_pending p JOIN wa_change v ON v.pending=p.id
+                  WHERE p.message=m.id AND (v.kind='revoke' OR v.preserved=1))
+            """,r=>(body:r.GetString(0),name:r.GetString(1),bytes:r.IsDBNull(2)?null:(byte[])r[2]),id,thread).SingleOrDefault();
+        if(source.body==null || source.body!=Text(args,"expectedText",16000,multiline:true) || source.name!=Text(args,"expectedName",160) ||
+            DeviceImport.PrivacyNotice(source.body))
+            throw new InvalidOperationException("原消息已变化或不能转发，请重新选择。");
+        string text=source.body.Trim(),marker="[附件] "+source.name;
+        bool file=source.name!="";
+        if(file)
+        {
+            text=text==marker || text=="[附件]"?"":text.StartsWith(marker+"\n",StringComparison.Ordinal)?text[(marker.Length+1)..].Trim():text;
+            CheckDirectFile(source.name,source.bytes);
+            if(text.Length>1024)throw new InvalidOperationException("附件说明最多 1024 个字符，无法转发。");
+            if(!Assistant.CanReceiveMedia(sql,account,peer))throw new InvalidOperationException("请先在账号管理为此账号开启媒体附件。");
+        }
+        else if(text=="")throw new InvalidOperationException("这条消息没有可转发的内容。");
+
+        if(sql.Exec($"""
+            UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft=''
+              AND NOT EXISTS(SELECT 1 FROM as_draft_file WHERE thread=$p0)
+              AND NOT EXISTS(SELECT 1 FROM wa_delivery WHERE thread=$p0 AND phase IN ('sending','unknown') AND digest NOT GLOB 'change:*')
+              AND customer IN (SELECT c.id FROM ws_customer c WHERE c.version=$p2 AND {Assistant.EligiblePhone})
+            """,target,text,Number(to,"version"))!=1)
+            throw new InvalidOperationException("该会话已有草稿、有待确认的发送，或客户资料已变化。请先处理后再转发。");
+        if(file)sql.Exec("""
+            INSERT INTO as_draft_file(thread,filename,attachment,token) VALUES($p0,$p1,$p2,lower(hex(randomblob(16))))
+            """,target,source.name,source.bytes!);
+        sql.Log("转发到草稿",(role=="third"?"三方 ":"助理 ")+account+" · "+(file?"附件":"文字")+"，未发送",target);
+        tx.Commit();
+        return new {threadId=target};
+    }
+}

@@ -57,6 +57,11 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.WorkbenchRoom(db,action,args);
         }
+        if(action=="workbench.forward")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return Workspace.Forward(db,args);
+        }
         if(action=="workbench.fileContact")
         {
             if(restarting)throw new InvalidOperationException(Restart);

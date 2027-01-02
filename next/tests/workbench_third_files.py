@@ -153,6 +153,26 @@ def verify(call, runtime):
     submit(linked(), "sent")
     assert read()["messages"][-1]["filename"] == "hi.txt" and not read()["draftFile"]
 
+    # Forward between two third-party conversations. An assistant thread with the same number stays out of reach.
+    bind(call, "A", "assistant")
+    call("assistant.authorize", account="A", archive=True, media=True)
+    second = call("customers.save", name="另一位", phone=OTHER)
+    assistant = call("workspace.start", account="A", customerId=second["id"])["threadId"]
+    device.private("other question", key="Q2", phone=OTHER)
+    rows = lambda: {c["id"]: c for c in call("workspace.snapshot", role="third", inboxPage=True)["contacts"]}
+    other = wait(rows, lambda r: second["id"] in r)[second["id"]]
+    sent = read()["messages"][-1]
+    chosen = dict(threadId=other["threadId"], customerId=second["id"], version=other["version"], phone=OTHER)
+    forward = dict(THIRD, phone=CONTACT, threadId=target["threadId"], customerId=customer["id"], generation=auth["generation"],
+                   messageId=sent["id"], expectedText=sent["text"], expectedName="hi.txt", target=chosen)
+    reject("workbench.forward", forward, {"role": "assistant"}, {"account": "A"}, {"generation": 999},
+           {"target": dict(chosen, threadId=assistant)}, {"target": dict(chosen, phone=CONTACT)})
+    call("workbench.forward", **forward)
+    page = call("workspace.thread", **dict(THIRD, phone=OTHER, generation=auth["generation"],
+                                            threadId=other["threadId"], customerId=second["id"]))
+    assert page["draftFile"]["filename"] == "hi.txt" and not page["draft"]
+    assert len(device.commands("media-send")) == 2
+
     # An unknown result locks the same file until it is checked on the phone.
     call("workspace.attachDraft", **linked(), **FILE)
     call("workspace.draft", **linked(), text="another caption")
