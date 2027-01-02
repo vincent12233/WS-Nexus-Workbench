@@ -6,3 +6,8 @@
 .forward-more { justify-self:start; align-self:flex-start; gap:6px }
 .direct-desk .direct-thread .message>input[type=checkbox] { position:absolute; top:9px; left:100%; margin:0 0 0 10px }
 .direct-desk .direct-thread .message.outgoing>input[type=checkbox] { left:auto; right:100%; margin:0 10px 0 0 }
+.forward-targets { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px }
+.forward-targets .link { gap:4px }
+.forward-targets .link svg { width:13px; height:13px }
+.forward-targets .btn { margin-left:auto }
+.forward-options { display:flex; flex-wrap:wrap; gap:4px 16px }

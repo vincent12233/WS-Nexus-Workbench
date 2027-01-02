@@ -27,7 +27,7 @@ import { SeatHistory } from './seat-history.jsx'
 import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { RoomForward } from './room-forward.jsx'
-import { ForwardSelection, byTime, forwardItem, forwardSent, queueForwards, useForwardQueue } from './forward-queue.jsx'
+import { ForwardSelection, ForwardTargets, byTime, forwardEach, forwardItem, forwardNotice, forwardSent, queueForwards, targetLimit, toggleTarget, useForwardQueue } from './forward-queue.jsx'
 import { RoomReceipts } from './room-receipts.jsx'
 import { JumpDate } from './jump-date.jsx'
 import { ownReaction } from './room-reactions.mjs'
@@ -1461,7 +1461,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   // Opt-in, and only for words exactly as typed to a private customer. Translations,
   // files and anything that may already have been sent are still reviewed first.
   // So is a forwarded message that arrived in the draft by itself.
-  const forwards=useForwardQueue(quotes,threadId,{notify,drafted:!busy&&!!(draft||drafts.file),
+  const forwards=useForwardQueue(quotes,threadId,{notify,scope:role+'/'+contact.account,open:id=>openChat(id,true),drafted:!busy&&!!(draft||drafts.file),
     idle:direct&&!demo&&replying&&!waiting&&!tool&&!failure&&!draft&&!drafts.file&&!drafts.notice&&
       !quoted&&!reconciling&&!history.deliveryWarning,
     async take(item){
@@ -2344,7 +2344,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       generation={history?.generation} sendTicket={sendTicket} directRead={direct} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
       quote={quote} fileScope={fileScope}
       historySearch={historySearch} locate={(id,select)=>{setTool(null);load(id,select)}}
-      close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null} forwardRest={(target,items)=>queueForwards(quotes,target,items)}/>}
+      close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null} store={quotes}/>}
     <Profile extra={extra} go={go} contact={contact} decide={decide} busy={waiting} locate={locate} close={close} revision={revision} notify={notify}
       schedule={!trial&&!waiting&&history&&!history.readOnly?async()=>{
         if(await flush()!==false&&mounted.current)setTool({followup:contact})
@@ -3940,7 +3940,7 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
-function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names,forwardRest}) {
+function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names,store}) {
   const {threadId,account,id:customerId,role='assistant'}=contact
   const label=privateLabel(role)
   const third=role==='third'
@@ -4025,18 +4025,28 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
       await afterChange(null,'metadata')
     })
   }
-  function forwardTo(target){
+  // Null until the operator asks for several conversations. Otherwise one click is enough.
+  const [several,setSeveral]=useState(null)
+  const forwardTarget=c=>({target:c.threadId,id:c.threadId,name:c.name,contact:c})
+  function forwardTo(targets){
     run(async()=>{
       setError('')
       const from={role,account,generation,threadId,customerId,phone:contact.phone}
       const [first,...rest]=items.map(m=>forwardItem(from,m))
-      const result=await call('workbench.forward',{...from,...first.message,
-        target:{threadId:target.threadId,customerId:target.id,version:target.version,phone:target.phone}})
-      forwardRest(target.threadId,rest)
+      const result=await forwardEach(store,role+'/'+account,targets,async({target,contact:to})=>{
+        await call('workbench.forward',{...from,...first.message,
+          target:{threadId:to.threadId,customerId:to.id,version:to.version,phone:to.phone}})
+        queueForwards(store,target,rest)
+      })
       setMulti([]);close()
-      notify((rest.length?'第 1 条已写入 ':'已写入 ')+target.name+' 的草稿，未发送。请核对后发送。',true)
-      openChat(result.threadId,true)
+      forwardNotice(result,rest.length,notify)
+      openChat(result.first.id,true)
     })
+  }
+  function pickTarget(c){
+    if(!several)return forwardTo([forwardTarget(c)])
+    setError('')
+    try{setSeveral(toggleTarget(several,forwardTarget(c)))}catch(e){setError(e.message)}
   }
   // A search result is not on the page yet, so open it there first.
   function selectMore(){
@@ -4085,7 +4095,7 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
   const changing=['onlineEdit','confirmChange','verifyChange','changeResult'].includes(tab)
   const expired=tab==='confirmChange'&&review.sendTicket!==sendTicket
   const heading={forwardTo:'转发消息',onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
-  return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!changing||!busy)close()}} wide={tab==='history'}>
+  return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!(changing||tab==='forwardTo')||!busy)close()}} wide={tab==='history'}>
     <div class="as-form chat-actions" ref={toolsPane}>
       {tab==='forwardTo'?null:readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
         {Object.entries({home:'常用工具',history:'查找历史',phrases:'常用语和附件',status:third?'接收状态':'接收与翻译状态'}).map(([key,label])=>
@@ -4223,10 +4233,16 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
       </>}
       {tab==='forwardTo'&&!!items.length&&<>
         <ForwardItems items={items}/>
-        {message&&<button class="link forward-more" disabled={busy} onClick={selectMore}><List/>再选几条一起转发</button>}
-        <small>选择{label} {account} 的另一个会话。{message?'内容会写入空白草稿并打开该会话，核对后再发送。':
-          '共 '+items.length+' 条，逐条发送。第 1 条写入空白草稿并打开该会话，发出后自动放入下一条，每条都要核对。'}</small>
-        <ChatSearch forward role={role} account={account} anyUnread attachment threadId={threadId} pick={forwardTo}/>
+        {(message||!several)&&<div class="forward-options">
+          {message&&<button class="link forward-more" disabled={busy} onClick={selectMore}><List/>再选几条一起转发</button>}
+          {!several&&<button class="link forward-more" disabled={busy} onClick={()=>setSeveral([])}><Users/>转发给多个会话</button>}
+        </div>}
+        <small>{several?'最多选择'+label+' '+account+' 的 '+targetLimit+' 个会话。'+(message?'内容':'第 1 条')+'会写入各自的空白草稿，再逐个打开核对发送。':
+          '选择'+label+' '+account+' 的另一个会话。'+(message?'内容会写入空白草稿并打开该会话，核对后再发送。':
+          '共 '+items.length+' 条，逐条发送。第 1 条写入空白草稿并打开该会话，发出后自动放入下一条，每条都要核对。')}</small>
+        <ChatSearch forward role={role} account={account} anyUnread attachment threadId={threadId} targets={several?.map(t=>t.target)} pick={pickTarget}/>
+        {several&&<ForwardTargets targets={several} busy={busy} submit={()=>forwardTo(several)}
+          remove={t=>{setError('');setSeveral(several.filter(x=>x!==t))}}/>}
       </>}
       {tab==='forwardFile'&&<>
         <div class="as-preview">附件 · {message.filename}</div>
@@ -4707,7 +4723,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     }).catch(e=>{if(live){dropCarried();notify('转发的附件未加入。'+e.message)}})
     return ()=>{live=false}
   },[carried,canAttach])
-  const forwards=useForwardQueue(quotes,quoteKey,{notify,drafted:!busy&&!!(drafts.draft||attachment||carried),
+  const forwards=useForwardQueue(quotes,quoteKey,{notify,scope:role+'/'+account,open:openRoom,drafted:!busy&&!!(drafts.draft||attachment||carried),
     idle:!!textProof&&!!page&&incoming===null&&!busy&&!submitting&&!review&&!drafts.draft&&!drafts.notice&&!attachment&&!carried&&
       !quoted&&!page.needsReview&&!page.deliveryWarning,
     async take(item){
@@ -4790,7 +4806,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     try{
       if(!item.preview.unconfirmedAt)setSubmitting(true)
       const result=await submitSeat(item,verified).catch(e=>({error:e.message}))
-      if(result.phase==='sent')forwardSent(quotes,quoteKey)
+      if(result.phase==='sent')forwardSent(quotes,quoteKey,role+'/'+account)
       refresh()
       if(!mounted.current)return
       if(['sent','checked_sent','checked_failed'].includes(result.phase)){
@@ -4943,11 +4959,10 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     </RoomReceipts>}
     {picks&&textProof&&<ForwardSelection items={chosen} ready forward={()=>setForwarding(chosen)} cancel={()=>setPicks(null)}/>}
     {forwarding&&textProof&&<RoomForward {...{row,notify}} messages={forwarding} proof={textProof} close={()=>setForwarding(null)}
-      done={(target,filename)=>{
+      store={quotes} open={openRoom} written={(target,filename)=>{
         const [first,...rest]=forwarding,from={id,jid:textProof.jid,title:textProof.title}
         if(filename)quotes.set('forward:'+target.id,{room:id,messageId:first.id,filename})
         queueForwards(quotes,'room:'+target.id,rest.map(m=>forwardItem(from,m)))
-        openRoom(target.id)
       }}>
       <ForwardItems items={forwarding}/>
       {!picks&&<button class="link forward-more" onClick={()=>{setPicks(forwarding);setForwarding(null)}}><List/>再选几条一起转发</button>}

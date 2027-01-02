@@ -128,7 +128,7 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
     follow(item.proof,start,direct?()=>alive.current:null).catch(e=>({error:e.message})).then(result=>{
       if(!alive.current)return
       const sent=result.phase==='sent'
-      if(sent&&threadId){quotes.delete(threadId);forwardSent(quotes,threadId)}
+      if(sent&&threadId){quotes.delete(threadId);forwardSent(quotes,threadId,item.proof.role+'/'+account)}
       setPending(list=>list.filter(t=>t!==transfer))
       const outcome=sent?'已提交给平台，送达和已读以回执为准。':
         result.phase==='failed'?'未发出，草稿已保留。':'发送结果未确认，请先在手机核对，勿重复发送。'

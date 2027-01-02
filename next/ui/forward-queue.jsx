@@ -5,6 +5,8 @@ import './forward-queue.css'
 
 // As many as a phone selects at once.
 export const forwardLimit=30
+// As many conversations as a phone accepts in one go.
+export const targetLimit=5
 const key=target=>'forwards:'+target
 export const forwardItem=(from,{id,text,filename})=>({from,message:{messageId:id,expectedText:text,expectedName:filename||''}})
 export const byTime=(a,b)=>a.time<b.time?-1:a.time>b.time?1:a.id-b.id
@@ -15,18 +17,51 @@ export function queueForwards(store,target,items){
   if(items.length)store.set(key(target),{left:[...store.get(key(target))?.left||[],...items]})
 }
 // Only a send that the platform accepted calls for the next message.
-export function forwardSent(store,target){
+export function forwardSent(store,target,scope){
   const queue=store.get(key(target))
   if(queue)store.set(key(target),{...queue,due:true})
+  else leaveRound(store,scope,target)
+}
+
+// Conversations that received the same messages. Each one is still opened, reviewed and sent by hand.
+const roundKey=scope=>'round:'+scope
+const roundOf=(store,scope)=>store.get(roundKey(scope))||[]
+function leaveRound(store,scope,target){
+  const rest=roundOf(store,scope).filter(x=>x.target!==target)
+  if(rest.length)store.set(roundKey(scope),rest)
+  else store.delete(roundKey(scope))
+}
+// Write the first message to one target after the other. A target that refuses it leaves the others alone.
+export async function forwardEach(store,scope,targets,write){
+  const done=[],failed=[]
+  for(const target of targets){
+    try{await write(target);done.push(target)}
+    catch(e){if(targets.length===1)throw e;failed.push(target.name+'：'+e.message)}
+  }
+  if(!done.length)throw Error(failed.join(' '))
+  if(done.length>1){
+    const old=roundOf(store,scope).filter(x=>!done.some(d=>d.target===x.target))
+    const from=Math.max(0,...old.map(x=>x.order))
+    store.set(roundKey(scope),[...old,...done.map(({target,id,name},i)=>({target,id,name,order:from+i+1}))])
+  }
+  return {first:done[0],count:done.length,failed}
+}
+export function forwardNotice({first,count,failed},many,notify){
+  const what=many?'第 1 条已写入':'已写入',where=count>1?' '+count+' 个会话':'「'+first.name+'」'
+  notify(what+where+'的草稿，未发送。'+(failed.length?'未写入 '+failed.join(' '):'请核对后发送。'),!failed.length)
 }
 
 // take() copies one message into the empty draft of this conversation and returns the draft.
-export function useForwardQueue(store,target,{idle,drafted,take,notify}){
+export function useForwardQueue(store,target,{scope,open,idle,drafted,take,notify}){
   const [,render]=useState(0)
   const [busy,setBusy]=useState(false)
   const [loaded,setLoaded]=useState('')
   const queue=store.get(key(target))
   const left=queue?.left||[]
+  const round=roundOf(store,scope)
+  const [place]=useState(()=>round.find(x=>x.target===target)?.order)
+  const others=round.filter(x=>x.target!==target).sort((a,b)=>a.order-b.order)
+  const following=others.find(x=>x.order>place)||others[0]
   function keep(rest,due=false){
     if(rest.length)store.set(key(target),{left:rest,due})
     else store.delete(key(target))
@@ -49,8 +84,17 @@ export function useForwardQueue(store,target,{idle,drafted,take,notify}){
     // The operator has started something else, so the next one waits for the button.
     else if(drafted)keep(left)
   },[queue?.due,idle,drafted,busy])
-  return {left:left.length,loaded,
-    view:!!left.length&&<div class="chat-draft-attachment forward-queue" data-direct="" role="status">
+  // Nothing is left here, whether it was sent or the operator removed it.
+  const finished=idle&&!left.length&&round.length>others.length
+  useEffect(()=>{if(finished){leaveRound(store,scope,target);render(x=>x+1)}},[finished])
+  return {loaded,
+    view:!left.length?!!place&&!!following&&<div class="chat-draft-attachment forward-queue" data-direct="" role="status">
+      <span><ArrowUpRight/>还有 {others.length} 个会话待核对<small>{idle?'':'先发出当前内容，再打开下一个'}</small></span>
+      <span>
+        <button type="button" class="link" disabled={busy} onClick={()=>open(following.id)}>打开「{following.name}」</button>
+        <button type="button" class="icon" aria-label="不再提示其余会话" title="不再提示，草稿保留" onClick={()=>{store.delete(roundKey(scope));render(x=>x+1)}}><X/></button>
+      </span>
+    </div>:<div class="chat-draft-attachment forward-queue" data-direct="" role="status">
       <span><ArrowUpRight/>还有 {left.length} 条待转发<small>{idle||busy?'':'当前内容发出后自动放入下一条'}</small></span>
       <span>
         {idle&&!queue.due&&<button type="button" class="link" disabled={busy} onClick={next}>放入下一条</button>}
@@ -68,4 +112,16 @@ export function ForwardSelection({items,ready,forward,cancel,children}){
     <button class="link" onClick={cancel}>取消</button>
     {(over||!ready)&&<small>{over?'一次最多转发 '+forwardLimit+' 条':'所选消息中有不能转发的内容'}</small>}
   </div>
+}
+
+export function ForwardTargets({targets,busy,remove,submit}){
+  return <div class="forward-targets">
+    {targets.map(t=><button key={t.target} type="button" class="link" disabled={busy} aria-label={'移除 '+t.name} title="移除" onClick={()=>remove(t)}>{t.name}<X/></button>)}
+    <button type="button" class="btn primary" disabled={busy||!targets.length} onClick={submit}>写入 {targets.length} 个会话的草稿</button>
+  </div>
+}
+export function toggleTarget(list,item){
+  if(list.some(x=>x.target===item.target))return list.filter(x=>x.target!==item.target)
+  if(list.length>=targetLimit)throw Error('一次最多转发给 '+targetLimit+' 个会话。')
+  return [...list,item]
 }
