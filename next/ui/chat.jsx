@@ -3643,9 +3643,10 @@ function ChatInbox(props) {
   }
   const startChat=props.direct&&privateBox&&!props.demo&&!trial?item=>setStarting(item):null
   // The dialog closes first. An unsaved draft can still keep the current chat open.
-  function enterChat({role:owner,account,threadId,phone,generation}){
+  function enterChat({role:owner,account,threadId,phone,generation},searched){
     afterDraftSave(()=>{
       setDrawer('');setJump(null)
+      if(searched){feedScroll.current=0;setFilters(old=>({...old,limit:60,query:''}))}
       switchTo(owner,account,{keepFeed:!filters.account||filters.account===account})
       if(threadId)openChat(threadId,true)
       else{
@@ -3657,6 +3658,8 @@ function ChatInbox(props) {
   }
   const directTools=props.direct?{
     newChat:startChat&&(()=>startChat({account:visibleAccount})),
+    // A combined inbox never picks one of several accounts for the operator.
+    chatWith:startChat&&!filters.allUnread?phone=>startChat({account:filters.account,phone,start:true}):null,
     groupDirectory:!trial&&availableGroups.length?showDirectory:null,
     rail:privateView&&<FolderRail model={folders} {...{role,folder}} account={visibleAccount} choose={selectPrivate}
       scan={scanPrivate} counts={props.accountUnread}/>,
@@ -3697,7 +3700,7 @@ function ChatInbox(props) {
         </button>)}
       </Modal>:bookEntry&&<SeatDirectory row={bookEntry} initial="" close={()=>showGroupBook(null)}
         open={id=>{showGroupBook(null);switchTo(role,bookEntry.account);selectRoom(id)}}/>)}
-    {active&&starting&&startChat&&<NewChat key={role} role={role} rows={devices} {...starting} opened={enterChat} close={()=>setStarting(null)}
+    {active&&starting&&startChat&&<NewChat key={role} role={role} rows={devices} {...starting} opened={item=>enterChat(item,starting.start)} close={()=>setStarting(null)}
       directory={role==='assistant'&&!starting.phone?directory:null}/>}
     {active&&folders.dialog&&<FolderEditor model={folders} done={showFolder}/>}
     {connecting&&active&&(connecting.folderId&&folder?.id===connecting.folderId?

@@ -9,7 +9,7 @@ export const canStartChat=row=>!!row&&row.background===true&&!row.autoRead&&!row
   row.engine==='baileys'&&row.phase==='online'&&!row.archiveWaiting&&!!row.ticket&&!!row.phone
 
 // WhatsApp is asked once about the one number, after an explicit click. Opening the chat sends nothing.
-export function NewChat({role,rows,account:initial='',phone:given='',directory,opened,close}){
+export function NewChat({role,rows,account:initial='',phone:given='',start,directory,opened,close}){
   const accounts=rows.filter(row=>row.role===role&&canStartChat(row))
   const [chosen,choose]=useState(initial)
   const [text,setText]=useState(given)
@@ -71,8 +71,10 @@ export function NewChat({role,rows,account:initial='',phone:given='',directory,o
       setBusy(false);setNote(e.message)
     }
   }
+  // The click on a searched number already asked for the check, when only one account can make it.
+  useEffect(()=>{if(start)submit()},[])
   function submit(e){
-    e.preventDefault()
+    e?.preventDefault()
     if(busy||!row)return
     if(!phone)return setNote('请输入 + 和国家区号，再输入完整号码。')
     setBusy(true);setNote('')
