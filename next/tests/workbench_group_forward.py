@@ -241,6 +241,8 @@ def ui(home, binary, env):
             expect(strip).to_contain_text("空白.txt")
             change(device, FIRST, keys["空白.txt"], "revoke", "我", outgoing=True)
             home_row.click()
+            # Wait for the recall itself. A missing file could also be a page that is still loading.
+            expect(thread.locator(".message.outgoing .revoked-note")).to_have_count(1)
             expect(thread.locator(".message.outgoing").filter(has_text="空白.txt")).to_have_count(0)
             away.click()
             expect(strip).to_contain_text("空白.txt")
