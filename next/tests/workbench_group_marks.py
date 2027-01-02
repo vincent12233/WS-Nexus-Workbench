@@ -105,6 +105,40 @@ def verify(call, runtime):
     change("周五十点开会", "revoke")
     wait(lambda: page(kind="star")["messages"], lambda found: not found)
 
+    # What a member or this account pinned for everyone stands before the marks made here.
+    def phone_pin(key, at, member=NAMED, seconds=7 * 86400, source=device, **extra):
+        who = dict(mine=True) if member == SELF else dict(mine=False, identity=member[1:] + "@s.whatsapp.net", phone=member)
+        fields = dict(jid=FIRST, token=until(lambda: source.watch().get(FIRST)), id=key, outgoing=False, at=at, seconds=seconds) | who | extra
+        source.emit("desktop-pin", **{name: value for name, value in fields.items() if value is not None})
+
+    now = int(time()) * 1000 - 60_000
+    phone_pin("N50", now)
+    wait(pins, lambda found: found == ["第50条", "请带电脑和证件", "会议室改到三楼"])
+    top = page()["pins"][0]
+    assert top["shared"] and top["by"] == "王经理" and not top["mine"] and not top["local"] and not rows()["第50条"]["pin"]
+    phone_pin("请带电脑", now + 1000, SELF)
+    wait(lambda: page()["pins"][0], lambda p: p["text"] == "请带电脑和证件" and p["mine"] and p["local"])
+    # An opaque address has no name yet, and the history can leave it out entirely.
+    phone_pin("N49", now + 2000, identity="900@lid", phone="")
+    phone_pin("N48", now + 3000, mine=None, identity=None, phone=None)
+    wait(pins, lambda found: found == ["第48条", "第49条", "请带电脑和证件", "会议室改到三楼"])
+    assert [p["by"] for p in page()["pins"][:2]] == ["", ""]
+    for bad in (dict(token="0" * 32), dict(connectionId="old"), dict(jid=SECOND), dict(at=5), dict(seconds=None), dict(mine="yes"), dict(identity="x")):
+        phone_pin(**(dict(key="N47", at=now + 9000) | bad))
+    phone_pin("贵宾消息", now + 9000)
+    post("核对")
+    phone_pin("N47", now + 9000, source=vip)
+    post("贵宾核对", vip)
+    assert pins() == ["第48条", "第49条", "请带电脑和证件", "会议室改到三楼"] and not pins(vip_room)
+    change("N48", "revoke")
+    phone_pin("N48", now + 20000)
+    for key in ("N49", "请带电脑", "N50"):
+        phone_pin(key, now + 10000, seconds=0)
+        phone_pin(key, now + 5000)
+    wait(pins, lambda found: found == ["请带电脑和证件", "会议室改到三楼"])
+    post("再核对")
+    assert pins() == ["请带电脑和证件", "会议室改到三楼"] and not page()["pins"][0]["shared"]
+
     # The marks need no connection, and none of them left this computer.
     call("device.stop", ticket=seat["ticket"])
     mark(two, "star")
@@ -135,7 +169,7 @@ def ui(home, binary, env):
         page.set_default_timeout(20000)
         expect.set_options(timeout=12000)
         thread = page.locator(".direct-thread")
-        banner = thread.get_by_role("region", name="本机置顶消息", exact=True)
+        banner = thread.get_by_role("region", name="置顶消息", exact=True)
         button = lambda name, area=page: area.get_by_role("button", name=name, exact=True)
 
         def shot(name):
@@ -229,6 +263,16 @@ def ui(home, binary, env):
             page.set_viewport_size({"width": 1440, "height": 900})
             button("切换至深色").click()
             shot("dark")
+            device.emit("desktop-pin", jid=FIRST, token=device.watch()[FIRST], id="UI52", outgoing=False, mine=False, phone=NAMED,
+                        identity=NAMED[1:] + "@s.whatsapp.net", at=int(time() * 1000), seconds=86400)
+            expect(banner).to_contain_text("王经理 在手机上为所有人置顶")
+            expect(banner).to_contain_text("1/4")
+            expect(button("取消当前置顶", banner)).to_have_count(0)
+            expect(bubble("报名 52").get_by_role("img", name="已在手机置顶", exact=True)).to_have_count(1)
+            shot("shared")
+            device.emit("desktop-pin", jid=FIRST, token=device.watch()[FIRST], id="UI52", outgoing=False, mine=True,
+                        at=int(time() * 1000) + 1, seconds=0)
+            expect(banner).to_contain_text("1/3")
             device.emit("group-change", jid=FIRST, token=device.watch()[FIRST], id="POLL", author=NAMED[1:] + "@s.whatsapp.net",
                         outgoing=False, change="revoke", at=int(time()))
             expect(banner).not_to_contain_text("周六去哪里？")

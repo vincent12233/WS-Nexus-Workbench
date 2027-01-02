@@ -165,12 +165,17 @@ def check(home, runtime):
         vote(device, "P3", ["伞"], at + 8000, outgoing=True)
         wait(lambda: [m["poll"] for m in call("workspace.thread", **target)["messages"] if m["text"] == "带什么"][0],
              lambda p: tally(p) == (1, [(0, False), (1, False), (0, False)]))
-        # Deleting the local copy deletes its poll as well.
+        # Deleting the local copy deletes its poll as well, and what was pinned for everyone.
+        pin = lambda at: device.emit("desktop-pin", phone=CONTACT, id="P3", outgoing=True, mine=False, at=at, seconds=86400)
+        pin(int(time() * 1000))
+        wait(lambda: [p["text"] for p in call("workspace.thread", **target)["pins"]], lambda found: found == ["带什么"])
         call("assistant.message", **target, ids=[rows["带什么"]["id"]], op="delete", confirm=True)
         vote(device, "P3", ["水"], at + 9000, outgoing=True)
+        pin(int(time() * 1000) + 1)
         device.private("丁", key="丁")
         wait(lambda: call("workspace.thread", **target)["messages"], lambda found: found[-1]["text"] == "丁")
-        assert all(m["poll"] is None for m in call("workspace.thread", **target)["messages"])
+        last = call("workspace.thread", **target)
+        assert all(m["poll"] is None for m in last["messages"]) and not last["pins"]
         call("device.stop", ticket=ticket)
 
 

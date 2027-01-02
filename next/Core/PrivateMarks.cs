@@ -76,20 +76,32 @@ internal static class PrivateMarks
         return new {id=message,star=state.Star,pin=state.Pin,pins};
     }
 
-    static object Row(SqliteDataReader r)=>new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),text=r.GetString(2),filename=r.GetString(3),poll=r.GetBoolean(4)};
+    static object Row(SqliteDataReader r)
+    {
+        // Who pinned it for everyone: null for a mark of this workspace alone.
+        string? by=r.IsDBNull(6)?null:r.GetString(6);
+        return new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),text=r.GetString(2),filename=r.GetString(3),poll=r.GetBoolean(4),
+            local=r.GetBoolean(5),shared=by!=null,mine=by=="me",peer=by=="peer"};
+    }
 
-    // Shown above the conversation, latest message first.
-    internal static object[] Pins(ModuleDb sql,int thread)=>sql.Rows("""
-        SELECT m.id,m.outgoing,substr(m.body,1,300),a.filename,
-            EXISTS(SELECT 1 FROM as_pending p JOIN wa_poll q ON q.pending=p.id WHERE p.message=m.id)
-        FROM as_meta a INDEXED BY as_pinned CROSS JOIN ws_message m ON m.id=a.message
-        WHERE a.pin=1 AND m.thread=$p0 AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
-        ORDER BY m.stamp DESC,m.id DESC
+    // Shown above the conversation: what is pinned for everyone, then the marks made here.
+    internal static object[] Pins(ModuleDb sql,int thread)=>sql.Rows($"""
+        WITH shared AS MATERIALIZED ({PhonePins.Private("p.message","EXISTS(SELECT 1 FROM ws_message WHERE id=p.message AND thread=$p0)")})
+        SELECT m.id,m.outgoing,substr(m.body,1,300),coalesce(a.filename,''),
+            EXISTS(SELECT 1 FROM as_pending p JOIN wa_poll q ON q.pending=p.id WHERE p.message=m.id),coalesce(a.pin,0)=1,s.person
+        FROM (SELECT id FROM shared UNION SELECT k.message FROM as_meta k INDEXED BY as_pinned CROSS JOIN ws_message o ON o.id=k.message
+              WHERE k.pin=1 AND o.thread=$p0) x
+        CROSS JOIN ws_message m ON m.id=x.id LEFT JOIN as_meta a ON a.message=m.id LEFT JOIN shared s ON s.id=m.id
+        WHERE NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
+        ORDER BY s.at DESC NULLS LAST,m.stamp DESC,m.id DESC
         """,Row,thread).ToArray();
 
-    internal static object[] WaitingPins(ModuleDb sql,string account,string phone)=>sql.Rows("""
-        SELECT p.id,p.outgoing,substr(p.body,1,300),coalesce(f.filename,''),EXISTS(SELECT 1 FROM wa_poll WHERE pending=p.id)
-        FROM wa_waiting_mark k CROSS JOIN as_pending p ON p.id=k.pending LEFT JOIN wa_waiting_media f ON f.pending=p.id
-        WHERE k.pin=1 AND p.account=$p0 AND p.phone=$p1 AND p.message IS NULL ORDER BY p.stamp DESC,p.id DESC
+    internal static object[] WaitingPins(ModuleDb sql,string account,string phone)=>sql.Rows($"""
+        WITH shared AS MATERIALIZED ({PhonePins.Private("p.id","p.account=$p0 AND p.phone=$p1 AND p.message IS NULL")})
+        SELECT p.id,p.outgoing,substr(p.body,1,300),coalesce(f.filename,''),EXISTS(SELECT 1 FROM wa_poll WHERE pending=p.id),{Pin},s.person
+        FROM (SELECT id FROM shared UNION SELECT k.pending FROM wa_waiting_mark k CROSS JOIN as_pending o ON o.id=k.pending
+              WHERE k.pin=1 AND o.account=$p0 AND o.phone=$p1 AND o.message IS NULL) x
+        CROSS JOIN as_pending p ON p.id=x.id LEFT JOIN wa_waiting_media f ON f.pending=p.id LEFT JOIN shared s ON s.id=p.id
+        ORDER BY s.at DESC NULLS LAST,p.stamp DESC,p.id DESC
         """,Row,account,phone).ToArray();
 }

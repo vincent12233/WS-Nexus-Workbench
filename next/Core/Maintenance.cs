@@ -788,6 +788,7 @@ public static partial class Maintenance
         "seat_mark" => 22,
         "wa_waiting_mark" or "as_pinned" => 23,
         "wa_started" => 24,
+        "wa_pin" or "seat_pin" => 25,
         _ => 1
     };
 
@@ -1182,6 +1183,9 @@ public static partial class Maintenance
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             DELETE FROM wa_poll WHERE pending IN (
+                SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
+            );
+            DELETE FROM wa_pin WHERE pending IN (
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             """,account);

@@ -201,7 +201,7 @@ def ui(home, binary, env):
         expect.set_options(timeout=12000)
         desk = page.locator(".direct-desk")
         thread = desk.locator(".direct-thread")
-        banner = thread.get_by_role("region", name="本机置顶消息", exact=True)
+        banner = thread.get_by_role("region", name="置顶消息", exact=True)
         draft = thread.get_by_label("回复草稿", exact=True)
         button = lambda name, area=page: area.get_by_role("button", name=name, exact=True)
         bubble = lambda text: thread.locator("[data-live-id]").filter(has_text=text).last

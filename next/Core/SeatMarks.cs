@@ -44,13 +44,19 @@ internal static class SeatMarks
         return new {id=message,star=state.Star,pin=state.Pin,pins=Pins(sql,room,SeatNotices.Names(sql))};
     }
 
-    // Shown above the conversation, newest pin first.
-    internal static object[] Pins(ModuleDb sql,int room,Func<string,SeatNotices.Member?> name)=>sql.Rows("""
+    // Shown above the conversation: what is pinned for everyone, then the marks made here, newest pin first.
+    internal static object[] Pins(ModuleDb sql,int room,Func<string,SeatNotices.Member?> name)=>sql.Rows($"""
+        WITH shared AS MATERIALIZED ({PhonePins.Room})
         SELECT m.id,m.outgoing,m.sender,substr(m.body,1,300),coalesce(f.filename,''),
-            coalesce((SELECT json_extract(q.data,'$.Name') FROM seat_poll q WHERE q.message=m.id),'')
-        FROM seat_mark k CROSS JOIN as_room_message m ON m.id=k.message LEFT JOIN seat_media f ON f.message=m.id
-        WHERE k.pinned>0 AND m.room=$p0 ORDER BY k.pinned DESC,m.id DESC
-        """,r=>(object)new {id=r.GetInt32(0),outgoing=r.GetBoolean(1),sender=r.GetString(2),
+            coalesce((SELECT json_extract(q.data,'$.Name') FROM seat_poll q WHERE q.message=m.id),''),coalesce(k.pinned,0)>0,s.person
+        FROM (SELECT id FROM shared UNION SELECT o.message FROM seat_mark o CROSS JOIN as_room_message i ON i.id=o.message
+              WHERE o.pinned>0 AND i.room=$p0) x
+        CROSS JOIN as_room_message m ON m.id=x.id LEFT JOIN seat_mark k ON k.message=m.id LEFT JOIN seat_media f ON f.message=m.id
+        LEFT JOIN shared s ON s.id=m.id ORDER BY s.at DESC NULLS LAST,k.pinned DESC,m.id DESC
+        """,r=>{
+            var by=r.IsDBNull(7)?null:name(r.GetString(7));
+            return (object)new {local=r.GetBoolean(6),shared=!r.IsDBNull(7),mine=by?.Me==true,
+            by=by is null or {Me:true}?"":by.Name==""?by.Phone:by.Name,id=r.GetInt32(0),outgoing=r.GetBoolean(1),sender=r.GetString(2),
             name=r.GetBoolean(1) || !r.GetString(2).StartsWith('+')?"":name(r.GetString(2))?.Name??"",
-            text=r.GetString(3),filename=r.GetString(4),poll=r.GetString(5)},room).ToArray();
+            text=r.GetString(3),filename=r.GetString(4),poll=r.GetString(5)};},room).ToArray();
 }

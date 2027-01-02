@@ -30,7 +30,7 @@ import { RoomForward } from './room-forward.jsx'
 import { ForwardSelection, ForwardTargets, byTime, forwardEach, forwardItem, forwardNotice, forwardSent, queueForwards, targetLimit, toggleTarget, useForwardQueue } from './forward-queue.jsx'
 import { RoomReceipts } from './room-receipts.jsx'
 import { MessagePoll, PollVoters } from './message-poll.jsx'
-import { PinnedMessages } from './pinned-messages.jsx'
+import { PinnedMessages, sharedPin } from './pinned-messages.jsx'
 import { BubbleMarks, MarkButtons } from './message-marks.jsx'
 import { JumpDate } from './jump-date.jsx'
 import { NewChat, canStartChat } from './new-chat.jsx'
@@ -907,7 +907,7 @@ function senderTone(sender){
 
 const RevokedNote=()=><span class="revoked-note"><Undo/>消息已撤回</span>
 
-function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,forward,mark:tag,translate,task,notify,media,locate,react,children}) {
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,forward,mark:tag,translate,task,notify,media,locate,react,shared,children}) {
   const {outgoing,time,change,preserved} = message
   const [reacting,setReacting]=useState(false)
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
@@ -947,7 +947,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
         {direct&&<button class="link" onClick={()=>copyTranslation(message.translation,notify)}>复制译文</button>}
       </div>}
       {direct&&<time title={time} dateTime={time}>
-        <BubbleMarks {...message}/>{change&&<span class="chat-change">{changeLabel(message)}</span>}{time.slice(0,5)}
+        <BubbleMarks {...message} shared={shared}/>{change&&<span class="chat-change">{changeLabel(message)}</span>}{time.slice(0,5)}
         {outgoing&&<Receipt delivery={message.delivery}/>}
       </time>}
     </div>
@@ -2201,6 +2201,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 quote={direct&&!multi.length&&message.canQuote&&quote}
                 forward={direct&&!demo&&!history.readOnly&&canForward(message)?()=>setTool({items:[message],tab:'forwardTo'}):null}
                 mark={canMark&&message.change!=='revoke'?(op,value)=>mark(op,message.id,value):null}
+                shared={direct&&sharedPin(history.pins,message.id)}
                 locate={locateMessage}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 react={direct&&sendTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
@@ -2997,7 +2998,7 @@ function WaitingThread({startChat,positions,item:{role='assistant',account,phone
         const day=row.stamp.slice(0,10)
         const quotable=(compose||canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile
         const quoteRow=()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}
-        const time=<time title={row.stamp}>{direct&&<BubbleMarks {...row}/>}{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
+        const time=<time title={row.stamp}>{direct&&<BubbleMarks {...row} shared={sharedPin(page.pins,row.id)}/>}{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
           {!direct&&quotable&&<button class="link" onClick={quoteRow}>引用回复</button>}</time>
         const media=direct&&bubbleMedia(row),forward=canPass&&row.canForward,checked=!!chosen?.some(x=>x.id===row.id)
@@ -5029,7 +5030,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
           {m.change==='revoke'?<RevokedNote/>:m.poll?<MessagePoll poll={m.poll} inspect={()=>{setReacting(0);setPolling(m)}}/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} source={{kind:'room',id:m.id}} find={find} notify={notify}
             mark={part=>m.mentions.length?<Mentioned text={part} mentions={m.mentions}>{rest=>highlight(rest,find)}</Mentioned>:highlight(part,find)}/>)}
-          <time title={m.time} dateTime={m.time.replace(' ','T')}><BubbleMarks {...{star,pin}}/>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
+          <time title={m.time} dateTime={m.time.replace(' ','T')}><BubbleMarks {...{star,pin}} shared={sharedPin(page.pins,m.id)}/>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
         </div>
         {react&&reacting===m.id&&<QuickReactions current={mine} close={()=>setReacting(0)} choose={emoji=>modify('react',emoji)}/>}

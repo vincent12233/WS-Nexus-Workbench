@@ -1521,6 +1521,40 @@ test('group reactions, edits and recalls carry their real author and reach only 
     assert.deepEqual(await collect([change]),[]);
 });
 
+test('a pin for everyone reaches only its own conversation, live and from history',{timeout:10000},async t=>{
+    const peer='12025550101@s.whatsapp.net',self='12025550199@s.whatsapp.net',at=1730000002,seconds=604800;
+    const pin=(key,target,type=1)=>({key:{id:'PIN',fromMe:false,...key},messageTimestamp:at,message:{
+        pinInChatMessage:{key:{id:'IN',...target},type,senderTimestampMs:at*1000+5},messageContextInfo:{messageAddOnDurationInSecs:seconds}}});
+    const fields=packets=>packets.filter(row=>row.state==='desktop-pin').map(({state,connectionId,sourceIdentity,...row})=>row);
+    {
+        const {until,watch,simulate,packets,directory}=await run(t,true);
+        const send=async rows=>{simulate({upsert:rows});await until('flushed');};
+        const member=pin({remoteJid:jid,participant:'12025550102@s.whatsapp.net'},{remoteJid:jid,participant:peer});
+        await send([member]);
+        assert.deepEqual(fields(packets),[]);
+        watch([{jid,token}]);await directory();
+        await send([member,pin({remoteJid:jid,fromMe:true},{remoteJid:jid,participant:peer},2)]);
+        assert.deepEqual(fields(packets),[
+            {jid,token,id:'IN',outgoing:false,mine:false,identity:'12025550102@s.whatsapp.net',phone:'+12025550102',at:at*1000+5,seconds},
+            {jid,token,id:'IN',outgoing:false,mine:true,at:at*1000+5,seconds:0}]);
+        assert(!packets.some(row=>row.state==='group-text'));
+        watch([]);await directory();
+        await send([member]);
+        assert.equal(fields(packets).length,2);
+    }
+    const {until,write,simulate,packets}=await run(t,'private');
+    const send=async event=>{simulate(event);await until('flushed');};
+    write(allPrivate);write(readBook);await until('desktop-book');
+    await send({upsert:[pin({remoteJid:peer},{remoteJid:self})]});
+    await send({syncType:3,messages:[pin({remoteJid:peer,fromMe:true},{remoteJid:peer},2),
+        {key:{id:'OLD',remoteJid:peer,fromMe:false},messageTimestamp:at,message:{conversation:'pinned'},
+            pinInChat:{type:1,senderTimestampMs:at*1000,messageAddOnContextInfo:{messageAddOnDurationInSecs:seconds}}}]});
+    const phone='+12025550101';
+    assert.deepEqual(fields(packets).sort((a,b)=>a.seconds-b.seconds || b.at-a.at),[{phone,id:'IN',outgoing:false,mine:true,at:at*1000+5,seconds:0},
+        {phone,id:'IN',outgoing:true,mine:false,at:at*1000+5,seconds},{phone,id:'OLD',outgoing:false,at:at*1000,seconds}]);
+    assert.deepEqual(archiveRows(packets).map(row=>row.key),['OLD']);
+});
+
 test('an outgoing group change names a verified original and is confirmed by the server only',{timeout:10000},async t=>{
     const {until,calls,watch,write,simulate,directory}=await run(t,true);
     watch([{jid,token}]);await directory();

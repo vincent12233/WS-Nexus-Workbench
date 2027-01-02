@@ -181,11 +181,12 @@ internal static class MessagePolls
 internal sealed partial class DirectClient
 {
     // Target is a private phone or a group. Voter is "me" or a member's address.
-    internal sealed record VoteKey(string Connection,string Target,string Token,string Id,bool Outgoing,string Voter)
+    // A pin for everyone waits for its message in the same way. Its voter is empty when unknown.
+    internal sealed record VoteKey(string Connection,string Target,string Token,string Id,bool Outgoing,string Voter,bool Pin)
     {
         public override string ToString()=>"投票";
     }
-    internal sealed record VoteBox(string Phone,long At,bool Archived,byte[] Iv,byte[] Payload,string[] Creators,string[] Voters,string[]? Chosen,long Expires)
+    internal sealed record VoteBox(string Phone,long At,bool Archived,byte[] Iv,byte[] Payload,string[] Creators,string[] Voters,string[]? Chosen,int Seconds,long Expires)
     {
         public override string ToString()=>"投票";
     }
@@ -195,23 +196,28 @@ internal sealed partial class DirectClient
     internal bool CanSaveVote(string peer,bool archived)=>Includes(peer) && (!archived || ArchiveVerified);
     internal bool VotesReady=>Volatile.Read(ref newVotes);
 
-    void ReceiveVote(JsonElement data)
+    void ReceiveVote(JsonElement data,bool pin)
     {
         string connection=WireText(data,"connectionId"),token=WireText(data,"token"),id=PacketKey(data,"id"),
             target=WireText(data,PrivateSocket?"phone":"jid"),voter="me",phone="";
         if(!active || archiveWaiting || role=="monitor" || connection=="" || connection!=Connection || id.Length is 0 or >140 ||
             id.Length==64 && id.All(char.IsAsciiHexDigitUpper) ||
-            !TryFlag(data,"outgoing",out bool outgoing) || !TryFlag(data,"mine",out bool mine) || !OptionalFlag(data,"archived",out bool archived) ||
+            !TryFlag(data,"outgoing",out bool outgoing) || !(TryFlag(data,"mine",out bool mine) || pin && !data.TryGetProperty("mine",out _)) || !OptionalFlag(data,"archived",out bool archived) ||
             !data.TryGetProperty("at",out var time) || time.ValueKind!=JsonValueKind.Number || !time.TryGetInt64(out long at) || !ReactionTime(at))return;
+        int seconds=0;
+        if(pin && (!data.TryGetProperty("seconds",out var length) || length.ValueKind!=JsonValueKind.Number ||
+            !length.TryGetInt32(out seconds) || seconds is <0 or >366*86400))return;
+        bool unknown=pin && !data.TryGetProperty("mine",out _);
+        if(unknown)voter="";
         if(PrivateSocket)
         {
             if(!Includes(target) || archived && !ArchiveVerified)return;
-            if(!mine)voter="peer";
+            if(!mine && !unknown)voter="peer";
         }
         else
         {
             if(role is not ("support" or "vip") || token=="" || !Selected(connection,target,token))return;
-            if(!mine)
+            if(!mine && !unknown)
             {
                 voter=WahaClient.RoomAuthor(WireText(data,"identity",64));
                 phone=WireText(data,"phone",24);
@@ -232,7 +238,7 @@ internal sealed partial class DirectClient
         var chosen=List("chosen",32,x=>x.Length==44 && Convert.TryFromBase64String(x,new byte[33],out int n) && n==32);
         byte[] iv=[],payload=[];
         string[] creators=[],voters=[];
-        if(chosen==null)
+        if(chosen==null && !pin)
         {
             if(List("creators",4,Address) is not {Length:>0} from || List("voters",4,Address) is not {Length:>0} by ||
                 !data.TryGetProperty("iv",out var nonce) || nonce.ValueKind!=JsonValueKind.String || !nonce.TryGetBytesFromBase64(out iv!) || iv.Length!=12 ||
@@ -240,11 +246,11 @@ internal sealed partial class DirectClient
                 payload.Length is <16 or >4096)return;
             (creators,voters)=(from,by);
         }
-        var key=new VoteKey(connection,target,token,id,outgoing,voter);
+        var key=new VoteKey(connection,target,token,id,outgoing,voter,pin);
         lock(votes)
         {
             if(votes.TryGetValue(key,out var held)?held.At>at:votes.Count>=2048)return;
-            votes[key]=new(phone==""?held?.Phone??"":phone,at,archived,iv,payload,creators,voters,chosen,Environment.TickCount64+60_000);
+            votes[key]=new(phone==""?held?.Phone??"":phone,at,archived,iv,payload,creators,voters,chosen,seconds,Environment.TickCount64+60_000);
             newVotes=true;
         }
     }
@@ -295,15 +301,19 @@ internal sealed partial class DeviceImport
                         done.Add(row);
                         continue;
                     }
-                    var found=grant!=null?sql.Rows("""
+                    var found=grant!=null?sql.Rows(key.Pin?$"""
+                        SELECT m.id,'' FROM seat_seen s JOIN as_room_message m ON m.id=s.message
+                        WHERE s.room=$p0 AND s.external IN ($p1,$p2) AND NOT {SeatChanges.IsRevoked}
+                        """:"""
                         SELECT q.message,q.data FROM seat_seen s JOIN seat_poll q ON q.message=s.message WHERE s.room=$p0 AND s.external IN ($p1,$p2)
                         """,r=>(Id:r.GetInt64(0),Data:r.GetString(1)),grant.Id,
                             WahaClient.RoomKey(key.Target,true,key.Id),WahaClient.RoomKey(key.Target,false,key.Id)):
-                        sql.Rows("""
-                        SELECT q.pending,q.data FROM as_pending p JOIN wa_poll q ON q.pending=p.id
+                        sql.Rows($"""
+                        SELECT p.id,{(key.Pin?"'' FROM as_pending p":"q.data FROM as_pending p JOIN wa_poll q ON q.pending=p.id")}
                         LEFT JOIN ws_message m ON m.id=p.message LEFT JOIN ws_thread t ON t.id=m.thread AND t.account=p.account
                         LEFT JOIN ws_customer c ON c.id=t.customer
                         WHERE p.account=$p0 AND p.phone=$p1 AND p.external=$p2 AND (p.message IS NULL OR c.phone=p.phone)
+                          AND {PrivateMarks.Present} AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=p.message)
                         """,r=>(Id:r.GetInt64(0),Data:r.GetString(1)),Account,key.Target,"wa:"+DirectClient.Key(key.Target,key.Outgoing,key.Id));
                     if(found.Count!=1)
                     {
@@ -312,6 +322,12 @@ internal sealed partial class DeviceImport
                         continue;
                     }
                     done.Add(row);
+                    if(key.Pin)
+                    {
+                        string person=vote.Phone==""?key.Voter:Maintenance.IsExcluded(sql,vote.Phone)?"":vote.Phone;
+                        saved|=PhonePins.Save(sql,grant!=null,found[0].Id,person,vote.At,vote.Seconds);
+                        continue;
+                    }
                     var poll=JsonSerializer.Deserialize<MessagePolls.Poll>(found[0].Data)!;
                     if(MessagePolls.Open(poll,key.Id,vote) is not {} choice)continue;
                     saved|=grant==null?MessagePolls.SaveVote(sql,found[0].Id,key.Voter=="me",choice,vote.At):

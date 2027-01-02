@@ -718,7 +718,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-self-read"){await QueueSelfRead(data);continue;}
                 if(kind=="desktop-ack"){await QueueReceipt(data);continue;}
                 if(kind=="group-receipt"){ReceiveMemberReceipt(data);continue;}
-                if(kind=="desktop-vote"){ReceiveVote(data);continue;}
+                if(kind is "desktop-vote" or "desktop-pin"){ReceiveVote(data,kind=="desktop-pin");continue;}
                 if(!PrivateSocket)
                 {
                     if(!GroupPacket(kind,data))continue;

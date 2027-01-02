@@ -1,3 +1,4 @@
+import {isPin,pinChange,storedPin} from './pins.mjs';
 import {pollVote,storedVotes} from './polls.mjs';
 import {privateReaction,privacyKind} from './private-chat.mjs';
 
@@ -119,6 +120,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     function embedded(item,scope){
         const key=item.key;
         openedVotes(item,scope);
+        openedPin(item,scope);
         if(!incoming(key))return;
         if(groupChat){
             // Here participant is the *original author*, not the reader.
@@ -264,9 +266,9 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             if(!grant?.(phone,key))return;
             address.archived=true;
         }
-        if(change?.voters){
+        if(change?.voters || change?.seconds!==undefined){
             if(address.archived || archive.permits(peer,alias,Math.floor(change.at/1000)))
-                emit('desktop-vote',{...address,id,outgoing:key.fromMe,...change});
+                emit(change.voters?'desktop-vote':'desktop-pin',{...address,id,outgoing:key.fromMe,...change});
             return;
         }
         if(ack)emit('desktop-ack',{...fields,...address});
@@ -358,6 +360,40 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                     ...!mine && {identity:who,phone:phoneFor(number)??''},chosen});
             }
         }).catch(()=>{});
+    }
+    // A pin for everyone, in the same order as the packets. A zero length takes the pin off again.
+    function pin(item,grant){
+        const row=pinChange(item),key=item.key;
+        if(!row || !readableId(row.target.id) || row.target.id.length>140)return;
+        const {target,mine,at,seconds}=row;
+        if(groupChat){
+            if(target.remoteJid && base(target.remoteJid)!==key.remoteJid)return;
+            const outgoing=mine?target.fromMe===true:target.fromMe!==true && selfAddress(base(target.participant));
+            return memberPin(key,{id:target.id,outgoing,at,seconds},{key,author:item.participant,mine});
+        }
+        const outgoing=mine===(target.fromMe===true);
+        return voted=voted.then(()=>report({remoteJid:key.remoteJid,remoteJidAlt:key.remoteJidAlt,id:target.id,fromMe:outgoing},
+            null,false,{mine,at,seconds},grant)).catch(()=>{});
+    }
+    // By is missing when the history does not say who pinned the message.
+    function memberPin({remoteJid:jid},row,by,token=watch(jid)){
+        const valid=()=>active() && live() && token && selected(jid,token);
+        const who=by && !by.mine?base(by.key.participant || by.author || by.key.participantAlt):'';
+        if(!memberReceipts || !valid() || by && !by.mine && (!(pn.test(who) || lid.test(who)) || selfAddress(who)))return;
+        return voted=voted.then(async()=>{
+            if(!valid() || !await allowed(jid))return;
+            const number=pn.test(who)?who:who && await otherAddress(who);
+            if(valid() && !(who && selfAddress(number)))
+                emit('desktop-pin',{jid,token,...row,...by && {mine:by.mine},...who && {identity:who,phone:phoneFor(number)??''}});
+        }).catch(()=>{});
+    }
+    function openedPin(item,{phone,jid,token,archived}){
+        const row=storedPin(item),{id,fromMe}=item.key??{};
+        if(!row || !readableId(id) || id.length>140 || typeof fromMe!=='boolean')return;
+        const {by,at,seconds}=row,mine=by?.fromMe;
+        if(groupChat)return memberPin({remoteJid:jid},{id,outgoing:fromMe,at,seconds},by && {key:by,mine},token);
+        if(phone && active() && live() && includes(phone))
+            emit('desktop-pin',{phone,...archived && {archived:true},id,outgoing:fromMe,...by && {mine},at,seconds});
     }
 
     // The SDK surfaces a successful server acknowledgement on the socket only.
@@ -469,6 +505,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             return react(original,{key,text,senderTimestampMs},grant);
         }
         if(message?.pollUpdateMessage)return vote(item,grant);
+        if(isPin(item))return pin(item,grant);
         if(message.editedMessage)return report(key,Object.hasOwn(item,'status')?item.status:null,false,revision(key,item),grant);
         const protocol=message.protocolMessage,target=protocol?.key;
         if((type!=='append' && type!=='history') || target?.fromMe!==true || target.participant || !target.remoteJid)return;
@@ -479,5 +516,5 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         const change=protocol.type===0?{change:'revoke',at}:protocol.type===14 && edit(protocol.editedMessage,at,item);
         if(change)return report({...key,id:target.id},null,false,change,grant);
     }
-    return {replayChange,embedded,vote};
+    return {replayChange,embedded,vote,pin};
 }

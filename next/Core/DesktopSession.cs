@@ -9,7 +9,7 @@ public sealed class DesktopSession : IDisposable
     // Native host capability. A web request cannot turn the legacy sender back on.
     internal WorkbenchSettings? Workbench { get; init; }
     public bool ChromeChat { get=>Workbench==null ? field : Workbench.Current==ChatMode.Chrome; init; }
-    public const int SchemaVersion = 24;
+    public const int SchemaVersion = 25;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -58,7 +58,8 @@ public sealed class DesktopSession : IDisposable
         20 => MessagePolls.Schema + "\nPRAGMA user_version=21;\n" + Upgrade(21),
         21 => SeatMarks.Schema + "\nPRAGMA user_version=22;\n" + Upgrade(22),
         22 => PrivateMarks.Schema + "\nPRAGMA user_version=23;\n" + Upgrade(23),
-        23 => Workspace.StartedSchema + "\nPRAGMA user_version=24;",
+        23 => Workspace.StartedSchema + "\nPRAGMA user_version=24;\n" + Upgrade(24),
+        24 => PhonePins.Schema + "\nPRAGMA user_version=25;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -496,7 +497,7 @@ public sealed class DesktopSession : IDisposable
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
                 SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
                 Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, Workspace.PrivateFlagsSchema, MessageReplies.Schema, SeatChanges.Schema,
-                SeatNotices.Schema, SeatMentions.Schema, SeatReceipts.Schema, MessagePolls.Schema, SeatMarks.Schema, PrivateMarks.Schema, Workspace.StartedSchema, $"PRAGMA user_version={SchemaVersion};");
+                SeatNotices.Schema, SeatMentions.Schema, SeatReceipts.Schema, MessagePolls.Schema, SeatMarks.Schema, PrivateMarks.Schema, Workspace.StartedSchema, PhonePins.Schema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

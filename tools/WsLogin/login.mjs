@@ -14,6 +14,7 @@ import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from '.
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,numberCheck,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
+import {isPin} from './pins.mjs';
 import {peerPresence,roomPresence} from './presence.mjs';
 import {foldedEdit,groupAdmins,roomChange,sendRoomChange} from './room-changes.mjs';
 import {callItem,matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
@@ -30,7 +31,7 @@ let draining;
 const emit=(state,fields={})=>{
     const source=inboxIdentity(auth?.state.creds.me,socket?.user);
     const ready=process.stdout.write('WSN1 '+JSON.stringify({state,...fields,sourceIdentity:source,connectionId:desktopConnection??fields.connectionId})+'\n');
-    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='private-chat-flags' || state==='desktop-reaction' || state==='desktop-change' || state==='desktop-vote'))
+    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='private-chat-flags' || state==='desktop-reaction' || state==='desktop-change' || state==='desktop-vote' || state==='desktop-pin'))
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
 let identifyOwner=false;
@@ -1242,7 +1243,7 @@ function connect(restore){
                         else finishSync(({1:'expired',2:'declined',4:'unsupported',5:'phone-offline'})[reply.responseCode]??'error');
                     }
                 }
-                if(desktopPrivate && (item.message?.editedMessage || item.message?.protocolMessage || item.message?.pollUpdateMessage || item.messageStubType===1)){
+                if(desktopPrivate && (item.message?.editedMessage || item.message?.protocolMessage || item.message?.pollUpdateMessage || isPin(item) || item.messageStubType===1)){
                     // A customer refresh for an edit must not hold up the next message.
                     if(received)void replayChange(item,type);
                     continue;
@@ -1426,7 +1427,7 @@ function connect(restore){
                     if(!active())return;
                     if(!accept(item))continue;
                     const message=item.message;
-                    if(message?.reactionMessage || message?.editedMessage || message?.protocolMessage)
+                    if(message?.reactionMessage || message?.editedMessage || message?.protocolMessage || isPin(item))
                         await replayChange(item,'history',archived??null);
                 }
                 // Starting a retry cannot cancel unsolicited history or let it complete the new request.
@@ -1877,7 +1878,7 @@ function connect(restore){
         const readKey=linked || !isLid(sender)?{sender,linked}:undefined;
         files.group(item,{jid,token,author:number+'@s.whatsapp.net',fresh:fresh||undefined},readKey);
     }
-    const {replayChange,embedded,vote}=desktopChat && deskReceipts({socket:current,emit:roomInbox?roomReceipt:emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
+    const {replayChange,embedded,vote,pin}=desktopChat && deskReceipts({socket:current,emit:roomInbox?roomReceipt:emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
         listenRoomReceipts:listener=>{observeRoomReceipt=listener;},
         groupChat,memberReceipts:roomInbox,watch:jid=>watchSelection.get(jid),selected});
@@ -1923,6 +1924,7 @@ function connect(restore){
             if(roomInbox && fromMe && recentSends.get(id))await Promise.resolve();
             if(!token || !await allowed(jid,null,item.messageTimestamp))continue;
             if(!live() || watchSelection.get(jid)!==token || (haveDirectory && !joined.has(jid)))continue;
+            if(roomInbox && isPin(item)){void pin(item);continue;}
             const row=groupText(roomInbox?foldedEdit(item):item,desktopGroups,ownMember);
             if(roomInbox && fromMe && recentSends.has(id) && !takeRoomEcho(item,row,jid,token))continue;
             if(row){

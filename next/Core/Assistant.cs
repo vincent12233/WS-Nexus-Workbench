@@ -1609,6 +1609,7 @@ public static partial class Assistant
                             sql.Exec("DELETE FROM wa_reaction WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM wa_reply WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM wa_poll WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
+                            sql.Exec("DELETE FROM wa_pin WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM as_meta WHERE message=$p0",id);
                             sql.Exec("INSERT INTO maintenance_cleared(message,stamp) VALUES($p0,$p1)",id,Stamp());
                         }
