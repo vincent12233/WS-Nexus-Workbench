@@ -194,6 +194,29 @@ def ui(home, binary, env):
             assert place == sorted(place), order
             asked = thread.locator(".message").last
             expect(asked.locator(".room-mention")).to_have_text(["@我", "@" + QUIET])
+            # Marks are drawn around a reminder. A card says only that it came, without who or what is in it.
+            device.incoming(FIRST, "*重要 @4242* 看 https://example.com/a", id="C", at=now+1, mentionsMe=True,
+                            mentions=[dict(token="4242", me=True)])
+            device.incoming(FIRST, "[位置，请在手机上查看]", id="D", at=now+2)
+            marked = thread.locator(".message").filter(has_text="重要")
+            expect(marked.locator("strong .room-mention")).to_have_text("@我")
+            expect(marked.locator(".message-link")).to_have_text("https://example.com/a")
+            card = thread.locator(".message").last
+            expect(card.locator(".privacy-notice")).to_have_text("位置，请在手机上查看")
+            expect(button("转发", marked)).to_have_count(1)
+            expect(button("转发", card)).to_have_count(0)
+            # A search marks the hit inside the drawn text. A search for the marks shows the text as it was written.
+            button("查找当前会话", thread).click()
+            find = page.locator(".room-find:enabled")
+            find.fill("重要")
+            expect(thread.locator(".message strong mark")).to_have_text("重要")
+            find.fill("*重要")
+            expect(thread.locator(".message mark")).to_have_text("*重要")
+            expect(thread.locator(".message strong:not(.room-mention)")).to_have_count(0)
+            button("查找当前会话", thread).click()
+            expect(card).to_contain_text("位置")
+            if shots:
+                page.screenshot(path=shots / "marks.png")
             # A line that arrives while reading the end follows it, without an unread mark.
             notice(device, FIRST, "b/0", "subject", actor=person(ASKER), text="周会群")
             expect(lines.last).to_have_text(f"王经理 将群名改为「周会群」")

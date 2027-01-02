@@ -1,0 +1,8 @@
+.message-link { display:inline; padding:0; border:0; background:none; font:inherit; color:var(--link,var(--accent)); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; text-align:start; cursor:pointer; white-space:inherit }
+.message code { font-family:ui-monospace,Consolas,Menlo,monospace; font-size:.93em; background:var(--selected); border-radius:4px; padding:1px 4px; white-space:pre-wrap; overflow-wrap:anywhere; box-decoration-break:clone }
+.message blockquote { margin:2px 0; padding-inline-start:9px; border-inline-start:3px solid var(--quiet); color:var(--quiet) }
+.message-item { display:flex; gap:7px }
+.message-item>span { flex:none; min-width:.8em }
+.message-item>div { min-width:0 }
+.link-details p { margin:0 }
+.link-details strong,.link-details .as-preview { overflow-wrap:anywhere }

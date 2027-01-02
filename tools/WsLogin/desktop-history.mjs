@@ -1,6 +1,6 @@
 import {batchNumbers} from './chat-history.mjs';
 import {roomMentions} from './room-notices.mjs';
-import {privateAck,privateMessage,privateText,privacyPlaceholder,replyKey} from './private-chat.mjs';
+import {cardPlaceholder,privateAck,privateMessage,privateText,privacyPlaceholder,replyKey} from './private-chat.mjs';
 
 const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 const authorId=jid=>typeof jid==='string' && /^(?:[1-9]\d{6,14}@s\.whatsapp\.net|\d{1,22}@lid)$/.test(jid);
@@ -53,7 +53,7 @@ export function groupText(item,desktop,ownMember){
             ...(ack!==undefined && {ack:Math.min(ack,1)})};
     }
     const message=parsed.message;
-    const body=message?.conversation??message?.extendedTextMessage?.text;
+    const body=message?.conversation??message?.extendedTextMessage?.text??(desktop?cardPlaceholder(message):'');
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     if(desktop && (body.length>16000 || body.includes('\0')))return;
     const context=message.conversation==null?message.extendedTextMessage?.contextInfo:undefined;

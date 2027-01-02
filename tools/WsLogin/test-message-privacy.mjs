@@ -153,6 +153,14 @@ test('group realtime and manual backfill replace limited content and suppress hi
     assert.equal(visible(groupText(incoming('wrapped',{ephemeralMessage:{message:{
         extendedTextMessage:{text:'普通包装'}
     }}}),true,own)),'普通包装');
+    for(const [message,name] of [[{contactMessage:{displayName:secret,vcard:secret}},'名片'],[{locationMessage:{address:secret}},'位置'],
+        [{pollCreationMessageV3:{name:secret,options:[{optionName:secret}]}},'投票']]){
+        const before=attention,card=groupText(incoming('card',message),true,own);
+        assert.equal(card.body,`[${name}，请在手机上查看]`);
+        assert.equal(attention,before);
+        assert(!JSON.stringify(card).includes(secret));
+        assert.equal(groupText(incoming('card',message),false),undefined);
+    }
     const beforeZero=attention;
     assert.equal(visible(groupText(incoming('zero',{extendedTextMessage:{text:'零期限',
         contextInfo:{expiration:0}}}),true,own)),'零期限');

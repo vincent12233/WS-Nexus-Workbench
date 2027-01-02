@@ -13,13 +13,13 @@ from online_sync import wait
 from send_live import wait_for_result
 
 
-def start(call, runtime):
+def start(call, runtime, **options):
     target = seed_private(call)
     device = HistoryDevice(runtime).profile(SELF)
     scope = dict(scope="all", includeArchived=True)
     ticket = call("device.probe", **grant(call), **scope, me=SELF, consent=True)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
-    call("device.start", **scope, ticket=ticket, background=True, send=True, confirm=True)
+    call("device.start", **scope, ticket=ticket, background=True, send=True, confirm=True, **options)
     until(lambda: device.commands("sync-settings"))
     device.emit("archive-ready")
     return target, device, ticket
@@ -126,6 +126,27 @@ def privacy(home, runtime):
         assert pending["body"]=="[一次性内容未保存]" and pending["privacyNotice"] and not pending["canQuote"]
         change(device, "HIDDEN")
         wait(read, lambda r: r[0]["change"]=="revoke")
+        call("device.stop", ticket=ticket)
+
+
+def cards(home, runtime):
+    # A card, place or poll arrives without its content. It is not a text, and never the answer to a question.
+    with workspace(home, create=True) as call:
+        target, device, ticket = start(call, runtime, suggestFill=True)
+        read = lambda: call("workspace.thread", **target)["messages"]
+        facts = lambda: call("assistant.facts")["rows"]
+        stamp = int(time()) - 120
+        device.private("您的职业是什么？", key="ASK", outgoing=True, at=stamp, ack=3)
+        device.private("[名片，请在手机上查看]", key="CARD", at=stamp+1)
+        wait(read, lambda r: len(r) == 2)
+        change(device, "CARD", "不能变成正文", at=stamp+2)
+        device.private("您的职业是什么？", key="AGAIN", outgoing=True, at=stamp+3, ack=3)
+        device.private("教师", key="ANSWER", at=stamp+4)
+        rows = wait(read, lambda r: len(r) == 4)
+        assert rows[1]["text"] == "[名片，请在手机上查看]" and not rows[1]["change"], rows
+        assert rows[1]["privacyNotice"] and not rows[1]["canQuote"] and rows[3]["canQuote"]
+        wait(facts, lambda r: any(f["suggestion"] == "教师" for f in r))
+        assert [(r["field"], r["suggestion"]) for r in facts()] == [("job", "教师")], facts()
         call("device.stop", ticket=ticket)
 
 
@@ -240,6 +261,8 @@ if __name__ == "__main__":
         replay(home,runtime)
         with TemporaryDirectory() as limited:
             privacy(limited,runtime)
+        with TemporaryDirectory() as content:
+            cards(content,runtime)
         with TemporaryDirectory() as other, workspace(other,create=True) as call:
             sending(call,runtime)
-    print("PASS private edits, revocation, live draft, early changes, replay, isolation, linkage and restart")
+    print("PASS private edits, revocation, live draft, cards without content, early changes, replay, isolation, linkage and restart")

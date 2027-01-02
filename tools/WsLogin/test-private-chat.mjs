@@ -121,11 +121,21 @@ test('extract visible message text, never the quoted author, poll choices, locat
         {groupInviteMessage:{caption:text,inviteCode:hidden}}
     ])assert.equal(parse(message),text);
     for(const message of [
-        {contactMessage:{displayName:hidden,vcard:hidden}}, {locationMessage:{address:hidden}},
         {pollUpdateMessage:{vote:hidden}}, {protocolMessage:{type:0},conversation:hidden},
         {editedMessage:{message:{conversation:hidden}}}, {reactionMessage:{text:hidden}},
         {ephemeralMessage:{message:{protocolMessage:{type:0},conversation:hidden}}}
     ])assert.equal(parse(message),undefined);
+    for(const [message,name] of [
+        [{contactMessage:{displayName:hidden,vcard:hidden}},'名片'],[{contactsArrayMessage:{contacts:[{vcard:hidden}]}},'名片'],
+        [{locationMessage:{address:hidden,degreesLatitude:1}},'位置'],[{liveLocationMessage:{degreesLatitude:1}},'实时位置'],
+        [{pollCreationMessageV3:{options:[{optionName:hidden}]}},'投票'],[{groupInviteMessage:{inviteCode:hidden,groupName:hidden}},'群邀请'],
+        [{eventMessage:{name:hidden}},'活动'],[{productMessage:{product:{title:hidden}}},'商品'],[{orderMessage:{message:hidden}},'订单']
+    ]){
+        assert.equal(parse(message),`[${name}，请在手机上查看]`);
+        // A limited card stays a limited card.
+        assert.equal(parse({ephemeralMessage:{message:{...message,...Object.fromEntries(Object.entries(message).map(([k,v])=>[k,{...v,contextInfo:{expiration:60}}]))}}}),ephemeralPlaceholder);
+    }
+    assert.equal(parse({contactMessage:null}),undefined);
     assert.equal(parse({viewOnceMessageV2Extension:{message:{conversation:hidden}}}),viewOncePlaceholder);
     assert.equal(parse({extendedTextMessage:{text:hidden,contextInfo:{expiration:86400}}}),ephemeralPlaceholder);
 });

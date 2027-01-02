@@ -96,7 +96,7 @@ internal sealed partial class DeviceImport
         else if(!item.Within(kind=="edit"?15:2880))throw new InvalidOperationException("已超出此操作的时间范围，请在手机核对。");
         else if(kind=="edit")
         {
-            if(PrivacyNotice(item.Body))throw new InvalidOperationException("不能编辑隐私提示，请在手机核对。");
+            if(PrivacyNotice(item.Body))throw new InvalidOperationException("不能编辑提示消息，请在手机核对。");
             if(text=="" || text==item.Body)throw new ArgumentException("请填写与原文不同的消息。");
             if(item.Updated>=DateTimeOffset.UtcNow.ToUnixTimeSeconds())throw new InvalidOperationException("原文刚刚更新，请稍后核对。");
             Workspace.CheckReply(sql,item.Thread,text);

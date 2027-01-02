@@ -29,6 +29,8 @@ import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { RoomForward } from './room-forward.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
+import { MessageText, formatDraft } from './message-text.jsx'
+import { plainMessage } from './message-format.mjs'
 import { noticeText, roomTimeline } from './room-timeline.mjs'
 import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, usePhrasePicker, useReplyTransfers } from './online-send.jsx'
 import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
@@ -523,7 +525,7 @@ function Preview({row,translated,peer='客户',draft=row.hasDraft}) {
     {draft&&<b class="draft-label">草稿</b>}
     {row.outgoing?<>{row.change!=='revoke'&&<Receipt delivery={row.delivery} compact/>}我：</>:row.preview&&peer+'：'}
     {(row.preserved||row.change==='edit')&&changeLabel(row)+' · '}
-    {translated||row.preview||(draft?'未发送':row.directoryOnly||!row.lastId&&row.last?'等待同步消息':'暂无消息')}
+    {translated||plainMessage(row.preview||'')||(draft?'未发送':row.directoryOnly||!row.lastId&&row.last?'等待同步消息':'暂无消息')}
   </small>
 }
 
@@ -811,7 +813,7 @@ const mediaTypes={
 const previewMime={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg',ogg:'audio/ogg',opus:'audio/ogg',m4a:'audio/mp4',mp4:'video/mp4',txt:'text/plain'}
 const fileMime=name=>previewMime[name.split('.').pop().toLowerCase()]
 function PrivacyNotice({value}){
-  return <span class="privacy-notice" title="请在手机上查看"><Lock/>{value}</span>
+  return <span class="privacy-notice" title="请在手机上查看">{/^\[(限时|一次性)/.test(value)?<Lock/>:<Smartphone/>}{value.startsWith('[')&&value.endsWith('，请在手机上查看]')?value.slice(1,-1):value}</span>
 }
 
 // Recalled, cleared and limited messages have nothing of their own to pass on.
@@ -870,7 +872,7 @@ function ReplyQuote({reply,name,tone,locate}){
   return <button type="button" class="reply-quote" data-tone={reply.outgoing?null:tone} title="查看原消息" aria-label={'查看原消息 · '+(reply.outgoing?'我':name)}
     onClick={()=>locate(reply.id)}>
     <strong>{reply.outgoing?'我':name}</strong>
-    <span>{Icon&&<Icon/>}{messageBody(reply)||label}</span>
+    <span>{Icon&&<Icon/>}{plainMessage(messageBody(reply))||label}</span>
   </button>
 }
 
@@ -890,7 +892,10 @@ function Message({contact,message, keyword, translation, demo, direct, continued
     {direct?<div class="direct-bubble"><RevokedNote/><time>{time}</time></div>:<><div><Undo/>消息已撤回</div><time>{time}</time></>}
   </div>
   const text=messageBody(message)
-  const start = keyword ? text.indexOf(keyword) : -1
+  const mark=part=>{
+    const start=keyword?part.indexOf(keyword):-1
+    return start<0?part:<>{part.slice(0,start)}<mark>{keyword}</mark>{part.slice(start+keyword.length)}</>
+  }
   // One peer and one account are already named in the header.
   const author=<span class="live-author" data-quiet={direct?'':null}>{outgoing?'我 · '+privateLabel(contact.role)+' '+contact.account:'对方 · '+contact.name}</span>
   const more=<button class="icon bubble-tools" aria-label="消息操作" title="消息操作" onClick={menu}><Ellipsis/></button>
@@ -910,7 +915,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
       {message.reply&&<ReplyQuote reply={message.reply} name={contact.name} locate={locate}/>}
       {media}
       {message.privacyNotice?<PrivacyNotice value={text}/>:replyBody(message.reply,
-        start<0 ? text : <>{text.slice(0,start)}<mark>{keyword}</mark>{text.slice(start+keyword.length)}</>)}
+        text&&(direct?<MessageText {...{text,mark,notify}} find={keyword}/>:mark(text)))}
       {message.filename&&!media&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
@@ -2087,7 +2092,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       }
     }}/>
   return <>
-    <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} {...fileDrop(!trial&&(direct?canSelect:canAttach),stageFiles)}>
+    <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={formatDraft} {...fileDrop(!trial&&(direct?canSelect:canAttach),stageFiles)}>
       {frame.grip}
       <header class="chat-bar">
         <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
@@ -2839,7 +2844,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   const chatInfo=useChatCard(direct&&active&&!linked&&!page?.deleted&&device,cardContact)
   const peerTitle=<><h2 title={phone}>{chatInfo.card?.name||phone}</h2><Badge class="sender" data-account={account}>{privateLabel(role)} {account}</Badge></>
   const connected=device?.phase==='online'&&!device.archiveWaiting
-  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs}>
+  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={formatDraft}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
@@ -2895,7 +2900,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
                 locate={id=>showMessage(scroller.current,id)||notify('原消息不在当前页，请点「更早的消息」查找。')}/>}
               {media&&<BubbleMedia item={row} pinned={bottom} waiting={{account,phone}}/>}
               {row.filename&&!media&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
-              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,row.body):null}{direct&&time}
+              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,direct&&row.body?<MessageText text={row.body} notify={notify}/>:row.body):null}{direct&&time}
             </div>{!direct&&time}
           </div></>
       })}
@@ -4789,8 +4794,8 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
               <FileLabel item={m} query={find}/><ChevronDown/>
             </button>)}
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
-          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,m.mentions.length?<Mentioned text={messageBody(m)} mentions={m.mentions}>{part=>highlight(part,find)}</Mentioned>:
-            highlight(messageBody(m),find))}
+          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} find={find} notify={notify}
+            mark={part=>m.mentions.length?<Mentioned text={part} mentions={m.mentions}>{rest=>highlight(rest,find)}</Mentioned>:highlight(part,find)}/>)}
           <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
         </div>
@@ -4815,7 +4820,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
   </>
   const unread=liveUnread??pendingUnread??page?.unread
   const badge=unread>0&&<span role="status">{unread} 条未读</span>
-  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={navigate} {...fileDrop(canSelect,stageFiles)}>
+  return <section class={direct?'chat-center direct-thread':'chat-center'} {...frame.attrs} onKeyDown={e=>{navigate(e);formatDraft(e)}} {...fileDrop(canSelect,stageFiles)}>
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>

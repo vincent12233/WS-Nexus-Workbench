@@ -1048,6 +1048,8 @@ public static partial class Assistant
 
     static Hint? Inspect(string question,string reply,string earlier)
     {
+        // A note that something arrived without its content is never the customer's answer.
+        if(DeviceImport.PrivacyNotice(reply.Trim())) return null;
         string q=question.Trim().ToLowerInvariant(), a=reply.Trim().TrimEnd('.','。','!','！','।').TrimEnd();
         if(a.Length is 0 or >120 || a.Contains('?') || a.Contains('？')) return null;
         var moved=Regex.Match(a,@"^I moved to ([\p{L} ]+?) last month$",RegexOptions.IgnoreCase);

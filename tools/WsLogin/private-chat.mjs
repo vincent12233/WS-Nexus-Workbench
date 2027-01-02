@@ -5,6 +5,15 @@ export const viewOncePlaceholder='[一次性内容未保存]';
 export function privacyPlaceholder(kind){
     return kind==='view-once'?viewOncePlaceholder:kind==='ephemeral'?ephemeralPlaceholder:'';
 }
+// Something arrived that the desktop cannot show as text. Say what it was and nothing of its
+// content: a shared number, place or poll choice must never be read as the sender's own words.
+const cards={contactMessage:'名片',contactsArrayMessage:'名片',locationMessage:'位置',liveLocationMessage:'实时位置',
+    pollCreationMessage:'投票',pollCreationMessageV2:'投票',pollCreationMessageV3:'投票',pollCreationMessageV4:'投票',pollCreationMessageV5:'投票',
+    groupInviteMessage:'群邀请',eventMessage:'活动',productMessage:'商品',orderMessage:'订单'};
+export function cardPlaceholder(message){
+    const field=Object.keys(cards).find(name=>message?.[name] && typeof message[name]==='object');
+    return field?`[${cards[field]}，请在手机上查看]`:'';
+}
 // WebMessageInfo.ephemeralStartTimestamp can be a protobuf Long. Its inherited
 // zero and the chat setting timestamp alone do not imply disappearing content.
 function positive(value){
@@ -122,12 +131,13 @@ export function privateText(item,peer,lid) {
     const template=message.templateMessage;
     const poll=message.pollCreationMessage ?? message.pollCreationMessageV2 ??
         message.pollCreationMessageV3 ?? message.pollCreationMessageV5;
-    const body=message.conversation || message.extendedTextMessage?.text ||
+    const shown=message.conversation || message.extendedTextMessage?.text ||
         message.buttonsResponseMessage?.selectedDisplayText || message.listResponseMessage?.title ||
         message.templateButtonReplyMessage?.selectedDisplayText || message.interactiveResponseMessage?.body?.text ||
         message.interactiveMessage?.body?.text || message.buttonsMessage?.contentText || message.listMessage?.description ||
         (template?.hydratedTemplate??template?.hydratedFourRowTemplate)?.hydratedContentText ||
         message.locationMessage?.comment || message.liveLocationMessage?.caption || message.groupInviteMessage?.caption || poll?.name;
+    const body=typeof shown==='string' && shown.trim()?shown:cardPlaceholder(message);
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     const replyTo=replyKey(item,message,jid=>jid===peer || !!lid && jid===lid);
     return {phone:'+'+peer.split('@')[0],key:key.id,body,outgoing:key.fromMe,at,ack:privateAck(item),
