@@ -28,6 +28,7 @@ import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, subm
 import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { RoomForward } from './room-forward.jsx'
 import { RoomReceipts } from './room-receipts.jsx'
+import { JumpDate } from './jump-date.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
 import { MessageText, formatDraft } from './message-text.jsx'
@@ -2752,14 +2753,27 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     }).catch(e=>{if(live)setPage({error:e.message})}),text?160:0)
     return ()=>{live=false;clearTimeout(timer)}
   },[account,phone,position,revision,text,direction,category])
+  const landing=useRef(0)
   useLayoutEffect(()=>{
-    if(page&&bottom.current)scroller.current.scrollTop=scroller.current.scrollHeight
+    if(!page||page.loading)return
+    const target=landing.current
+    landing.current=0
+    if(target&&showMessage(scroller.current,target))return
+    if(bottom.current)scroller.current.scrollTop=scroller.current.scrollHeight
   },[page])
   function move(step){
     bottom.current=true
     if(!step){boundary.current=0;positions.current.delete(readingKey)}
     setPage(old=>old&&{...old,loading:true})
     setPosition({offset:step?offset+step:0})
+  }
+  // The offset counts within the same frozen boundary as the pages themselves.
+  function jumpTo(found){
+    bottom.current=false
+    landing.current=found.id
+    if(text||direction||category){setText('');setDirection('');setCategory('')}
+    setPage(old=>old&&{...old,loading:true})
+    setPosition({offset:found.offset})
   }
   const linked=page?.linkedThread
   const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction&&!category
@@ -2879,6 +2893,8 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
       </select>
       <small role="status">{page?.loading?'查找中…':(page?.total??0)+' 条'}</small>
+      <JumpDate notify={notify} disabled={!page||page.loading} jump={jumpTo}
+        find={day=>call('assistant.pending',{account,phone,day,through:boundary.current})}/>
     </div>}
     {!!page?.unread&&latest&&!!(device?.autoRead||device?.phoneRead)&&<ReadingGuide pane={scroller}/>}
     <div class="messages" ref={scroller} inert={!!page?.loading} aria-busy={!!page?.loading}>
@@ -2917,6 +2933,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     </div>
     {latest&&page?.unread&&page.total>pendingSize&&!page.rows.some(row=>row.unread)&&
       <button class="link chat-latest" onClick={()=>move(pendingSize)}>更早的消息中还有未读 · 查看</button>}
+    {offset>0&&!page?.newer&&!linked&&<button class="link chat-latest" disabled={!!page?.loading} onClick={()=>move(0)}><ArrowDown/>当前为较早的消息 · 返回最新消息</button>}
     {page?.newer&&!linked&&<button class="link chat-latest" onClick={()=>move(0)}><ArrowDown/>有新增消息 · 查看最新</button>}
     {linked?<div class="chat-waiting chat-linked">
       {role==='assistant'&&!page.deleted&&lastPendingId>0&&<button class="link" disabled={scanning} onClick={scan}>{scanning?'正在检查问答…':'检查本会话补档'}</button>}
@@ -4087,7 +4104,11 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
         </>}
       </>}
       {tab==='history'&&<>
-        {backfill&&<button class="link" onClick={()=>{close();backfill()}}>从手机补收</button>}
+        <div class="chat-history-day">
+          <span>跳到某一天</span>
+          <JumpDate notify={notify} find={day=>call('assistant.history',{role,account,threadId,day})} jump={found=>locate(found.id)}/>
+          {backfill&&<button class="link" onClick={()=>{close();backfill()}}>从手机补收</button>}
+        </div>
         <ChatSearch threadId={threadId} memory={historySearch} pick={m=>{
           if(tool.tab==='history'||m.change==='revoke')return locate(m.id)
           setItems([m]);show('selected')
@@ -4822,6 +4843,8 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     <select class="control room-category" aria-label="历史类别" value={categoryKey} onChange={e=>chooseCategory(e.currentTarget.value)}>
       {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
     </select>
+    <JumpDate notify={notify} disabled={!page||backfill.active} find={day=>request({op:'day',day})}
+      jump={found=>setView({query:'',anchor:found.id,pinned:true})}/>
   </>
   const unread=liveUnread??pendingUnread??page?.unread
   const badge=unread>0&&<span role="status">{unread} 条未读</span>

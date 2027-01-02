@@ -258,7 +258,12 @@ public static class WorkspaceChecks
             "快照只标记是否有头像，读取原图按会话身份核验");
         Reject(()=>Call("portrait",new{customerId=id,threadId=a,account="B",version=8}),"拒绝跨助理读取头像");
         Reject(()=>Call("portrait",new{customerId=id,threadId=a,account="A",version=7}),"拒绝取回旧版头像");
+        int Landing()=>N(JsonSerializer.SerializeToElement(Assistant.Run(db,"assistant.history",
+            JsonSerializer.SerializeToElement(new {threadId=a,day="2009-01-01"}))),"id");
+        sql.Exec("UPDATE ws_message SET stamp='2009-01-02 09:00:00' WHERE id=$p0",N(savedMessage,"id"));
+        Check(Landing()==N(savedMessage,"id"),"按日期跳到之后最近的消息");
         sql.Exec("INSERT INTO maintenance_cleared(message,stamp) VALUES($p0,'2026-01-01')",N(savedMessage,"id"));
+        Check(Landing()!=N(savedMessage,"id"),"按日期跳转略过已清理消息");
         Check(N(Directory(new{view="messages",query=write.text}),"total")==0,"不检索清理记录");
         Reject(()=>Call("thread",new{threadId=a,anchor=N(savedMessage,"id")}),"拒绝定位已清理消息");
         sql.Exec("UPDATE ws_customer SET phone='0960000000' WHERE id=$p0",id);

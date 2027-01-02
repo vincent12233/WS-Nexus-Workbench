@@ -225,6 +225,7 @@ public static partial class Assistant
             .SingleOrDefault()??throw new InvalidOperationException("找不到本账号的会话。");
         if(!room.enabled && op is "draft" or "record")
             throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
+        if(op=="day")return MessageDays.Room(sql,args,id);
         if(op=="receipts")return SeatReceipts.Read(sql,id,args.Int("messageId"));
         if(op=="file")
             return sql.Rows("""
@@ -903,6 +904,7 @@ public static partial class Assistant
     {
         bool exact=args.Text("phone")!="" && args.Text("account")!="";
         bool all=args.Flag("all");
+        if(exact && !all && args.Text("day")!="")return MessageDays.Waiting(sql,args);
         var (kind,media)=HistoryFilters.Parse(args);
         var source=exact?"p.account=$p0 AND p.phone=$p1":"($p0='' OR p.account=$p0) AND ($p1='' OR p.phone=$p1)";
         var filter=$"""
@@ -1687,6 +1689,7 @@ public static partial class Assistant
     static object History(ModuleDb sql,JsonElement args,int thread)
     {
         Account(sql,thread);
+        if(args.Text("day")!="")return MessageDays.Thread(sql,args,thread);
         if(args.TryGetProperty("selection",out var ids))return new {access=SelectionAccess(sql,thread,ids)};
         var (kind,media)=HistoryFilters.Parse(args);
         var category=kind switch {

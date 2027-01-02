@@ -1,0 +1,5 @@
+.jump-date { display:flex; align-items:center; gap:8px; flex:none; margin:0 }
+.jump-date .control { width:auto }
+.chat-history-day { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px }
+.chat-history-day>.link { margin-left:auto }
+.jump-date .link { white-space:nowrap }
