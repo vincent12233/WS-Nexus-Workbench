@@ -703,6 +703,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="group-info"){ReceiveGroupInfo(data);continue;}
                 if(kind=="group-info-edit"){ReceiveGroupEdit(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
+                if(kind=="desktop-number"){ReceiveNumber(data);continue;}
                 if(kind=="desktop-presence"){ReceivePresence(data);continue;}
                 if(kind=="group-presence"){ReceiveRoomPresence(data);continue;}
                 if(kind=="desktop-name-ready")

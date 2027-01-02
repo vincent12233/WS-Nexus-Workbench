@@ -457,7 +457,7 @@ public static partial class Assistant
             """,account,archive,model,media,mode,Required(args.Text("language",30,"中文")),args.Flag("block"));
         if(!model) sql.Exec("UPDATE as_request SET status='已撤销' WHERE account=$p0 AND status IN ('待接入','待核对','处理失败','已核对')",account);
         if(archive) Relink(sql,account);
-        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0; DELETE FROM wa_chat_flags WHERE account=$p0",account);
+        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0; DELETE FROM wa_chat_flags WHERE account=$p0; DELETE FROM wa_started WHERE account=$p0",account);
         // AssistantAuto and AssistantSweep use these audit verbs to invalidate
         // approvals already held by another window, even after a quick re-grant.
         sql.Log(revoked?"关闭私聊归档":role=="third"?"更新三方授权":"更新助理授权",
@@ -796,6 +796,11 @@ public static partial class Assistant
                         AND d.generation=w.generation),0
                 {Workspace.DirectoryRows}
                   AND m.role=$p6 AND ($p3=0 OR {marked}=1) AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
+                UNION ALL
+                SELECT n.account,n.phone,0,coalesce((SELECT stamp FROM wa_started s WHERE s.account=n.account
+                    AND s.phone=n.phone AND s.generation=n.generation),''),0,1,0
+                {Workspace.NewChatRows} AND {Workspace.NewChatDraft}
+                  AND m.role=$p6 AND ($p3=0 OR {marked}=1) AND $p5=0 AND ($p0='' OR n.account=$p0) AND instr(n.phone,$p1)>0
             ), flagged AS (
                 SELECT chats.*,b.generation chat_generation,coalesce(f.local_pin,f.phone_pin,0) pinned,
                     coalesce(f.local_mute,f.phone_mute,0) muted,coalesce(f.marked,0) marked,
@@ -973,11 +978,14 @@ public static partial class Assistant
             """,values[0],values[1]):0;
         string account=args.Text("account"),phone=args.Text("phone");
         bool directoryOnly=exact&&!all&&latestPendingId==0&&Workspace.HasDirectory(sql,account,phone);
-        long linkedThread=exact&&!all&&latestPendingId==0&&!directoryOnly?
-            (last>0?LinkedThread(sql,last,account,phone):Workspace.DirectoryThread(sql,account,phone,args.Int("directoryGeneration",-1))):0;
+        bool newChat=exact&&!all&&latestPendingId==0&&!directoryOnly&&Workspace.HasNewChat(sql,account,phone);
+        int opened=args.Int("directoryGeneration",-1);
+        long linkedThread=!exact||all||latestPendingId!=0||directoryOnly||newChat?0:
+            last>0?LinkedThread(sql,last,account,phone):
+            Workspace.DirectoryThread(sql,account,phone,opened) is >0 and var direct?direct:Workspace.NewChatThread(sql,account,phone,opened);
         bool deleted=exact && Maintenance.IsDeleted(sql,account);
         long replyHead=latestPendingId>0?Workspace.WaitingHead(sql,account,phone):0;
-        var composer=latestPendingId>0||directoryOnly?Workspace.WaitingComposer(sql,account,phone,deleted):null;
+        var composer=latestPendingId>0||directoryOnly||newChat?Workspace.WaitingComposer(sql,account,phone,deleted):null;
         bool unread=latestPendingId>0 && sql.Id("""
             SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_waiting_unread u ON u.pending=p.id
             WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL LIMIT 1
@@ -986,7 +994,7 @@ public static partial class Assistant
         bool open=latestPendingId>0;
         return new {rows,pins=open?PrivateMarks.WaitingPins(sql,account,phone):[],
             canMark=open&&PrivateMarks.CanMark(sql,account,"",Maintenance.Generation(sql,account)),
-            total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted,portraitId};
+            total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,newChat,composer,unread,deleted,portraitId};
     }
 
     internal static long LinkedThread(ModuleDb sql,int last,string account,string phone)=>sql.Id($"""

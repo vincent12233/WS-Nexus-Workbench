@@ -385,6 +385,14 @@ export default function makeSocket(config){
     },
     async sendPresenceUpdate(type){mark('presence-'+type);},
     async presenceSubscribe(target){mark('subscribe '+target);},
+    async onWhatsApp(...targets){
+        mark('number-query '+targets.join());
+        const [id]=targets;
+        if(id.startsWith('12025550121'))throw Error('query failed');
+        if(id.startsWith('12025550122'))return [];
+        if(id.startsWith('12025550123'))return [{exists:false}];
+        return [{jid:id.startsWith('5511987650124')?'551187650124@s.whatsapp.net':id,exists:true}];
+    },
     async profilePictureUrl(target,type){
         if(target===jid && type==='preview'){
             mark('group-picture-query');
@@ -2189,6 +2197,35 @@ test('a contact state is read only for the requested approved conversation and e
     await seen(directPeer,{lastKnownPresence:'available'});
     assert.equal(states().length,3);
     await until('presence-unavailable');
+});
+
+test('only the typed number is looked up, once per request and never as a guess',{timeout:8000},async t=>{
+    const {until,write,packets,calls,identity}=await run(t,'private');
+    const ask=async (phone,fields)=>{
+        write({action:'desktop-number',request,phone,...fields});
+        const {state,sourceIdentity,connectionId,...reply}=await until('desktop-number');
+        assert.deepEqual([sourceIdentity,connectionId,reply.request,reply.phone],[identity.sourceIdentity,identity.connectionId,request,phone]);
+        return [reply.result,reply.registered,reply.number];
+    };
+    const queries=()=>calls.filter(c=>c.startsWith('number-query')).length;
+    write({...allPrivate,initialSync:true,includeArchived:true});
+    await until('private-archive');
+    assert.deepEqual(await ask('+12025550120'),['ok',true,'+12025550120']);
+    assert.deepEqual(await ask('+5511987650124'),['ok',true,'+551187650124']);
+    assert.deepEqual(await ask('+12025550123'),['ok',false,'']);
+    assert.equal(queries(),3);
+    assert.deepEqual(await ask('+12025550121'),['unavailable',undefined,undefined]);
+    assert.deepEqual(await ask('+12025550122'),['unavailable',undefined,undefined]);
+    assert.equal(queries(),5);
+    for(const phone of ['+12025550199','12025550120','+012025550120','+12025550120,+12025550126'])
+        assert.equal((await ask(phone))[0],'unavailable');
+    const count=packets.filter(p=>p.state==='desktop-number').length;
+    write({action:'desktop-number',request:'short',phone:'+12025550120'});
+    write({action:'desktop-number',request,phone:'+12025550120',connectionId:'d'.repeat(32)});
+    write({action:'sync-settings',directory:false,discover:false,automatic:false});
+    assert.equal((await ask('+12025550120'))[0],'unavailable');
+    assert.equal(packets.filter(p=>p.state==='desktop-number').length,count+1);
+    assert.equal(queries(),5);
 });
 
 test('group typing is read only for the requested watched room and ends with its watch',{timeout:10000},async t=>{

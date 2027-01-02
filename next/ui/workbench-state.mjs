@@ -53,8 +53,10 @@ export function checkPreview(proof,preview,sender,pending=false,file=null) {
   if(proof.waiting&&(!['assistant','third'].includes(proof.role)||proof.threadId||proof.customerId||
      !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
      proof.outgoingText!==undefined||preview?.change||
-     !Number.isSafeInteger(proof.latestPendingId)||proof.latestPendingId<1||
-     !Number.isSafeInteger(proof.replyHead)||proof.replyHead<1||proof.replyHead>proof.latestPendingId))
+     // Only a chat the operator started by number has nothing to refer to yet.
+     !(proof.newChat===true&&proof.latestPendingId===0&&proof.replyHead===0)&&
+     (!Number.isSafeInteger(proof.latestPendingId)||proof.latestPendingId<1||
+     !Number.isSafeInteger(proof.replyHead)||proof.replyHead<1||proof.replyHead>proof.latestPendingId)))
     throw Error('待关联会话已变化，请重新打开后核对。')
   if(!preview?.operation || !sender || preview.sender!==sender || preview.account!==proof.account ||
      preview.role!==undefined && preview.role!==proof.role ||

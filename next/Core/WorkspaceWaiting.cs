@@ -59,7 +59,7 @@ public static partial class Workspace
             """,account,phone,generation) as string;
         bool unmatched=!deleted && Assistant.UnmatchedNumber(sql,phone);
         string role=unmatched?Maintenance.PrivateRole(sql,account):"";
-        bool incoming=unmatched && WaitingIncoming(sql,account,phone,generation,role);
+        bool incoming=unmatched && WaitingOpen(sql,account,phone,generation,role);
         return new WaitingState(generation,draft.text??"",draft.file,
             warning==null?null:warning+" 的发送结果未确认。请先在手机核对，原内容已禁止重发。",
             unmatched,incoming && draft.file==null,warning!=null,incoming && draft.file!=null);
@@ -110,7 +110,7 @@ public static partial class Workspace
         bool attach=args.TryGetProperty("file",out var file),remove=Flag(args,"remove");
         var text=Text(args,"text",16000,multiline:true);
         if(!args.TryGetProperty("text",out _) || attach&&remove)throw Changed();
-        if(WaitingLast(sql,account,phone)==0 && !HasDirectory(sql,account,phone))
+        if(WaitingLast(sql,account,phone)==0 && !HasDirectory(sql,account,phone) && !HasNewChat(sql,account,phone))
         {
             // The last keystroke can cross a roster commit by another window.
             int last=Number(args,"lastPendingId");
@@ -163,7 +163,7 @@ public static partial class Workspace
     }
 
     static bool WaitingRecipient(ModuleDb sql,string account,string phone,long generation,bool media) =>
-        Assistant.UnmatchedNumber(sql,phone) && (WaitingLast(sql,account,phone)>0 || HasDirectory(sql,account,phone)) && sql.Id("""
+        Assistant.UnmatchedNumber(sql,phone) && (WaitingLast(sql,account,phone)>0 || HasDirectory(sql,account,phone) || HasNewChat(sql,account,phone)) && sql.Id("""
             SELECT 1 FROM maintenance_account m JOIN as_auth a ON a.account=m.code
             LEFT JOIN auto_feed f ON f.account=m.code AND f.generation=m.generation
             WHERE m.code=$p0 AND m.generation=$p1 AND m.role IN ('assistant','third') AND m.enabled=1
@@ -281,6 +281,7 @@ public static partial class Workspace
             }
             ClearWaitingDraft(sql,account,phone,generation,draft.text,draft.token);
         }
+        sql.Exec("DELETE FROM wa_started WHERE account=$p0 AND phone=$p1",account,phone);
         sql.Exec("""
             UPDATE wa_sync SET edge='device:thread:'||$p3
             WHERE account=$p0 AND phone='directory:'||$p1 AND generation=$p2 AND edge='device:directory' AND full_at=0

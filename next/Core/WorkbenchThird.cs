@@ -7,15 +7,17 @@ public static partial class Workspace
 {
     // The directory and text imports are not evidence that a private device
     // message arrived. Check the entire conversation, not only its current page.
-    internal static bool WaitingIncoming(ModuleDb sql,string account,string peer,long generation,string role) => sql.Id("""
+    // The one other way in is a number the operator typed and WhatsApp confirmed.
+    internal static bool WaitingOpen(ModuleDb sql,string account,string peer,long generation,string role) => sql.Id("""
         SELECT 1 FROM maintenance_account a JOIN as_auth h ON h.account=a.code
         LEFT JOIN auto_feed f ON f.account=a.code AND f.generation=a.generation
         WHERE a.code=$p0 AND a.generation=$p1 AND a.transport='device' AND a.role=$p3 AND a.role IN ('assistant','third')
           AND a.enabled=1 AND a.binding<>'' AND a.scope='all' AND h.archive=1 AND coalesce(f.paused,0)=0
           AND NOT EXISTS(SELECT 1 FROM wa_identity WHERE phone=$p2)
-          AND EXISTS(SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_incoming i ON i.pending=p.id
+          AND (EXISTS(SELECT 1 FROM wa_started WHERE account=$p0 AND phone=$p2 AND generation=$p1)
+            OR EXISTS(SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_incoming i ON i.pending=p.id
               WHERE p.account=$p0 AND p.phone=$p2 AND p.message IS NULL AND p.outgoing=0
-                AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)))
+                AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1))))
         """,account,generation,peer,role)==1;
 
     internal static void RequireWaitingRecipient(ModuleDb sql,JsonElement args,string peer)
@@ -23,7 +25,7 @@ public static partial class Workspace
         string account=args.Text("account",30);
         if(!args.Flag("waiting") || args.Int("threadId")!=0 || args.Int("customerId")!=0 ||
             !Assistant.UnmatchedNumber(sql,peer) ||
-            !WaitingIncoming(sql,account,peer,args.Int("generation",-1),args.Text("role",20)) ||
+            !WaitingOpen(sql,account,peer,args.Int("generation",-1),args.Text("role",20)) ||
             args.Int("latestPendingId")!=WaitingLast(sql,account,peer) ||
             args.Int("replyHead")!=WaitingHead(sql,account,peer))throw Changed();
     }
@@ -61,7 +63,8 @@ public static partial class Workspace
         {
             int source=args.Int("latestPendingId",args.Int("lastPendingId"));
             if(thread!=0 || args.Int("customerId")!=0 || !Assistant.UnmatchedNumber(sql,peer) ||
-                !WaitingIncoming(sql,account,peer,generation,args.Text("role",20)) ||
+                !WaitingOpen(sql,account,peer,generation,args.Text("role",20)) ||
+                !(source==0 && !read && HasStarted(sql,account,peer,generation)) &&
                 sql.Id("SELECT 1 FROM as_pending WHERE id=$p0 AND account=$p1 AND phone=$p2 AND message IS NULL",
                     source,account,peer)!=1)throw Changed();
             if(read && (!args.TryGetProperty("visible",out var ids) || ids.ValueKind!=JsonValueKind.Array || ids.GetArrayLength()==0))
@@ -146,7 +149,7 @@ internal sealed partial class DeviceImport
                 var sql=new ModuleDb(db);
                 int customer=Assistant.Customer(sql,peer);
                 if(customer==0 ? !Assistant.UnmatchedNumber(sql,peer) ||
-                    !Workspace.WaitingIncoming(sql,account,peer,Maintenance.Generation(sql,account),"third") :
+                    !Workspace.WaitingOpen(sql,account,peer,Maintenance.Generation(sql,account),"third") :
                     sql.Id("SELECT 1 FROM ws_thread WHERE customer=$p0 AND account=$p1",customer,account)!=1)
                     throw Changed();
                 return new {available=true,phone=job.Phone,reason=""};

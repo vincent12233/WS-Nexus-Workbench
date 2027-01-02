@@ -63,6 +63,7 @@ internal sealed partial class DeviceImport(object serial)
         if(manualLookup?.Owner==job)StopContact(ref manualLookup);
         if(thumbnailLookup?.Owner==job)StopContact(ref thumbnailLookup);
         if(chatCard?.Owner==job)StopContact(ref chatCard);
+        if(numberLookup?.Owner==job)StopNumber();
         if(peerView?.Owner==job)StopPeerView();
         if(ownProfile?.Owner==job)StopOwnProfile();
         StopSelfEdit(job);
@@ -79,6 +80,7 @@ internal sealed partial class DeviceImport(object serial)
         StopContact(ref manualLookup);
         StopContact(ref thumbnailLookup);
         StopContact(ref chatCard);
+        StopNumber();
         StopPeerView();
         StopOwnProfile();
         StopSelfEdit();

@@ -448,6 +448,31 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
     return {observe,directory,lookup,book,reset};
 }
 
+// Asks WhatsApp about the one number the operator typed to start a chat. Nothing
+// else may be looked up, no name or photo is read and the answer is not kept.
+export function numberCheck(socket,{connectionId,emit,active,ready,permits,allowed,includes,own}){
+    let latest;
+    return async function check({request,phone,connectionId:id}){
+        if(!active() || id!==connectionId || typeof request!=='string' || !/^[0-9a-f]{32}$/.test(request))return;
+        latest=request;
+        const jid=typeof phone==='string' && /^\+[1-9]\d{6,14}$/.test(phone)?address(phone):'';
+        const valid=()=>jid && latest===request && active() && ready() && includes(phone) && permits(jid) && !own({phone,identity:jid});
+        let found;
+        try{
+            if(valid() && await allowed(jid) && valid()){
+                const rows=await socket.onWhatsApp(jid);
+                if(valid() && rows?.length===1 && typeof rows[0].exists==='boolean')found=rows[0];
+            }
+        }catch{/* An unanswered query never counts as an unregistered number. */}
+        if(!active() || latest!==request)return;
+        const header={connectionId,request,phone};
+        if(!found)return emit('desktop-number',{...header,result:'unavailable'});
+        // Some countries have two spellings of one number. WhatsApp answers with the one it uses.
+        const used=number(found.jid);
+        emit('desktop-number',{...header,result:'ok',registered:found.exists,number:found.exists?used?'+'+used:phone:''});
+    };
+}
+
 // A participant can carry both a phone JID and a LID. Compare every
 // supplied address of the same type before using even an inline profile.
 export function memberIdentity(jid,phoneNumber,lid){

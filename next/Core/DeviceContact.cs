@@ -73,7 +73,7 @@ internal sealed partial class DeviceImport
         if(thread==0)
         {
             if(customer!=0 || !Assistant.UnmatchedNumber(sql,phone) ||
-                !Workspace.WaitingIncoming(sql,account,phone,generation,role))throw Changed();
+                !Workspace.WaitingOpen(sql,account,phone,generation,role))throw Changed();
         }
         else if(sql.Id("""
             SELECT 1 FROM ws_thread t JOIN ws_customer c ON c.id=t.customer

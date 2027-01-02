@@ -73,7 +73,7 @@ for await (const line of createInterface({input:process.stdin})){
             thumbnail:true,viewCard:true,pushname:'Test '+q.phone.slice(-2),data:'__PNG__'})
         continue
     }
-    if(q.action===(assistant?'desktop-presence':'group-presence'))continue
+    if(q.action===(assistant?'desktop-presence':'group-presence') || assistant && q.action==='desktop-number')continue
     if(assistant && ['send','desktop-retry-sync'].includes(q.action))continue // The test supplies results.
     if(desktop && q.action.startsWith('desktop-history')){
         assert(!monitor)

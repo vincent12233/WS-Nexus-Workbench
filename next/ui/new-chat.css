@@ -1,0 +1,6 @@
+.new-chat { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; font-size:13px; line-height:1.7; color:var(--body); overflow-wrap:anywhere }
+.new-chat .field input,.new-chat .field select { width:100%; min-width:0 }
+.new-chat p { margin:0 }
+.new-chat small { color:var(--quiet); white-space:normal }
+.new-chat [role=alert] { color:var(--alert) }
+.new-chat .form-actions { flex-wrap:wrap; margin-top:4px }

@@ -32,7 +32,7 @@ internal sealed class WorkbenchSettings(ChatMode mode,Action<ChatMode>? save,boo
             var store=new ModuleDb(db);
             string owner=chat.Text("account",30),peer=chat.Text("target",24);
             if(!Assistant.UnmatchedNumber(store,peer) ||
-                !Workspace.WaitingIncoming(store,owner,peer,chat.Int("generation",-1),"assistant"))
+                !Workspace.WaitingOpen(store,owner,peer,chat.Int("generation",-1),"assistant"))
                 return new("direct","",[DirectWorkbench.Restricted]);
             return device.WorkbenchStatus(db,owner,peer,false,RestartRequired) with {CanHistory=false,CanProfile=false};
         }

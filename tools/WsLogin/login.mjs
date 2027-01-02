@@ -12,7 +12,7 @@ import {findTargetGroup,joinedDirectory} from './directory.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
-import {deviceContacts,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
+import {deviceContacts,numberCheck,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
 import {peerPresence,roomPresence} from './presence.mjs';
 import {foldedEdit,groupAdmins,roomChange,sendRoomChange} from './room-changes.mjs';
@@ -879,6 +879,8 @@ function connect(restore){
         ready:()=>archive.ready,archiveWork:()=>archiveWork??firstArchiveAttempt}) : null;
     const presence=desktopPrivate ? peerPresence(current,{connectionId,emit,active,allowed,permits:archive.permits,includes,own:ownMember,
         ready:()=>archive.ready && !restore && !awaitingGrant,trusted:lid=>!disputed.has(lid),named:()=>!!auth.state.creds.me?.name}) : null;
+    const checkNumber=desktopPrivate ? numberCheck(current,{connectionId,emit,active,allowed,permits:archive.permits,includes,own:ownMember,
+        ready:()=>archive.ready && !restore && !awaitingGrant}) : null;
     if(privateMode){
         const renewed=desktopPrivate && restore && new Promise(resolve=>pending.push(resolve));
         // A roster commit can beat its periodic scope update. Coalesce checks
@@ -1484,6 +1486,7 @@ function connect(restore){
             if(contacts && cmd.action==='desktop-book')return contacts.book(cmd);
             if(contacts && cmd.action==='desktop-contact')return contacts.lookup(cmd);
             if(presence && cmd.action==='desktop-presence')return presence.watch(cmd);
+            if(checkNumber && cmd.action==='desktop-number')return checkNumber(cmd);
             const reacting=cmd.action==='desktop-react',changing=reacting || cmd.action==='desktop-change';
             const reading=cmd.action==='desktop-read';
             const submitting=cmd.action==='send' || cmd.action==='media-send';

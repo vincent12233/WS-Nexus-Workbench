@@ -372,6 +372,7 @@ public static partial class Workspace
             var queue=includeQueue?$"""
                 UNION ALL SELECT account,0,count(*),0 FROM as_pending WHERE message IS NULL GROUP BY account
                 UNION ALL SELECT w.account,0,0,count(*) {DirectoryRows} GROUP BY w.account
+                UNION ALL SELECT n.account,0,0,count(*) {NewChatRows} AND {NewChatDraft} GROUP BY n.account
                 """:"";
             return Rows($"""
                 WITH counts(account,unread,waiting,directory) AS (

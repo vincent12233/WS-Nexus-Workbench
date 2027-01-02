@@ -40,6 +40,11 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.ChatCard(db,args);
         }
+        if(action=="workbench.newChat")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.NewChat(db,args);
+        }
         if(action=="workbench.presence")
         {
             if(restarting)throw new InvalidOperationException(Restart);
@@ -292,7 +297,7 @@ internal sealed partial class DeviceImport
         j.Account==account && j.Role=="assistant" && j.Primary && j.Background &&
         (ticket==null || j.Ticket==ticket));
 
-    // An inbound device conversation is sufficient for a reply. The CRM shortcut
+    // An inbound device conversation, or a chat started by number, is sufficient. The CRM shortcut
     // remains separate: never create a customer to satisfy a send precondition.
     internal object WorkbenchWaiting(SqliteConnection db,string action,JsonElement args)
     {
@@ -311,7 +316,7 @@ internal sealed partial class DeviceImport
             {
                 var sql=new ModuleDb(db);
                 if(!Assistant.UnmatchedNumber(sql,peer) ||
-                    !Workspace.WaitingIncoming(sql,account,peer,Maintenance.Generation(sql,account),"assistant"))throw Changed();
+                    !Workspace.WaitingOpen(sql,account,peer,Maintenance.Generation(sql,account),"assistant"))throw Changed();
                 return new {available=true,phone=job.Phone,reason=""};
             }
             if(grant)

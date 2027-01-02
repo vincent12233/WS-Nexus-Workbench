@@ -62,7 +62,7 @@ public static partial class Workspace
     {
         sql.Exec("INSERT OR IGNORE INTO ws_thread(customer,account) VALUES($p0,$p1)",customer,account);
         long id=sql.Id("SELECT id FROM ws_thread WHERE customer=$p0 AND account=$p1",customer,account);
-        if(HasDirectory(sql,account,phone))LinkWaiting(sql,account,phone,id);
+        if(HasDirectory(sql,account,phone) || HasNewChat(sql,account,phone))LinkWaiting(sql,account,phone,id);
         if(at<=0)return;
         if(sql.Exec("""
             UPDATE ws_recency SET stamp=datetime($p1,'unixepoch','localtime')
@@ -89,6 +89,9 @@ public static partial class Workspace
               AND m.enabled=1 AND m.scope='all' AND m.binding<>''
               AND NOT EXISTS(SELECT 1 FROM as_pending INDEXED BY as_waiting
                 WHERE phone=$p0 AND account=w.account AND message IS NULL)
+            UNION ALL SELECT n.account,0,n.generation {NewChatRows} AND n.phone=$p0 AND ($p1='' OR n.account=$p1)
+              AND m.role IN ('assistant','third') AND m.enabled=1 AND m.scope='all' AND m.binding<>''
+              AND EXISTS(SELECT 1 FROM as_auth a WHERE a.account=n.account AND a.archive=1)
             """,r=>(Account:r.GetString(0),At:r.GetInt64(1),Generation:r.GetInt64(2)),phone,account);
         if(chats.Count==0)return;
         int customer=Assistant.Customer(sql,phone);
@@ -101,6 +104,8 @@ public static partial class Workspace
         foreach(var phone in sql.Rows($"""
             SELECT w.phone FROM {DirectorySource} w JOIN ws_customer c ON c.phone=w.phone AND c.archived=0 AND c.phone<>''
             WHERE {DirectoryCursor} AND w.account=$p0
+            UNION SELECT n.phone {NewChatRows} AND n.account=$p0
+              AND EXISTS(SELECT 1 FROM ws_customer c WHERE c.phone=n.phone AND c.archived=0)
             """,r=>r.GetString(0),account))LinkPrivateDirectory(sql,phone,account);
     }
 

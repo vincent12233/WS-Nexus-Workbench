@@ -33,6 +33,7 @@ import { MessagePoll, PollVoters } from './message-poll.jsx'
 import { PinnedMessages } from './pinned-messages.jsx'
 import { BubbleMarks, MarkButtons } from './message-marks.jsx'
 import { JumpDate } from './jump-date.jsx'
+import { NewChat, canStartChat } from './new-chat.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
 import { MessageText, formatDraft } from './message-text.jsx'
@@ -2638,7 +2639,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
       if(live.current){close();notify(e.message)}
     }finally{acting.current=false;if(live.current)setBusy(false)}
   }
-  const scope={role,account,generation,waiting:true,latestPendingId,replyHead,approval:device?.approval}
+  const scope={role,account,generation,waiting:true,latestPendingId,replyHead,approval:device?.approval,...!latestPendingId&&{newChat:true}}
   function enable(at,files){
     setTool({epoch:at,files,enable:{...scope,ticket:device.ticket,phone:device.phone,peer:phone}})
   }
@@ -2780,7 +2781,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
   </>
 }
 
-function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct,enterSends,quotes}) {
+function WaitingThread({startChat,positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct,enterSends,quotes}) {
   const frame=useChatWindow()
   const online=!demo&&!trial&&connections.rows.find(r=>r.role===role&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
@@ -2841,8 +2842,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   const compose=!direct&&page?.composer&&!page.deleted&&!demo&&!trial
   const localRead=direct&&role==='assistant'&&page?.composer&&!page.deleted&&!linked&&!demo&&!trial
   const thirdText=direct&&role==='third'&&!demo&&!trial&&page?.composer&&!page.deleted&&!linked
-  const canReply=(thirdText||localRead)&&(page.composer.canReplyText||page.composer.canReplyFile)&&
-    page.latestPendingId>0&&page.replyHead>0&&!page.directoryOnly
+  const canReply=(thirdText||localRead)&&(page.composer.canReplyText||page.composer.canReplyFile)
   const sending=transfers.pending.some(t=>t.account===account&&t.phone===phone&&!t.threadId&&(!direct||t.role===role))
   const canPass=direct&&!demo&&!trial&&!linked&&!!page?.composer?.canSend&&!page.deleted
   const [forwarding,setForwarding]=useState(null)
@@ -3023,7 +3023,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       {sending&&latest&&<SendingBubble account={privateLabel(role)+' '+account} body={page?.composer?.draft} file={page?.composer?.draftFile?.filename}/>}
       {linked?<p class="empty" role="status">此会话已关联客户中心的同号档案。</p>:
         !page?.rows?.length&&<p class="empty" role="status">{page?.error||(!page?'正在读取消息…':
-          text||direction||category?'没有匹配的消息':page.directoryOnly?
+          text||direction||category?'没有匹配的消息':page.newChat?'还没有消息。':page.directoryOnly?
             direct?'已收到 WhatsApp 会话，历史消息尚未返回。':(device&&!device.archiveWaiting?'已收到 WhatsApp 会话，历史消息尚未返回。可以先发消息。':'历史消息尚未返回。连接'+privateLabel(role)+'后可以收发消息。'):
             '这组消息已移出待关联列表，请重新选择会话。')}</p>}
       {offset>0&&<button class="link older" onClick={()=>move(-pendingSize)}>较新的消息</button>}
@@ -3043,6 +3043,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       {thirdText?<ReadOnlyDraft reason="暂不可回复。请核对号码归属，并确认此三方账号已收到对方来信。" draft={page.composer.draft}/>:
         page?.composer?<ReadOnlyDraft reason={page.composer.canSend?'收到对方来信后即可回复，请核对当前账号的接收范围。':
           '号码归属或接收权限已变化，请核对后再回复。'} draft={page.composer.draft}/>:null}
+      {startChat&&page?.composer?.canSend&&canStartChat(device)&&<button type="button" class="btn" onClick={()=>startChat({account,phone})}>核实号码后发消息</button>}
     </div>:
     compose?<WaitingComposer key={page.composer.generation}
       {...{role,account,phone,lastPendingId,directoryGeneration,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
@@ -3234,6 +3235,7 @@ function ChatInbox(props) {
   const memory=useRef({})
   const positions=useRef(new Map())
   const [unlinked,setUnlinked]=useState(null)
+  const [starting,setStarting]=useState(null)
   const [drawer,setDrawer] = useState('')
   const panels=useRef()
   const [collapsed,setCollapsed] = useState(!!props.direct)
@@ -3639,7 +3641,22 @@ function ChatInbox(props) {
     // A combined inbox never silently defaults to the first of several accounts.
     afterDraftSave(()=>chooseDirectory(row||(!visibleAccount&&availableGroups.length===1?availableGroups[0]:null)))
   }
+  const startChat=props.direct&&privateBox&&!props.demo&&!trial?item=>setStarting(item):null
+  // The dialog closes first. An unsaved draft can still keep the current chat open.
+  function enterChat({role:owner,account,threadId,phone,generation}){
+    afterDraftSave(()=>{
+      setDrawer('');setJump(null)
+      switchTo(owner,account,{keepFeed:!filters.account||filters.account===account})
+      if(threadId)openChat(threadId,true)
+      else{
+        setUnlinked({role:owner,unlinked:true,account,phone,name:phone,lastPendingId:0,directoryGeneration:generation})
+        // The same chat may already be open, still waiting for an answer from the other side.
+        props.refresh().catch(e=>props.notify(e.message))
+      }
+    })
+  }
   const directTools=props.direct?{
+    newChat:startChat&&(()=>startChat({account:visibleAccount})),
     groupDirectory:!trial&&availableGroups.length?showDirectory:null,
     rail:privateView&&<FolderRail model={folders} {...{role,folder}} account={visibleAccount} choose={selectPrivate}
       scan={scanPrivate} counts={props.accountUnread}/>,
@@ -3680,6 +3697,8 @@ function ChatInbox(props) {
         </button>)}
       </Modal>:bookEntry&&<SeatDirectory row={bookEntry} initial="" close={()=>showGroupBook(null)}
         open={id=>{showGroupBook(null);switchTo(role,bookEntry.account);selectRoom(id)}}/>)}
+    {active&&starting&&startChat&&<NewChat key={role} role={role} rows={devices} {...starting} opened={enterChat} close={()=>setStarting(null)}
+      directory={role==='assistant'&&!starting.phone?directory:null}/>}
     {active&&folders.dialog&&<FolderEditor model={folders} done={showFolder}/>}
     {connecting&&active&&(connecting.folderId&&folder?.id===connecting.folderId?
       <AddWhatsApp {...props} fromChat defaultRole={role} folderName={folder.name} onFolderLogin={row=>folders.assign(folder.id,row)} close={()=>connect(false)}/>:
@@ -3734,7 +3753,7 @@ function ChatInbox(props) {
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
-    {unlinked&&unlinked.role===role&&!paused?<WaitingThread quotes={quotes} enterSends={options.enterSends===true} positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&unlinked.role===role&&!paused?<WaitingThread startChat={startChat} quotes={quotes} enterSends={options.enterSends===true} positions={positions} active={active&&!drawer&&!login&&!choose&&!book&&!starting} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
       current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator||!!connecting||!!syncOpen||!!login} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :

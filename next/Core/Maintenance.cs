@@ -787,6 +787,7 @@ public static partial class Maintenance
         "wa_poll" or "wa_vote" or "seat_poll" or "seat_vote" => 21,
         "seat_mark" => 22,
         "wa_waiting_mark" or "as_pinned" => 23,
+        "wa_started" => 24,
         _ => 1
     };
 
@@ -926,6 +927,7 @@ public static partial class Maintenance
             UPDATE as_auth SET archive=0,model=0,media=0 WHERE $p0 IS NULL OR account=$p0;
             DELETE FROM wa_archive WHERE $p0 IS NULL OR account=$p0;
             DELETE FROM wa_chat_flags WHERE $p0 IS NULL OR account=$p0;
+            DELETE FROM wa_started WHERE $p0 IS NULL OR account=$p0;
             """,code);
     }
 
