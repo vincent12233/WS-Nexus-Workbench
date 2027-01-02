@@ -9,7 +9,7 @@ public sealed class DesktopSession : IDisposable
     // Native host capability. A web request cannot turn the legacy sender back on.
     internal WorkbenchSettings? Workbench { get; init; }
     public bool ChromeChat { get=>Workbench==null ? field : Workbench.Current==ChatMode.Chrome; init; }
-    public const int SchemaVersion = 22;
+    public const int SchemaVersion = 23;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -56,7 +56,8 @@ public sealed class DesktopSession : IDisposable
         18 => SeatNotices.Schema + "\n" + SeatMentions.Schema + "\nPRAGMA user_version=19;\n" + Upgrade(19),
         19 => SeatReceipts.Schema + "\nPRAGMA user_version=20;\n" + Upgrade(20),
         20 => MessagePolls.Schema + "\nPRAGMA user_version=21;\n" + Upgrade(21),
-        21 => SeatMarks.Schema + "\nPRAGMA user_version=22;",
+        21 => SeatMarks.Schema + "\nPRAGMA user_version=22;\n" + Upgrade(22),
+        22 => PrivateMarks.Schema + "\nPRAGMA user_version=23;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -494,7 +495,7 @@ public sealed class DesktopSession : IDisposable
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
                 SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
                 Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, Workspace.PrivateFlagsSchema, MessageReplies.Schema, SeatChanges.Schema,
-                SeatNotices.Schema, SeatMentions.Schema, SeatReceipts.Schema, MessagePolls.Schema, SeatMarks.Schema, $"PRAGMA user_version={SchemaVersion};");
+                SeatNotices.Schema, SeatMentions.Schema, SeatReceipts.Schema, MessagePolls.Schema, SeatMarks.Schema, PrivateMarks.Schema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

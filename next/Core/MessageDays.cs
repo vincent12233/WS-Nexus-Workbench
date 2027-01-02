@@ -48,7 +48,11 @@ internal static class MessageDays
         const string source="""
             FROM as_pending p INDEXED BY as_waiting WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL AND ($p2=0 OR p.id<=$p2)
             """;
-        var row=Find(sql,source,"p.stamp","p.id",["p.stamp","p.id"],Day(args),values);
+        // Either the first message of a day, or the page that shows one known message.
+        int anchor=args.Int("anchor");
+        var row=anchor>0?sql.Rows($"SELECT p.id,p.stamp {source} AND p.id=$p3",r=>(Id:r.GetInt64(0),Stamp:r.GetString(1)),[..values,anchor]).SingleOrDefault():
+            Find(sql,source,"p.stamp","p.id",["p.stamp","p.id"],Day(args),values);
+        if(anchor>0 && row.Id==0)throw new InvalidOperationException("原消息已变化，请重新打开会话。");
         long newer=row.Id==0?0:sql.Id("SELECT count(*) "+source+" AND (p.stamp,p.id)>($p3,$p4)",[..values,row.Stamp,row.Id]);
         return new {id=row.Id,day=DayOf(row.Stamp),offset=newer/50*50};
     }

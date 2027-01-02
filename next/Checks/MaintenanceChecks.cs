@@ -32,6 +32,7 @@ public static class MaintenanceChecks
         """,account)==1,"合成同步进度");
 
     internal static string PreviousSchema(int version) =>
+        (version<23 ? "DROP TABLE wa_waiting_mark; DROP INDEX as_pinned;" : "") +
         (version<22 ? "DROP TABLE seat_mark;" : "") +
         (version<21 ? "DROP TABLE wa_vote; DROP TABLE wa_poll; DROP TABLE seat_vote; DROP TABLE seat_poll;" : "") +
         (version<20 ? "DROP TABLE seat_receipt;" : "") +

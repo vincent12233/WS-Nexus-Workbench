@@ -75,6 +75,7 @@ internal sealed partial class DeviceImport
                 DELETE FROM wa_reaction WHERE pending=$p0;
                 DELETE FROM wa_reply WHERE pending=$p0;
                 DELETE FROM wa_poll WHERE pending=$p0;
+                DELETE FROM wa_waiting_mark WHERE pending=$p0;
                 DELETE FROM wa_waiting_media WHERE pending=$p0;
                 """,row.pending);
             if(change.FromMe || change.Change=="revoke")sql.Exec("""

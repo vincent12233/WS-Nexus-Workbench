@@ -707,6 +707,7 @@ public static partial class Assistant
             DELETE FROM wa_waiting_media WHERE pending IN (SELECT value FROM json_each($p0));
             DELETE FROM wa_pending_ack WHERE pending IN (SELECT value FROM json_each($p0));
             """,ids,first,customer);
+        PrivateMarks.Move(sql,ids,first);
     }
 
     static string ImportPhone(JsonElement args)
@@ -914,7 +915,7 @@ public static partial class Assistant
     {
         bool exact=args.Text("phone")!="" && args.Text("account")!="";
         bool all=args.Flag("all");
-        if(exact && !all && args.Text("day")!="")return MessageDays.Waiting(sql,args);
+        if(exact && !all && (args.Text("day")!="" || args.Int("anchor")>0))return MessageDays.Waiting(sql,args);
         var (kind,media)=HistoryFilters.Parse(args);
         var source=exact?"p.account=$p0 AND p.phone=$p1":"($p0='' OR p.account=$p0) AND ($p1='' OR p.phone=$p1)";
         var filter=$"""
@@ -936,7 +937,7 @@ public static partial class Assistant
                         AND instr(lower(coalesce(m.body,p.body)),lower($p3))))
                 """;
             if(!all && kind!="")
-                filter+=" AND ("+HistoryFilters.Match(kind,media,"f.attachment","f.filename","p.body")+")";
+                filter+=" AND ("+(kind is "star" or "pin"?PrivateMarks.Match(kind):HistoryFilters.Match(kind,media,"f.attachment","f.filename","p.body"))+")";
         }
         // Freeze the ID boundary while paging. Newly inserted history can have
         // any timestamp, so a timestamp bound alone would still shift offsets.
@@ -954,10 +955,10 @@ public static partial class Assistant
                 coalesce(f.filename,''),
                 NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)),
                 EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id),
-            """+MessageReplies.Waiting+","+MessagePolls.Private+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
+            """+MessageReplies.Waiting+","+MessagePolls.Private+$",{PrivateMarks.Star},{PrivateMarks.Pin},{PrivateMarks.Present}"+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
             r=>new {id=r.GetInt32(0),account=r.GetString(1),phone=r.GetString(2),external=r.GetString(3),stamp=r.GetString(4),
                 outgoing=r.GetBoolean(5),body=r.GetString(6),archived=r.GetBoolean(7),threadId=r.GetInt32(8),name=r.GetString(9),inactive=r.GetBoolean(10),
-                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),poll=MessagePolls.Read(r,19),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
+                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),poll=MessagePolls.Read(r,19),star=r.GetBoolean(20),pin=r.GetBoolean(21),canMark=r.GetBoolean(22),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(6)),
                 canForward=r.GetBoolean(16)&&!r.GetBoolean(12)&&r.GetInt32(8)==0&&!DeviceImport.PrivacyNotice(r.GetString(6))&&
@@ -982,7 +983,10 @@ public static partial class Assistant
             WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL LIMIT 1
             """,values[0],values[1])!=0;
         long portraitId=composer!=null?Workspace.WaitingPortraitId(sql,account,phone):0;
-        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted,portraitId};
+        bool open=latestPendingId>0;
+        return new {rows,pins=open?PrivateMarks.WaitingPins(sql,account,phone):[],
+            canMark=open&&PrivateMarks.CanMark(sql,account,"",Maintenance.Generation(sql,account)),
+            total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted,portraitId};
     }
 
     internal static long LinkedThread(ModuleDb sql,int last,string account,string phone)=>sql.Id($"""

@@ -34,7 +34,7 @@ def check(previous):
             after = call("maintenance.backup")["id"]
 
         with workspace(home) as call:
-            assert verify(call, id=after)["version"] == 22
+            assert verify(call, id=after)["version"] == 23
             assert call("registry.list")["rows"][0]["role"] == "值班"
             history = call("registry.history", batchId=migrated["batchId"])
             assert "旧库迁移" in history["batch"]["operation"]

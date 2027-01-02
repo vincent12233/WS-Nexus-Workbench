@@ -31,6 +31,7 @@ import { ForwardSelection, ForwardTargets, byTime, forwardEach, forwardItem, for
 import { RoomReceipts } from './room-receipts.jsx'
 import { MessagePoll, PollVoters } from './message-poll.jsx'
 import { PinnedMessages } from './pinned-messages.jsx'
+import { BubbleMarks, MarkButtons } from './message-marks.jsx'
 import { JumpDate } from './jump-date.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
@@ -56,8 +57,6 @@ import Paperclip from '~icons/tabler/paperclip'
 import Pencil from '~icons/tabler/pencil'
 import Info from '~icons/tabler/info-circle'
 import Recall from '~icons/tabler/trash'
-import StarOff from '~icons/tabler/star-off'
-import PinOff from '~icons/tabler/pinned-off'
 import Smile from '~icons/tabler/mood-smile'
 import ImageIcon from '~icons/tabler/photo'
 import VideoIcon from '~icons/tabler/video'
@@ -827,6 +826,8 @@ function PrivacyNotice({value}){
 
 // Recalled, cleared and limited messages have nothing of their own to pass on.
 const canForward=m=>!m.privacyNotice&&m.change!=='revoke'&&!m.preserved&&(!!m.filename||!!m.text.trim())
+// A group poll carries its question separately. A private one is its own text.
+const pinText=p=>(p.poll?'投票：':'')+(typeof p.poll==='string'&&p.poll||plainMessage(messageBody(p))||p.filename)
 function messageBody({text,filename}){
   const marker='[附件] '+filename
   if(!filename)return text
@@ -905,7 +906,7 @@ function senderTone(sender){
 
 const RevokedNote=()=><span class="revoked-note"><Undo/>消息已撤回</span>
 
-function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,forward,translate,task,notify,media,locate,react,children}) {
+function Message({contact,message, keyword, translation, demo, direct, continued, suggest, menu,checked,multi,toggle,quote,forward,mark:tag,translate,task,notify,media,locate,react,children}) {
   const {outgoing,time,change,preserved} = message
   const [reacting,setReacting]=useState(false)
   if(change==='revoke'&&!preserved)return <div class={'message revoked'+(outgoing?' outgoing':'')}>
@@ -927,6 +928,7 @@ function Message({contact,message, keyword, translation, demo, direct, continued
         {forward&&<button type="button" class="icon" title="转发" aria-label="转发" onClick={forward}><ArrowUpRight/></button>}
         {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting} onClick={()=>setReacting(!reacting)}><Smile/></button>}
         {suggest&&!message.privacyNotice&&<button type="button" class="icon" title="标记资料" aria-label="标记资料" onClick={suggest}><User/></button>}
+        {tag&&<MarkButtons {...message} mark={tag}/>}
         {more}
       </span>:more}
     {!direct&&author}
@@ -944,15 +946,15 @@ function Message({contact,message, keyword, translation, demo, direct, continued
         {direct&&<button class="link" onClick={()=>copyTranslation(message.translation,notify)}>复制译文</button>}
       </div>}
       {direct&&<time title={time} dateTime={time}>
-        {change&&<span class="chat-change">{changeLabel(message)}</span>}{time.slice(0,5)}
+        <BubbleMarks {...message}/>{change&&<span class="chat-change">{changeLabel(message)}</span>}{time.slice(0,5)}
         {outgoing&&<Receipt delivery={message.delivery}/>}
       </time>}
     </div>
     {react&&reacting&&<QuickReactions current={message.myReaction} close={()=>setReacting(false)}
       choose={emoji=>{setReacting(false);react(emoji)}}/>}
-    {(message.star||message.pin||message.reaction||message.myReaction||message.peerReaction)&&<small class="chat-markers">
-      {message.star&&<span role="img" aria-label="已星标" title="已星标"><Star/></span>}
-      {message.pin&&<span><Pin/>置顶</span>}
+    {(!direct&&(message.star||message.pin)||message.reaction||message.myReaction||message.peerReaction)&&<small class="chat-markers">
+      {!direct&&message.star&&<span role="img" aria-label="已星标" title="已星标"><Star/></span>}
+      {!direct&&message.pin&&<span><Pin/>置顶</span>}
       {message.reaction&&<span title="仅本机可见">本机 {message.reaction}</span>}
       {message.myReaction&&<span class="chat-react mine" role="img" aria-label={'我回应 '+message.myReaction}>我 {message.myReaction}</span>}
       {message.peerReaction&&<span class="chat-react" role="img" aria-label={'对方回应 '+message.peerReaction}>对方 {message.peerReaction}</span>}
@@ -1522,7 +1524,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     let current=true
     const ids=new Set(history.messages.concat(history.evidence).map(m=>m.id))
     if(quoted)ids.add(quoted.id)
-    request('receipts',{ids:[...ids]}).then(({facts,deliveryWarning,pendingReply,receipts,lastId,latestInsert,changes=[],reactions=[],polls=[],readOnly=history.readOnly,deleted=history.deleted})=>{
+    request('receipts',{ids:[...ids]}).then(({pins,facts,deliveryWarning,pendingReply,receipts,lastId,latestInsert,changes=[],reactions=[],polls=[],readOnly=history.readOnly,deleted=history.deleted})=>{
       if(!current)return
       if(readOnly&&!history.readOnly){
         setTool(null)
@@ -1559,7 +1561,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           ...revoked&&{myReaction:'',peerReaction:'',poll:null},
           ...revoked&&!update.preserved&&{filename:'',star:false,pin:false,reaction:''}}
       }
-      setHistory(h=>({...h,readOnly,deleted,deliveryWarning,pendingReply,backfilled:h.backfilled||latestInsert>h.latestInsert&&latestInsert!==lastId,
+      setHistory(h=>({...h,pins,readOnly,deleted,deliveryWarning,pendingReply,backfilled:h.backfilled||latestInsert>h.latestInsert&&latestInsert!==lastId,
         messages:h.messages.map(apply),evidence:h.evidence.map(apply)}))
     }).catch(e=>{if(current)notify(e.message)})
     return ()=>{current=false}
@@ -1583,6 +1585,20 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     return ()=>onChatCustomer?.(0)
   },[!!history,!!failure,contact.id])
 
+  const [marking,setMarking]=useState(false)
+  const canMark=direct&&!demo&&!trial&&!!history&&!history.readOnly
+  const locateMessage=id=>showMessage(scroller.current,id)||load(id)
+  async function mark(op,messageId,value){
+    if(marking)return
+    setMarking(true)
+    try{
+      const {id,star,pin,pins}=await call('workbench.mark',{...identity,phone:contact.phone,generation:history.generation,op,messageId,value})
+      if(!mounted.current)return
+      const apply=m=>m.id===id?{...m,star,pin}:m
+      setHistory(h=>({...h,pins,messages:h.messages.map(apply),evidence:h.evidence.map(apply)}))
+    }catch(e){notify(e.message)}
+    finally{if(mounted.current)setMarking(false)}
+  }
   async function load(anchor=0,select=false) {
     if(!mounted.current)return
     const index=++readingPage.current
@@ -2164,6 +2180,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       </ForwardSelection>:<div class="chat-selection"><span>已选 {multi.length} 条</span>
         <button class="link" onClick={()=>setTool({items:multi})}>批量操作</button>
         <button class="link" onClick={()=>setMulti([])}>取消</button></div>)}
+      {direct&&history&&!multi.length&&<PinnedMessages pins={history.pins} name={contact.name} locate={locateMessage} disabled={marking}
+        remove={canMark&&(pin=>mark('pin',pin.id,false))}>{pinText}</PinnedMessages>}
       <div class="messages" ref={scroller}>
         {failure && <button class="btn" onClick={()=>load()}>{failure} 查看最新消息</button>}
         {excerpt ? <button class="link older" onClick={()=>{scroll.current='bottom';setExcerpt(false)}}>返回最新消息</button> :
@@ -2181,7 +2199,8 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 contact={contact} message={message} demo={demo} translation={translation} keyword={evidence && contact.keyword}
                 quote={direct&&!multi.length&&message.canQuote&&quote}
                 forward={direct&&!demo&&!history.readOnly&&canForward(message)?()=>setTool({items:[message],tab:'forwardTo'}):null}
-                locate={id=>showMessage(scroller.current,id)||load(id)}
+                mark={canMark&&message.change!=='revoke'?(op,value)=>mark(op,message.id,value):null}
+                locate={locateMessage}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
                 react={direct&&sendTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
                   emoji=>setTool({items:[message],react:emoji}):null}
@@ -2830,6 +2849,28 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   // Messages picked to be forwarded together. They stay picked while older pages are opened.
   const [picks,setPicks]=useState(null)
   const passable=row=>({...row,text:row.body,time:row.stamp})
+  const [marking,setMarking]=useState(false)
+  const canMark=direct&&!demo&&!trial&&!linked&&!!page?.canMark
+  async function mark(op,messageId,value){
+    if(marking)return
+    setMarking(true)
+    try{
+      const {id,star,pin,pins}=await call('workbench.mark',{role,account,phone,waiting:true,generation:page.composer.generation,op,messageId,value})
+      if(stop.current)return
+      setPage(old=>old&&{...old,pins,rows:old.rows.map(row=>row.id===id?{...row,star,pin}:row)})
+      if(historyCategory(category).kind===op)setPosition(old=>({...old}))
+    }catch(e){if(!stop.current)notify(e.message)}
+    finally{if(!stop.current)setMarking(false)}
+  }
+  async function locatePin(id){
+    if(showMessage(scroller.current,id))return
+    try{
+      const through=page.latestPendingId,found=await call('assistant.pending',{account,phone,anchor:id,through})
+      if(stop.current)return
+      boundary.current=through
+      jumpTo(found)
+    }catch(e){if(!stop.current)notify(e.message)}
+  }
   const chosen=picks&&picks.map(m=>{const row=page?.rows?.find(x=>x.id===m.id);return row?passable(row):m}).filter(m=>m.canForward).sort(byTime)
   useEffect(()=>{if(page&&!page.loading&&!canPass){setForwarding(null);setPicks(null)}},[page,canPass])
   const [review,setReview]=useState(null)
@@ -2939,7 +2980,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         <option value="">全部消息</option><option value="in">对方发来</option><option value="out">我发出的</option>
       </select>
       <select class="control" aria-label="历史类别" value={category} onChange={e=>{setCategory(e.currentTarget.value);move(0)}}>
-        {messageHistoryCategories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+        {(direct?historyCategories:messageHistoryCategories).map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
       </select>
       <small role="status">{page?.loading?'查找中…':(page?.total??0)+' 条'}</small>
       <JumpDate notify={notify} disabled={!page||page.loading} jump={jumpTo}
@@ -2947,6 +2988,8 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     </div>}
     {!!page?.unread&&latest&&!!(device?.autoRead||device?.phoneRead)&&<ReadingGuide pane={scroller}/>}
     {picks&&canPass&&<ForwardSelection items={chosen} ready forward={()=>setForwarding(chosen)} cancel={()=>setPicks(null)}/>}
+    {canMark&&!picks&&<PinnedMessages pins={page.pins} name={chatInfo.card?.name||phone} locate={locatePin} disabled={marking||!!page.loading}
+      remove={pin=>mark('pin',pin.id,false)}>{pinText}</PinnedMessages>}
     <div class="messages" ref={scroller} inert={!!page?.loading} aria-busy={!!page?.loading}>
       {page?.total>offset+pendingSize&&<button class="link older" onClick={()=>move(pendingSize)}>更早的消息</button>}
       {page?.rows?.map((row,index)=>{
@@ -2954,7 +2997,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         const day=row.stamp.slice(0,10)
         const quotable=(compose||canReply&&!page.composer.pendingReply)&&device&&row.canQuote&&!page.composer.draftFile
         const quoteRow=()=>{setQuoted(row);if(!latest){setText('');setDirection('');setCategory('');move(0)}}
-        const time=<time title={row.stamp}>{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
+        const time=<time title={row.stamp}>{direct&&<BubbleMarks {...row}/>}{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
           {!direct&&quotable&&<button class="link" onClick={quoteRow}>引用回复</button>}</time>
         const media=direct&&bubbleMedia(row),forward=canPass&&row.canForward,checked=!!chosen?.some(x=>x.id===row.id)
@@ -2963,9 +3006,10 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
             {!direct&&author}
             {picks?forward&&<input type="checkbox" aria-label="选择消息" checked={checked}
               onChange={e=>setPicks(e.currentTarget.checked?[...chosen,passable(row)]:chosen.filter(x=>x.id!==row.id))}/>:
-            direct&&(quotable||forward)&&<span class="direct-actions">
+            direct&&(quotable||forward||canMark&&row.canMark)&&<span class="direct-actions">
               {forward&&<button type="button" class="icon" title="转发" aria-label="转发" onClick={()=>setForwarding([passable(row)])}><ArrowUpRight/></button>}
               {quotable&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={quoteRow}><Undo/></button>}
+              {canMark&&row.canMark&&<MarkButtons {...row} disabled={marking} mark={(op,value)=>mark(op,row.id,value)}/>}
             </span>}
             <div class={direct?'direct-bubble':null}>{direct&&author}
               {row.reply&&<ReplyQuote reply={row.reply} name={phone}
@@ -2979,7 +3023,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
       {sending&&latest&&<SendingBubble account={privateLabel(role)+' '+account} body={page?.composer?.draft} file={page?.composer?.draftFile?.filename}/>}
       {linked?<p class="empty" role="status">此会话已关联客户中心的同号档案。</p>:
         !page?.rows?.length&&<p class="empty" role="status">{page?.error||(!page?'正在读取消息…':
-          text||direction?'没有匹配的消息':page.directoryOnly?
+          text||direction||category?'没有匹配的消息':page.directoryOnly?
             direct?'已收到 WhatsApp 会话，历史消息尚未返回。':(device&&!device.archiveWaiting?'已收到 WhatsApp 会话，历史消息尚未返回。可以先发消息。':'历史消息尚未返回。连接'+privateLabel(role)+'后可以收发消息。'):
             '这组消息已移出待关联列表，请重新选择会话。')}</p>}
       {offset>0&&<button class="link older" onClick={()=>move(-pendingSize)}>较新的消息</button>}
@@ -4944,10 +4988,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
           {react&&m.canEdit&&<button type="button" class="icon" title="编辑消息" aria-label="编辑消息" disabled={busy} onClick={()=>modify('edit')}><Pencil/></button>}
           {react&&m.canRevoke&&<button type="button" class="icon" title="为全群撤回" aria-label="撤回消息" disabled={busy} onClick={()=>modify('revoke')}><Recall/></button>}
           {m.canInspect&&<button type="button" class="icon" title="消息详情 · 谁已送达和已读" aria-label="消息详情" onClick={()=>{setReacting(0);setInspecting(m)}}><Info/></button>}
-          {canMark&&<button type="button" class="icon" title={star?'取消星标':'星标 · 仅本机可见'} aria-label={star?'取消星标':'星标消息'} disabled={busy}
-            onClick={()=>mark('star',m,!star)}>{star?<StarOff/>:<Star/>}</button>}
-          {canMark&&<button type="button" class="icon" title={pin?'取消置顶':'置顶 · 仅本机可见'} aria-label={pin?'取消置顶':'置顶消息'} disabled={busy}
-            onClick={()=>mark('pin',m,!pin)}>{pin?<PinOff/>:<Pin/>}</button>}
+          {canMark&&<MarkButtons {...{star,pin}} disabled={busy} mark={(op,value)=>mark(op,m,value)}/>}
         </span>}
         <div class="direct-bubble">
           {m.author&&!m.outgoing?<button class="live-author member-author" data-tone={senderTone(m.sender)} title={'查看客户档案 · '+m.sender}
@@ -4966,8 +5007,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
           {m.change==='revoke'?<RevokedNote/>:m.poll?<MessagePoll poll={m.poll} inspect={()=>{setReacting(0);setPolling(m)}}/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} source={{kind:'room',id:m.id}} find={find} notify={notify}
             mark={part=>m.mentions.length?<Mentioned text={part} mentions={m.mentions}>{rest=>highlight(rest,find)}</Mentioned>:highlight(part,find)}/>)}
-          <time title={m.time} dateTime={m.time.replace(' ','T')}>{star&&<span class="bubble-mark" role="img" aria-label="已星标" title="已星标 · 仅本机可见"><Star/></span>}
-            {pin&&<span class="bubble-mark" role="img" aria-label="已置顶" title="已置顶 · 仅本机可见"><Pin/></span>}{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
+          <time title={m.time} dateTime={m.time.replace(' ','T')}><BubbleMarks {...{star,pin}}/>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
         </div>
         {react&&reacting===m.id&&<QuickReactions current={mine} close={()=>setReacting(0)} choose={emoji=>modify('react',emoji)}/>}
@@ -5039,7 +5079,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     </div>}
     {directSeat&&page&&!picks&&<PinnedMessages pins={marked?.pins||page.pins} locate={id=>showMessage(box.current,id)||locate(id)}
       disabled={busy} remove={page.enabled&&(pin=>mark('pin',pin,false))}>
-      {p=>p.poll?'投票：'+p.poll:plainMessage(messageBody(p))||p.filename}
+      {pinText}
     </PinnedMessages>}
     <div class="messages" ref={box} aria-busy={!current} inert={!current}>
       {latest&&older}

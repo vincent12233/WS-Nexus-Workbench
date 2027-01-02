@@ -348,7 +348,7 @@ public static partial class Workspace
             // Compare chronological and insertion order at one read boundary.
             // The UI's inbox snapshot may predate this receipt query.
             int lastId=Int("SELECT coalesce(last_message,0) FROM ws_thread WHERE id=$p0",threadId);
-            return new {facts,lastId,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,polls,readOnly,deleted,
+            return new {facts,lastId,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,polls,readOnly,deleted,pins=PrivateMarks.Pins(data,threadId),
                 receipts=rows.ToDictionary(x=>x.id,x=>x.label)};
         }
 

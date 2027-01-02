@@ -33,13 +33,13 @@ def check(home, previous):
         backup = call("maintenance.backup")["id"]
 
     with capture.workspace(home) as call:
-        assert call("maintenance.upgradeReport")["当前版本"] == 22
+        assert call("maintenance.upgradeReport")["当前版本"] == 23
         args = dict(role="assistant", account="A", inboxPage=True, draftPreview=True)
         row, = call("workspace.snapshot", **args, phoneArchive="active")["contacts"]
         assert row["threadId"] == thread and row["draftPreview"] == "昨晚的草稿"
         assert not call("workspace.snapshot", **args, phoneArchive="archived")["contacts"]
         assert call("maintenance.preview", id=backup)["version"] == version_before
-        for version, item in [(version_before, backup), (22, call("maintenance.backup")["id"])]:
+        for version, item in [(version_before, backup), (23, call("maintenance.backup")["id"])]:
             deadline = monotonic() + 25
             result = call("maintenance.verifyBackup", id=item)
             while "ticket" in result:

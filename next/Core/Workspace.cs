@@ -876,7 +876,7 @@ public static partial class Workspace
                 """, AsMessage, threadId);
             var (deliveryWarning,pendingReply)=DeliveryStatus(threadId);
             var (readOnly,deleted,generation)=ThreadAccess(data,threadId);
-            return new { threadId, messages, anchor, draft, lastId, latestInsert=LatestInsert(threadId), draftFile=FileFor(threadId), hasMore, hasNext, evidence,
+            return new { threadId, messages, pins=PrivateMarks.Pins(data,threadId), anchor, draft, lastId, latestInsert=LatestInsert(threadId), draftFile=FileFor(threadId), hasMore, hasNext, evidence,
                 generation,readOnly,deleted,unreadAnchor=hasMore?OldestUnread(threadId):0,
                 deliveryWarning,pendingReply };
         }

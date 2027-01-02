@@ -68,6 +68,11 @@ internal static class DirectWorkbench
             // Local marks only. Assistant validates the binding, the room and the message in its transaction.
             return null;
         }
+        if(action=="workbench.mark")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return PrivateMarks.Set(db,args);
+        }
         if(action=="workbench.forward")
         {
             if(restarting)throw new InvalidOperationException(Restart);
