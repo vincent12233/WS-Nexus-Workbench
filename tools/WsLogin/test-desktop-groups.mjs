@@ -2175,6 +2175,27 @@ test('a contact state is read only for the requested approved conversation and e
     await until('presence-unavailable');
 });
 
+test('group typing is read only for the requested watched room and ends with its watch',{timeout:10000},async t=>{
+    const {until,packets,watch,simulate,identity,directory,write,calls}=await run(t,true);
+    const states=()=>packets.filter(p=>p.state==='group-presence');
+    const seen=async (id,who,lastKnownPresence)=>{simulate({presence:{id,presences:{[who]:{lastKnownPresence}}}});await until('flushed');};
+    watch([{jid,token}]);await directory();
+    simulate('named-owner');await until('named-owner');
+    const ask={action:'group-presence',request,jid,token,watch:true};
+    write({...ask,token:'e'.repeat(32)});
+    write(ask);await until('subscribe '+jid);
+    assert.deepEqual(calls.filter(c=>/^(presence-|subscribe )/.test(c)),['presence-available','subscribe '+jid]);
+    await seen(jid,'34@lid','composing');
+    await seen(jid,'12025550199@s.whatsapp.net','composing');
+    await seen('987654321-1@g.us',directPeer,'composing');
+    assert.deepEqual(states(),[{state:'group-presence',sourceIdentity:identity.sourceIdentity,connectionId:identity.connectionId,
+        request,jid,token,result:'ok',identity:'34@lid',phone:'+12025550102',typing:'composing'}]);
+    watch([]);await directory();
+    await seen(jid,directPeer,'composing');
+    assert.equal(states().length,1);
+    await until('presence-unavailable');
+});
+
 test('phone archive state is published as a scoped snapshot and live deltas',{timeout:5000},async t=>{
     const {until,write,simulate,packets}=await run(t,'private');
     const events=()=>packets.filter(p=>p.state==='private-archive');

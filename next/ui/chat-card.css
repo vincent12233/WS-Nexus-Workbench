@@ -7,3 +7,5 @@
 .wa-card dt,.wa-card small { color:var(--quiet); font-size:13px }
 .wa-card dd { margin:0; text-align:end }
 .direct-thread .chat-bar .chat-portrait:hover { outline:2px solid var(--signal); outline-offset:2px }
+.room-heading { min-width:0 }
+.room-heading .chat-presence { display:block; margin:0; overflow:hidden; text-overflow:ellipsis }

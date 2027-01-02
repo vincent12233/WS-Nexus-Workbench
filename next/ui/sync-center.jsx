@@ -344,7 +344,7 @@ function MessagePreferences(){
   if(error)return <p role="alert">{error} <button class="link" onClick={load}>刷新设置</button></p>
   return [['block','拦截中文回复','所有账号 · 含文字、引用、文件名和说明'],
           ['sync','同步已读到手机','所有账号 · 读完新消息后对方可能看到已读'],
-          ['presence','显示对方在线状态','仅私聊 · 含正在输入，本账号也会显示在线']].map(([field,label,note])=>
+          ['presence','显示对方在线状态','私聊和群聊 · 含正在输入，自己也显示在线']].map(([field,label,note])=>
     <div key={field} class="wa-setting-row wa-policy">
       <small id={'wa-'+field}>{note}</small>
       <label>{label}<Switch aria-describedby={'wa-'+field}

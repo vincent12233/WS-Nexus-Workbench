@@ -14,7 +14,7 @@ import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from '.
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
-import {peerPresence} from './presence.mjs';
+import {peerPresence,roomPresence} from './presence.mjs';
 import {foldedEdit,groupAdmins,roomChange,sendRoomChange} from './room-changes.mjs';
 import {matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
@@ -1635,6 +1635,8 @@ function connect(restore){
     // Group metadata belongs to the seat's own connection. The monitor roster is never consulted.
     const groupInfo=desktopGroups && groupChat?groupInfoReader(current,{emit,selected,own:confirmedSelf}):null;
     const groupEdit=desktopGroups && groupChat?groupInfoEditor(current,{emit,selected,own:confirmedSelf}):null;
+    const typing=desktopGroups && groupChat?roomPresence(current,{connectionId,emit,active,selected,own:ownMember,
+        named:()=>!!auth.state.creds.me?.name}):null;
     let haveDirectory=false;
 
     let identity,lastDirectoryRequest,readMembers=!desktopGroups,watchEvents=!desktopGroups;
@@ -1946,6 +1948,7 @@ function connect(restore){
             return;
         }
         if(cmd.action==='group-profile')return profiles?.lookup(cmd);
+        if(typing && cmd.action==='group-presence')return typing.watch(cmd);
         if(groupInfo && cmd.action==='group-info'){
             if(cmd.cancel===true)groupInfo.cancel(cmd.request);
             else groupInfo.read(cmd.jid,cmd.token,cmd.request);
@@ -2224,6 +2227,7 @@ function connect(restore){
             files?.clear();
             contacts?.reset();
             presence?.close();
+            typing?.close();
             profiles?.close();
             clearTimeout(offlineTimer);
             pending.length=heldPhone.length=0;

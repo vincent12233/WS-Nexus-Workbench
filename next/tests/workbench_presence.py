@@ -61,7 +61,7 @@ def check(context, home, runtime):
     def settings(enabled):
         button("消息设置", desk).click()
         toggle = modal.get_by_role("switch", name=SWITCH)
-        expect(modal).to_contain_text("仅私聊 · 含正在输入，本账号也会显示在线")
+        expect(modal).to_contain_text("私聊和群聊 · 含正在输入，自己也显示在线")
         if enabled:
             text = modal.locator("#wa-presence")
             assert text.evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height < 24")

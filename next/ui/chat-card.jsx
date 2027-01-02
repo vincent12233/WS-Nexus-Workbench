@@ -112,7 +112,7 @@ export function ChatCard({contact,info}){
   </>
 }
 
-export function RoomCard({page,role,account,id,row}){
+export function RoomCard({page,role,account,id,row,children}){
   const [opened,open]=useState(false)
   const label=page.title||page.name
   const key=JSON.stringify([role,account,id,page.jid,row?.ticket,row?.generation,row?.approval,
@@ -126,7 +126,10 @@ export function RoomCard({page,role,account,id,row}){
     <button type="button" class="chat-portrait" aria-label="群资料" title="查看群资料" onClick={()=>open(true)}>
       <GroupPicture group={page} className="avatar"/>
     </button>
-    <h2 title={label}><button type="button" class="group-title" onClick={()=>open(true)} dir="auto">{label}</button></h2>
+    <div class="room-heading">
+      <h2 title={label}><button type="button" class="group-title" onClick={()=>open(true)} dir="auto">{label}</button></h2>
+      {children}
+    </div>
     {opened&&<Modal title="群资料" side="right" close={()=>open(false)}>
       <GroupInfo key={key} {...{page,role,account,id,row}}/>
     </Modal>}

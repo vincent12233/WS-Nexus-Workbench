@@ -704,6 +704,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="group-info-edit"){ReceiveGroupEdit(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
                 if(kind=="desktop-presence"){ReceivePresence(data);continue;}
+                if(kind=="group-presence"){ReceiveRoomPresence(data);continue;}
                 if(kind=="desktop-name-ready")
                 {
                     string peer=data.Text("phone",24);
@@ -717,7 +718,9 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-ack"){await QueueReceipt(data);continue;}
                 if(!PrivateSocket)
                 {
-                    if(GroupPacket(kind,data))await inbox.Writer.WriteAsync((data.Clone(),false),stop.Token);
+                    if(!GroupPacket(kind,data))continue;
+                    if(kind is "group-text" or "group-media-offer")ArrivedFrom(data);
+                    await inbox.Writer.WriteAsync((data.Clone(),false),stop.Token);
                     continue;
                 }
                 if(kind is "private-sent" or "private-uploaded" or "private-changed" or "private-reacted" or "private-read" or "private-command-error")

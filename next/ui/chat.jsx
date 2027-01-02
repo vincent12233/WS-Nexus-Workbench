@@ -36,7 +36,7 @@ import { fillPhrase } from './phrases.js'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { GroupPicture } from './group-picture.jsx'
 import { ChatCard,RoomCard,useChatCard } from './chat-card.jsx'
-import { PeerPresence } from './chat-presence.jsx'
+import { PeerPresence,RoomPresence } from './chat-presence.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/tabler/check'
 import DoubleCheck from '~icons/tabler/checks'
@@ -4819,7 +4819,9 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     {frame.grip}
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
-      {direct&&role!=='third'&&page?<RoomCard key={readingKey} {...{page,role,account,id,row}}/>:<>
+      {direct&&role!=='third'&&page?<RoomCard key={readingKey} {...{page,role,account,id,row}}>
+        <RoomPresence enabled={active!==false&&row?.peerStatus} {...{role,account}} proof={textProof}/>
+      </RoomCard>:<>
         {role!=='third'&&page?.picture&&<GroupPicture group={page} className=""/>}
         <h2 title={page?.title}>{page?.title||page?.name}</h2>
       </>}<span class="status">{account} · #{id}</span>{frame.control}

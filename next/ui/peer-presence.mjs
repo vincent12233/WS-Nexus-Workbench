@@ -21,3 +21,14 @@ export function presenceLabel(row,now){
   if(row?.state==='unnamed')return '对方状态暂不可用'
   return ''
 }
+
+// Names up to two people, like the phone does. Nobody is guessed: a member
+// without a number is only counted.
+export function roomLabel(row){
+  if(row?.state==='unnamed')return '群成员状态暂不可用'
+  const people=row?.state==='typing'&&Array.isArray(row.people)?row.people:[]
+  if(!people.length)return ''
+  const act=people.every(p=>p.voice)&&people.length===row.total?'正在录音…':'正在输入…'
+  const names=people.map(p=>p.name||p.phone)
+  return (row.total<=2&&names.every(Boolean)?names.join('、')+' ':row.total+' 位成员')+act
+}

@@ -46,6 +46,17 @@ internal static class ConnectionChecks
         var now=DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
         long Seen(string value)=>PeerWatch.SeenAt(System.Text.Json.JsonDocument.Parse("{\"lastSeen\":"+value+"}").RootElement,now);
         Check(Seen("1799999999")==1799999999 && Seen("1800000300")==1800000300,"最后上线时间");
+        var room=new RoomWatch("link","123456789@g.us","token",1);
+        room.Receive("42@lid","+12025550123","composing",0);
+        room.Receive("43@lid","","recording",1000);
+        Check(room.Read(1000).People.SequenceEqual([("+12025550123",false),("",true)]),"群成员输入顺序");
+        room.Receive("12025550123@s.whatsapp.net","+12025550123","composing",2000);
+        Check(room.Read(2000).People.SequenceEqual([("+12025550123",false),("",true)]),"同一成员的两种标识只算一人，顺序不变");
+        room.Arrived("12025550123@s.whatsapp.net");
+        Check(room.Read(2000).People.SequenceEqual([("",true)]),"群消息到达即结束该成员的输入状态");
+        Check(room.Read(1000+limit).People.Length==0,"群成员输入状态自动过期");
+        for(int i=0;i<100;i++)room.Receive(i+"@lid","","composing",3000);
+        Check(room.Read(3000).People.Length==64,"群成员输入状态数量上限");
         foreach(var bad in new[]{"1800000301","0","-1","1.5","\"1799999999\"","null","99999999999999999999"})Check(Seen(bad)==0,"无效的最后上线时间 "+bad);
     }
 

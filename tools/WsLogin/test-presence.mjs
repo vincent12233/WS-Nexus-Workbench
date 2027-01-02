@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {peerPresence} from './presence.mjs';
+import {peerPresence,roomPresence} from './presence.mjs';
 
 const connectionId='current',phone='+12025550123',other='+12025550124';
 const jid=n=>n.slice(1)+'@s.whatsapp.net';
@@ -123,4 +123,77 @@ test('a grant lost while going online is not subscribed, and a closed socket sta
     t.mock.timers.tick(60000);
     assert.equal(packets.length,0);
     assert.deepEqual(sent,['available','unavailable','available']);
+});
+
+const room='123456789@g.us',token='t1';
+function roomFixture(t,patch={}){
+    t.mock.timers.enable({apis:['setTimeout']});
+    const ev=new EventEmitter(),calls=[],packets=[];
+    const mode={active:true,named:true,watch:new Map([[room,token]])};
+    const socket={ev,
+        sendPresenceUpdate:async type=>{calls.push(type);},
+        presenceSubscribe:async id=>{calls.push('subscribe '+id);},
+        signalRepository:{lidMapping:{getPNForLID:async lid=>lid==='42@lid'?jid(phone).replace('@',':0@'):null}},...patch};
+    const helper=roomPresence(socket,{connectionId,emit:(state,data)=>packets.push({state,...data}),active:()=>mode.active,
+        selected:(id,grant)=>mode.watch.get(id)===grant,own:row=>row.phone==='+12025550121' || row.identity==='99@lid',named:()=>mode.named});
+    const ask=(n,id=room,grant=token,watch=true)=>helper.watch({connectionId,request:request(n),jid:id,token:grant,watch});
+    async function update(rows,id=room){
+        ev.emit('presence.update',{id,presences:Object.fromEntries(Object.entries(rows).map(([who,state])=>[who,{lastKnownPresence:state}]))});
+        await tick();
+    }
+    return {mode,helper,ask,update,calls,packets,ev,t};
+}
+
+test('a group reports only members who write, with a verified number where there is one',async t=>{
+    const {ask,update,calls,packets,ev}=roomFixture(t);
+    await update({[jid(phone)]:'composing'});
+    assert.deepEqual([calls,packets],[[],[]]);
+    await ask(1);
+    assert.deepEqual(calls,['available','subscribe '+room]);
+    await update({'42:7@lid':'composing','43@lid':'recording',[jid(other)]:'available'});
+    const base={state:'group-presence',connectionId,request:request(1),jid:room,token,result:'ok'};
+    assert.deepEqual(packets.splice(0),[{...base,identity:'42@lid',phone,typing:'composing'},
+        {...base,identity:'43@lid',phone:'',typing:'recording'},{...base,identity:jid(other),phone:other,typing:''}]);
+    // Own devices, the group's online count, other groups and damaged rows stay out.
+    await update({[jid('+12025550121')]:'composing','99@lid':'composing',[room]:'available','nobody':'composing'});
+    await update({[jid(phone)]:'composing'},'987654321@g.us');
+    await update({[jid(phone)]:'typing'});
+    ev.emit('presence.update',{id:room});await tick();
+    assert.equal(packets.length,0);
+});
+
+test('a slow number lookup cannot let an earlier signal arrive last or outlive its group',async t=>{
+    let gate=Promise.withResolvers();
+    const {ask,update,mode,calls,packets}=roomFixture(t,{signalRepository:{lidMapping:{getPNForLID:async()=>{await gate.promise;return null;}}}});
+    await ask(1);
+    await update({'42@lid':'composing'});
+    await update({'42@lid':'available'});
+    gate.resolve();await tick();
+    assert.deepEqual(packets.splice(0).map(p=>p.typing),['composing','']);
+    gate=Promise.withResolvers();
+    await update({'42@lid':'composing'});
+    mode.watch.clear();
+    gate.resolve();await tick();
+    assert.equal(packets.length,0);
+    t.mock.timers.tick(3000);
+    assert.equal(calls.at(-1),'unavailable');
+});
+
+test('a group outside the current watch, an unnamed account and foreign requests never go online',async t=>{
+    const {ask,mode,helper,calls,packets}=roomFixture(t);
+    await ask(1,'987654321@g.us');
+    await ask(1,room,'old');
+    await ask(1,room,'');
+    await ask(1,jid(phone));
+    await helper.watch({connectionId:'old',request:request(1),jid:room,token,watch:true});
+    mode.named=false;await ask(1);mode.named=true;
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(packets.map(p=>p.result),['unnamed']);
+    await ask(2);
+    await ask(1,room,token,false);
+    t.mock.timers.tick(60000);
+    assert.ok(!calls.includes('unavailable'));
+    await ask(2,room,token,false);
+    t.mock.timers.tick(3000);
+    assert.equal(calls.at(-1),'unavailable');
 });

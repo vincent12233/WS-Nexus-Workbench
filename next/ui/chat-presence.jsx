@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'preact/hooks'
 import {call} from './api.js'
 import {cardKey} from './chat-card.jsx'
-import {presenceLabel} from './peer-presence.mjs'
+import {presenceLabel,roomLabel} from './peer-presence.mjs'
 
 // Reading a contact's state shows this account as online, so only the chat the
 // person is looking at asks for it. The core drops a request that is not renewed.
@@ -22,16 +22,12 @@ function useInFront(){
   return front
 }
 
-export function PeerPresence({device,contact}){
-  const front=useInFront()
-  const key=device?.peerStatus&&front?cardKey(device,contact):''
+// The key names the exact conversation and approval. Its request ends with it.
+function usePresence(key,args){
   const [seen,show]=useState(null)
   useEffect(()=>{
     if(!key)return
     let live=true,request='',timer
-    const args={account:contact.account,role:contact.role,generation:contact.generation,phone:contact.phone,
-      threadId:contact.threadId||0,customerId:contact.threadId?contact.id:0,
-      connection:device.ticket,approval:device.approval}
     const release=()=>{if(request)call('workbench.presence',{request,cancel:true}).catch(()=>{})}
     function cancel(){
       if(!live)return
@@ -46,7 +42,7 @@ export function PeerPresence({device,contact}){
         const row=await call('workbench.presence',args)
         request=row.request
         if(!live)return release()
-        show({key,state:row.state,lastSeen:row.lastSeen})
+        show({...row,key})
       }catch{
         if(!live)return
         show(null)
@@ -58,9 +54,27 @@ export function PeerPresence({device,contact}){
     timer=setTimeout(poll,350)
     return ()=>{window.removeEventListener('nexus-lock',cancel);cancel()}
   },[key])
-  const row=key&&seen?.key===key?seen:null
-  const label=presenceLabel(row)
+  return key&&seen?.key===key?seen:null
+}
+
+function Presence({row,label}){
   if(!label)return null
   return <span class="chat-presence" data-state={row.state}
     title={row.state==='unnamed'?'本账号的显示名尚未同步，无法读取对方状态。':label}>{label}</span>
+}
+
+export function PeerPresence({device,contact}){
+  const front=useInFront()
+  const key=device?.peerStatus&&front?cardKey(device,contact):''
+  const row=usePresence(key,key&&{account:contact.account,role:contact.role,generation:contact.generation,phone:contact.phone,
+    threadId:contact.threadId||0,customerId:contact.threadId?contact.id:0,connection:device.ticket,approval:device.approval})
+  return <Presence row={row} label={presenceLabel(row)}/>
+}
+
+// The proof is the one that a reply in this group needs. It is gone once the group is no longer received.
+export function RoomPresence({enabled,role,account,proof}){
+  const front=useInFront()
+  const args=enabled&&front&&proof?{role,account,...proof}:null
+  const row=usePresence(args?JSON.stringify(args):'',args)
+  return <Presence row={row} label={roomLabel(row)}/>
 }
