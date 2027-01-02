@@ -2753,7 +2753,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
   </>
 }
 
-function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct,enterSends}) {
+function WaitingThread({positions,item:{role='assistant',account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo,direct,enterSends,quotes}) {
   const frame=useChatWindow()
   const online=!demo&&!trial&&connections.rows.find(r=>r.role===role&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
@@ -2817,6 +2817,13 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   const canReply=(thirdText||localRead)&&(page.composer.canReplyText||page.composer.canReplyFile)&&
     page.latestPendingId>0&&page.replyHead>0&&!page.directoryOnly
   const sending=transfers.pending.some(t=>t.account===account&&t.phone===phone&&!t.threadId&&(!direct||t.role===role))
+  const canPass=direct&&!demo&&!trial&&!linked&&!!page?.composer?.canSend&&!page.deleted
+  const [forwarding,setForwarding]=useState(null)
+  // Messages picked to be forwarded together. They stay picked while older pages are opened.
+  const [picks,setPicks]=useState(null)
+  const passable=row=>({...row,text:row.body,time:row.stamp})
+  const chosen=picks&&picks.map(m=>{const row=page?.rows?.find(x=>x.id===m.id);return row?passable(row):m}).filter(m=>m.canForward).sort(byTime)
+  useEffect(()=>{if(page&&!page.loading&&!canPass){setForwarding(null);setPicks(null)}},[page,canPass])
   const [review,setReview]=useState(null)
   const filing=useRef(null)
   const source=direct&&role==='assistant'&&active&&latest&&!linked&&!preview&&!sending&&
@@ -2931,6 +2938,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         find={day=>call('assistant.pending',{account,phone,day,through:boundary.current})}/>
     </div>}
     {!!page?.unread&&latest&&!!(device?.autoRead||device?.phoneRead)&&<ReadingGuide pane={scroller}/>}
+    {picks&&canPass&&<ForwardSelection items={chosen} ready forward={()=>setForwarding(chosen)} cancel={()=>setPicks(null)}/>}
     <div class="messages" ref={scroller} inert={!!page?.loading} aria-busy={!!page?.loading}>
       {page?.total>offset+pendingSize&&<button class="link older" onClick={()=>move(pendingSize)}>更早的消息</button>}
       {page?.rows?.map((row,index)=>{
@@ -2941,12 +2949,15 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         const time=<time title={row.stamp}>{direct?row.stamp.slice(11,16):(row.outgoing?'我':'对方')+' · '+row.stamp}
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
           {!direct&&quotable&&<button class="link" onClick={quoteRow}>引用回复</button>}</time>
-        const media=direct&&bubbleMedia(row)
+        const media=direct&&bubbleMedia(row),forward=canPass&&row.canForward,checked=!!chosen?.some(x=>x.id===row.id)
         return <>{direct&&day!==page.rows[index-1]?.stamp.slice(0,10)&&<div class="date-rule">{dayLabel(day)}</div>}
-          <div key={row.id} data-live-id={row.id} data-outgoing={row.outgoing} data-unread-live={!!row.unread} class={'message'+(row.outgoing?' outgoing':'')}>
+          <div key={row.id} data-live-id={row.id} data-outgoing={row.outgoing} data-unread-live={!!row.unread} class={'message'+(row.outgoing?' outgoing':'')+(checked?' checked':'')}>
             {!direct&&author}
-            {direct&&quotable&&<span class="direct-actions">
-              <button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={quoteRow}><Undo/></button>
+            {picks?forward&&<input type="checkbox" aria-label="选择消息" checked={checked}
+              onChange={e=>setPicks(e.currentTarget.checked?[...chosen,passable(row)]:chosen.filter(x=>x.id!==row.id))}/>:
+            direct&&(quotable||forward)&&<span class="direct-actions">
+              {forward&&<button type="button" class="icon" title="转发" aria-label="转发" onClick={()=>setForwarding([passable(row)])}><ArrowUpRight/></button>}
+              {quotable&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" onClick={quoteRow}><Undo/></button>}
             </span>}
             <div class={direct?'direct-bubble':null}>{direct&&author}
               {row.reply&&<ReplyQuote reply={row.reply} name={phone}
@@ -2996,6 +3007,9 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         </div>
       </div>
     </Modal>}
+    {forwarding&&canPass&&<PrivateForward items={forwarding} {...{role,account,notify,openChat}} store={quotes} close={()=>setForwarding(null)} done={()=>setPicks(null)}
+      from={{role,account,phone,generation:page.composer.generation,waiting:true}}
+      more={!picks&&(()=>{setPicks(forwarding);setForwarding(null)})}/>}
     {preview&&<Modal title={preview.filename} close={()=>setPreview(null)}>
       <Attachment waiting={{account,phone}} id={preview.id}/>
     </Modal>}
@@ -3668,7 +3682,7 @@ function ChatInbox(props) {
     {picker}{bookModal}{unifiedList||<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} key={role} role={role} accounts={privateAccounts} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{requested.current=null;setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>}
-    {unlinked&&unlinked.role===role&&!paused?<WaitingThread enterSends={options.enterSends===true} positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&unlinked.role===role&&!paused?<WaitingThread quotes={quotes} enterSends={options.enterSends===true} positions={positions} active={active&&!drawer&&!login&&!choose&&!book} direct={props.direct} key={props.direct?JSON.stringify([role,unlinked.account,unlinked.phone,unlinked.directoryGeneration]):unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
       current&&!paused ? <Thread positions={positions} {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator||!!connecting||!!syncOpen||!!login} drawer={drawer} key={props.direct?JSON.stringify([role,current.account,current.threadId,current.id,current.phone]):current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
@@ -3940,6 +3954,54 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
+// Copy messages into the empty drafts of filed conversations on the same account. Nothing is sent here.
+// from names the conversation they come from. One that is not filed yet has no threadId.
+function PrivateForward({items,from,role,account,threadId,store,more,done,notify,openChat,close}){
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  // Null until the operator asks for several conversations. Otherwise one click is enough.
+  const [several,setSeveral]=useState(null)
+  const label=privateLabel(role),single=items.length===1
+  const target=c=>({target:c.threadId,id:c.threadId,name:c.name,contact:c})
+  async function forward(targets){
+    if(busy)return
+    setBusy(true);setError('')
+    try{
+      const [first,...rest]=items.map(m=>forwardItem(from,m))
+      const result=await forwardEach(store,role+'/'+account,targets,async({target,contact:to})=>{
+        await call('workbench.forward',{...from,...first.message,
+          target:{threadId:to.threadId,customerId:to.id,version:to.version,phone:to.phone}})
+        queueForwards(store,target,rest)
+      })
+      done();close()
+      forwardNotice(result,rest.length,notify)
+      openChat(result.first.id,true)
+    }catch(e){setError(e.message)}
+    finally{setBusy(false)}
+  }
+  function pick(c){
+    if(!several)return forward([target(c)])
+    setError('')
+    try{setSeveral(toggleTarget(several,target(c)))}catch(e){setError(e.message)}
+  }
+  return <Modal title="转发消息" close={()=>{if(!busy)close()}}>
+    <div class="as-form chat-actions">
+      <ForwardItems items={items}/>
+      {(more||!several)&&<div class="forward-options">
+        {more&&<button class="link forward-more" disabled={busy} onClick={more}><List/>再选几条一起转发</button>}
+        {!several&&<button class="link forward-more" disabled={busy} onClick={()=>setSeveral([])}><Users/>转发给多个会话</button>}
+      </div>}
+      <small>{several?'最多选择'+label+' '+account+' 的 '+targetLimit+' 个会话。'+(single?'内容':'第 1 条')+'会写入各自的空白草稿，再逐个打开核对发送。':
+        '选择'+label+' '+account+(threadId?' 的另一个会话。':' 的已建档会话。')+(single?'内容会写入空白草稿并打开该会话，核对后再发送。':
+        '共 '+items.length+' 条，逐条发送。第 1 条写入空白草稿并打开该会话，发出后自动放入下一条，每条都要核对。')}</small>
+      <ChatSearch forward role={role} account={account} anyUnread attachment threadId={threadId} targets={several?.map(t=>t.target)} pick={pick}/>
+      {several&&<ForwardTargets targets={several} busy={busy} submit={()=>forward(several)}
+        remove={t=>{setError('');setSeveral(several.filter(x=>x!==t))}}/>}
+      {error&&<p role="alert">{error}</p>}
+    </div>
+  </Modal>
+}
+
 function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names,store}) {
   const {threadId,account,id:customerId,role='assistant'}=contact
   const label=privateLabel(role)
@@ -3955,7 +4017,8 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const toolsPane=useRef()
-  useLayoutEffect(()=>movableTools(toolsPane.current),[])
+  // Forwarding opens a window of its own, without this pane.
+  useLayoutEffect(()=>toolsPane.current?movableTools(toolsPane.current):undefined,[])
   const message=items.length===1?items[0]:null
   const body=items.filter(m=>!m.filename).map(m=>m.text).join('\n')
   const ids=items.map(m=>m.id)
@@ -4025,29 +4088,6 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
       await afterChange(null,'metadata')
     })
   }
-  // Null until the operator asks for several conversations. Otherwise one click is enough.
-  const [several,setSeveral]=useState(null)
-  const forwardTarget=c=>({target:c.threadId,id:c.threadId,name:c.name,contact:c})
-  function forwardTo(targets){
-    run(async()=>{
-      setError('')
-      const from={role,account,generation,threadId,customerId,phone:contact.phone}
-      const [first,...rest]=items.map(m=>forwardItem(from,m))
-      const result=await forwardEach(store,role+'/'+account,targets,async({target,contact:to})=>{
-        await call('workbench.forward',{...from,...first.message,
-          target:{threadId:to.threadId,customerId:to.id,version:to.version,phone:to.phone}})
-        queueForwards(store,target,rest)
-      })
-      setMulti([]);close()
-      forwardNotice(result,rest.length,notify)
-      openChat(result.first.id,true)
-    })
-  }
-  function pickTarget(c){
-    if(!several)return forwardTo([forwardTarget(c)])
-    setError('')
-    try{setSeveral(toggleTarget(several,forwardTarget(c)))}catch(e){setError(e.message)}
-  }
   // A search result is not on the page yet, so open it there first.
   function selectMore(){
     if(!tool.items)return locate(message.id,true)
@@ -4094,10 +4134,12 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
   const actionLabel=seen?'回传已读':reacting?(preview.text?'在线回应':'移除回应'):editing?'在线编辑':'在线撤回'
   const changing=['onlineEdit','confirmChange','verifyChange','changeResult'].includes(tab)
   const expired=tab==='confirmChange'&&review.sendTicket!==sendTicket
-  const heading={forwardTo:'转发消息',onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
-  return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!(changing||tab==='forwardTo')||!busy)close()}} wide={tab==='history'}>
+  const heading={onlineEdit:'在线编辑',confirmChange:editing?'核对修改':actionLabel,verifyChange:'核对上次变更',changeResult:'变更结果'}
+  if(tab==='forwardTo')return <PrivateForward {...{items,role,account,threadId,store,notify,openChat,close}} more={message&&selectMore}
+    from={{role,account,generation,threadId,customerId,phone:contact.phone}} done={()=>setMulti([])}/>
+  return <Modal title={heading[tab]||contact.name+' · '+label+' '+account} close={()=>{if(!changing||!busy)close()}} wide={tab==='history'}>
     <div class="as-form chat-actions" ref={toolsPane}>
-      {tab==='forwardTo'?null:readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
+      {readOnly?<small>{directRead&&remote?'可回应、引用、复制或查找历史。自己发出的文字可限时编辑和撤回。':quote?'可查找历史、复制消息或引用回复。':'会话只读，可查找历史和复制消息。'}</small>:['home','history','phrases','status','lists','export'].includes(tab)&&<div class="chat-tool-nav">
         {Object.entries({home:'常用工具',history:'查找历史',phrases:'常用语和附件',status:third?'接收状态':'接收与翻译状态'}).map(([key,label])=>
           <button key={key} class="link" aria-pressed={key===tab} onClick={()=>show(key)}>{label}</button>)}
       </div>}
@@ -4230,19 +4272,6 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
             cleared?<small>所选消息已清理，请重新选择。</small>:
             access&&!remote?.pending&&<button class="attention" onClick={()=>show('delete')}>本机删除</button>}
         </div>}
-      </>}
-      {tab==='forwardTo'&&!!items.length&&<>
-        <ForwardItems items={items}/>
-        {(message||!several)&&<div class="forward-options">
-          {message&&<button class="link forward-more" disabled={busy} onClick={selectMore}><List/>再选几条一起转发</button>}
-          {!several&&<button class="link forward-more" disabled={busy} onClick={()=>setSeveral([])}><Users/>转发给多个会话</button>}
-        </div>}
-        <small>{several?'最多选择'+label+' '+account+' 的 '+targetLimit+' 个会话。'+(message?'内容':'第 1 条')+'会写入各自的空白草稿，再逐个打开核对发送。':
-          '选择'+label+' '+account+' 的另一个会话。'+(message?'内容会写入空白草稿并打开该会话，核对后再发送。':
-          '共 '+items.length+' 条，逐条发送。第 1 条写入空白草稿并打开该会话，发出后自动放入下一条，每条都要核对。')}</small>
-        <ChatSearch forward role={role} account={account} anyUnread attachment threadId={threadId} targets={several?.map(t=>t.target)} pick={pickTarget}/>
-        {several&&<ForwardTargets targets={several} busy={busy} submit={()=>forwardTo(several)}
-          remove={t=>{setError('');setSeveral(several.filter(x=>x!==t))}}/>}
       </>}
       {tab==='forwardFile'&&<>
         <div class="as-preview">附件 · {message.filename}</div>

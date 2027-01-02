@@ -12,28 +12,40 @@ public static partial class Workspace
         string role=Text(args,"role",20),account=Text(args,"account",30);
         if(role is not ("assistant" or "third") || !args.TryGetProperty("target",out var to) || to.ValueKind!=JsonValueKind.Object ||
             args.EnumerateObject().Any(p=>p.Name is not ("role" or "account" or "generation" or "threadId" or "customerId" or
-                "phone" or "messageId" or "expectedText" or "expectedName" or "target")))
+                "phone" or "messageId" or "expectedText" or "expectedName" or "waiting" or "target")))
             throw new ArgumentException("请重新选择要转发的消息和会话。");
         using var tx=db.BeginTransaction();
         var sql=new ModuleDb(db,tx);
+        bool waiting=Flag(args,"waiting");
         int thread=Number(args,"threadId"),target=Number(to,"threadId"),id=Number(args,"messageId");
         string peer=Text(to,"phone",24);
         // The account, role and generation come from the source alone, so a target can never belong to another sender.
         var recipient=JsonSerializer.SerializeToElement(new {role,account,generation=Number(args,"generation",-1),
             threadId=target,customerId=Number(to,"customerId")});
-        if(target==thread || !DirectFileOwner(sql,args,Text(args,"phone",24)) || !DirectFileOwner(sql,recipient,peer))throw Changed();
-        RequireIdentity(sql,args);
-        RequireWritable(sql,thread);
+        string phone=Text(args,"phone",24);
+        // An unfiled chat has no thread yet. Its number must still be unmatched and within this account's approved scope.
+        bool owned=waiting?thread==0 && Number(args,"customerId")==0 && WaitingRecipient(sql,account,phone,Number(args,"generation",-1),media:false):
+            target!=thread && DirectFileOwner(sql,args,phone);
+        if(!owned || !DirectFileOwner(sql,recipient,peer))throw Changed();
+        if(!waiting)
+        {
+            RequireIdentity(sql,args);
+            RequireWritable(sql,thread);
+        }
         RequireWritable(sql,target);
         if(role=="third")RequireThirdRecipient(sql,recipient,peer);
 
         // Recalled, cleared and limited messages have no text or file of their own to pass on.
-        var source=sql.Rows("""
+        var source=sql.Rows(waiting?"""
+            SELECT p.body,coalesce(f.filename,''),f.attachment FROM as_pending p LEFT JOIN wa_waiting_media f ON f.pending=p.id
+            WHERE p.id=$p0 AND p.account=$p1 AND p.phone=$p2 AND p.message IS NULL
+              AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1))
+            """:"""
             SELECT m.body,coalesce(a.filename,''),a.attachment FROM ws_message m LEFT JOIN as_meta a ON a.message=m.id
             WHERE m.id=$p0 AND m.thread=$p1 AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
               AND NOT EXISTS(SELECT 1 FROM as_pending p JOIN wa_change v ON v.pending=p.id
                   WHERE p.message=m.id AND (v.kind='revoke' OR v.preserved=1))
-            """,r=>(body:r.GetString(0),name:r.GetString(1),bytes:r.IsDBNull(2)?null:(byte[])r[2]),id,thread).SingleOrDefault();
+            """,r=>(body:r.GetString(0),name:r.GetString(1),bytes:r.IsDBNull(2)?null:(byte[])r[2]),[id,..waiting?new object[]{account,phone}:[thread]]).SingleOrDefault();
         if(source.body==null || source.body!=Text(args,"expectedText",16000,multiline:true) || source.name!=Text(args,"expectedName",160) ||
             DeviceImport.PrivacyNotice(source.body))
             throw new InvalidOperationException("原消息已变化或不能转发，请重新选择。");

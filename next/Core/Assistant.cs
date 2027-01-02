@@ -950,6 +950,8 @@ public static partial class Assistant
                 generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(6)),
+                canForward=r.GetBoolean(16)&&!r.GetBoolean(12)&&r.GetInt32(8)==0&&!DeviceImport.PrivacyNotice(r.GetString(6))&&
+                    (r.GetString(15)!=""||r.GetString(6).Trim()!=""),
                 canQuote=r.GetBoolean(16)&&r.GetString(15)==""&&!DeviceImport.PrivacyNotice(r.GetString(6))&&r.GetString(3).StartsWith("wa:",StringComparison.Ordinal)&&
                     DirectClient.ReferenceKey(r.GetString(3),r.GetString(2),r.GetBoolean(5))!=null},
             [..values,args.Int("offset")]);
