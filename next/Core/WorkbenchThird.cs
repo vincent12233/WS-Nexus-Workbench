@@ -105,22 +105,25 @@ internal sealed partial class DeviceImport
             if(!job.ThirdOnline)throw Changed();
             bool canSend=!restart && job.ThirdGranted && job.Sending==null;
             return new("direct",DirectClient.Primary,canSend?[]:[restart?DirectWorkbench.Restart:NeedThird],
-                CanReceive:true,CanSend:canSend,CanQuote:canSend);
+                CanReceive:true,CanSend:canSend,CanQuote:canSend,
+                CanSendFiles:canSend && job.PrivateFilesGranted && Assistant.CanReceiveMedia(new ModuleDb(db),account,peer));
         }
         catch(InvalidOperationException e){return new("direct","",[e.Message]);}
     }
 
     internal object WorkbenchThird(SqliteConnection db,string action,JsonElement args)
     {
-        if(args.Flag("sendFiles") || args.Flag("autoRead") || args.Flag("remove") ||
-            args.Int("quoteId")!=0 && action is not ("send.prepare" or "send.start" or "send.resolve") ||
-            args.Text("expectedFile",32)!="" || args.EnumerateObject().Any(p=>p.Name is "outgoingText" or "file" or
-                "filename" or "data" or "change" or "quote" or "jid") ||
+        bool grant=action=="device.enableSend",check=action=="send.available",files=args.Flag("sendFiles");
+        bool submit=action is "send.prepare" or "send.start" or "send.resolve";
+        bool attach=args.TryGetProperty("file",out _);
+        if(files && !grant || args.Flag("autoRead") || (attach || args.Flag("remove")) && action!="assistant.waitingDraft" ||
+            args.Int("quoteId")!=0 && !submit ||
+            args.Text("expectedFile",32)!="" && !submit && action is not ("workspace.draft" or "assistant.waitingDraft") ||
+            args.EnumerateObject().Any(p=>p.Name is "outgoingText" or "filename" or "data" or "change" or "quote" or "jid") ||
             args.TryGetProperty("readTicket",out _) && (action is not ("workspace.read" or "assistant.waitingRead") || args.Int("readRevision")<=0))
-            throw new InvalidOperationException("三方私聊目前仅支持手动回复文字和引用。");
-        if(action is "workspace.draft" or "workspace.read" or "assistant.waitingDraft" or "assistant.waitingRead")
+            throw new InvalidOperationException("三方私聊仅支持手动回复文字、引用和已授权的附件。");
+        if(action is "workspace.draft" or "workspace.read" or "assistant.waitingRead" || action=="assistant.waitingDraft" && !attach)
             return Workspace.PrivateLocal(db,action,args,this);
-        bool grant=action=="device.enableSend",check=action=="send.available";
         string account=args.Text("account",30),peer=args.Text(grant||check?"peer":"phone",24);
         try
         {
@@ -131,7 +134,8 @@ internal sealed partial class DeviceImport
                 var sql=new ModuleDb(db);
                 if(args.Flag("waiting"))Workspace.RequireWaitingRecipient(sql,args,peer);
                 else Workspace.RequireThirdRecipient(sql,args,peer);
-                job.GrantThird(sql,args);
+                if(files && !Assistant.CanReceiveMedia(sql,account,peer))throw new InvalidOperationException(NeedFiles);
+                job.GrantThird(sql,args,files);
                 approvedConnection=null;
                 revision++;
                 return job.Progress();
@@ -149,9 +153,27 @@ internal sealed partial class DeviceImport
             }
             if(args.Text("connection",40)!=job.Ticket || args.Int("approval",-1)!=job.ApprovalVersion ||
                 args.Text("expectedSender",24)!=job.Phone)throw Changed();
+            if(attach)
+            {
+                if(!job.PrivateFilesGranted || !Assistant.CanReceiveMedia(new ModuleDb(db),account,peer))
+                    throw new InvalidOperationException(NeedFiles);
+                return Workspace.PrivateLocal(db,action,args);
+            }
             return WorkbenchSend(db,action,args);
         }
         catch(InvalidOperationException e) when(check){return new {available=false,phone="",reason=e.Message};}
+    }
+
+    // A reaction, edit or recall needs the same live grant and recipient proof as a
+    // reply. An unmatched number has no conversation to prove, so it stays read-only.
+    internal object WorkbenchThirdChange(SqliteConnection db,string action,JsonElement args)
+    {
+        if(args.Flag("waiting") || args.Text("change",20)=="read")throw new InvalidOperationException(DirectWorkbench.Restricted);
+        string peer=args.Text("phone",24);
+        var job=Online(db,args.Text("account",30),"third",peer,true);
+        if(!job.ThirdGranted)throw new InvalidOperationException(NeedThird);
+        Workspace.RequireThirdRecipient(new ModuleDb(db),args,peer);
+        return WorkbenchSend(db,action,args);
     }
 
     sealed partial class Job
@@ -163,16 +185,19 @@ internal sealed partial class DeviceImport
         internal bool ThirdOnline=>Role=="third" && PrivateOnline;
         internal bool ThirdGranted=>send && ThirdOnline && thirdGrant==(Ticket,ApprovalVersion,direct!.Connection,Phone);
 
-        internal void GrantThird(ModuleDb sql,JsonElement args)
+        // Files are a separate choice of the same grant. It can also be added later.
+        internal void GrantThird(ModuleDb sql,JsonElement args,bool files)
         {
             Validate(sql);
-            if(!ThirdOnline || ThirdGranted || Sending!=null || !args.Flag("confirm") || args.Text("ticket",40)!=Ticket ||
+            if(files && !CanGrantFiles)throw new InvalidOperationException(NeedFiles);
+            if(!ThirdOnline || (files?PrivateFilesGranted:ThirdGranted) || Sending!=null || !args.Flag("confirm") || args.Text("ticket",40)!=Ticket ||
                 args.Text("phone",24)!=Phone || args.Int("generation",-1)!=access.Generation ||
                 args.Int("approval",-1)!=ApprovalVersion)throw Changed();
             var grant=(Ticket,ApprovalVersion,direct!.Connection,Phone);
-            sql.Log("授权逐条发送文字","三方 "+Account+" · 当前在线连接");
+            sql.Log(files?"授权逐条发送文字和附件":"授权逐条发送文字","三方 "+Account+" · 当前在线连接");
             AllowSending();
             thirdGrant=grant;
+            if(files)privateFiles=grant;
         }
     }
 }

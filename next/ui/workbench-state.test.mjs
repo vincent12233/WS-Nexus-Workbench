@@ -74,7 +74,7 @@ test('third-party senders are isolated by role, binding and exact waiting peer',
     assert.equal(activeSender({...waiting,target},device),false)
 })
 
-test('third-party waiting previews never become linked, quoted, translated or attachment sends',()=>{
+test('third-party previews match their own recipient, quote and attachment, and never a translation',()=>{
   const input={role:'third',account:'T',phone:proof.phone,generation:2,waiting:true,latestPendingId:55,replyHead:54,
     connection:'session',approval:3,expectedDraft:' OK ',expectedFile:''}
   const display={...preview,account:'T',role:'third',threadId:0,text:'OK'}
@@ -89,6 +89,12 @@ test('third-party waiting previews never become linked, quoted, translated or at
     assert.throws(()=>checkPreview(input,{...display,...change},sender.phone))
   assert.throws(()=>checkPreview(input,display,sender.phone,true))
   assert.doesNotThrow(()=>checkPreview(input,{...display,unconfirmedAt:'recent'},sender.phone,true))
+  assert.doesNotThrow(()=>checkPreview({...input,quoteId:8},{...display,quote:{text:'hi'}},sender.phone))
+  const file={token:'a'.repeat(32),filename:'test.pdf',size:20}
+  const attached={...display,fileToken:file.token,filename:file.filename,size:20}
+  assert.doesNotThrow(()=>checkPreview({...input,expectedFile:file.token},attached,sender.phone,false,file))
+  for(const change of [{fileToken:'b'.repeat(32)},{size:21},{quote:{text:'hi'}}])
+    assert.throws(()=>checkPreview({...input,expectedFile:file.token},{...attached,...change},sender.phone,false,file))
 })
 
 test('an unready or invalid choice never falls back to the original draft',()=>{

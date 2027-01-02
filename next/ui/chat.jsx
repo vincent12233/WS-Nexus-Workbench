@@ -1400,14 +1400,12 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const rebound=direct&&!!history&&(binding.current!==history.generation||
     device?.generation!=null&&device.generation!==binding.current)
   const unbound=direct&&!!history&&!history.readOnly&&!generation
-  const restricted=direct&&!demo&&(role!=='assistant'&&!thirdText||rebound||unbound||thirdText&&(!directSender||!!drafts.file))
+  const restricted=direct&&!demo&&(role!=='assistant'&&!thirdText||rebound||unbound||thirdText&&!directSender)
   const waiting = !history || busy || history.readOnly || restricted
   const backfill=useDeviceHistory(device,{...identity,phone:contact.phone,version},contact.name,load)
   const pause=device?.phase==='reconnecting'?'正在重连':device?.archiveWaiting?'核对接收范围':''
   const connection=pause||(!device?'未连接':device.recovering?'正在补收':!direct&&device.autoRead?'已连接 · 自动回传已读':device.send?'已连接 · 可发送':'已连接 · 仅接收')
   const sendTicket=device?.send&&!pause?device.ticket+'/'+device.approval:''
-  // The third-party channel has no edit, revoke or reaction path.
-  const changeTicket=direct&&contact.role==='third'?'':sendTicket
   // The open thread can refresh before its inbox row. Require both to show the same recipient context.
   const canReview=!waiting&&!drafts.notice&&!failure&&!history.anchor&&!excerpt&&contact.lastId===last&&!unread&&!!contact.phone
   const replying=incoming===null
@@ -1418,11 +1416,11 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const [awaitingGrant,waitForGrant]=useState(null)
   const grantReady=awaitingGrant&&device?.ticket===awaitingGrant.ticket&&device.send&&(!awaitingGrant.files||device.sendFiles)
   const directReady=directSender&&active!==false&&(!awaitingGrant||grantReady)&&!drawer&&!panel&&!transfer
-  const fileGrant=!thirdText&&directReady&&device.media&&device.send&&device.sendFiles
+  const fileGrant=directReady&&device.media&&device.send&&device.sendFiles
   const fileDraft=direct&&drafts.file
   const directText=directSender&&!fileDraft&&!reconciling&&!history?.deliveryWarning
   const fileScope=direct?{role,generation,phone:contact.phone}:null
-  const canSelect=!thirdText&&directReady&&canReview&&!tool&&!fileOpen&&!drafts.file&&!quoted&&!reconciling
+  const canSelect=directReady&&canReview&&!tool&&!fileOpen&&!drafts.file&&!quoted&&!reconciling
   const canAttach=direct?canSelect&&fileGrant:!backupDevice(device)&&replying&&canReview&&!drafts.file&&!quoted
   const canRemove=!history?.readOnly&&!restricted&&!reconciling&&!waiting&&!drafts.notice&&
     (!direct||active!==false&&!failure&&!newer&&!unread&&!history?.anchor&&!excerpt)
@@ -1875,7 +1873,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   function enableReplies(files){
     run(async()=>{
       if(direct&&(!directReady||!canReview||tool.epoch!==sendEpoch.current||
-          tool.upgrade!==!!device.send||files&&(!device.media||thirdText)||tool.requireFiles&&!files)){
+          tool.upgrade!==!!device.send||files&&!device.media||tool.requireFiles&&!files)){
         setTool(null)
         throw Error('接收账号或会话已变化，请重新开启回复。')
       }
@@ -2063,7 +2061,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     placeholder={fileDraft?'添加说明（可选，仅发送原文）':direct?'输入消息':replying?'以'+privateLabel(contact.role)+' '+contact.account+' 回复…':'记录客户来信原文…'}
     value={incoming ?? draft} disabled={!history} readOnly={busy||reconciling||reloadDraft.current}
     onInput={e=>type(e.currentTarget.value)} onBlur={flush}
-    onPaste={trial||thirdText?null:pasteFiles(stageFiles)}
+    onPaste={trial?null:pasteFiles(stageFiles)}
     style={{height:options.composeHeight?options.composeHeight+'px':null}}
     onPointerDown={e=>resizeStart.current=e.currentTarget.offsetHeight}
     onPointerUp={e=>{if(e.currentTarget.offsetHeight!==resizeStart.current)configure({composeHeight:e.currentTarget.offsetHeight})}}
@@ -2128,7 +2126,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 quote={direct&&!multi.length&&message.canQuote&&quote}
                 locate={id=>showMessage(scroller.current,id)||load(id)}
                 notify={notify} task={tasks[message.id]} translate={!direct&&!waiting&&!multi.length&&!message.filename&&message.text?()=>openTranslation(message):null}
-                react={direct&&changeTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
+                react={direct&&sendTicket&&!multi.length&&!waiting&&(message.canQuote||message.filename)&&message.change!=='revoke'?
                   emoji=>setTool({items:[message],react:emoji}):null}
                 menu={()=>setTool({items:[message]})} checked={selectedIds.includes(message.id)} multi={!!multi.length}
                 toggle={()=>setMulti(selectedIds.includes(message.id)?selectedIds.filter(id=>id!==message.id):[...selectedIds,message.id])}
@@ -2177,7 +2175,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       {history?.readOnly||restricted ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history?.deleted}
         reason={rebound?'发件账号绑定已改变，请复制保留文字并重新打开会话。':
           unbound?'尚未登记'+privateLabel(role)+'账号绑定，当前只可查看历史。':
-          thirdText&&!history?.readOnly?(drafts.file?'三方私聊仅支持文字回复，无法发送含附件的草稿。':'请连接此会话的三方账号后回复文字。'):null}/> : <form class="compose" onSubmit={send} data-direct={direct?'':null}>
+          thirdText&&!history?.readOnly?'请连接此会话的三方账号后回复。':null}/> : <form class="compose" onSubmit={send} data-direct={direct?'':null}>
         {direct?<SendRoute from={privateLabel(role)+' '+contact.account+(device?.phone?' · '+device.phone:'')} to={contact.name+' · '+(contact.phone||'尚无号码')}/>:
           online&&device?.send&&<SendRoute from={privateLabel(contact.role)+' '+contact.account} to={contact.name+' · '+contact.phone}/>}
         {local.statusLine(send)}
@@ -2221,7 +2219,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
             disabled={!canReview} title={contact.phone?'阅读最新消息后，可复制文字或导出附件':'请先补充客户号码'} onClick={handoff}>复制或导出</button>}
         </div>}
         <footer class="chat-reply-actions">
-          {directSender&&!thirdText&&replying&&!quoted&&!fileDraft&&!reconciling&&<>
+          {directSender&&replying&&!quoted&&!fileDraft&&!reconciling&&<>
             {fileGrant&&<>
               <input type="file" hidden ref={picker} accept={fileTypes} aria-label="选择草稿附件" onChange={pickedAttachment}/>
               <input type="file" hidden ref={imagePicker} accept=".png,.jpg,.jpeg,.webp" aria-label="选择草稿图片" onChange={pickedAttachment}/>
@@ -2233,19 +2231,19 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
                 device.media?'授权本次连接逐条发送附件':'请先为本次连接开启媒体附件'}
               onClick={()=>chooseAttachment(picker)}><Paperclip/>附件</button>
           </>}
-          {fileDraft&&!thirdText&&directSender&&!fileGrant&&<button class="link direct-attach" type="button"
+          {fileDraft&&directSender&&!fileGrant&&<button class="link direct-attach" type="button"
             disabled={!directReady||!canReview} onClick={needFileGrant}><Paperclip/>开启附件发送</button>}
           {bilingualActive&&!fileDraft&&bilingual.composer}
           {direct&&replying&&<EmojiPicker disabled={waiting||!!drafts.notice}/>}
           {direct&&input}
-          {directSender&&!thirdText&&replying&&<VoiceNote hidden={draftLength>0||!!fileDraft||!!quoted||reconciling} ready={canSelect&&!draftLength}
+          {directSender&&replying&&<VoiceNote hidden={draftLength>0||!!fileDraft||!!quoted||reconciling} ready={canSelect&&!draftLength}
             granted={!!fileGrant} requestGrant={needFileGrant} stage={stageFiles} notify={notify}/>}
           {sending?<small class="chat-submitting" role="status"><Clock/>发送中，可切换会话</small>:
           transfer&&hasReply?<small role="status">此{privateLabel(role)}正在发送其他回复，草稿会保留</small>:
           pause&&hasReply?<small role="status">{pause}，发送暂停 · {quoted?'保留草稿和引用':'保留草稿'}</small>:
           direct&&!demo?<small class={directSender&&device.send&&!awaitingGrant&&!reconciling&&!unread&&!newer&&!history?.anchor&&!excerpt&&!fileDraft?'direct-keys':''}>{!contact.phone?'客户尚未绑定号码，暂不可发送':
             !device?'尚未连接此会话的发件账号 · 仅保存草稿':
-            !directSender?'当前连接仅接收 · 请核对 Baileys 助理账号':
+            !directSender?'当前连接仅接收 · 请核对 Baileys '+privateLabel(role)+'账号':
             awaitingGrant?'正在核对发送授权…':
             fileDraft&&!device.media?'请为此账号重新连接并开启媒体附件':
             fileDraft&&!fileGrant?'请先开启附件发送':
@@ -2283,7 +2281,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       }}
       authorized={async()=>{setExtra(await call('assistant.tools',identity));await refresh()}} close={()=>setTool(null)}/>:
     tool?.enable?<EnableReplies direct={direct} enterSends={contact.role==='assistant'&&options.enterSends===true} connection={tool.enable} busy={busy} close={()=>setTool(null)} previewText={tool.previewText}
-      submit={enableReplies} media={direct&&!thirdText&&device?.media} requireFiles={tool.requireFiles} upgrade={tool.upgrade} error={tool.error}/>:
+      submit={enableReplies} media={direct&&device?.media} requireFiles={tool.requireFiles} upgrade={tool.upgrade} error={tool.error}/>:
     tool?.online?<OnlineSend item={tool.online} busy={busy} submit={submitOnline} close={()=>{cancelApproval();setTool(null)}}
       manage={()=>{cancelApproval();setTool(null);go('accounts',{role,tab:'accounts',code:contact.account})}}>
       {fileDraft&&tool.online.preview?.fileToken===fileDraft.token&&fileMime(fileDraft.filename)&&
@@ -2293,7 +2291,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       close={()=>{local.clear();setTool(null)}}/>:tool?.phrases?<PhraseManager account={contact.account} role={contact.role} close={()=>setTool(null)}
       changed={next=>setExtra(prev=>({...prev,phrases:next.phrases,assistantName:next.name}))}/>:tool&&<ChatTools managePhrases={()=>setTool({phrases:true})} names={names} {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={direct||history?.readOnly}
       textOnlyDevice={backupDevice(device)} contactsPaused={device?.archiveWaiting||device?.archiveLimited}
-      generation={history?.generation} sendTicket={changeTicket} directRead={direct} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
+      generation={history?.generation} sendTicket={sendTicket} directRead={direct} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
       quote={quote} fileScope={fileScope}
       historySearch={historySearch} locate={(id,select)=>{setTool(null);load(id,select)}}
       close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null}/>}
@@ -2496,7 +2494,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     changed=>{if(changed&&live.current)refresh().catch(e=>notify(e.message))},identity,undefined,true)
   const {draft,file,flush}=drafts
   const sender=activeSender(ref,device)
-  const filesAllowed=assistant&&sender&&device.media&&device.send&&device.sendFiles
+  const filesAllowed=sender&&device.media&&device.send&&device.sendFiles
   const issue=failure?'无法核实草稿，请复制文字后重新打开会话。':
     !sender?'请连接此会话的'+label+'账号后回复。':!latest?'请先返回最新消息。':
     page.unread?'请先阅读最新消息。':transfer?'此'+label+'账号正在发送，请稍候。':
@@ -2535,7 +2533,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
   async function reload(){
     const {composer}=await call('assistant.pending',identity)
     if(!live.current)return
-    if(composer?.generation!==generation||!assistant&&composer.draftFile)throw Error('会话已变化，请重新打开。')
+    if(composer?.generation!==generation)throw Error('会话已变化，请重新打开。')
     drafts.load(composer.draft,composer.draftFile)
     if(!composer.draft&&!composer.draftFile)setQuoted(null)
     await refresh()
@@ -2568,7 +2566,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     setTool({epoch:at,files,enable:{...scope,ticket:device.ticket,phone:device.phone,peer:phone}})
   }
   function attachment(files){
-    if(!assistant||!ready||tool||pendingReply||quoted||file)return
+    if(!ready||tool||pendingReply||quoted||file)return
     if(!device.media)return notify('本次连接未开启媒体附件。')
     if(!filesAllowed)return run(at=>enable(at,true))
     if(!files){pickedAt.current=epoch.current;picker.current.click();return}
@@ -2651,7 +2649,7 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
     run(at=>deliver(at,tool.online,verified,repeat))
   }
   return <>
-    <form class="compose" data-direct="" onSubmit={e=>e.preventDefault()} {...fileDrop(assistant&&ready&&!file&&!quoted&&!pendingReply,attachment)}>
+    <form class="compose" data-direct="" onSubmit={e=>e.preventDefault()} {...fileDrop(ready&&!file&&!quoted&&!pendingReply,attachment)}>
       <SendRoute from={label+' '+account+(device?.phone?' · '+device.phone:'')} to={phone}/>
       {quoted&&<div class="chat-draft-attachment chat-quote"><span>{quoted.body}</span>
         <button class="icon" type="button" disabled={locked} aria-label="取消在线引用" onClick={()=>setQuoted(null)}><X/></button>
@@ -2663,28 +2661,26 @@ function DirectWaitingReply({role,account,phone,lastPendingId,page,latest,active
       {deliveryWarning&&!locked&&<div class="seat-warning" role="status">{deliveryWarning}</div>}
       {drafts.notice}
       <footer class="chat-reply-actions">
-        {assistant&&<>
-          <input hidden type="file" ref={picker} accept={fileTypes} onChange={e=>{
-            const input=e.currentTarget
-            if(pickedAt.current===epoch.current&&input.files.length)attachment(input.files)
-            else if(input.files.length)notify('会话已变化，请重新选择附件。')
-            input.value=''
-          }}/>
-          <button type="button" class="icon direct-attach" aria-label="添加附件" title="添加附件"
-            disabled={!ready||!!file||!!quoted||pendingReply} onClick={()=>attachment()}><Paperclip/></button>
-        </>}
+        <input hidden type="file" ref={picker} accept={fileTypes} onChange={e=>{
+          const input=e.currentTarget
+          if(pickedAt.current===epoch.current&&input.files.length)attachment(input.files)
+          else if(input.files.length)notify('会话已变化，请重新选择附件。')
+          input.value=''
+        }}/>
+        <button type="button" class="icon direct-attach" aria-label="添加附件" title="添加附件"
+          disabled={!ready||!!file||!!quoted||pendingReply} onClick={()=>attachment()}><Paperclip/></button>
         <EmojiPicker disabled={locked||!sender||failure||pendingReply}/>
         <textarea aria-label="回复草稿" data-chat-draft="" rows="1" maxLength={16000} placeholder="输入文字消息"
           value={draft} readOnly={locked||!sender||failure||pendingReply} onBlur={flush}
-          onPaste={assistant?pasteFiles(attachment):undefined}
+          onPaste={pasteFiles(attachment)}
           onInput={e=>drafts.type(e.currentTarget.value)} onKeyDown={e=>{
             if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
               e.preventDefault()
               if(!e.repeat&&!grant)prepare('enter')
             }
           }}/>
-        {assistant&&<VoiceNote hidden={!!draft.trim()||!!file||!!quoted||!!pendingReply} ready={ready&&!draft.trim()&&!file&&!quoted&&!pendingReply&&!tool}
-          granted={!!filesAllowed} requestGrant={()=>attachment()} stage={attachment} notify={notify}/>}
+        <VoiceNote hidden={!!draft.trim()||!!file||!!quoted||!!pendingReply} ready={ready&&!draft.trim()&&!file&&!quoted&&!pendingReply&&!tool}
+          granted={!!filesAllowed} requestGrant={()=>attachment()} stage={attachment} notify={notify}/>
         <small role="status" class={!issue&&!grant&&device?.send&&!pendingReply?'direct-keys':''}>
           {issue||(grant?'正在核对发送授权…':!device.send?'仅接收 · 可开启本次文字回复':
           pendingReply?'仅登记手机核对结果，不会重新发送':
@@ -2755,7 +2751,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
   const compose=!direct&&page?.composer&&!page.deleted&&!demo&&!trial
   const localRead=direct&&role==='assistant'&&page?.composer&&!page.deleted&&!linked&&!demo&&!trial
   const thirdText=direct&&role==='third'&&!demo&&!trial&&page?.composer&&!page.deleted&&!linked
-  const canReply=(thirdText||localRead)&&(page.composer.canReplyText||localRead&&page.composer.canReplyFile)&&
+  const canReply=(thirdText||localRead)&&(page.composer.canReplyText||page.composer.canReplyFile)&&
     page.latestPendingId>0&&page.replyHead>0&&!page.directoryOnly
   const sending=transfers.pending.some(t=>t.account===account&&t.phone===phone&&!t.threadId&&(!direct||t.role===role))
   const [review,setReview]=useState(null)
@@ -2914,8 +2910,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
     canReply?<DirectWaitingReply key={page.composer.generation} active={active&&!preview&&!review}
       {...{role,account,phone,lastPendingId,page,latest,device,transfers,notify,refresh,quoted,setQuoted,enterSends}}/>:
     direct?<div class="direct-pending">
-      {thirdText?<ReadOnlyDraft reason={page.composer.draftFile?'三方私聊仅支持文字回复，无法发送含附件的草稿。':
-        '暂不可回复。请核对号码归属，并确认此三方账号已收到对方来信。'} draft={page.composer.draft}/>:
+      {thirdText?<ReadOnlyDraft reason="暂不可回复。请核对号码归属，并确认此三方账号已收到对方来信。" draft={page.composer.draft}/>:
         page?.composer?<ReadOnlyDraft reason={page.composer.canSend?'收到对方来信后即可回复，请核对当前账号的接收范围。':
           '号码归属或接收权限已变化，请核对后再回复。'} draft={page.composer.draft}/>:null}
     </div>:

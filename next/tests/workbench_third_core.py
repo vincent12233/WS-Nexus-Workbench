@@ -7,6 +7,7 @@ from device_direct import until
 from device_history import HistoryDevice
 from direct_groups import bind
 from seat_online import wait
+from private_reactions import REACTION_DEVICE
 from third_online import THIRD, PEER, pending
 from workbench_media_core import run_fixture
 
@@ -88,10 +89,10 @@ def verify(call, runtime):
     reject("assistant.waitingDraft", dict(target, text="wrong"), *wrong, dict(file={"data": "aGk="}))
     call("assistant.waitingDraft", **target, text="first reply")
     reject("send.prepare", payload(target, "first reply"), {})
-    request = grant_for(target)
-    reject("device.enableSend", request, *wrong, dict(ticket="invalid"), dict(confirm=False),
+    grant_request = grant_for(target)
+    reject("device.enableSend", grant_request, *wrong, dict(ticket="invalid"), dict(confirm=False),
            dict(approval=-1), dict(latestPendingId=0), dict(replyHead=0), dict(peer=OTHER))
-    assert call("device.enableSend", **request)["send"]
+    assert call("device.enableSend", **grant_request)["send"]
     assert call("send.available", **THIRD, peer=CONTACT)["available"]
     assert not call("send.available", **THIRD, peer=OTHER)["available"]
     rule=call("workbench.preferences")
@@ -156,6 +157,47 @@ def verify(call, runtime):
     page = call("workspace.thread", **linked)
     assert not page["draft"] and page["messages"][-1]["text"] == "new text"
     assert page["messages"][-1]["reply"]["id"] == asked["id"]
+    # A linked conversation can be changed like an assistant one, under this same grant.
+    changed = dict(linked, lastId=page["lastId"])
+    rows = lambda: {m["text"]: m for m in call("workspace.thread", **linked)["messages"]}
+    peer_text = rows()["more"]
+
+    def request(row, kind, text="", **extra):
+        return dict(linked, messageId=row["id"], expectedText=row["text"], change=kind, text=text, **extra)
+
+    def change(row, kind, text=""):
+        proof = request(row, kind, text)
+        action = "desktop-react" if kind == "react" else "desktop-change"
+        count = len(device.commands(action))
+        preview = call("send.changePrepare", **proof)
+        assert preview["sender"] == SELF and len(device.commands(action)) == count
+        reject("send.changeStart", dict(proof, operation=preview["operation"], confirm=True), {"confirm": False})
+        operation = call("send.changePrepare", **proof)["operation"]
+        result = call("send.changeStart", **proof, operation=operation, confirm=True)
+        command = until(lambda: device.commands(action)[count:])[0]
+        assert command["phone"] == CONTACT
+        now = time()
+        if kind == "react":
+            device.emit("private-reacted", phone=CONTACT, id=command["id"], originalId=command["originalId"],
+                        outgoing=command["outgoing"], emoji=text, at=int(now*1000))
+        else:
+            device.emit("private-changed", phone=CONTACT, id=command["id"], originalId=command["originalId"],
+                        outgoing=True, change=kind, body=text, at=int(now))
+        done = wait(lambda: call("send.poll", **THIRD, ticket=result["ticket"]), lambda r: r["phase"] != "sending")
+        assert done["phase"] == "sent", done
+
+    state = call("send.changeStatus", **request(peer_text, "react"))
+    assert state["react"] and not state["edit"] and not state["revoke"]
+    reject("send.changePrepare", request(peer_text, "react", "👍"), dict(role="assistant"), dict(role="support"), dict(account="A"),
+           dict(generation=999), dict(phone=OTHER), dict(customerId=0), dict(threadId=0), dict(waiting=True), dict(change="read", text=""),
+           dict(change="edit"), dict(change="revoke", text=""), dict(expectedText="other"))
+    change(peer_text, "react", "👍")
+    assert rows()["more"]["myReaction"] == "👍"
+    change(rows()["new text"], "edit", "better text")
+    assert "new text" not in rows()
+    change(rows()["better text"], "revoke")
+    assert "better text" not in rows()
+    page = call("workspace.thread", **linked)
     # Recalling the original also recalls every excerpt of it.
     device.emit("desktop-change", phone=CONTACT, id="FIRST", outgoing=False, change="revoke", at=int(time()))
     page = wait(lambda: call("workspace.thread", **linked),
@@ -176,8 +218,9 @@ def verify(call, runtime):
     call("session.lock")
     call("session.unlock", password=PASSWORD)
     assert not connection()["send"]
-    reject("device.enableSend", request, {})
+    reject("device.enableSend", grant_request, {})
     reject("send.prepare", proof, {})
+    reject("send.changePrepare", request(rows()["more"], "react", ""), {})
     regrant = grant_for(linked)
     reject("device.enableSend", regrant, dict(customerId=0), dict(threadId=0), dict(peer=OTHER))
     assert call("device.enableSend", **regrant)["send"]
@@ -192,5 +235,5 @@ def verify(call, runtime):
 
 
 if __name__ == "__main__":
-    run_fixture(verify)
-    print("PASS direct third-party text replies, sender and peer checks, stale previews, lock and reconnect")
+    run_fixture(verify, REACTION_DEVICE)
+    print("PASS direct third-party text replies, changes, sender and peer checks, stale previews, lock and reconnect")

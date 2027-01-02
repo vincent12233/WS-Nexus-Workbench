@@ -62,7 +62,7 @@ public static partial class Workspace
         bool incoming=unmatched && WaitingIncoming(sql,account,phone,generation,role);
         return new WaitingState(generation,draft.text??"",draft.file,
             warning==null?null:warning+" 的发送结果未确认。请先在手机核对，原内容已禁止重发。",
-            unmatched,incoming && draft.file==null,warning!=null,incoming && role=="assistant" && draft.file!=null);
+            unmatched,incoming && draft.file==null,warning!=null,incoming && draft.file!=null);
     }
 
     // Reading is local. A delayed UI request cannot mark a newer arrival as seen.
@@ -133,7 +133,7 @@ public static partial class Workspace
         if(attach)
         {
             if(token!="" || sql.Id("SELECT media AND archive FROM as_auth WHERE account=$p0",account)!=1)
-                throw new InvalidOperationException("请先移除现有附件，并核对助理媒体授权。");
+                throw new InvalidOperationException("请先移除现有附件，并核对此账号的媒体授权。");
             var (name,bytes)=Assistant.Attachment(file);
             if(workbench)CheckDirectFile(name,bytes);
             sql.Exec("""

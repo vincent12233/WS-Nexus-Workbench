@@ -110,6 +110,7 @@ internal static class DirectWorkbench
         if(action is "send.changeStatus" or "send.changePrepare" or "send.changeStart" or "send.changeResolve")
         {
             if(restarting)throw new InvalidOperationException(Restart);
+            if(args.Text("role",20)=="third")return device.WorkbenchThirdChange(db,action,args);
             // Phone reads follow the single switch in settings, never a message menu.
             if(args.Text("role",20,"assistant")!="assistant" || args.Flag("waiting") || args.Text("change",20)=="read" ||
                 !device.HasDirectAssistant(args.Text("account",30),null))
@@ -201,8 +202,8 @@ public static partial class Workspace
         SELECT 1 FROM ws_thread t JOIN ws_customer c ON t.customer=c.id
         JOIN maintenance_account a ON a.code=t.account
         WHERE t.id=$p0 AND t.customer=$p1 AND t.account=$p2 AND a.generation=$p3 AND c.phone=$p4
-          AND a.role='assistant' AND (a.enabled=1 OR $p5) AND a.binding<>'' AND c.archived=0
-        """,args.Int("threadId"),args.Int("customerId"),args.Text("account",30),args.Int("generation",-1),peer,preview)==1;
+          AND a.role=$p6 AND a.role IN ('assistant','third') AND (a.enabled=1 OR $p5) AND a.binding<>'' AND c.archived=0
+        """,args.Int("threadId"),args.Int("customerId"),args.Text("account",30),args.Int("generation",-1),peer,preview,args.Text("role",20))==1;
 
     internal static void CheckDirectFile(string name,byte[]? bytes)
     {
@@ -237,9 +238,10 @@ public static partial class Workspace
         var sql=new ModuleDb(db,tx);
         string peer=args.Text("phone",24),token=args.Text("expectedFile",32);
         int thread=args.Int("threadId");
-        if(args.Text("role")!="assistant" || !DirectFileOwner(sql,args,peer,preview:!attach&&!remove) || args.Int("id")!=0 ||
+        if(!DirectFileOwner(sql,args,peer,preview:!attach&&!remove) || args.Int("id")!=0 ||
             args.Flag("waiting") || (attach?remove || !Assistant.CanReceiveMedia(sql,args.Text("account",30),peer):
             !Guid.TryParseExact(token,"N",out _)))throw Changed();
+        if((attach || remove) && args.Text("role",20)=="third")RequireThirdRecipient(sql,args,peer);
         object result;
         if(attach)result=new Session(db,tx).AttachDraft(args,workbench:true);
         else if(remove)
@@ -324,10 +326,11 @@ internal sealed partial class DeviceImport
         var account=args.Text("account",30);
         var peer=args.Text(grant?"peer":"phone",24);
         var sql=new ModuleDb(db);
-        if(args.Text("role")!="assistant" || args.Flag("waiting") || args.Flag("autoRead") ||
+        string role=args.Text("role",20);
+        if(role is not ("assistant" or "third") || role=="third" && grant || args.Flag("waiting") || args.Flag("autoRead") ||
             args.Text("expectedFile",32)!="" || args.Int("quoteId")!=0 || args.TryGetProperty("outgoingText",out _) ||
             !Workspace.DirectFileOwner(sql,args,peer) || !Assistant.CanReceiveMedia(sql,account,peer))throw Changed();
-        var job=Online(db,account,"assistant",peer,!grant);
+        var job=Online(db,account,role,peer,!grant);
         if(grant)
         {
             job.EnablePrivateFiles(db,args);
@@ -370,10 +373,10 @@ internal sealed partial class DeviceImport
         internal bool Primary=>direct?.Engine==DirectClient.Primary;
         // Independent of the seat file grant. It is never persisted in a resume plan.
         (string Ticket,int Approval,string Connection,string Owner)? privateFiles;
-        bool CanGrantFiles=>Primary && Role=="assistant" && Background && !Restoring && phase=="online" &&
+        bool CanGrantFiles=>Primary && (Role=="assistant" || ThirdOnline) && Background && !Restoring && phase=="online" &&
             receiveMedia && access.Media && access.Archive && !access.Paused && access.Phone==Phone &&
             direct is {Status:"WORKING",ArchiveWaiting:false,Connection.Length:>0} && direct.Me==Phone;
-        internal bool PrivateFilesGranted=>privateFiles!=null && send && CanGrantFiles &&
+        internal bool PrivateFilesGranted=>privateFiles!=null && send && CanGrantFiles && (Role!="third" || ThirdGranted) &&
             privateFiles==(Ticket,ApprovalVersion,direct!.Connection,Phone);
 
         internal void EnablePrivateFiles(SqliteConnection db,JsonElement args)

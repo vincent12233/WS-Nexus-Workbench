@@ -1159,7 +1159,7 @@ internal sealed partial class DeviceImport
             int? requiredApproval=null;
             if(workbench && Role=="third")
             {
-                if(!ThirdGranted || item.Bytes!=null)throw Changed();
+                if(!ThirdGranted)throw Changed();
                 requiredApproval=thirdGrant!.Value.Approval;
             }
             if(workbench && item.Bytes!=null)

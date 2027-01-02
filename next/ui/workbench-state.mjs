@@ -45,11 +45,11 @@ function matchesPayload(proof,preview,file,pending) {
 export function checkPreview(proof,preview,sender,pending=false,file=null) {
   if(pending&&!preview?.unconfirmedAt)
     throw Error('这份草稿与上次未确认的消息不一致，已阻止发送。请先在手机核对。')
-  if(proof.role==='third'&&(file||proof.quoteId||preview?.quote||preview?.change||proof.outgoingText!==undefined||
+  if(proof.role==='third'&&(!preview?.unconfirmedAt&&!proof.quoteId!==!preview?.quote||preview?.change||proof.outgoingText!==undefined||
      !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
      !proof.waiting&&(!Number.isSafeInteger(proof.threadId)||proof.threadId<1||
        !Number.isSafeInteger(proof.customerId)||proof.customerId<1)))
-    throw Error('三方私聊仅可使用当前连接手动回复文字。')
+    throw Error('三方私聊仅可使用当前连接手动回复。')
   if(proof.waiting&&(!['assistant','third'].includes(proof.role)||proof.threadId||proof.customerId||
      !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
      proof.outgoingText!==undefined||preview?.change||
