@@ -101,13 +101,17 @@
   display:inline-flex; align-items:center; gap:3px; float:right; margin:5px -2px -3px 12px;
   color:var(--thread-quiet); font-size:11px; line-height:16px; max-width:100%;
 }
+.direct-desk .direct-thread .direct-bubble .bubble-mark { display:inline-flex }
+.direct-desk .direct-thread .direct-bubble .bubble-mark svg { width:12px; height:12px }
 .direct-desk .direct-thread .direct-bubble .chat-receipt { margin:0; color:inherit }
 .direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=sent],[data-state=delivered],[data-state=read],[data-state=played]) { font-size:0; gap:0 }
 .direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=read],[data-state=played]) { color:#1396d4 }
 .direct-desk .direct-thread .direct-bubble .chat-receipt[data-state=failed] { color:var(--alert) }
 .direct-desk .direct-thread .direct-bubble .translation .link { display:inline-flex; margin-left:8px; color:var(--thread-accent) }
 .direct-desk .direct-thread .direct-actions {
-  position:absolute; top:0; left:100%; display:flex; padding:0 3px; opacity:0; transition:opacity var(--fast);
+  position:absolute; top:0; left:100%; display:flex; flex-wrap:wrap; padding:0 3px; opacity:0; transition:opacity var(--fast);
+  /* The space left beside this bubble. A long message in a narrow window takes a second row. */
+  width:max-content; max-width:max(90px,calc(100cqw - 2*clamp(18px,6cqw,112px) - 100%));
 }
 .direct-desk .direct-thread .outgoing .direct-actions { left:auto; right:100%; flex-direction:row-reverse }
 .direct-desk .direct-thread .message:is(:hover,:focus-within) .direct-actions { opacity:1 }

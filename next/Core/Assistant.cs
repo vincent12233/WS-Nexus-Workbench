@@ -228,6 +228,12 @@ public static partial class Assistant
         if(op=="day")return MessageDays.Room(sql,args,id);
         if(op=="receipts")return SeatReceipts.Read(sql,id,args.Int("messageId"));
         if(op=="poll")return MessagePolls.Details(sql,id,args.Int("messageId"));
+        if(op is "star" or "pin")
+        {
+            if(role is not ("support" or "vip") || !room.enabled || args.Int("generation",-1)!=room.generation)
+                throw new InvalidOperationException("账号授权已变化，请重新打开会话。");
+            return SeatMarks.Set(sql,id,op,args);
+        }
         if(op=="file")
             return sql.Rows("""
                 SELECT f.filename,f.attachment FROM seat_media f JOIN as_room_message m ON m.id=f.message
@@ -306,7 +312,7 @@ public static partial class Assistant
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                    {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room},
-                   {SeatChanges.Kind},{SeatChanges.Reactions},{SeatMentions.Room},{MessagePolls.Room}
+                   {SeatChanges.Kind},{SeatChanges.Reactions},{SeatMentions.Room},{MessagePolls.Room},{SeatMarks.Star},{SeatMarks.Pin}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
@@ -317,7 +323,8 @@ public static partial class Assistant
         bool RoomChangeable(SqliteDataReader r)=>room.enabled && !r.IsDBNull(6) && r.GetString(23)!="revoke" &&
             (r.IsDBNull(7) || r.GetInt32(7)!=-1) && DirectClient.ReferenceKey(r.GetString(6),room.jid,r.GetBoolean(1),true)!=null;
         var (historyKind,historyMedia)=HistoryFilters.Parse(args);
-        var historyCategory=HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
+        var historyCategory=historyKind is "star" or "pin"?SeatMarks.Match(historyKind):
+            HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
         var names=SeatNotices.Names(sql);
         var messages=sql.Rows(select+(unreadOnly ? """
             WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
@@ -337,7 +344,8 @@ public static partial class Assistant
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
                 change=r.GetString(23),reactions=SeatChanges.Read(r,24),mentions=SeatMentions.Read(r,25,names),
-                poll=MessagePolls.Read(r,26,names),
+                poll=MessagePolls.Read(r,26,names),star=r.GetBoolean(27),pin=r.GetBoolean(28),
+                canMark=room.enabled && role is "support" or "vip" && r.GetString(23)!="revoke",
                 canReact=RoomChangeable(r),
                 // An edit would drop the reminder of an addressed member. Use the phone for those.
                 canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(25)=="[]" && r.GetString(9)=="" &&
@@ -373,7 +381,7 @@ public static partial class Assistant
                 AND ({historyCategory})
                 """,id,through,args.Text("query"));
         return new {room.name,room.enabled,room.generation,room.jid,room.title,room.picture,room.deliveryWarning,room.needsReview,room.needsFileReview,
-            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,notices,more,through,unread,offset,total};
+            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,notices,pins=SeatMarks.Pins(sql,id,names),more,through,unread,offset,total};
     }
 
     static object Defaults(ModuleDb sql,JsonElement args)

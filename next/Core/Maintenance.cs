@@ -785,6 +785,7 @@ public static partial class Maintenance
         "seat_notice" or "seat_notice_time" or "seat_mention" => 19,
         "seat_receipt" => 20,
         "wa_poll" or "wa_vote" or "seat_poll" or "seat_vote" => 21,
+        "seat_mark" => 22,
         _ => 1
     };
 

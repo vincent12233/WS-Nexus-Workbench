@@ -62,6 +62,12 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.WorkbenchRoom(db,action,args);
         }
+        if(action=="assistant.room" && args.Text("op") is "star" or "pin")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            // Local marks only. Assistant validates the binding, the room and the message in its transaction.
+            return null;
+        }
         if(action=="workbench.forward")
         {
             if(restarting)throw new InvalidOperationException(Restart);
