@@ -9,7 +9,7 @@ public static partial class Workspace
 {
     internal sealed record ChangeTarget(int Thread,int Customer,int Version,long Generation,string Peer,string Name,
         int Message,long Pending,string Key,string Body,long Updated,DateTime Stamp,bool Outgoing,bool File,
-        bool Evidence,string Mine,long ReactedAt)
+        bool Evidence,string Mine,long ReactedAt,bool Poll)
     {
         internal string Id=>DirectClient.Key(Peer,Outgoing,Key);
         internal bool CanModify=>Outgoing && !File && !Evidence;
@@ -32,7 +32,7 @@ public static partial class Workspace
         var source=sql.Rows($"""
             SELECT c.name,p.id,p.external,m.body,coalesce(v.changed_at,0),m.stamp,m.outgoing,
                 EXISTS(SELECT 1 FROM as_meta WHERE message=m.id AND attachment IS NOT NULL),
-                coalesce(r.emoji,''),coalesce(r.at,0)
+                coalesce(r.emoji,''),coalesce(r.at,0),EXISTS(SELECT 1 FROM wa_poll WHERE pending=p.id)
             FROM ws_message m JOIN ws_thread t ON t.id=m.thread JOIN ws_customer c ON c.id=t.customer
             JOIN as_pending p ON p.message=m.id AND p.account=t.account AND p.phone=c.phone
             LEFT JOIN wa_delivery d ON d.message=m.id AND d.thread=m.thread AND d.account=p.account AND d.peer=p.phone
@@ -44,14 +44,14 @@ public static partial class Workspace
               AND {AvailableEvidence}
             """,r=>new {name=r.GetString(0),pending=r.GetInt64(1),external=r.GetString(2),body=r.GetString(3),
                 updated=r.GetInt64(4),stamp=r.GetString(5),outgoing=r.GetBoolean(6),file=r.GetBoolean(7),
-                mine=r.GetString(8),reacted=r.GetInt64(9)},id,scope.Target,version,peer).SingleOrDefault();
+                mine=r.GetString(8),reacted=r.GetInt64(9),poll=r.GetBoolean(10)},id,scope.Target,version,peer).SingleOrDefault();
         if(source==null || source.body!=Text(args,"expectedText",16000,multiline:true) ||
             DirectClient.ReferenceKey(source.external,peer,source.outgoing) is not { } key ||
             !DateTime.TryParseExact(source.stamp,"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal,out var stamp))
             throw new InvalidOperationException("原消息已变化或来源未核实，请重新同步。仅支持设备来信和本人发件。");
         bool evidence=Assistant.SelectionAccess(sql,scope.Target,JsonSerializer.SerializeToElement(new[]{id}))=="evidence";
         return new(scope.Target,scope.Customer,version,scope.Generation,peer,source.name,id,source.pending,key,
-            source.body,source.updated,stamp,source.outgoing,source.file,evidence,source.mine,source.reacted);
+            source.body,source.updated,stamp,source.outgoing,source.file,evidence,source.mine,source.reacted,source.poll);
     }
 }
 
@@ -68,7 +68,7 @@ internal sealed partial class DeviceImport
         string prior=sql.Scalar("""
             SELECT operation FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest GLOB $p2 AND phase IN ('sending','unknown')
             """,job.Account,item.Peer,Workspace.ChangeMarker(item.Pending)) as string??"";
-        if(action=="send.changeStatus")return new {edit=!job.Native&&item.CanModify&&!PrivacyNotice(item.Body)&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
+        if(action=="send.changeStatus")return new {edit=!job.Native&&item.CanModify&&!item.Poll&&!PrivacyNotice(item.Body)&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
             read=job.CanReportRead(item),react=!job.Native,myReaction=item.Mine,pending=prior};
         if(resolve)
         {
@@ -96,6 +96,8 @@ internal sealed partial class DeviceImport
         else if(!item.Within(kind=="edit"?15:2880))throw new InvalidOperationException("已超出此操作的时间范围，请在手机核对。");
         else if(kind=="edit")
         {
+            // The question is not a text. An edit would try to replace the whole poll.
+            if(item.Poll)throw new InvalidOperationException("不能编辑投票，请在手机核对。");
             if(PrivacyNotice(item.Body))throw new InvalidOperationException("不能编辑提示消息，请在手机核对。");
             if(text=="" || text==item.Body)throw new ArgumentException("请填写与原文不同的消息。");
             if(item.Updated>=DateTimeOffset.UtcNow.ToUnixTimeSeconds())throw new InvalidOperationException("原文刚刚更新，请稍后核对。");

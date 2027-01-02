@@ -32,7 +32,7 @@ async function licenses(){
 
 try{
     for(const name of ['package.json','package-lock.json','archive.mjs','auth.mjs','chat-history.mjs',
-        'contact.mjs','desktop-history.mjs','receipts.mjs','directory.mjs','group-info.mjs','login.mjs','media.mjs','members.mjs','presence.mjs','private-chat.mjs','room-changes.mjs','room-notices.mjs'])
+        'contact.mjs','desktop-history.mjs','receipts.mjs','directory.mjs','group-info.mjs','login.mjs','media.mjs','members.mjs','polls.mjs','presence.mjs','private-chat.mjs','room-changes.mjs','room-notices.mjs'])
         await copyFile(join(source,name),join(work,name))
     execFileSync('npm',['ci','--ignore-scripts','--no-bin-links','--omit=dev','--omit=peer',
         '--omit=optional','--no-audit','--no-fund'],{cwd:work,stdio:'inherit',shell:process.platform==='win32'})

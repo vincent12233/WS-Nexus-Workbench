@@ -227,6 +227,7 @@ public static partial class Assistant
             throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
         if(op=="day")return MessageDays.Room(sql,args,id);
         if(op=="receipts")return SeatReceipts.Read(sql,id,args.Int("messageId"));
+        if(op=="poll")return MessagePolls.Details(sql,id,args.Int("messageId"));
         if(op=="file")
             return sql.Rows("""
                 SELECT f.filename,f.attachment FROM seat_media f JOIN as_room_message m ON m.id=f.message
@@ -305,7 +306,7 @@ public static partial class Assistant
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                    {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room},
-                   {SeatChanges.Kind},{SeatChanges.Reactions},{SeatMentions.Room}
+                   {SeatChanges.Kind},{SeatChanges.Reactions},{SeatMentions.Room},{MessagePolls.Room}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
@@ -336,6 +337,7 @@ public static partial class Assistant
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
                 change=r.GetString(23),reactions=SeatChanges.Read(r,24),mentions=SeatMentions.Read(r,25,names),
+                poll=MessagePolls.Read(r,26,names),
                 canReact=RoomChangeable(r),
                 // An edit would drop the reminder of an addressed member. Use the phone for those.
                 canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(25)=="[]" && r.GetString(9)=="" &&
@@ -944,10 +946,10 @@ public static partial class Assistant
                 coalesce(f.filename,''),
                 NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)),
                 EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id),
-            """+MessageReplies.Waiting+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
+            """+MessageReplies.Waiting+","+MessagePolls.Private+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
             r=>new {id=r.GetInt32(0),account=r.GetString(1),phone=r.GetString(2),external=r.GetString(3),stamp=r.GetString(4),
                 outgoing=r.GetBoolean(5),body=r.GetString(6),archived=r.GetBoolean(7),threadId=r.GetInt32(8),name=r.GetString(9),inactive=r.GetBoolean(10),
-                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
+                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),poll=MessagePolls.Read(r,19),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(6)),
                 canForward=r.GetBoolean(16)&&!r.GetBoolean(12)&&r.GetInt32(8)==0&&!DeviceImport.PrivacyNotice(r.GetString(6))&&
@@ -1586,6 +1588,7 @@ public static partial class Assistant
                         {
                             sql.Exec("DELETE FROM wa_reaction WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM wa_reply WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
+                            sql.Exec("DELETE FROM wa_poll WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM as_meta WHERE message=$p0",id);
                             sql.Exec("INSERT INTO maintenance_cleared(message,stamp) VALUES($p0,$p1)",id,Stamp());
                         }

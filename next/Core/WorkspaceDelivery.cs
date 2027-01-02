@@ -338,12 +338,17 @@ public static partial class Workspace
                 WHERE x.type='integer' AND m.thread=$p0 AND EXISTS(SELECT 1 FROM wa_reaction WHERE pending=p.id)
                 """,r=>new {id=r.GetInt32(0),myReaction=r.GetString(1),peerReaction=r.GetString(2)},
                 threadId,scoped?ids.GetRawText():"[]");
+            var polls=Rows($"""
+                SELECT m.id,{MessagePolls.Private} FROM json_each($p1) x
+                CROSS JOIN ws_message m ON m.id=x.value JOIN as_pending p ON p.message=m.id
+                WHERE x.type='integer' AND m.thread=$p0 AND EXISTS(SELECT 1 FROM wa_poll WHERE pending=p.id)
+                """,r=>new {id=r.GetInt32(0),poll=MessagePolls.Read(r,1)},threadId,scoped?ids.GetRawText():"[]");
             int facts=Int("SELECT count(*) FROM as_fact f JOIN ws_message m ON m.id=f.message WHERE f.result IS NULL AND m.thread=$p0",threadId);
             var (readOnly,deleted,_)=ThreadAccess(data,threadId);
             // Compare chronological and insertion order at one read boundary.
             // The UI's inbox snapshot may predate this receipt query.
             int lastId=Int("SELECT coalesce(last_message,0) FROM ws_thread WHERE id=$p0",threadId);
-            return new {facts,lastId,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,readOnly,deleted,
+            return new {facts,lastId,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,polls,readOnly,deleted,
                 receipts=rows.ToDictionary(x=>x.id,x=>x.label)};
         }
 

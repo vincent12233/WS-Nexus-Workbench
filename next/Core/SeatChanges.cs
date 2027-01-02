@@ -96,7 +96,7 @@ internal static class SeatChanges
             // Our phone and verified admins can also recall somebody else's message.
             if(!author && !change.Mine && !change.Admin)return false;
             sql.Exec("UPDATE as_room_message SET body=$p1 WHERE id=$p0",target.id,Revoked);
-            foreach(var table in new[]{"seat_media","seat_reaction","seat_reply","seat_mention","as_group_quote"})
+            foreach(var table in new[]{"seat_media","seat_reaction","seat_reply","seat_mention","seat_poll","as_group_quote"})
                 sql.Exec($"DELETE FROM {table} WHERE message=$p0",target.id);
         }
         sql.Exec("""

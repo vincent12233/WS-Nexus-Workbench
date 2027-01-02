@@ -784,6 +784,7 @@ public static partial class Maintenance
         "wa_reply" or "seat_reply" or "seat_change" or "seat_reaction" => 18,
         "seat_notice" or "seat_notice_time" or "seat_mention" => 19,
         "seat_receipt" => 20,
+        "wa_poll" or "wa_vote" or "seat_poll" or "seat_vote" => 21,
         _ => 1
     };
 
@@ -1174,6 +1175,9 @@ public static partial class Maintenance
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             DELETE FROM wa_reply WHERE pending IN (
+                SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
+            );
+            DELETE FROM wa_poll WHERE pending IN (
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             """,account);

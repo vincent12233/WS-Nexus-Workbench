@@ -30,7 +30,7 @@ let draining;
 const emit=(state,fields={})=>{
     const source=inboxIdentity(auth?.state.creds.me,socket?.user);
     const ready=process.stdout.write('WSN1 '+JSON.stringify({state,...fields,sourceIdentity:source,connectionId:desktopConnection??fields.connectionId})+'\n');
-    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='private-chat-flags' || state==='desktop-reaction' || state==='desktop-change'))
+    if(!ready && (state==='private-media' || state==='group-media' || state==='group-picture' || state==='private-batch' || state==='private-directory' || state==='private-archive' || state==='private-chat-flags' || state==='desktop-reaction' || state==='desktop-change' || state==='desktop-vote'))
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
 let identifyOwner=false;
@@ -1240,7 +1240,7 @@ function connect(restore){
                         else finishSync(({1:'expired',2:'declined',4:'unsupported',5:'phone-offline'})[reply.responseCode]??'error');
                     }
                 }
-                if(desktopPrivate && (item.message?.editedMessage || item.message?.protocolMessage || item.messageStubType===1)){
+                if(desktopPrivate && (item.message?.editedMessage || item.message?.protocolMessage || item.message?.pollUpdateMessage || item.messageStubType===1)){
                     // A customer refresh for an edit must not hold up the next message.
                     if(received)void replayChange(item,type);
                     continue;
@@ -1874,7 +1874,7 @@ function connect(restore){
         const readKey=linked || !isLid(sender)?{sender,linked}:undefined;
         files.group(item,{jid,token,author:number+'@s.whatsapp.net',fresh:fresh||undefined},readKey);
     }
-    const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit:roomInbox?roomReceipt:emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
+    const {replayChange,embedded,vote}=desktopChat && deskReceipts({socket:current,emit:roomInbox?roomReceipt:emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
         listenRoomReceipts:listener=>{observeRoomReceipt=listener;},
         groupChat,memberReceipts:roomInbox,watch:jid=>watchSelection.get(jid),selected});
@@ -1936,6 +1936,7 @@ function connect(restore){
             }
             const change=roomInbox && roomChange(item);
             if(change)void forwardChange(jid,token,change);
+            else if(roomInbox && item.message?.pollUpdateMessage)void vote(item);
             else if(files && mediaRooms.has(jid))groupFileWork=Promise.allSettled([groupFileWork,groupFile(item,jid,token,type==='notify')]).then(()=>{});
         }
     });

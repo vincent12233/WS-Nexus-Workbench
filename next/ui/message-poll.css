@@ -1,0 +1,11 @@
+.message-poll { display:grid; gap:4px; min-width:min(240px,60vw) }
+.message-poll small { color:inherit; opacity:.75 }
+.message-poll ul { margin:4px 0; padding:0; list-style:none; display:grid; gap:8px }
+.message-poll li { display:grid; grid-template-columns:1fr auto; gap:4px 12px }
+.poll-option { display:flex; gap:4px; min-width:0; overflow-wrap:anywhere }
+.poll-option svg { flex:none; margin-top:3px }
+.poll-name { overflow-wrap:anywhere; white-space:pre-wrap }
+.poll-count { font-variant-numeric:tabular-nums; opacity:.85 }
+.poll-bar { grid-column:1/-1; height:4px; border-radius:2px; background:color-mix(in srgb,currentColor 18%,transparent); overflow:hidden }
+.poll-bar i { display:block; height:100%; background:currentColor; opacity:.7 }
+.message-poll>.link { justify-self:start; text-decoration:underline }

@@ -717,6 +717,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="desktop-self-read"){await QueueSelfRead(data);continue;}
                 if(kind=="desktop-ack"){await QueueReceipt(data);continue;}
                 if(kind=="group-receipt"){ReceiveMemberReceipt(data);continue;}
+                if(kind=="desktop-vote"){ReceiveVote(data);continue;}
                 if(!PrivateSocket)
                 {
                     if(!GroupPacket(kind,data))continue;
@@ -958,7 +959,8 @@ internal sealed partial class DirectClient : IDisposable
             }
             if(!string.IsNullOrWhiteSpace(body))
                 rows.Add((phone,new(Key(phone,outgoing,id),body,outgoing,at,outgoing?Ack(item):null,name,bytes,archived,
-                    !batch && !history && notify,Reactions:Reactions(item),ReplyTo:MessageReplies.Key(item,id)),connection));
+                    !batch && !history && notify,Reactions:Reactions(item),ReplyTo:MessageReplies.Key(item,id),
+                    Poll:file?"":MessagePolls.Parse(item)),connection));
         }
         bool Consume((JsonElement Data,bool Archive) packet)
         {

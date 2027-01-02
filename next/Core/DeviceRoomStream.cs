@@ -101,6 +101,7 @@ internal sealed partial class DeviceImport
             {
                 DrainReceipts(db,device);
                 DrainMemberReceipts(db,device);
+                DrainVotes(db,device);
             }
             bool pendingSend=Sending!=null && receipts.Any(r=>r.Connection==state.Connection &&
                 r.Expires==0 && r.Id==device.LastSubmission);
@@ -333,7 +334,7 @@ internal sealed partial class DeviceImport
             }
             return body.Length>16000?null:new(WahaClient.RoomKey(group,text.FromMe,text.Id),body,text.FromMe,text.At,sender,
                 text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name,MentionsMe:mentionsMe,QuotedOwnId:quotedOwnId,ReplyTo:text.ReplyTo,
-                Mentions:file?"":SeatMentions.Parse(packet,phone));
+                Mentions:file?"":SeatMentions.Parse(packet,phone),Poll:text.Poll);
         }
 
         static WahaClient.Message? DeviceText(JsonElement packet)=>DeviceText(packet,false) is { } row
@@ -349,7 +350,8 @@ internal sealed partial class DeviceImport
             string body=packet.TryGetProperty(file?"caption":"body",out var value) && value.ValueKind==JsonValueKind.String?value.GetString()!:"";
             if(!file && string.IsNullOrWhiteSpace(body) || body.Length>16000 || body.Contains('\0'))return null;
             bool outgoing=direction.GetBoolean();
-            return new(id,body,outgoing,at,outgoing?DirectClient.Ack(packet):null,ReplyTo:MessageReplies.Key(packet,id));
+            return new(id,body,outgoing,at,outgoing?DirectClient.Ack(packet):null,ReplyTo:MessageReplies.Key(packet,id),
+                Poll:file?"":MessagePolls.Parse(packet));
         }
     }
 }

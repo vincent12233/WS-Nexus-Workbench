@@ -25,7 +25,7 @@ internal sealed partial class WahaClient : IDisposable
     internal sealed record Reaction(bool Mine,string Emoji,long At);
     internal sealed record Message(string Id,string Body,bool FromMe,long At,int? Ack=null,
         string Filename="",byte[]? Attachment=null,bool Archived=false,bool Notify=false,bool ReceiptOnly=false,
-        string Change="",long ChangedAt=0,Reaction[]? Reactions=null,string ReplyTo="")
+        string Change="",long ChangedAt=0,Reaction[]? Reactions=null,string ReplyTo="",string Poll="")
     {
         public override string ToString()=>"WAHA message";
     }

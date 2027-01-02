@@ -492,6 +492,7 @@ internal sealed partial class DeviceImport
                     DrainSelfReads(db,direct);
                     DrainReceipts(db,direct);
                     DrainMemberReceipts(db,direct);
+                    DrainVotes(db,direct);
                     CheckGap(db);
                 }
                 return picture;

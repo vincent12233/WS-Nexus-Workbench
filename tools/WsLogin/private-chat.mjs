@@ -1,3 +1,5 @@
+import {pollCard} from './polls.mjs';
+
 // Only the selected one-to-one conversation crosses the native application's stdio boundary.
 const base=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 export const ephemeralPlaceholder='[限时消息未保存]';
@@ -7,6 +9,7 @@ export function privacyPlaceholder(kind){
 }
 // Something arrived that the desktop cannot show as text. Say what it was and nothing of its
 // content: a shared number, place or poll choice must never be read as the sender's own words.
+// A poll's question and choices travel beside the text, as a field of their own.
 const cards={contactMessage:'名片',contactsArrayMessage:'名片',locationMessage:'位置',liveLocationMessage:'实时位置',
     pollCreationMessage:'投票',pollCreationMessageV2:'投票',pollCreationMessageV3:'投票',pollCreationMessageV4:'投票',pollCreationMessageV5:'投票',
     groupInviteMessage:'群邀请',eventMessage:'活动',productMessage:'商品',orderMessage:'订单'};
@@ -153,8 +156,9 @@ export function privateText(item,peer,lid) {
         calls[item.desktopCall]?`[${calls[item.desktopCall]}，请在手机上查看]`:cardPlaceholder(message);
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     const replyTo=replyKey(item,message,jid=>jid===peer || !!lid && jid===lid);
+    const card=pollCard(item,message);
     return {phone:'+'+peer.split('@')[0],key:key.id,body,outgoing:key.fromMe,at,ack:privateAck(item),
-        ...replyTo && {replyTo},
+        ...replyTo && {replyTo},...card && {poll:card},
         ...item.desktopReactions && {reactions:item.desktopReactions}};
 }
 

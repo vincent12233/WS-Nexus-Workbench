@@ -1,4 +1,5 @@
 import {batchNumbers} from './chat-history.mjs';
+import {pollCard} from './polls.mjs';
 import {roomMentions} from './room-notices.mjs';
 import {cardPlaceholder,privateAck,privateMessage,privateText,privacyPlaceholder,replyKey} from './private-chat.mjs';
 
@@ -63,7 +64,8 @@ export function groupText(item,desktop,ownMember){
     // confirmed member receipt can advance a group beyond server acceptance.
     const ack=desktop && fromMe?privateAck(item):undefined;
     const replyTo=desktop && replyKey(item,message,jid=>jid===item.key.remoteJid);
-    return {id,author,body,at,outgoing:!!fromMe,...signals,...replyTo && {replyTo},...mentions && {mentions},
+    const poll=desktop && pollCard(item,message);
+    return {id,author,body,at,outgoing:!!fromMe,...signals,...replyTo && {replyTo},...mentions && {mentions},...poll && {poll},
         ...(ack!==undefined && {ack:Math.min(ack,1)})};
 }
 
@@ -91,6 +93,7 @@ function mergeReplay(previous,row){
     if(row.mentionsMe)previous.mentionsMe=true;
     if(row.replyTo)previous.replyTo??=row.replyTo;
     if(row.mentions)previous.mentions??=row.mentions;
+    if(row.poll && !previous.poll?.secret)previous.poll=row.poll;
     if(row.quotedOwnId)previous.quotedOwnId??=row.quotedOwnId;
     if(row.reactions?.length){
         const latest=new Map(previous.reactions?.map(r=>[r.mine,r]));
@@ -214,7 +217,7 @@ export function desktopHistory({connectionId,emit,active,groupChat,includes,sele
                     if(pending!==job || !granted(job))return finish(job,'unavailable');
                     const parsed=privateText(original,peer,job.lid);
                     if(!parsed || parsed.body.length>16000 || parsed.body.includes('\0'))continue;
-                    row={id:parsed.key,body:parsed.body,at:parsed.at,outgoing:parsed.outgoing,ack:parsed.ack,reactions:parsed.reactions,replyTo:parsed.replyTo};
+                    row={id:parsed.key,body:parsed.body,at:parsed.at,outgoing:parsed.outgoing,ack:parsed.ack,reactions:parsed.reactions,replyTo:parsed.replyTo,poll:parsed.poll};
                 }
                 if(!row || row.at>job.anchor.at || !permitted(job,key,row.at))continue;
                 // A replay must not consume a slot and hide the recovery boundary.

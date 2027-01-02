@@ -29,6 +29,7 @@ import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { RoomForward } from './room-forward.jsx'
 import { ForwardSelection, ForwardTargets, byTime, forwardEach, forwardItem, forwardNotice, forwardSent, queueForwards, targetLimit, toggleTarget, useForwardQueue } from './forward-queue.jsx'
 import { RoomReceipts } from './room-receipts.jsx'
+import { MessagePoll, PollVoters } from './message-poll.jsx'
 import { JumpDate } from './jump-date.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
@@ -879,6 +880,8 @@ function showMessage(pane,id){
 // of it is never shown, so a missing original is stated instead of guessed.
 // The quote shares the bubble with the reply. Its own element keeps the reply selectable and readable alone.
 const replyBody=(reply,body)=>reply&&body?<span>{body}</span>:body
+// A private poll's question is the message's own text.
+const pollBody=(poll,body)=>poll?<MessagePoll direct poll={poll} title={<span>{body}</span>}/>:body
 
 function ReplyQuote({reply,name,tone,locate}){
   if(!reply.id)return <div class="reply-quote" data-missing=""><span>引用的原消息不在本机</span></div>
@@ -928,8 +931,8 @@ function Message({contact,message, keyword, translation, demo, direct, continued
       {direct&&author}
       {message.reply&&<ReplyQuote reply={message.reply} name={contact.name} locate={locate}/>}
       {media}
-      {message.privacyNotice?<PrivacyNotice value={text}/>:replyBody(message.reply,
-        text&&(direct?<MessageText {...{text,mark,notify}} source={!demo&&{kind:'message',id:message.id}} find={keyword}/>:mark(text)))}
+      {message.privacyNotice?<PrivacyNotice value={text}/>:pollBody(message.poll,replyBody(message.reply,
+        text&&(direct?<MessageText {...{text,mark,notify}} source={!demo&&{kind:'message',id:message.id}} find={keyword}/>:mark(text))))}
       {message.filename&&!media&&<button class="chat-attachment" aria-label="查看附件" title={'查看附件 · '+message.filename} onClick={menu}>
         <FileLabel item={message}/>
       </button>}
@@ -1516,7 +1519,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
     let current=true
     const ids=new Set(history.messages.concat(history.evidence).map(m=>m.id))
     if(quoted)ids.add(quoted.id)
-    request('receipts',{ids:[...ids]}).then(({facts,deliveryWarning,pendingReply,receipts,lastId,latestInsert,changes=[],reactions=[],readOnly=history.readOnly,deleted=history.deleted})=>{
+    request('receipts',{ids:[...ids]}).then(({facts,deliveryWarning,pendingReply,receipts,lastId,latestInsert,changes=[],reactions=[],polls=[],readOnly=history.readOnly,deleted=history.deleted})=>{
       if(!current)return
       if(readOnly&&!history.readOnly){
         setTool(null)
@@ -1526,6 +1529,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       setExtra(prev=>prev.facts===facts?prev:{...prev,facts})
       if(history.deliveryWarning&&!deliveryWarning&&!contact.hasDraft&&drafts.clearDelivered())setQuoted(null)
       const responses=new Map(reactions.map(m=>[m.id,m]))
+      const voted=new Map(polls.map(m=>[m.id,m.poll]))
       const updates=new Map(changes.map(m=>[m.id,m]))
       const stale=m=>updates.has(m.id)&&['text','change','preserved'].some(k=>updates.get(m.id)[k]!==m[k])
       if(quoted&&stale(quoted)){
@@ -1544,11 +1548,12 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       function apply(m){
         if(receipts[m.id])m={...m,delivery:receipts[m.id]}
         if(responses.has(m.id))m={...m,...responses.get(m.id)}
+        if(voted.has(m.id))m={...m,poll:voted.get(m.id)}
         const update=updates.get(m.id)
         if(!update)return m
         const revoked=update.change==='revoke'
         return {...m,...update,canQuote:m.canQuote&&!revoked&&!update.preserved,
-          ...revoked&&{myReaction:'',peerReaction:''},
+          ...revoked&&{myReaction:'',peerReaction:'',poll:null},
           ...revoked&&!update.preserved&&{filename:'',star:false,pin:false,reaction:''}}
       }
       setHistory(h=>({...h,readOnly,deleted,deliveryWarning,pendingReply,backfilled:h.backfilled||latestInsert>h.latestInsert&&latestInsert!==lastId,
@@ -2964,7 +2969,7 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
                 locate={id=>showMessage(scroller.current,id)||notify('原消息不在当前页，请点「更早的消息」查找。')}/>}
               {media&&<BubbleMedia item={row} pinned={bottom} waiting={{account,phone}}/>}
               {row.filename&&!media&&<button class="link" onClick={()=>setPreview(row)}><Paperclip/>{row.filename}</button>}
-              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?replyBody(row.reply,direct&&row.body?<MessageText text={row.body} source={{kind:'pending',id:row.id}} notify={notify}/>:row.body):null}{direct&&time}
+              {row.privacyNotice?<PrivacyNotice value={row.body}/>:row.body!=='[附件]'||!row.filename?pollBody(row.poll,replyBody(row.reply,direct&&row.body?<MessageText text={row.body} source={{kind:'pending',id:row.id}} notify={notify}/>:row.body)):null}{direct&&time}
             </div>{!direct&&time}
           </div></>
       })}
@@ -4536,6 +4541,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
   const [picks,setPicks]=useState(null)
   const chosen=picks&&picks.map(m=>page?.messages.find(x=>x.id===m.id)||m).filter(m=>m.canForward).sort(byTime)
   const [inspecting,setInspecting]=useState(null)
+  const [polling,setPolling]=useState(null)
   useEffect(()=>{if(!textProof){setForwarding(null);setPicks(null)}},[!textProof])
   // A group draft holds text only. A forwarded file waits here as a reference until this group allows attachments.
   const carryKey='forward:'+id
@@ -4936,7 +4942,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
               <FileLabel item={m} query={find}/><ChevronDown/>
             </button>)}
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
-          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} source={{kind:'room',id:m.id}} find={find} notify={notify}
+          {m.change==='revoke'?<RevokedNote/>:m.poll?<MessagePoll poll={m.poll} inspect={()=>{setReacting(0);setPolling(m)}}/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,messageBody(m)&&<MessageText text={messageBody(m)} source={{kind:'room',id:m.id}} find={find} notify={notify}
             mark={part=>m.mentions.length?<Mentioned text={part} mentions={m.mentions}>{rest=>highlight(rest,find)}</Mentioned>:highlight(part,find)}/>)}
           <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
@@ -4986,6 +4992,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
       {inspecting.filename&&<FileLabel item={inspecting}/>}
       {messageBody(inspecting)&&<div class="as-preview">{messageBody(inspecting)}</div>}
     </RoomReceipts>}
+    {polling&&<PollVoters key={polling.id} request={request} message={polling} close={()=>setPolling(null)}/>}
     {picks&&textProof&&<ForwardSelection items={chosen} ready forward={()=>setForwarding(chosen)} cancel={()=>setPicks(null)}/>}
     {forwarding&&textProof&&<RoomForward {...{row,notify}} messages={forwarding} proof={textProof} close={()=>setForwarding(null)}
       store={quotes} open={openRoom} written={(target,filename)=>{

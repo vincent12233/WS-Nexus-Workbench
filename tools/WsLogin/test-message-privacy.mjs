@@ -158,7 +158,10 @@ test('group realtime and manual backfill replace limited content and suppress hi
         const before=attention,card=groupText(incoming('card',message),true,own);
         assert.equal(card.body,`[${name}，请在手机上查看]`);
         assert.equal(attention,before);
-        assert(!JSON.stringify(card).includes(secret));
+        // Only the poll itself may be kept, in a field that is never read as the sender's words.
+        const {poll,...rest}=card;
+        assert.deepEqual(poll,name==='投票'?{name:secret,options:[secret],max:0}:undefined);
+        assert(!JSON.stringify(rest).includes(secret));
         assert.equal(groupText(incoming('card',message),false),undefined);
     }
     const beforeZero=attention;

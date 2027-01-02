@@ -1,3 +1,4 @@
+import {pollVote,storedVotes} from './polls.mjs';
 import {privateReaction,privacyKind} from './private-chat.mjs';
 
 // Baileys 7 WebMessageInfo.Status uses 0..5 from ERROR to PLAYED.
@@ -117,6 +118,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     // importer. Use its exact verified destination and never a chat's counter.
     function embedded(item,scope){
         const key=item.key;
+        openedVotes(item,scope);
         if(!incoming(key))return;
         if(groupChat){
             // Here participant is the *original author*, not the reader.
@@ -262,6 +264,11 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             if(!grant?.(phone,key))return;
             address.archived=true;
         }
+        if(change?.voters){
+            if(address.archived || archive.permits(peer,alias,Math.floor(change.at/1000)))
+                emit('desktop-vote',{...address,id,outgoing:key.fromMe,...change});
+            return;
+        }
         if(ack)emit('desktop-ack',{...fields,...address});
         if(read && current(phone))sendRead(key,address);
         if(change){
@@ -283,6 +290,73 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             const number=pn.test(who)?who:base(await readPeer(who).catch(()=>''));
             if(valid() && !selfAddress(number))
                 emit('group-receipt',{jid,token,id:key.id,identity:who,phone:phoneFor(number)??'',read,at});
+        }).catch(()=>{});
+    }
+
+    // A vote is sealed for its poll and both people's addresses, and either side can use a
+    // phone or an opaque one. Name every verified form and leave the opening to the desktop.
+    async function otherAddress(id){
+        try{
+            if(lid.test(id))return base(await readPeer(id));
+            const limit=Promise.withResolvers(),timer=setTimeout(limit.resolve,1000).unref();
+            try{return base(await Promise.race([socket.signalRepository.lidMapping.getLIDForPN(id),limit.promise]));}
+            finally{clearTimeout(timer);}
+        }catch{return '';}
+    }
+    async function addresses(...known){
+        const found=new Set(known.map(base));
+        for(const id of [...found])found.add(await otherAddress(id));
+        return [...found].filter(id=>pn.test(id) || lid.test(id)).slice(0,4);
+    }
+    const ownAddresses=()=>[socket.user?.id,socket.user?.lid].map(base).filter(Boolean);
+    // The same order as the packets: a changed vote must not overtake the one that it replaces.
+    let voted=Promise.resolve();
+    function vote(item,grant){
+        const row=pollVote(item),key=item.key;
+        if(!row || !readableId(row.target.id) || row.target.id.length>140)return;
+        const {target,mine,at,iv,payload}=row;
+        if(groupChat){
+            const jid=key.remoteJid,token=watch(jid),who=base(key.participant || item.participant || key.participantAlt);
+            const valid=()=>active() && live() && token && selected(jid,token);
+            if(!memberReceipts || !valid() || !mine && (!(pn.test(who) || lid.test(who)) || selfAddress(who)))return;
+            return voted=voted.then(async()=>{
+                if(!valid() || !await allowed(jid))return;
+                const number=mine?'':pn.test(who)?who:await otherAddress(who);
+                const voters=mine?ownAddresses():await addresses(who,key.participantAlt);
+                const creators=target.fromMe?ownAddresses():await addresses(target.participant);
+                if(valid() && creators.length && (mine || !selfAddress(number)))
+                    emit('desktop-vote',{jid,token,id:target.id,outgoing:target.fromMe,mine,at,
+                        ...!mine && {identity:who,phone:phoneFor(number)??''},iv,payload,voters,creators});
+            }).catch(()=>{});
+        }
+        return voted=voted.then(async()=>{
+            const peer=await addresses(key.remoteJid,key.remoteJidAlt),own=ownAddresses();
+            // Report() verifies the conversation and its current scope.
+            await report({remoteJid:key.remoteJid,remoteJidAlt:key.remoteJidAlt,id:target.id,fromMe:target.fromMe},null,false,
+                {mine,at,iv,payload,voters:mine?own:peer,creators:target.fromMe?own:peer},grant);
+        }).catch(()=>{});
+    }
+    // Votes that the phone had already opened travel inside the poll's own history row.
+    function openedVotes(item,{phone,jid,token,archived}){
+        const rows=storedVotes(item),{id,fromMe}=item.key??{};
+        if(!rows.length || !readableId(id) || id.length>140 || typeof fromMe!=='boolean')return;
+        if(!groupChat){
+            if(!phone || !active() || !live() || !includes(phone))return;
+            for(const {mine,at,chosen} of rows)
+                emit('desktop-vote',{phone,...archived && {archived:true},id,outgoing:fromMe,mine,at,chosen});
+            return;
+        }
+        const valid=()=>active() && live() && token && selected(jid,token);
+        if(!memberReceipts || !valid())return;
+        voted=voted.then(async()=>{
+            for(const {key,mine,at,chosen} of rows){
+                const who=base(key.participant || key.participantAlt);
+                if(!mine && (!(pn.test(who) || lid.test(who)) || selfAddress(who)))continue;
+                const number=mine?'':pn.test(who)?who:await otherAddress(who);
+                if(!valid())return;
+                if(mine || !selfAddress(number))emit('desktop-vote',{jid,token,id,outgoing:fromMe,mine,at,
+                    ...!mine && {identity:who,phone:phoneFor(number)??''},chosen});
+            }
         }).catch(()=>{});
     }
 
@@ -394,6 +468,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 ?{...key,id:target.id,fromMe:!target.fromMe}:target;
             return react(original,{key,text,senderTimestampMs},grant);
         }
+        if(message?.pollUpdateMessage)return vote(item,grant);
         if(message.editedMessage)return report(key,Object.hasOwn(item,'status')?item.status:null,false,revision(key,item),grant);
         const protocol=message.protocolMessage,target=protocol?.key;
         if((type!=='append' && type!=='history') || target?.fromMe!==true || target.participant || !target.remoteJid)return;
@@ -404,5 +479,5 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         const change=protocol.type===0?{change:'revoke',at}:protocol.type===14 && edit(protocol.editedMessage,at,item);
         if(change)return report({...key,id:target.id},null,false,change,grant);
     }
-    return {replayChange,embedded};
+    return {replayChange,embedded,vote};
 }

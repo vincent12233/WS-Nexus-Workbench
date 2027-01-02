@@ -268,6 +268,7 @@ internal static class SeatOnline
                 }
                 MessageReplies.SaveRoom(sql,link.Id,row.Id,row.ReplyTo);
                 SeatMentions.Save(sql,link.Id,row.Id,row.Mentions);
+                MessagePolls.SaveRoom(sql,link.Id,row.Id,row.Poll);
                 if(!row.FromMe)incomingDuplicates?.Add(row.Id);
                 duplicate++;
                 continue;
@@ -282,6 +283,7 @@ internal static class SeatOnline
                 link.Id,row.Id,latest,row.FromMe?row.Ack:null,mode);
             MessageReplies.SaveRoom(sql,link.Id,row.Id,row.ReplyTo);
             SeatMentions.Save(sql,link.Id,row.Id,row.Mentions);
+            MessagePolls.SaveRoom(sql,link.Id,row.Id,row.Poll);
             if(row.Bytes!=null)
                 sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,$p1,$p2)",latest,row.Filename,row.Bytes);
             if(row.FromMe && row.Ack>0)ConfirmEcho(sql,link.Id,row.Id);
