@@ -53,7 +53,9 @@ def connect(context, tmp, secure=False, *, test_command=None):
     pages.append(page)
     if secure:
         # Windows serves the embedded document on this synthetic secure origin.
-        page.route("https://ws-nexus.invalid/", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))
+        # Without an icon of its own, this opening page's late favicon request can meet the CSP of the real document.
+        page.route("https://ws-nexus.invalid/", lambda route: route.fulfill(
+            body='<html><link rel="icon" href="data:,"></html>', content_type="text/html"))
         page.goto("https://ws-nexus.invalid/")
     page.set_default_timeout(6000)
     errors = []
