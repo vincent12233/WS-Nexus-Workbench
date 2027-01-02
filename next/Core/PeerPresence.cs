@@ -241,8 +241,9 @@ internal sealed partial class DirectClient
     // The message itself ends the typing notice, even if the phone never says so.
     void ArrivedFrom(JsonElement data)
     {
-        if(!TryFlag(data,"outgoing",out bool mine) || mine || !data.Flag("notify"))return;
-        if(Volatile.Read(ref presenceWatch) is PeerWatch peer && data.Text("phone")==peer.Phone)peer.EndTyping();
+        // A damaged flag is for the receiver to count. It must never throw here and drop the packet.
+        if(!TryFlag(data,"outgoing",out bool mine) || mine || !TryFlag(data,"notify",out bool live) || !live)return;
+        if(Volatile.Read(ref presenceWatch) is PeerWatch peer && WireText(data,"phone")==peer.Phone)peer.EndTyping();
         if(Volatile.Read(ref presenceWatch) is RoomWatch room && WireText(data,"jid")==room.Jid)room.Arrived(WireText(data,"author"));
     }
 }

@@ -94,6 +94,10 @@ def verify(call, runtime):
     seen(["王经理"])
     device.incoming(FIRST, "我也说完了", author=NAMED[1:] + "@s.whatsapp.net")
     seen([])
+    # A damaged flag is counted by the receiver, not lost on the way.
+    invalid = call("device.poll", **seat)["invalid"]
+    device.incoming(FIRST, "损坏的标志", notify="false")
+    wait(lambda: call("device.poll", **seat), lambda r: r["invalid"] == invalid + 1)
     tell(device, first, "", result="unnamed")
     assert wait(look, lambda r: r["state"])["state"] == "unnamed"
     tell(device, first, NAMED)
