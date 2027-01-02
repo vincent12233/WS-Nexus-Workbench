@@ -32,6 +32,8 @@ test('links are ordinary web addresses with their real host',()=>{
   const [,link,rest]=nodes('看 https://example.com/a_b_c?x=1*2，谢谢')
   assert.deepEqual([link.text,link.host,rest],['https://example.com/a_b_c?x=1*2','example.com','，谢谢'])
   assert.deepEqual(nodes('*www.example.com*.')[0].nodes[0].href,'https://www.example.com/')
+  assert.deepEqual(nodes('看https://a.com谢谢').map(x=>x.text||x),['看','https://a.com','谢谢'])
+  assert.equal(nodes('https://a.com/中文 好')[0].text,'https://a.com/中文')
   assert.equal(webLink('https://a.com/x_(y)).').text,'https://a.com/x_(y)')
   assert.ok(webLink('https://аpple.com').disguised&&webLink('https://аpple.com').host.startsWith('xn--'))
   for(const bad of ['https://','https://localhost','https://bank.com@evil.com','http://user:pass@a.com','www.','https://'+'a'.repeat(2100)+'.com'])

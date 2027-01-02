@@ -9,7 +9,8 @@ const address=/(?:https?:\/\/|www\.)[^\s<>"'`\u3000-\u303f\uff01-\uff0f\uff1a-\u
 
 // Only an ordinary web address. Anything else stays text.
 export function webLink(written){
-  let text=written
+  // Chinese follows an address without a space. It is not part of a name that is already complete.
+  let text=/^(?:https?:\/\/)?[a-z\d.-]+\.[a-z]{2,}(?=\p{Script=Han})/iu.exec(written)?.[0]||written
   for(;;){
     const last=text.at(-1)
     if(!last||!/[.,!?;:*_~)\]}]/.test(last))break
