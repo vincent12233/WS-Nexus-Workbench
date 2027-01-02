@@ -27,6 +27,8 @@ import { SeatHistory } from './seat-history.jsx'
 import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { ownReaction } from './room-reactions.mjs'
+import { Mentioned, useMentionPicker } from './mentions.jsx'
+import { noticeText, roomTimeline } from './room-timeline.mjs'
 import { checkPreparedQuote, EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, usePhrasePicker, useReplyTransfers } from './online-send.jsx'
 import { PhraseGap, PhraseManager, PhraseText } from './phrase-manager.jsx'
 import { fillPhrase } from './phrases.js'
@@ -4578,6 +4580,10 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     } catch(e){notify(e.message)} finally{setBusy(false)}
   }
   const text=incoming??drafts.draft
+  const speakers=new Map()
+  for(const m of page?.messages||[])if(!m.outgoing&&/^\+\d+$/.test(m.sender))speakers.set(m.sender,{phone:m.sender,name:m.author?.name||''})
+  const mention=useMentionPicker({editor,enabled:directSeat&&canSend&&!busy&&!attachment&&incoming===null,recent:[...speakers.values()],
+    scope:textGrant?{ticket:row.ticket,generation:row.generation,approval:row.approval,role,account,id,jid:page.jid}:null})
   // The direct composer shows one message: the file with the text below it.
   const withCaption=!!attachment&&(directSeat?!!text.trim():!!selection.caption)
   const caption=withCaption?text.trim():''
@@ -4616,6 +4622,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       if(epoch!==sendEpoch.current||preview.id!==id||preview.jid!==proof.jid)
         throw Error('连接、群聊或草稿已变化，未发送。')
       checkPreparedQuote(preview,quoted)
+      // The list shown while typing can name a member who has no customer record.
+      for(const m of preview.mentions||[])m.name||=mention.nameOf(m.phone)
       const item={proof,row,preview,other:page.needsReview&&!preview.unconfirmedAt}
       if(directSeat||preview.unconfirmedAt||item.other)setReview(item)
       else await deliver(item)
@@ -4684,9 +4692,11 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     stageFiles(e.currentTarget.files)
     e.currentTarget.value=''
   }
-  const editorField=rows=><textarea ref={editor} data-chat-draft={incoming===null?'':null} aria-label={incoming===null?'回复草稿':'来信原文'}
+  const editorField=rows=><textarea ref={editor} {...mention.field} data-chat-draft={incoming===null?'':null} aria-label={incoming===null?'回复草稿':'来信原文'}
     placeholder={directSeat?'输入消息':incoming===null?'输入回复草稿':'录入来信原文'} rows={rows} value={text} maxLength={16000} readOnly={busy} aria-invalid={invalidCaption}
+    onKeyUp={mention.follow} onClick={mention.follow}
     onKeyDown={e=>{
+      mention.keyDown(e)
       if(e.key!=='Enter'||e.defaultPrevented||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return
       if(incoming!==null||role==='third'||!page.jid)return
       e.preventDefault()
@@ -4694,12 +4704,16 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       if(!canSend)return notify('当前群聊暂不可发送，草稿已保留。')
       prepare()
     }}
-    onInput={e=>type(e.currentTarget.value)} onBlur={drafts.flush}
+    onInput={e=>{type(e.currentTarget.value);mention.follow()}} onBlur={drafts.flush}
     onPaste={(fileGrant||directSeat)&&incoming===null?pasteFiles(stageFiles):null}/>
   // The same bubble as a private chat, with a name for each member.
   function roomBubble(m,i,all){
     const previous=all[i-1],day=m.time.slice(0,10)
     const newDay=day!==previous?.time.slice(0,10)
+    if(m.notice)return <Fragment key={'notice-'+m.id}>
+      {newDay&&<div class="date-rule">{dayLabel(day)}</div>}
+      <div class="room-notice" title={m.time}>{noticeText(m)}</div>
+    </Fragment>
     const find=page.view.query
     const media=bubbleMedia(m)
     const idle=!!ticket&&!backfill.active
@@ -4708,7 +4722,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     return <Fragment key={m.id}>
       {newDay&&<div class="date-rule">{dayLabel(day)}</div>}
       <div data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread}
-        data-continued={!newDay&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
+        data-continued={!newDay&&!previous.notice&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
         class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
         {idle&&(m.canQuote&&!attachment||react)&&<span class="direct-actions">
@@ -4733,7 +4747,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
               <FileLabel item={m} query={find}/><ChevronDown/>
             </button>)}
           {preview===m.id&&!media&&<Attachment room={request} id={m.id} inline/>}
-          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,highlight(messageBody(m),find))}
+          {m.change==='revoke'?<RevokedNote/>:m.privacyNotice?<PrivacyNotice value={m.text}/>:replyBody(m.reply,m.mentions.length?<Mentioned text={messageBody(m)} mentions={m.mentions}>{part=>highlight(part,find)}</Mentioned>:
+            highlight(messageBody(m),find))}
           <time title={m.time} dateTime={m.time.replace(' ','T')}>{m.change==='edit'&&<span class="chat-change">已编辑</span>}{m.time.slice(11,16)}
             {m.outgoing&&m.delivery&&m.change!=='revoke'&&<Receipt delivery={m.delivery}/>}</time>
         </div>
@@ -4787,7 +4802,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     </div>}
     <div class="messages" ref={box} aria-busy={!current} inert={!current}>
       {latest&&older}
-      {direct?page?.messages.map(roomBubble):page?.messages.map(m=><div key={m.id} data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread} class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
+      {direct?page&&roomTimeline(page.messages,page.notices).map(roomBubble):page?.messages.map(m=><div key={m.id} data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread} class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
         {m.author&&!m.outgoing?<button class="live-author member-author" title={'查看客户档案 · '+m.sender}
           onClick={()=>go('customers',{customerId:m.author.id})}>
@@ -4815,7 +4830,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
       {readingPage&&<button class="link older" disabled={busy||!!preview||backfill.active} onClick={readPending}>
         标记本页 {pending.length} 条已读{syncPage?'并同步到手机':'（仅本机）'}{page.more?'，继续阅读':''}
       </button>}
-      {page&&!page.messages.length&&<p class="empty">{page.view.unreadOnly?'暂无未读':page.view.query||page.view.kind?'没有匹配记录':'暂无消息'}</p>}
+      {page&&!page.messages.length&&!(direct&&page.notices.length)&&<p class="empty">{page.view.unreadOnly?'暂无未读':page.view.query||page.view.kind?'没有匹配记录':'暂无消息'}</p>}
     </div>
     {deferred&&latest&&<button class="link chat-latest" aria-label="查看最新记录" onClick={()=>show()}><ArrowDown/>查看最新记录{badge}</button>}
     {latest&&!deferred&&<div class="chat-jump">
@@ -4838,6 +4853,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         <small role="status" class={invalidCaption?'attention':''}>{caption?'说明 '+caption.length+' / 1024'+
           (caption.length>1024?' · 请缩短说明':/\.(mp3|wav|ogg)$/i.test(attachment.filename)?' · 音频将作为文件发送':''):'只发送附件 · 可在下方输入说明'}</small>
       </div>}
+      {mention.view}
       {directSeat?<footer class="chat-reply-actions">
         {fileGrant&&<>
           <input type="file" hidden ref={picker} accept={fileTypes} aria-label="选择群附件" onChange={pickedFile}/>
@@ -4852,7 +4868,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         {editorField(1)}
         <VoiceNote hidden={!!text.trim()||!!attachment||!!quoted} ready={canSelect&&!text.trim()}
           granted={!!fileGrant} requestGrant={()=>setAccess(true)} stage={stageFiles} notify={notify}/>
-        <small role="status" class={canSend&&!page.deliveryWarning?'direct-keys':''}>{canSend?'回车预览 · 确认后发送至全群':'请返回最新消息再发送'}</small>
+        <small role="status" class={canSend&&!page.deliveryWarning?'direct-keys':''}>{!canSend?'请返回最新消息再发送':(mention.addressed.length?'将提醒 '+mention.addressed.join('、')+' · ':'')+'回车预览 · 确认后发送至全群'}</small>
         <button class="btn primary" type="button" data-round={page.needsReview||page.deliveryWarning?null:''}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter" aria-label="在线发送" disabled={busy||!canSend||invalidCaption||!attachment&&!text.trim()}
           title={latest?'以 '+account+' 发送至 '+page.title:'请先返回最新记录'} onClick={prepare}>

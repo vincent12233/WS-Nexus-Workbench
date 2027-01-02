@@ -336,6 +336,8 @@ export function SeatSend({item,busy,submit,close,children}) {
             preview.text?'发送成功后在本机会话中保存附件和说明，清除对应草稿。':'发送成功后在本机会话中保存附件，保留文字草稿。'}
           {preview.text&&/\.(mp3|wav|ogg)$/i.test(preview.originalFilename||file)&&'音频随说明作为文件发送。'}</small>
       </div>:<textarea readOnly rows="5" aria-label="群消息内容" value={preview.text}/>}
+      {preview.mentions?.length>0&&<p class="seat-mentions">将提醒 {preview.mentions.length} 人：{preview.mentions.map(m=>m.name?m.name+'（'+m.phone+'）':m.phone).join('、')}</p>}
+      {preview.unmatched?.length>0&&<p class="seat-warning">{preview.unmatched.map(p=>'@'+p.slice(1)).join('、')} 未核实为本群成员，将作为普通文字发送，不会提醒。</p>}
       {item.other&&<p class="seat-warning">本次内容与上次待核对的消息不同。确认后将发出新消息。要登记上次结果，请恢复原文或重新选择原附件。</p>}
       {outcome?<p role="alert">{outcome}</p>:<>
         {previous&&<>

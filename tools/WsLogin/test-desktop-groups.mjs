@@ -151,8 +151,8 @@ export default function makeSocket(config){
             ws.emit('CB:ib,,offline_preview',{bootstrap:true});mark('preview-end');return;
         }
         if(event?.notice){
-            const {id,t='1730000005',action='add',people}=event.notice;
-            ws.emit('CB:notification,type:w:gp2',{tag:'notification',attrs:{type:'w:gp2',from:jid,id,t},
+            const {id,t='1730000005',action='add',people,...attrs}=event.notice;
+            ws.emit('CB:notification,type:w:gp2',{tag:'notification',attrs:{type:'w:gp2',from:jid,id,t,...attrs},
                 content:[{tag:action,content:people.map(attrs=>({tag:'participant',attrs}))}]});
             mark('notice-end');
             return;
@@ -472,7 +472,7 @@ export default function makeSocket(config){
                 {id:peer,admin:'admin'},{id:'12025550102@s.whatsapp.net'}]};
     },waitForMessage(id){
         return new Promise(resolve=>ws.once('TAG:'+id,resolve));
-    },async sendMessage(remoteJid,{text,document,fileName,mimetype,caption,edit,delete:remove,react},{messageId,quoted}){
+    },async sendMessage(remoteJid,{text,document,fileName,mimetype,caption,edit,delete:remove,react,mentions},{messageId,quoted}){
         if(remoteJid===jid && (react || edit || remove)){
             const target=react?.key??edit??remove;
             mark('room-change '+JSON.stringify(target));
@@ -514,6 +514,11 @@ export default function makeSocket(config){
             return {key:{id:messageId,remoteJid,fromMe:true},messageTimestamp:1730000000,message:{documentMessage:{caption}}};
         }
         mark('send');
+        if(mentions){
+            mark('mentions '+mentions.join());
+            return {key:{id:messageId,remoteJid,fromMe:true},messageTimestamp:1730000000,
+                message:{extendedTextMessage:{text,contextInfo:{mentionedJid:text.includes('lost')?[]:mentions}}}};
+        }
         if(remoteJid===jid && !config.shouldIgnoreJid(jid) && config.emitOwnEvents!==false)mark('synthetic-echo-enabled');
         if(text==='delayed-send' || text==='delayed-drop')await new Promise(r=>{release=r;mark('pending-send');});
         if(text==='drop' || text==='delayed-drop')throw Error('uncertain');
@@ -981,6 +986,38 @@ test('room attention uses only current participant and message context, never vi
             [['both','original'],['wrapped','before'],['other','original'],['sent','original'],['self','original'],['self-alt','original']]);
         assert(!JSON.stringify(delivered).includes('not part of the reply'));
     }
+});
+
+test('a watched seat reports group events and mentions without a roster',{timeout:10000},async t=>{
+    const {until,watch,simulate,packets,directory,calls,write}=await run(t,true);
+    const people=[{jid:'32@lid',phone_number:'12025550102@s.whatsapp.net'}];
+    simulate({notice:{id:'early',people}});await until('notice-end');
+    watch([{jid,token}]);await directory();
+    simulate({notice:{id:'join',people,participant:'12025550101@s.whatsapp.net'}});await until('notice-end');
+    simulate({notice:{id:'own',action:'remove',people:[{jid:'4242@lid'}],participant:'12025550101@s.whatsapp.net'}});await until('notice-end');
+    const rows=packets.filter(p=>p.state==='group-notice');
+    assert.deepEqual(rows.map(p=>[p.jid,p.token,p.id,p.kind,p.people]),[[jid,token,'join/0','add',
+        [{identity:'32@lid',phone:'+12025550102'}]],[jid,token,'own/0','remove',[{me:true}]]]);
+    assert(!calls.includes('member-query') && !calls.includes('group-metadata') && !packets.some(p=>p.state==='member-event'));
+
+    const post=(id,text,mentions)=>write({action:'group-send',id:id.repeat(32),jid,token,text,mentions});
+    post('A','@12025550101 好',['+12025550101']);
+    assert.equal((await until('group-text')).submitted,true);
+    assert(calls.includes('mentions 12025550101@s.whatsapp.net'));
+    // Someone who left is never turned into plain text behind the reviewer's back.
+    post('B','@12025550109 好',['+12025550109']);
+    let failed=await until('group-send-error');
+    assert.deepEqual([failed.dispatched,failed.reason],[false,'mention']);
+    post('C','@12025550101 lost',['+12025550101']);
+    failed=await until('group-send-error');
+    assert.deepEqual([failed.dispatched,failed.reason],[true,undefined]);
+    assert.equal(calls.filter(c=>c==='send').length,2);
+
+    simulate({upsert:[{key:{remoteJid:jid,id:'Q',fromMe:false,participant:'12025550101@s.whatsapp.net'},messageTimestamp:1730000000,
+        message:{extendedTextMessage:{text:'@4242 @32 @99',contextInfo:{mentionedJid:['4242@lid','32@lid']}}}}]});
+    const asked=await until('group-text');
+    assert.equal(asked.id,'Q');
+    assert.deepEqual([asked.mentionsMe,asked.mentions],[true,[{token:'4242',me:true},{token:'32'}]]);
 });
 
 test('group media requires a current watch, mapped sender and per-file approval',{timeout:10000},async t=>{

@@ -20,6 +20,7 @@ import {mediaInbox,sendMedia} from './media.mjs';
 import {downloadContentFromMessage} from '@whiskeysockets/baileys';
 import {readRoster,membershipNotice,liveGroupSpeech} from './members.mjs';
 import {groupInfoEditor,groupInfoReader} from './group-info.mjs';
+import {mentionTargets,roomNotices} from './room-notices.mjs';
 
 // Keep library diagnostics off the machine-readable channel, including during session rotation.
 console.log=console.info=console.debug=(...args)=>console.error(...args);
@@ -1869,6 +1870,20 @@ function connect(restore){
         groupChat,watch:jid=>watchSelection.get(jid),selected});
     let groupFileWork;
     const isGroupAdmin=roomInbox?groupAdmins(current):null;
+    // Name the people behind opaque mentions before the text is shown.
+    let mentionWork=Promise.resolve();
+    async function nameMentions(mentions){
+        const open=mentions.filter(m=>!m.me && !m.phone);
+        if(!open.length)return;
+        const limit=Promise.withResolvers(),timer=setTimeout(limit.resolve,1000).unref();
+        try{
+            await Promise.race([limit.promise,Promise.all(open.map(async m=>{
+                const number=privateNumber(await current.signalRepository.lidMapping.getPNForLID(m.token+'@lid'));
+                if(number)m.phone='+'+number;
+            }))]);
+        }catch{}
+        finally{clearTimeout(timer);}
+    }
     async function forwardChange(jid,token,{admin,...change}){
         const {author,outgoing}=change,recall=change.change==='revoke';
         if(admin && !await isGroupAdmin(jid,author))return;
@@ -1879,6 +1894,7 @@ function connect(restore){
             if(number)phone=number+'@s.whatsapp.net';
         }catch{}
         if(recall)await groupFileWork;
+        await mentionWork;
         if(!selected(jid,token))return;
         if(recall)files?.recall(jid,change.id,outgoing || admin?null:[author,phone].filter(Boolean));
         emit('group-change',{jid,token,...change,...admin && {admin},...phone && {phone}});
@@ -1898,6 +1914,10 @@ function connect(restore){
             if(roomInbox && fromMe && recentSends.has(id) && !takeRoomEcho(item,row,jid,token))continue;
             if(row){
                 if(desktopGroups && !fromMe)rememberRoom(jid,token,id,row.author,row.at);
+                if(row.mentions){
+                    await (mentionWork=nameMentions(row.mentions));
+                    if(!live() || watchSelection.get(jid)!==token)continue;
+                }
                 // Offline appends can be unread too, but only a live delivery can
                 // establish arrival after the grant despite a skewed sender clock.
                 emit('group-text',{jid,token,...row,notify:received,fresh:desktopGroups && type==='notify' || undefined});
@@ -1971,7 +1991,7 @@ function connect(restore){
             return;
         }
         if(cmd.action==='group-send'){
-            const {jid,id,token,text,file,quote}=cmd;
+            const {jid,id,token,text,file,quote,mentions}=cmd;
             // A replay with missing fields cannot prove that the first
             // request stayed local. Only the original may report a result.
             if(desktopGroups && attempted(id))return;
@@ -1998,13 +2018,21 @@ function connect(restore){
                 emit('group-text',{jid,token,id,author:'我',body:'[附件] '+file.name+(text?'\n'+text:''),at,outgoing:true,submitted:true});
                 return;
             }
+            let targets;
+            if(mentions!=null)try{
+                if(!roomInbox)throw Error('invalid mentions');
+                targets=await mentionTargets(current,jid,text,mentions);
+            }catch(e){cmd.reason='mention';throw e;}
+            if(!live() || !selected(jid,token))throw Error('group unavailable');
             const attempt=roomInbox && !quote && {jid,token,digest:textDigest(text),start:performance.now()};
             if(attempt)recentSends.set(id,attempt);
             cmd.dispatched=true;
-            const sent=await current.sendMessage(jid,{text},options);
+            const sent=await current.sendMessage(jid,{text,...targets && {mentions:targets}},options);
             if(!selected(jid,token) || !roomInbox && !archive.permits(jid,null,sent?.messageTimestamp) ||
                 sent?.key?.id!==id || sent.key.remoteJid!==jid || sent.key.fromMe!==true ||
                 !matchesSentText(sent,jid,text))throw Error('unconfirmed group send');
+            if(targets && JSON.stringify(sent.message?.extendedTextMessage?.contextInfo?.mentionedJid)!==JSON.stringify(targets))
+                throw Error('unconfirmed mentions');
             if(quote){
                 const ref=sent.message?.extendedTextMessage?.contextInfo;
                 if(ref?.stanzaId!==quote.id || ref.participant!==options.quoted.key.participant ||
@@ -2106,6 +2134,13 @@ function connect(restore){
         }catch{if(online && watchEvents)emit('member-error',{jid,token,event:desktopGroups||undefined});}
     };
     if(!privateMode && !(desktopGroups && groupChat))current.ws.on('CB:notification,type:w:gp2',onNotice);
+    // A support or VIP seat shows group events in the conversation. It never reads a roster for them.
+    if(roomInbox)current.ws.on('CB:notification,type:w:gp2',node=>{
+        const jid=node?.attrs?.from,token=watchSelection.get(jid);
+        if(!token || !live() || haveDirectory && !joined.has(jid))return;
+        try{for(const notice of roomNotices(node,jid,ownMember))emit('group-notice',{jid,token,...notice});}
+        catch{}
+    });
     current.ev.on('creds.update',data=>{
         if(!live())return;
         if(desktopConnection && online && data.me && identity!==inboxIdentity(data.me,current.user)){
@@ -2256,7 +2291,7 @@ input.once('line',async line=>{
                 // dispatched=false proves the message never left this process, so the client may offer a safe resend.
                 const dispatched=cmd?.dispatched===true;
                 if((desktopGroups || desktopPrivate) && (!handler || handler!==control))return;
-                if(groupChat && id)emit('group-send-error',desktopGroups?{id,dispatched,jid:cmd.jid,token:cmd.token}:{id,dispatched});
+                if(groupChat && id)emit('group-send-error',desktopGroups?{id,dispatched,jid:cmd.jid,token:cmd.token,reason:cmd.reason}:{id,dispatched});
                 else if(privateMode)emit('private-command-error',{id,dispatched});
                 else if(desktopGroups && cmd?.action!=='groups-refresh')fail('session-error');
                 else emit('directory',{result:'query-error',request:cmd?.request});

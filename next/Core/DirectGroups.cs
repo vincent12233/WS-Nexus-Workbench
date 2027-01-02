@@ -119,7 +119,7 @@ internal sealed partial class DirectClient
         string jid=item.Jid,text=item.Text;
         var reply=item.ReplyTo;
         if(!GroupConnection(connectionId) || role=="monitor" || !GroupsCatalog.GroupId(jid) || !Selected(connectionId,jid,token) ||
-            item.Seat.Role!=role || (item.Bytes!=null ? reply!=null || selection is not {} grant || !(grant.SendFiles || grant.RoomFiles.Contains(jid)) || text.Length>1024 : string.IsNullOrWhiteSpace(text)))
+            item.Seat.Role!=role || item.Mentions.Length>0 && Engine!=Primary || (item.Bytes!=null ? reply!=null || selection is not {} grant || !(grant.SendFiles || grant.RoomFiles.Contains(jid)) || text.Length>1024 : string.IsNullOrWhiteSpace(text)))
             throw new InvalidOperationException("请核对群聊、消息和接收授权。");
         object? file=null;
         if(item.Bytes!=null)
@@ -130,7 +130,7 @@ internal sealed partial class DirectClient
         }
         var quote=reply==null?null:new {id=reply.Id,outgoing=reply.Outgoing,sender=reply.Outgoing?self:reply.Sender,text=reply.Text};
         var pending=new Pending(jid,token,item.Body,sendConnection:connectionId,submission:item.Submission);
-        return Submit(pending,new {action="group-send",connectionId,jid,token,text,file,quote,id=pending.Id},connectionId,cancellation);
+        return Submit(pending,new {action="group-send",connectionId,jid,token,text,file,quote,mentions=item.Mentions.Length==0?null:item.Mentions,id=pending.Id},connectionId,cancellation);
     }
 
     internal Task<WahaClient.Sent> ChangeRoomMessage(string connectionId,string token,SeatChanges.Target item,
@@ -157,7 +157,7 @@ internal sealed partial class DirectClient
         if(kind=="group-discovery")return selection is {AllRooms:true} grant && grant.Connection==Connection;
         if(!Selected(Connection,WireText(data,"jid"),WireText(data,"token")))return false;
         if(kind=="group-picture")return true;
-        if(role!="monitor")return kind is "group-text" or "group-change" or "group-media-offer" or "group-media" or "group-media-error";
+        if(role!="monitor")return kind is "group-text" or "group-change" or "group-notice" or "group-media-offer" or "group-media" or "group-media-error";
         return kind switch {
             "roster"=>selection?.Members==true,
             "group-profile-name"=>selection?.Profiles==true,
@@ -211,7 +211,8 @@ internal sealed partial class DirectClient
         // A contradictory local failure cannot authorize a resend after an
         // authenticated receipt for this socket, room, token and submission.
         if(matches && kind=="group-send-error" && !item.HasEvidence && TryFlag(data,"dispatched",out var dispatched) && !dispatched)
-            item.Result.TrySetException(new InvalidOperationException(item.OriginalId==""?
+            item.Result.TrySetException(new InvalidOperationException(WireText(data,"reason")=="mention"?
+                "无法核实被 @ 的成员仍在群里，未发出。请核对群成员后重试。":item.OriginalId==""?
                 "设备未发出群消息，请核对连接和当前群聊的发送授权。":"设备未提交此操作，请核对连接和当前群聊的发送授权。"));
         else if(matches && kind=="group-text" && Selected(Connection,item.Target,item.Grant) &&
             TryFlag(data,"outgoing",out var mine) && mine && WireText(data,"author")=="我" &&
@@ -236,7 +237,7 @@ internal sealed partial class DirectClient
             {
                 packet=next.Data;
                 if(packet.Text("connectionId")!=connection)continue;
-                if(packet.Text("state") is "group-text" or "group-change" or "group-media" or "group-media-error" ||
+                if(packet.Text("state") is "group-text" or "group-change" or "group-notice" or "group-media" or "group-media-error" ||
                     connection==Connection && Accepts(packet.Text("state"),packet))return true;
             }
         packet=default;

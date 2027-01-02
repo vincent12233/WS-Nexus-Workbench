@@ -45,12 +45,16 @@ internal static class SeatOnline
         // Only plain direct messages can be verified from a text echo. Save the
         // device id before dispatch, plus the exact draft hash (including spaces).
         internal string? Submission {get;init;}
+        // Members named by "@number" in the text, and numbers that stay ordinary text.
+        internal string[] Mentions {get;init;}=[];
+        internal string[] Unmatched {get;init;}=[];
+        internal object[] MentionNames {get;init;}=[];
         internal string PendingKey=>Submission!=null?Operation+":device:"+Submission+":"+Hash(Draft):
             Bytes==null?Operation:Operation+":"+Filename+(Text==""?"":":"+Hash(Text));
         internal string Body=>Bytes==null?Text:FileBody(Filename,Text);
         internal object Preview()=>new {id=Id,jid=Jid,title=Title,text=Text,operation=Operation,unconfirmedAt=UnconfirmedAt,
             filename=Filename,originalFilename=OriginalFilename,size=Bytes?.Length??0,sha256=Bytes==null?"":Digest[5..],
-            quote=ReplyTo==null || UnconfirmedAt!=null?null:new {ReplyTo.Sender,ReplyTo.Text,ReplyTo.Outgoing}};
+            quote=ReplyTo==null || UnconfirmedAt!=null?null:new {ReplyTo.Sender,ReplyTo.Text,ReplyTo.Outgoing},mentions=MentionNames,unmatched=Unmatched};
         public override string ToString()=>"群聊回复";
     }
 
@@ -263,6 +267,7 @@ internal static class SeatOnline
                     if(original>0)Assistant.QueueGroupReply(sql,original,link.Id,link.Jid,row);
                 }
                 MessageReplies.SaveRoom(sql,link.Id,row.Id,row.ReplyTo);
+                SeatMentions.Save(sql,link.Id,row.Id,row.Mentions);
                 if(!row.FromMe)incomingDuplicates?.Add(row.Id);
                 duplicate++;
                 continue;
@@ -276,6 +281,7 @@ internal static class SeatOnline
             sql.Exec("INSERT INTO seat_seen(room,external,message,ack,quiet) VALUES($p0,$p1,$p2,$p3,$p4)",
                 link.Id,row.Id,latest,row.FromMe?row.Ack:null,mode);
             MessageReplies.SaveRoom(sql,link.Id,row.Id,row.ReplyTo);
+            SeatMentions.Save(sql,link.Id,row.Id,row.Mentions);
             if(row.Bytes!=null)
                 sql.Exec("INSERT INTO seat_media(message,filename,attachment) VALUES($p0,$p1,$p2)",latest,row.Filename,row.Bytes);
             if(row.FromMe && row.Ack>0)ConfirmEcho(sql,link.Id,row.Id);
@@ -343,7 +349,8 @@ internal static class SeatOnline
     sealed record Approval(string Operation,string Fingerprint,long Expires);
     static readonly ConditionalWeakTable<SqliteConnection,Dictionary<Seat,Approval>> Approvals=new();
 
-    internal static Outbound Prepare(SqliteConnection db,Seat seat,JsonElement args,bool begin=false,bool resolve=false,bool sendFiles=false,bool direct=false)
+    internal static Outbound Prepare(SqliteConnection db,Seat seat,JsonElement args,bool begin=false,bool resolve=false,bool sendFiles=false,bool direct=false,
+        bool mention=false,string phone="",IReadOnlySet<string>? members=null)
     {
         var approvals=Approvals.GetOrCreateValue(db);
         approvals.Remove(seat,out var approval);
@@ -395,7 +402,9 @@ internal static class SeatOnline
             SELECT operation,stamp,substr(operation,34) FROM seat_delivery
             WHERE room=$p0 AND digest=$p1 AND phase IN ('sending','unknown')
             """,r=>new {key=r.GetString(0),stamp=r.GetString(1),name=r.GetString(2)},link.Id,digest).SingleOrDefault();
-        string fingerprint=Hash(new {seat,link.Id,link.Jid,link.Title,draft,through,allowUnread,filename,digest,text,quoteId,replyTo,prior=prior?.key});
+        // Checking an earlier result never addresses anyone again.
+        var (mentions,unmatched)=mention && !attached && prior==null?SeatMentions.Find(sql,link.Id,text,phone,members):([],[]);
+        string fingerprint=Hash(new {seat,mentions,link.Id,link.Jid,link.Title,draft,through,allowUnread,filename,digest,text,quoteId,replyTo,prior=prior?.key});
         var original=attached?prior?.name.Split(':',2):null;
         if(attached && original!=null)
         {
@@ -411,7 +420,9 @@ internal static class SeatOnline
             }
         }
         var item=new Outbound(seat,link.Id,link.Jid,link.Title,draft,text,
-            begin?approval!.Operation:Guid.NewGuid().ToString("N"),prior?.stamp,digest,filename,bytes,original?[0]??"",replyTo);
+            begin?approval!.Operation:Guid.NewGuid().ToString("N"),prior?.stamp,digest,filename,bytes,original?[0]??"",replyTo) {
+            Mentions=mentions,Unmatched=unmatched,
+            MentionNames=begin || mentions.Length==0?[]:mentions.Select(SeatNotices.Names(sql)).OfType<object>().ToArray()};
         if(begin)
         {
             if(approval!.Fingerprint!=fingerprint)throw Changed();
@@ -466,7 +477,8 @@ internal static class SeatOnline
             if(result==null || result.Ack==-1)throw Changed();
             // If a poll won the race, use that same message and retain its newer receipt.
             var link=new Link(item.Id,item.Jid,item.Title,"",0);
-            Save(sql,item.Seat,link,[new(result.Id,item.Body,true,result.At,item.Seat.Account,result.Ack,ReplyTo:item.ReplyTo?.Id??"")],0);
+            Save(sql,item.Seat,link,[new(result.Id,item.Body,true,result.At,item.Seat.Account,result.Ack,ReplyTo:item.ReplyTo?.Id??"",
+                Mentions:SeatMentions.Sent(item.Mentions))],0);
             sql.Exec("""
                 UPDATE seat_delivery SET message=(SELECT message FROM seat_seen WHERE room=$p1 AND external=$p2)
                 WHERE operation=$p0

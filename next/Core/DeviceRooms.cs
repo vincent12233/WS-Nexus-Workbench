@@ -106,6 +106,8 @@ internal sealed partial class DeviceImport
             public (string Ticket,int Approval,string Connection)? TextGrant;
             // An explicit extension of TextGrant. It has no meaning once that lapses.
             public bool FileGrant;
+            // Numbers of the member list last opened under this grant. Kept in memory only.
+            public HashSet<string> Members=[];
             public SeatOnline.Link? Link;
             public readonly PageScan Pages=new();
             public int Position;
@@ -349,7 +351,8 @@ internal sealed partial class DeviceImport
                 begin && (state.ApprovedVersion!=version || state.Approval=="" || state.Approval!=args.Text("operation",32)))throw Changed();
             state.Approval="";
             var item=SeatOnline.Prepare(db,state.Seat,args,begin,action=="seat.resolve",
-                workbenchText?HasRoomFiles(grant):sendFiles,direct!=null);
+                workbenchText?HasRoomFiles(grant):sendFiles,direct!=null,
+                workbenchText && direct?.Engine==DirectClient.Primary,phone,grant.Members);
             if(!begin){state.Approval=item.Operation;state.ApprovedVersion=version;}
             return item;
         }

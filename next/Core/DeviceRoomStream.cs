@@ -155,6 +155,7 @@ internal sealed partial class DeviceImport
             var received=new List<(Subscription Grant,string Id)>();
             var batch=new List<(Subscription Grant,WahaClient.RoomMessage Message,bool Live)>();
             var changes=new List<(Subscription Grant,SeatChanges.Change Change)>();
+            var notices=new List<(Subscription Grant,SeatNotices.Notice Notice)>();
             for(int i=0;i<Limit && device.TrySeatPacket(state.Connection,out var packet);i++)
             {
                 if(packet.Text("state")=="group-discovery")
@@ -215,6 +216,12 @@ internal sealed partial class DeviceImport
                     else invalid++;
                     continue;
                 }
+                if(kind=="group-notice")
+                {
+                    if(SeatNotices.Parse(packet,phone) is {} notice)notices.Add((grant,notice));
+                    else invalid++;
+                    continue;
+                }
                 bool file=kind!="group-text";
                 if(file && !grant.Media)continue;
                 if(kind=="group-media-error"){device.NoteMediaIssue();continue;}
@@ -240,7 +247,7 @@ internal sealed partial class DeviceImport
                     received.Add((grant,receipt.ToString("D")));
                 batch.Add((grant,row,notify));
             }
-            if(batch.Count==0 && changes.Count==0 || !device.CanSaveSeat)return;
+            if(batch.Count==0 && changes.Count==0 && notices.Count==0 || !device.CanSaveSeat)return;
 
             var beforeCommit=new ModuleDb(db);
             var checkpoint=AutoResume && !Native && !replayPending ? StageText(db,new([],batch
@@ -271,6 +278,8 @@ internal sealed partial class DeviceImport
             // A change follows its original, which can be in this same batch.
             foreach(var (grant,change) in changes)
                 if(Current(state,grant))SeatChanges.Apply(sql,grant.Id,grant.Group.group,change);
+            foreach(var (grant,notice) in notices)
+                if(Current(state,grant))SeatNotices.Save(sql,grant.Id,notice);
             if(!device.CanSaveSeat)return;
             bool changed=sql.Id("SELECT total_changes()")!=before;
             tx.Commit();
@@ -319,7 +328,8 @@ internal sealed partial class DeviceImport
                     quotedOwnId=WahaClient.RoomKey(group,true,key);
             }
             return body.Length>16000?null:new(WahaClient.RoomKey(group,text.FromMe,text.Id),body,text.FromMe,text.At,sender,
-                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name,MentionsMe:mentionsMe,QuotedOwnId:quotedOwnId,ReplyTo:text.ReplyTo);
+                text.Ack is int ack?SeatOnline.DirectAck(ack):null,Filename:name,MentionsMe:mentionsMe,QuotedOwnId:quotedOwnId,ReplyTo:text.ReplyTo,
+                Mentions:file?"":SeatMentions.Parse(packet,phone));
         }
 
         static WahaClient.Message? DeviceText(JsonElement packet)=>DeviceText(packet,false) is { } row

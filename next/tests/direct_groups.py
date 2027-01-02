@@ -134,6 +134,7 @@ for await (const line of createInterface({input:process.stdin})){
         assert(!monitor && watch.get(jid)===token && token)
         if(file)assert(text.length<=1024)
         if(text==='refuse'||text==='interrupt')emit('group-send-error',{jid,token,id,dispatched:text==='interrupt'})
+        else if(q.mentions && text.includes('离开'))emit('group-send-error',{jid,token,id,dispatched:false,reason:'mention'})
         else emit('group-text',{jid,token,id,body:file?'[附件] '+file.name+(text?'\n'+text:''):text,submitted:true,outgoing:true,author:'我',at:Math.floor(Date.now()/1000)})
     }else if(q.action==='group-change'){
         const {jid,token,id,originalId,change,text,outgoing,sender}=q

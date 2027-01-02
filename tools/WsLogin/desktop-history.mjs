@@ -1,4 +1,5 @@
 import {batchNumbers} from './chat-history.mjs';
+import {roomMentions} from './room-notices.mjs';
 import {privateAck,privateMessage,privateText,privacyPlaceholder,replyKey} from './private-chat.mjs';
 
 const plain=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
@@ -55,13 +56,15 @@ export function groupText(item,desktop,ownMember){
     const body=message?.conversation??message?.extendedTextMessage?.text;
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     if(desktop && (body.length>16000 || body.includes('\0')))return;
-    const signals=desktop && message.conversation==null &&
-        groupSignals(item,message.extendedTextMessage?.contextInfo,ownMember);
+    const context=message.conversation==null?message.extendedTextMessage?.contextInfo:undefined;
+    const signals=desktop && groupSignals(item,context,ownMember);
+    const mentions=desktop && ownMember && roomMentions(body,context,ownMember);
     // The SDK can merge another device's send status into its echo. Only a
     // confirmed member receipt can advance a group beyond server acceptance.
     const ack=desktop && fromMe?privateAck(item):undefined;
     const replyTo=desktop && replyKey(item,message,jid=>jid===item.key.remoteJid);
-    return {id,author,body,at,outgoing:!!fromMe,...signals,...replyTo && {replyTo},...(ack!==undefined && {ack:Math.min(ack,1)})};
+    return {id,author,body,at,outgoing:!!fromMe,...signals,...replyTo && {replyTo},...mentions && {mentions},
+        ...(ack!==undefined && {ack:Math.min(ack,1)})};
 }
 
 // The SDK cache may still be cold on a new socket. A slow local read must
@@ -87,6 +90,7 @@ function mergeReplay(previous,row){
     }
     if(row.mentionsMe)previous.mentionsMe=true;
     if(row.replyTo)previous.replyTo??=row.replyTo;
+    if(row.mentions)previous.mentions??=row.mentions;
     if(row.quotedOwnId)previous.quotedOwnId??=row.quotedOwnId;
     if(row.reactions?.length){
         const latest=new Map(previous.reactions?.map(r=>[r.mine,r]));

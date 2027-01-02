@@ -303,7 +303,7 @@ public static partial class Assistant
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                    {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room},
-                   {SeatChanges.Kind},{SeatChanges.Reactions}
+                   {SeatChanges.Kind},{SeatChanges.Reactions},{SeatMentions.Room}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
@@ -315,6 +315,7 @@ public static partial class Assistant
             (r.IsDBNull(7) || r.GetInt32(7)!=-1) && DirectClient.ReferenceKey(r.GetString(6),room.jid,r.GetBoolean(1),true)!=null;
         var (historyKind,historyMedia)=HistoryFilters.Parse(args);
         var historyCategory=HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
+        var names=SeatNotices.Names(sql);
         var messages=sql.Rows(select+(unreadOnly ? """
             WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
             """ : $"""
@@ -332,9 +333,10 @@ public static partial class Assistant
                 author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
-                change=r.GetString(23),reactions=SeatChanges.Read(r,24),
+                change=r.GetString(23),reactions=SeatChanges.Read(r,24),mentions=SeatMentions.Read(r,25,names),
                 canReact=RoomChangeable(r),
-                canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(9)=="" &&
+                // An edit would drop the reminder of an addressed member. Use the phone for those.
+                canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(25)=="[]" && r.GetString(9)=="" &&
                     !DeviceImport.PrivacyNotice(r.GetString(3)) && SeatChanges.Recent(r.GetString(4),SeatChanges.EditMinutes),
                 canRevoke=RoomChangeable(r) && r.GetBoolean(1) && SeatChanges.Recent(r.GetString(4),SeatChanges.RevokeMinutes),
                 canQuote=!r.IsDBNull(6) && r.GetString(23)!="revoke" && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
@@ -346,6 +348,16 @@ public static partial class Assistant
         bool more=messages.Count>50;
         if(more) messages.RemoveAt(50);
         if(!unreadOnly)messages.Reverse();
+        // Group events belong to the plain timeline. Search and unread pages list messages only.
+        object[] notices=[];
+        if(!unreadOnly && args.Text("query")=="" && historyKind=="")
+        {
+            var before=offset==0?"":sql.Scalar($"""
+                SELECT i.stamp FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id WHERE i.room=$p0 AND i.id<=$p1
+                ORDER BY i.stamp DESC,coalesce(si.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 1 OFFSET $p2
+                """,id,through,offset-1) as string??"";
+            notices=SeatNotices.Read(sql,id,more?messages[0].time:"",before,names);
+        }
         int total=0;
         if(!unreadOnly && (args.Text("query")!="" || historyKind!=""))
             total=(int)sql.Id($"""
@@ -355,7 +367,7 @@ public static partial class Assistant
                 AND ({historyCategory})
                 """,id,through,args.Text("query"));
         return new {room.name,room.enabled,room.generation,room.jid,room.title,room.picture,room.deliveryWarning,room.needsReview,room.needsFileReview,
-            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,more,through,unread,offset,total};
+            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,notices,more,through,unread,offset,total};
     }
 
     static object Defaults(ModuleDb sql,JsonElement args)

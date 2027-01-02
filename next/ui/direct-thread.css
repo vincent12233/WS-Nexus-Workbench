@@ -47,6 +47,14 @@
 }
 .direct-desk .direct-thread>.chat-bar .icon:hover { background:var(--thread-hover) }
 .direct-desk .direct-thread>.chat-bar .icon svg { width:21px; height:21px }
+/* Group events are quiet lines between the bubbles. */
+.direct-desk .direct-thread .room-notice {
+  width:fit-content; max-width:min(78%,68ch); margin:5px auto 12px; padding:5px 11px; border-radius:9px;
+  background:var(--thread-paper); color:var(--thread-quiet); box-shadow:var(--thread-shadow);
+  font-size:12.5px; line-height:1.45; text-align:center; overflow-wrap:anywhere;
+}
+.direct-desk .direct-thread .room-mention { color:var(--thread-accent); font-weight:600 }
+.direct-desk .direct-thread .reply-picker [role=option] small { padding:0; border:0; margin-inline-start:8px; display:inline }
 .direct-desk .direct-thread>.chat-bar .chat-tools { order:1; rotate:90deg }
 
 /* Keep a conversation's own scroll container clear of the wallpaper and controls. */

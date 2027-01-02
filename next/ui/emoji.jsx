@@ -11,7 +11,7 @@ const groups=Object.entries({
 }).map(([name,list])=>[name,[...new Set(list.split(' '))]])
 
 /** Write at the cursor like typing, so undo, length limits and draft saving keep working. */
-function typeAtCursor(field,text){
+export function typeAtCursor(field,text){
   const from=document.activeElement
   field.focus()
   // After a dialog the field can have focus while the page selection is still elsewhere.
