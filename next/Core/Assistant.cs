@@ -225,6 +225,7 @@ public static partial class Assistant
             .SingleOrDefault()??throw new InvalidOperationException("找不到本账号的会话。");
         if(!room.enabled && op is "draft" or "record")
             throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
+        if(op=="receipts")return SeatReceipts.Read(sql,id,args.Int("messageId"));
         if(op=="file")
             return sql.Rows("""
                 SELECT f.filename,f.attachment FROM seat_media f JOIN as_room_message m ON m.id=f.message
@@ -340,6 +341,7 @@ public static partial class Assistant
                     !DeviceImport.PrivacyNotice(r.GetString(3)) && SeatChanges.Recent(r.GetString(4),SeatChanges.EditMinutes),
                 canRevoke=RoomChangeable(r) && r.GetBoolean(1) && SeatChanges.Recent(r.GetString(4),SeatChanges.RevokeMinutes),
                 canQuote=!r.IsDBNull(6) && r.GetString(23)!="revoke" && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
+                canInspect=r.GetBoolean(1) && !r.IsDBNull(6) && r.GetString(23)!="revoke",
                 canForward=room.enabled && !r.IsDBNull(6) && r.GetString(23)!="revoke" && !DeviceImport.PrivacyNotice(r.GetString(3)),
                 canMarkReply=room.enabled && role is "support" or "vip" && r.GetBoolean(16),
                 groupReply=!room.enabled || role is not ("support" or "vip") || !r.GetBoolean(16) || r.IsDBNull(17)?null:

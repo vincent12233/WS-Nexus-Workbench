@@ -783,6 +783,7 @@ public static partial class Maintenance
         "wa_chat_flags" => 17,
         "wa_reply" or "seat_reply" or "seat_change" or "seat_reaction" => 18,
         "seat_notice" or "seat_notice_time" or "seat_mention" => 19,
+        "seat_receipt" => 20,
         _ => 1
     };
 

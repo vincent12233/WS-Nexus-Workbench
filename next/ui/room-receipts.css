@@ -1,0 +1,9 @@
+.receipt-details p { margin:0 }
+.receipt-people h3 { margin:0 0 4px; font-size:inherit }
+.receipt-people h3 span { color:var(--quiet); font-weight:400 }
+.receipt-people>p { color:var(--quiet) }
+.receipt-people ul { margin:0; padding:0; list-style:none; max-height:30vh; overflow:auto; scrollbar-gutter:stable }
+.receipt-people li { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--rule) }
+.receipt-people li>span { min-width:0; overflow-wrap:anywhere }
+.receipt-people li small,.receipt-people li time { display:block }
+.receipt-people .receipt-times { flex:none; text-align:end; color:var(--quiet); font-variant-numeric:tabular-nums }

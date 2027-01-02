@@ -1877,7 +1877,7 @@ function connect(restore){
     const {replayChange,embedded}=desktopChat && deskReceipts({socket:current,emit:roomInbox?roomReceipt:emit,allowed,archive,includes:phone=>!restore && includes(phone),live,includeArchived,waitForNumber,
         checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,receiving:()=>known || restore?.known || discover || chats.size,
         listenRoomReceipts:listener=>{observeRoomReceipt=listener;},
-        groupChat,watch:jid=>watchSelection.get(jid),selected});
+        groupChat,memberReceipts:roomInbox,watch:jid=>watchSelection.get(jid),selected});
     let groupFileWork;
     const isGroupAdmin=roomInbox?groupAdmins(current):null;
     // Name the people behind opaque mentions before the text is shown.

@@ -245,6 +245,54 @@ test('an outgoing group read needs the same participant and a real read frame on
     assert.deepEqual(s.packets,['valid','second'].map(id=>({event:'desktop-ack',jid:group,token:'next',ack:3,id,outgoing:true})));
 });
 
+test('a seat names each member with the same evidence as the anonymous status',async ()=>{
+    const s=setup(true,{memberReceipts:true}),stamp=1730000001,third='12025550127@s.whatsapp.net',opaque='4321@lid';
+    const named=()=>s.packets.filter(p=>p.event==='group-receipt').map(({event,...p})=>p);
+    const row=(identity,number,read,at,id='a',token='first')=>({jid:group,token,id,identity,phone:number,read,at});
+    s.mapping.getPNForLID=async jid=>({'9999@lid':'12025550123:7@s.whatsapp.net','5555@lid':'12025550121@s.whatsapp.net'})[jid];
+    s.member(peer,{receiptTimestamp:stamp});
+    s.member('9999@lid',{receiptTimestamp:stamp+1});
+    s.member(opaque,{receiptTimestamp:stamp+2});
+    // Ourselves, a read without its stanza, a missing time and another group.
+    s.member('8888@lid',{receiptTimestamp:stamp});
+    s.member('5555@lid',{receiptTimestamp:stamp});
+    s.member(third,{readTimestamp:stamp},{participant:third});
+    s.member(third,{});
+    s.member(third,{receiptTimestamp:stamp},{remoteJid:'987654321@g.us'});
+    s.raw({recipient:undefined,participant:opaque,t:String(stamp+3)});
+    s.member(opaque,{readTimestamp:stamp+3},{participant:opaque});
+    await flush();
+    assert.deepEqual(named(),[row(peer,phone,false,stamp),row('9999@lid',phone,false,stamp+1),
+        row(opaque,'',false,stamp+2),row(opaque,'',true,stamp+3)]);
+    assert.deepEqual(s.packets.filter(p=>p.event==='desktop-ack').map(p=>p.ack),[2,3]);
+    assert(s.packets.every(p=>p.event!=='desktop-ack' || !('identity' in p || 'phone' in p)));
+
+    // Receipts folded into our own echo keep every member, not only the strongest.
+    s.packets.length=0;
+    s.raw({id:'echo',participant:peer,recipient:undefined});
+    s.raw({id:'echo',participant:third,recipient:undefined,type:undefined});
+    s.upsert([{key:{remoteJid:group,id:'echo',fromMe:true,participant:'8888@lid'},userReceipt:[
+        {userJid:peer,readTimestamp:stamp},{userJid:third,receiptTimestamp:stamp},{userJid:opaque,readTimestamp:stamp}]}]);
+    await flush();
+    assert.deepEqual(named(),[row(peer,phone,true,stamp,'echo'),row(third,'+12025550127',false,stamp,'echo')]);
+
+    // A number that arrives after the group was reselected names nobody.
+    s.packets.length=0;
+    const slow=Promise.withResolvers();
+    s.mapping.getPNForLID=()=>slow.promise;
+    s.member(opaque,{receiptTimestamp:stamp},{id:'late'});
+    await flush();
+    s.token='second';
+    slow.resolve(third);
+    await flush();
+    assert.deepEqual(named(),[]);
+
+    const plain=setup(true);
+    plain.member(peer,{receiptTimestamp:stamp});
+    await flush();
+    assert.deepEqual(plain.packets.map(p=>p.event),['desktop-ack']);
+});
+
 const at=1730000001;
 const edit=(message,messageTimestamp=at)=>({message:{editedMessage:{message}},messageTimestamp});
 const revoke={message:null,messageStubType:1};

@@ -27,6 +27,7 @@ import { SeatHistory } from './seat-history.jsx'
 import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { RoomForward } from './room-forward.jsx'
+import { RoomReceipts } from './room-receipts.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
 import { MessageText, formatDraft } from './message-text.jsx'
@@ -49,6 +50,7 @@ import IncomingCall from '~icons/tabler/phone-incoming'
 import Clock from '~icons/tabler/clock-hour-4'
 import Paperclip from '~icons/tabler/paperclip'
 import Pencil from '~icons/tabler/pencil'
+import Info from '~icons/tabler/info-circle'
 import Recall from '~icons/tabler/trash'
 import Smile from '~icons/tabler/mood-smile'
 import ImageIcon from '~icons/tabler/photo'
@@ -4419,6 +4421,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
   const [reacting,setReacting]=useState(0)
   const [changing,setChanging]=useState(null)
   const [forwarding,setForwarding]=useState(null)
+  const [inspecting,setInspecting]=useState(null)
   useEffect(()=>{if(!textProof)setForwarding(null)},[!textProof])
   // A group draft holds text only. A forwarded file waits here as a reference until this group allows attachments.
   const carryKey='forward:'+id
@@ -4772,13 +4775,14 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
         data-continued={!newDay&&!previous.notice&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
         class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
-        {(forward||idle&&(m.canQuote&&!attachment||react))&&<span class="direct-actions">
+        {(forward||m.canInspect||idle&&(m.canQuote&&!attachment||react))&&<span class="direct-actions">
           {forward&&<button type="button" class="icon" title="转发" aria-label="转发" disabled={busy} onClick={()=>{setReacting(0);setForwarding(m)}}><ArrowUpRight/></button>}
           {idle&&m.canQuote&&!attachment&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
           {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting===m.id} disabled={busy}
             onClick={()=>setReacting(reacting===m.id?0:m.id)}><Smile/></button>}
           {react&&m.canEdit&&<button type="button" class="icon" title="编辑消息" aria-label="编辑消息" disabled={busy} onClick={()=>modify('edit')}><Pencil/></button>}
           {react&&m.canRevoke&&<button type="button" class="icon" title="为全群撤回" aria-label="撤回消息" disabled={busy} onClick={()=>modify('revoke')}><Recall/></button>}
+          {m.canInspect&&<button type="button" class="icon" title="消息详情 · 谁已送达和已读" aria-label="消息详情" onClick={()=>{setReacting(0);setInspecting(m)}}><Info/></button>}
         </span>}
         <div class="direct-bubble">
           {m.author&&!m.outgoing?<button class="live-author member-author" data-tone={senderTone(m.sender)} title={'查看客户档案 · '+m.sender}
@@ -4839,6 +4843,10 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     {backfill.dialog}
     {changing&&<RoomChange key={changing.message.id+changing.change} target={changing} proof={textGrant?textProof:null} row={row}
       notify={notify} close={()=>setChanging(null)} changed={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
+    {inspecting&&<RoomReceipts key={inspecting.id} request={request} message={page?.messages.find(m=>m.id===inspecting.id)||inspecting} close={()=>setInspecting(null)}>
+      {inspecting.filename&&<FileLabel item={inspecting}/>}
+      {messageBody(inspecting)&&<div class="as-preview">{messageBody(inspecting)}</div>}
+    </RoomReceipts>}
     {forwarding&&textProof&&<RoomForward {...{row,notify}} message={forwarding} proof={textProof} close={()=>setForwarding(null)}
       done={(target,filename)=>{
         if(filename)quotes.set('forward:'+target.id,{room:id,messageId:forwarding.id,filename})

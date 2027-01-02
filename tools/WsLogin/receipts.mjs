@@ -41,7 +41,7 @@ function revision(key,update){
         return edit(update.message.editedMessage.message,seconds(update.messageTimestamp),update);
 }
 
-export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,
+export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,memberReceipts=false,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,
     listenRoomReceipts=listener=>socket.ws.prependListener?.('CB:receipt',listener)}){
     // Baileys 7 assigns readTimestamp to every group status other than
     // DELIVERY_ACK, including sender and played. Confirm live receipts with
@@ -271,6 +271,21 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         }
     }
 
+    // Name the member only to a seat that asked for the details of its own
+    // messages. One at a time, so that a stalled number never reorders them.
+    let told=Promise.resolve();
+    function tellMember(key,who,read,at){
+        const jid=key.remoteJid,token=watch(jid);
+        const valid=()=>active() && live() && token && selected(jid,token);
+        if(!memberReceipts || !at || !readableId(key.id) || key.id.length>140 || !valid())return;
+        told=told.then(async()=>{
+            if(!valid() || !await allowed(jid))return;
+            const number=pn.test(who)?who:base(await readPeer(who).catch(()=>''));
+            if(valid() && !selfAddress(number))
+                emit('group-receipt',{jid,token,id:key.id,identity:who,phone:phoneFor(number)??'',read,at});
+        }).catch(()=>{});
+    }
+
     // The SDK surfaces a successful server acknowledgement on the socket only.
     socket.ws.on('CB:ack,class:message',({attrs})=>{
         if(attrs?.class==='message' && !attrs.error && !attrs.participant)
@@ -324,9 +339,12 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 if(!otherMember(who))continue;
                 // Untyped receipt stanzas are delivery only. A read needs
                 // the same group's actual read stanza, sender, ID and time.
-                if(consumeFrame(deliveryFrames,key,token,who,receiptTime(receipt.receiptTimestamp)))status=3;
-                if(consumeFrame(memberFrames,key,token,who,receiptTime(receipt.readTimestamp))){
-                    status=4;break;
+                const delivered=receiptTime(receipt.receiptTimestamp),read=receiptTime(receipt.readTimestamp);
+                if(consumeFrame(deliveryFrames,key,token,who,delivered)){
+                    status=Math.max(status,3);tellMember(key,who,false,delivered);
+                }
+                if(consumeFrame(memberFrames,key,token,who,read)){
+                    status=4;tellMember(key,who,true,read);
                 }
             }
             if(status)void report(key,status,true);
@@ -345,7 +363,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 if(token && selected(jid,token) && await allowed(jid))sendRead(key,{jid,token});
                 continue;
             }
-            // Never forward any participant identity with an outgoing ack.
+            // The ack itself never carries an identity. See tellMember.
             if(!otherMember(who))continue;
             if(key?.fromMe!==true || !room.test(key.remoteJid) || key.remoteJidAlt ||
                 key.participantAlt || key.participant && base(key.participant)!==who)continue;
@@ -354,8 +372,12 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 // group read. Require the matching read stanza and grant.
                 if(!readableId(key.id) || base(key.participant)!==who)continue;
                 if(!consumeFrame(memberFrames,key,watch(key.remoteJid),who,receiptTime(receipt.readTimestamp)))continue;
+                tellMember(key,who,true,receiptTime(receipt.readTimestamp));
                 await report(key,4,true);
-            }else if(receiptTime(receipt.receiptTimestamp))await report(key,3,true);
+            }else if(receiptTime(receipt.receiptTimestamp)){
+                tellMember(key,who,false,receiptTime(receipt.receiptTimestamp));
+                await report(key,3,true);
+            }
         }
     });
 

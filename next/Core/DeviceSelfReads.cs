@@ -10,7 +10,7 @@ internal sealed partial class DirectClient
 {
     internal sealed record SelfRead(string Connection,string Peer,string Token,string Id,bool Archived);
     readonly Channel<SelfRead> selfReads=Channel.CreateBounded<SelfRead>(512);
-    internal bool ReceiptsReady=>selfReads.Reader.TryPeek(out _) || acknowledgements.Reader.TryPeek(out _);
+    internal bool ReceiptsReady=>selfReads.Reader.TryPeek(out _) || acknowledgements.Reader.TryPeek(out _) || MemberReceiptsReady;
 
     // A replay with a different sender or body makes a bare incoming ID ambiguous.
     // Retain only keys for this device job. Never evict one and trust it again
