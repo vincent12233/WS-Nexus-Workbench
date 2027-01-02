@@ -40,6 +40,29 @@ internal sealed partial class DeviceImport
             if(chatCard?.Ticket==request)StopContact(ref chatCard);
             return new {cancelled=true};
         }
+        string account=args.Text("account",30),phone=args.Text("phone",24);
+        int thread=args.Int("threadId"),customer=args.Int("customerId"),generation=args.Int("generation",-1);
+        var job=ChatPeer(db,args);
+        if(request=="")
+        {
+            var cancel=CancellationTokenSource.CreateLinkedTokenSource(job.ContactToken(false));
+            cancel.CancelAfter(TimeSpan.FromSeconds(25));
+            StopContact(ref chatCard);
+            chatCard=new(Guid.NewGuid().ToString("N"),account,phone,customer,thread,generation,true,job,job.ApprovalVersion,
+                cancel,job.ViewCard(phone,cancel.Token),false);
+            return new {request=chatCard.Ticket};
+        }
+        if(chatCard is not {} item || item.Ticket!=request || item.Owner!=job || item.Peer!=phone ||
+            item.Approval!=job.ApprovalVersion || item.Customer!=customer || item.Thread!=thread ||
+            item.Version!=generation || item.Cancel.IsCancellationRequested)throw Changed();
+        if(!item.Task.IsCompleted)return new {request};
+        try {return item.Task.GetAwaiter().GetResult();}
+        finally {StopContact(ref chatCard);}
+    }
+
+    // The exact receiver and the incoming message that opened this private chat.
+    Job ChatPeer(SqliteConnection db,JsonElement args)
+    {
         string account=args.Text("account",30),role=args.Text("role",20),phone=args.Text("phone",24);
         var sql=new ModuleDb(db);
         int thread=args.Int("threadId"),customer=args.Int("customerId"),generation=args.Int("generation",-1);
@@ -60,21 +83,7 @@ internal sealed partial class DeviceImport
                 AND p.account=t.account AND p.outgoing=0
                 AND NOT EXISTS(SELECT 1 FROM wa_change ch WHERE ch.pending=p.id AND (ch.kind='revoke' OR ch.preserved=1)))
             """,thread,account,customer,phone)!=1)throw Changed();
-        if(request=="")
-        {
-            var cancel=CancellationTokenSource.CreateLinkedTokenSource(job.ContactToken(false));
-            cancel.CancelAfter(TimeSpan.FromSeconds(25));
-            StopContact(ref chatCard);
-            chatCard=new(Guid.NewGuid().ToString("N"),account,phone,customer,thread,generation,true,job,job.ApprovalVersion,
-                cancel,job.ViewCard(phone,cancel.Token),false);
-            return new {request=chatCard.Ticket};
-        }
-        if(chatCard is not {} item || item.Ticket!=request || item.Owner!=job || item.Peer!=phone ||
-            item.Approval!=job.ApprovalVersion || item.Customer!=customer || item.Thread!=thread ||
-            item.Version!=generation || item.Cancel.IsCancellationRequested)throw Changed();
-        if(!item.Task.IsCompleted)return new {request};
-        try {return item.Task.GetAwaiter().GetResult();}
-        finally {StopContact(ref chatCard);}
+        return job;
     }
 
     sealed partial class Job

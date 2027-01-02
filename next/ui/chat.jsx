@@ -36,6 +36,7 @@ import { fillPhrase } from './phrases.js'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { GroupPicture } from './group-picture.jsx'
 import { ChatCard,RoomCard,useChatCard } from './chat-card.jsx'
+import { PeerPresence } from './chat-presence.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/tabler/check'
 import DoubleCheck from '~icons/tabler/checks'
@@ -2094,12 +2095,13 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
           <ChatAvatar {...{contact,extra,notify}} label="查看会话头像"/>}
         <div class="chat-peer">
           <div><h2 title={contact.name}>{contact.name}</h2><Badge class="sender" data-account={contact.account}>{privateLabel(contact.role)} {contact.account}</Badge></div>
+          <div>{direct&&<PeerPresence device={active!==false&&device} contact={cardContact}/>}
           {!demo&&!trial&&!history?.readOnly&&<button type="button" class="chat-connection"
             data-live={!!device&&!pause} data-paused={!!pause}
             title={privateLabel(contact.role)+' '+contact.account+' · '+connection+'，打开账号管理'}
             onClick={()=>go('accounts',{role,tab:'accounts',code:contact.account})}>
             {connection}{device&&<span>{device.transport==='device'?deviceName(device):device.liveStatus==='live'?'WAHA 实时':'WAHA 定时'}</span>}
-          </button>}
+          </button>}</div>
         </div>
         <button class="icon chat-find" title="查找当前会话 · Ctrl+F" aria-keyshortcuts="Control+F Meta+F" aria-label="查找当前会话" disabled={!history||busy}
           onClick={()=>setTool({tab:'history'})}><Search/></button>
@@ -2846,9 +2848,10 @@ function WaitingThread({positions,item:{role='assistant',account,phone,lastPendi
         contact={{account,phone,name:phone,unlinked:true,portraitId:page.portraitId,hasPhoto:true}}/>}
       {direct&&canReply?<>
         <div class="chat-peer"><div>{peerTitle}</div>
+          <div><PeerPresence device={active&&!linked&&!page?.deleted&&device} contact={cardContact}/>
           <div class="chat-connection" data-live={connected}>
             {connected?device.send?'已连接 · 可发送':'已连接 · 仅接收':device?'正在恢复连接':'未连接'}
-          </div>
+          </div></div>
         </div></>:<>{peerTitle}<small>{linked?'已关联':'待关联'}</small></>}
       {proof&&<button type="button" class="link" aria-label="建档并打开会话" title="可选，保存到客户中心"
         onClick={()=>setReview({key:filingKey,name:''})}>建档</button>}

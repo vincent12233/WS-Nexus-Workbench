@@ -71,8 +71,8 @@ internal sealed partial class DeviceImport
         public bool Due=>Environment.TickCount64>=nextCheck || LiveWake || direct is {CanDrain:true,PacketsReady:true} or {ReceiptsReady:true} or {CheckingCustomers:true};
         public bool Finished=>phase=="done" || (!manage && phase=="offline" && status!="SCAN_QR_CODE");
         public Transfer? Sending {get;set;}
-        public object Progress(string? image=null,int phoneRead=0)=>new {
-            phoneRead,
+        public object Progress(string? image=null,int phoneRead=0,bool peerStatus=false)=>new {
+            phoneRead,peerStatus,
             ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             gap=GapStatus(),
             engine=direct?.Engine??inspected?.Engine,storeDisabled=inspected?.StoreDisabled??false,unresolvedLids,

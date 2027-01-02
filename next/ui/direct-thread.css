@@ -38,6 +38,8 @@
 .direct-desk .direct-thread>.chat-bar .chat-peer { margin-inline-start:6px; flex:1; overflow:hidden }
 .direct-desk .direct-thread>.chat-bar h2 { font-size:16px; font-weight:550 }
 .direct-desk .direct-thread>.chat-bar .chat-connection { color:var(--thread-quiet); margin-top:1px }
+.direct-desk .direct-thread>.chat-bar .chat-presence { color:var(--thread-quiet) }
+.direct-desk .direct-thread>.chat-bar .chat-presence:not([data-state=offline],[data-state=unnamed]) { color:var(--thread-accent) }
 .direct-desk .direct-thread>.chat-bar .sender {
   background:color-mix(in srgb,var(--thread-accent) 9%,var(--thread-paper));
   color:var(--thread-accent); padding:2px 7px; border-radius:8px; font-size:11px;

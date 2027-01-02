@@ -201,6 +201,13 @@ export default function makeSocket(config){
             mark('advanced');
             return;
         }
+        if(event==='named-owner'){config.auth.creds.me.name='Owner';mark(event);return;}
+        if(event?.presence){
+            ev.emit('presence.update',event.presence);
+            // A linked identity is resolved asynchronously before its state is reported.
+            setTimeout(()=>mark('flushed'),20);
+            return;
+        }
         if(event==='known-private'){
             const other='12025550102@s.whatsapp.net',third='12025550103@s.whatsapp.net';
             const text=(remoteJid,id,remoteJidAlt)=>({key:{remoteJid,id,remoteJidAlt,fromMe:false},
@@ -375,6 +382,8 @@ export default function makeSocket(config){
         mark('username-query');
         return {list:[{id:noLabel?'12025550102@s.whatsapp.net':peer,username:'Public user'}]};
     },
+    async sendPresenceUpdate(type){mark('presence-'+type);},
+    async presenceSubscribe(target){mark('subscribe '+target);},
     async profilePictureUrl(target,type){
         if(target===jid && type==='preview'){
             mark('group-picture-query');
@@ -2136,6 +2145,34 @@ test('a pending archive snapshot does not block an approved all-private history 
     assert.equal(last.archived,true);
     assert.ok(!calls.includes('invalid-sync-attempt'));
     assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+});
+
+test('a contact state is read only for the requested approved conversation and ends with its grant',{timeout:8000},async t=>{
+    const {until,write,simulate,packets,calls,identity}=await run(t,'private');
+    const states=()=>packets.filter(p=>p.state==='desktop-presence');
+    const seen=async (id,row)=>{simulate({presence:{id,presences:{[id]:row}}});await until('flushed');};
+    write({...allPrivate,initialSync:true,includeArchived:true});
+    await until('private-archive');
+    const phone='+12025550101',ask={action:'desktop-presence',request,phone,watch:true};
+    write(ask);
+    assert.equal((await until('desktop-presence')).result,'unnamed');
+    assert(!calls.some(c=>c.startsWith('presence-') || c.startsWith('subscribe ')));
+    simulate('named-owner');await until('named-owner');
+    await seen(directPeer,{lastKnownPresence:'available'});
+    assert.equal(states().length,1);
+    const second='c'.repeat(32);
+    write({...ask,request:second});await until('subscribe 33@lid');
+    assert.deepEqual(calls.filter(c=>/^(presence-|subscribe )/.test(c)),['presence-available','subscribe '+directPeer,'subscribe 33@lid']);
+    await seen('12025550102@s.whatsapp.net',{lastKnownPresence:'available'});
+    await seen('33@lid',{lastKnownPresence:'composing'});
+    await seen(directPeer,{lastKnownPresence:'unavailable',lastSeen:1730000000});
+    assert.deepEqual(states().slice(1),[['composing'],['unavailable',1730000000]].map(([presence,lastSeen])=>({
+        state:'desktop-presence',sourceIdentity:identity.sourceIdentity,connectionId:identity.connectionId,
+        request:second,phone,result:'ok',presence,...(lastSeen && {lastSeen})})));
+    write({action:'sync-settings',directory:false,discover:false,automatic:false});
+    await seen(directPeer,{lastKnownPresence:'available'});
+    assert.equal(states().length,3);
+    await until('presence-unavailable');
 });
 
 test('phone archive state is published as a scoped snapshot and live deltas',{timeout:5000},async t=>{

@@ -40,6 +40,11 @@ internal static class DirectWorkbench
             if(restarting)throw new InvalidOperationException(Restart);
             return device.ChatCard(db,args);
         }
+        if(action=="workbench.presence")
+        {
+            if(restarting)throw new InvalidOperationException(Restart);
+            return device.PeerPresence(db,args);
+        }
         if(action=="workbench.preferences")
         {
             if(restarting)throw new InvalidOperationException(Restart);

@@ -14,6 +14,7 @@ import {batchNumbers,checkedHistory,conversationDirectory,directHistory} from '.
 import {desktopHistory,groupSender,groupSignals,groupText} from './desktop-history.mjs';
 import {deviceContacts,ownProfile,portraitData,monitorProfiles,groupPictures} from './contact.mjs';
 import {deskReceipts,readableId} from './receipts.mjs';
+import {peerPresence} from './presence.mjs';
 import {foldedEdit,groupAdmins,roomChange,sendRoomChange} from './room-changes.mjs';
 import {matchesSentText,privateChannel,privateContent,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
@@ -876,6 +877,8 @@ function connect(restore){
     const contacts=desktopPrivate ? deviceContacts(current,{connectionId,emit,allowed,permits:archive.permits,
         active,includes,media:()=>mediaEnabled,manualBatch:history.owns,historyPage,all:canSync,own:ownMember,
         ready:()=>archive.ready,archiveWork:()=>archiveWork??firstArchiveAttempt}) : null;
+    const presence=desktopPrivate ? peerPresence(current,{connectionId,emit,active,allowed,permits:archive.permits,includes,own:ownMember,
+        ready:()=>archive.ready && !restore && !awaitingGrant,trusted:lid=>!disputed.has(lid),named:()=>!!auth.state.creds.me?.name}) : null;
     if(privateMode){
         const renewed=desktopPrivate && restore && new Promise(resolve=>pending.push(resolve));
         // A roster commit can beat its periodic scope update. Coalesce checks
@@ -1476,6 +1479,7 @@ function connect(restore){
             }
             if(contacts && cmd.action==='desktop-book')return contacts.book(cmd);
             if(contacts && cmd.action==='desktop-contact')return contacts.lookup(cmd);
+            if(presence && cmd.action==='desktop-presence')return presence.watch(cmd);
             const reacting=cmd.action==='desktop-react',changing=reacting || cmd.action==='desktop-change';
             const reading=cmd.action==='desktop-read';
             const submitting=cmd.action==='send' || cmd.action==='media-send';
@@ -2219,6 +2223,7 @@ function connect(restore){
             clearPrivate?.();
             files?.clear();
             contacts?.reset();
+            presence?.close();
             profiles?.close();
             clearTimeout(offlineTimer);
             pending.length=heldPhone.length=0;

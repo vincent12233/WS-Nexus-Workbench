@@ -5,13 +5,14 @@ namespace Nexus;
 
 // Row 1 is the freely replaceable desktop layout. Keep these choices outside
 // that document so a stale window saving its layout cannot grant receipts.
-internal sealed record WorkbenchPreferences(bool block,bool sync,int revision)
+internal sealed record WorkbenchPreferences(bool block,bool sync,bool presence,int revision)
 {
     internal static WorkbenchPreferences Read(ModuleDb sql)=>sql.Rows("""
-        SELECT json_extract(options,'$.block'),json_extract(options,'$.sync'),revision
+        SELECT json_extract(options,'$.block'),json_extract(options,'$.sync'),
+            coalesce(json_extract(options,'$.presence'),0),revision
         FROM desk_options WHERE id=2
-        """,r=>new WorkbenchPreferences(r.GetBoolean(0),r.GetBoolean(1),r.GetInt32(2))).SingleOrDefault()
-        ??new(sql.Id("SELECT EXISTS(SELECT 1 FROM as_auth WHERE block=1)")==1,false,0);
+        """,r=>new WorkbenchPreferences(r.GetBoolean(0),r.GetBoolean(1),r.GetBoolean(2),r.GetInt32(3))).SingleOrDefault()
+        ??new(sql.Id("SELECT EXISTS(SELECT 1 FROM as_auth WHERE block=1)")==1,false,false,0);
 
     internal static WorkbenchPreferences Update(SqliteConnection db,JsonElement args)
     {
@@ -24,14 +25,15 @@ internal sealed record WorkbenchPreferences(bool block,bool sync,int revision)
         var value=args.Text("field") switch {
             "block"=>old with {block=enabled},
             "sync"=>old with {sync=enabled},
+            "presence"=>old with {presence=enabled},
             _=>throw new ArgumentException("未知消息设置。")
         };
         value=value with {revision=checked(old.revision+1)};
         sql.Exec("""
             INSERT INTO desk_options VALUES(2,$p0,$p1)
             ON CONFLICT(id) DO UPDATE SET options=excluded.options,revision=excluded.revision
-            """,JsonSerializer.Serialize(new {value.block,value.sync}),value.revision);
-        sql.Log("消息设置", (args.Text("field")=="block"?"拦截中文回复":"同步已读到手机")+(enabled?" · 开启":" · 关闭"));
+            """,JsonSerializer.Serialize(new {value.block,value.sync,value.presence}),value.revision);
+        sql.Log("消息设置", args.Text("field") switch {"block"=>"拦截中文回复","sync"=>"同步已读到手机",_=>"显示对方在线状态"}+(enabled?" · 开启":" · 关闭"));
         tx.Commit();
         return value;
     }
@@ -44,15 +46,17 @@ internal sealed partial class DeviceImport
         if(!args.TryGetProperty("field",out _))return WorkbenchPreferences.Read(new ModuleDb(db));
         var value=WorkbenchPreferences.Update(db,args);
         if(!value.sync)foreach(var job in jobs.Values)job.CancelPhoneReads();
+        if(!value.presence)StopPeerView();
         revision++;
         return value;
     }
 
     internal object ListDevices(SqliteConnection db,bool workbench=false)
     {
-        var sync=workbench && WorkbenchPreferences.Read(new ModuleDb(db)) is {sync:true} prefs?prefs.revision:0;
+        var prefs=workbench?WorkbenchPreferences.Read(new ModuleDb(db)):null;
+        var sync=prefs is {sync:true}?prefs.revision:0;
         return new {
-            revision,rows=jobs.Values.Where(BackgroundWork).Select(j=>j.Progress(phoneRead:j.Primary?sync:0)).ToArray(),
+            revision,rows=jobs.Values.Where(BackgroundWork).Select(j=>j.Progress(phoneRead:j.Primary?sync:0,peerStatus:j.Primary && prefs?.presence==true)).ToArray(),
             errors=errors.Select(p=>new {account=p.Key,role=p.Value.Role,error=p.Value.Error}).ToArray()
         };
     }

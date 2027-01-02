@@ -13,7 +13,7 @@ import './chat-card.css'
 const cards=new Map(),listeners=new Set()
 function changed(){for(const update of listeners)update()}
 window.addEventListener('nexus-lock',()=>{cards.clear();changed()})
-function cardKey(device,c){
+export function cardKey(device,c){
   if(!device?.ticket||device.engine!=='baileys'||device.phase!=='online'||device.archiveWaiting||device.archiveLimited||
     !c?.phone||device.account!==c.account||device.role!==c.role||device.generation!==c.generation)return ''
   return JSON.stringify([device.ticket,device.approval,c.account,c.role,c.generation,c.phone,c.threadId||0,c.threadId?c.id:0])

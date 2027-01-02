@@ -703,6 +703,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="group-info"){ReceiveGroupInfo(data);continue;}
                 if(kind=="group-info-edit"){ReceiveGroupEdit(data);continue;}
                 if(kind=="desktop-contact"){ReceiveContact(data);continue;}
+                if(kind=="desktop-presence"){ReceivePresence(data);continue;}
                 if(kind=="desktop-name-ready")
                 {
                     string peer=data.Text("phone",24);
@@ -775,7 +776,10 @@ internal sealed partial class DirectClient : IDisposable
                 else if(kind=="private-media-offer" && data.Flag("history"))
                     await historyOffers.Writer.WriteAsync((data.Clone(),ArchiveVerified && Connection==packetConnection),stop.Token);
                 else if(kind is "desktop-change" or "desktop-reaction" or "private-text" or "private-media-offer" or "private-media" or "private-media-error")
+                {
+                    if(kind is "private-text" or "private-media-offer")ArrivedFrom(data);
                     await inbox.Writer.WriteAsync((data.Clone(),ArchiveVerified && Connection==packetConnection),stop.Token);
+                }
             }
             Interrupted("设备进程已结束，请重新连接。");
         }
