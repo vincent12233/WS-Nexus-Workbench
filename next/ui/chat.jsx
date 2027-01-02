@@ -27,6 +27,7 @@ import { SeatHistory } from './seat-history.jsx'
 import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { RoomChange, RoomReactions } from './room-changes.jsx'
 import { RoomForward } from './room-forward.jsx'
+import { ForwardSelection, byTime, forwardItem, forwardSent, queueForwards, useForwardQueue } from './forward-queue.jsx'
 import { RoomReceipts } from './room-receipts.jsx'
 import { JumpDate } from './jump-date.jsx'
 import { ownReaction } from './room-reactions.mjs'
@@ -838,6 +839,15 @@ function FileLabel({item:{filename,size},query}){
   </span>
 }
 
+function ForwardItems({items}){
+  const [only]=items
+  return items.length>1?<div class="as-preview forward-list" aria-label={'所选 '+items.length+' 条消息'}>{items.map(m=><div key={m.id}>
+    {m.filename&&<FileLabel item={m}/>}{messageBody(m)}</div>)}</div>:<>
+    {only.filename&&<FileLabel item={only}/>}
+    {messageBody(only)&&<div class="as-preview">{messageBody(only)}</div>}
+  </>
+}
+
 // Pictures and voice notes belong in the bubble. Read them only near the
 // viewport. Video, text and documents still open on an explicit click.
 const bubbleMedia=({filename})=>!!filename&&/^(image|audio)\//.test(fileMime(filename)||'')
@@ -1450,7 +1460,27 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
   const choice=bilingualActive&&!fileDraft?bilingual.choice:null
   // Opt-in, and only for words exactly as typed to a private customer. Translations,
   // files and anything that may already have been sent are still reviewed first.
-  const enterSends=direct&&!demo&&contact.role==='assistant'&&options.enterSends===true&&directText&&choice?.mode!=='translated'
+  // So is a forwarded message that arrived in the draft by itself.
+  const forwards=useForwardQueue(quotes,threadId,{notify,drafted:!busy&&!!(draft||drafts.file),
+    idle:direct&&!demo&&replying&&!waiting&&!tool&&!failure&&!draft&&!drafts.file&&!drafts.notice&&
+      !quoted&&!reconciling&&!history.deliveryWarning,
+    async take(item){
+      setBusy(true)
+      try{
+        if(await flush()===false)throw Error('请先核对草稿。')
+        await call('workbench.forward',{...item.from,...item.message,
+          target:{threadId,customerId:contact.id,version,phone:contact.phone}})
+        const data=await request('thread')
+        if(mounted.current){
+          local.clear();operation.current=null;setRestore('')
+          drafts.load(data.draft,data.draftFile)
+        }
+        refresh().catch(e=>notify(e.message))
+        return data.draft
+      }finally{if(mounted.current)setBusy(false)}
+    }})
+  const enterSends=direct&&!demo&&contact.role==='assistant'&&options.enterSends===true&&directText&&choice?.mode!=='translated'&&
+    (!forwards.loaded||draft!==forwards.loaded)
   const outgoing=fileDraft||thirdText?draft.trim():direct?selectedText(draft,choice):''
   const tooLong=!!drafts.file&&draftLength>1024
   // An old pending send must still be reviewable, even if its caption predates the limit.
@@ -2120,9 +2150,12 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       </header>
       {unreadAcrossPages&&!excerpt&&!history.anchor&&<button class="link older" disabled={busy} onClick={()=>moreHistory(false)}>还有未加载的未读消息 · 加载更早消息</button>}
       {unread&&!!(device?.autoRead||device?.phoneRead)&&!unreadAcrossPages&&!excerpt&&!history?.anchor&&<ReadingGuide pane={scroller}/>}
-      {!!multi.length&&<div class="chat-selection"><span>已选 {multi.length} 条</span>
+      {!!multi.length&&(direct?<ForwardSelection items={multi} ready={!demo&&!history.readOnly&&multi.every(canForward)}
+        forward={()=>setTool({items:multi,tab:'forwardTo'})} cancel={()=>setMulti([])}>
+        <button class="link" onClick={()=>setTool({items:multi})}>更多操作</button>
+      </ForwardSelection>:<div class="chat-selection"><span>已选 {multi.length} 条</span>
         <button class="link" onClick={()=>setTool({items:multi})}>批量操作</button>
-        <button class="link" onClick={()=>setMulti([])}>取消</button></div>}
+        <button class="link" onClick={()=>setMulti([])}>取消</button></div>)}
       <div class="messages" ref={scroller}>
         {failure && <button class="btn" onClick={()=>load()}>{failure} 查看最新消息</button>}
         {excerpt ? <button class="link older" onClick={()=>{scroll.current='bottom';setExcerpt(false)}}>返回最新消息</button> :
@@ -2177,6 +2210,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       </button>}
       {quoted&&replying&&<ReplyBar message={quoted} name={contact.name} disabled={waiting||reconciling} locate={locateQuote}
         cancel={()=>{setQuoted(null);editor.current?.focus()}}/>}
+      {direct&&replying&&!history?.readOnly&&forwards.view}
       {replying&&drafts.file&&<div class="chat-draft-attachment" data-direct={direct?'':null}>
         <button class="link chat-pending-file" aria-label={direct?'预览草稿附件':null} title={drafts.file.filename} onClick={()=>setFileOpen(true)}>
           {direct?<FileLabel item={drafts.file}/>:<><Paperclip/>草稿附件 · <span>{drafts.file.filename}</span></>}
@@ -2310,7 +2344,7 @@ function Thread({positions,contact, transfers, demo, direct, active, connections
       generation={history?.generation} sendTicket={sendTicket} directRead={direct} attachDraft={!direct&&canAttach?attachDraft:null} backfill={backfill.start}
       quote={quote} fileScope={fileScope}
       historySearch={historySearch} locate={(id,select)=>{setTool(null);load(id,select)}}
-      close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null}/>}
+      close={()=>setTool(null)} setMulti={setMulti} incoming={incoming!==null} forwardRest={(target,items)=>queueForwards(quotes,target,items)}/>}
     <Profile extra={extra} go={go} contact={contact} decide={decide} busy={waiting} locate={locate} close={close} revision={revision} notify={notify}
       schedule={!trial&&!waiting&&history&&!history.readOnly?async()=>{
         if(await flush()!==false&&mounted.current)setTool({followup:contact})
@@ -3906,7 +3940,7 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
-function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names}) {
+function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contactsPaused,quote,fileScope,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation,managePhrases,names,forwardRest}) {
   const {threadId,account,id:customerId,role='assistant'}=contact
   const label=privateLabel(role)
   const third=role==='third'
@@ -3994,13 +4028,20 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
   function forwardTo(target){
     run(async()=>{
       setError('')
-      const result=await call('workbench.forward',{role,account,generation,threadId,customerId,phone:contact.phone,
-        messageId:message.id,expectedText:message.text,expectedName:message.filename||'',
+      const from={role,account,generation,threadId,customerId,phone:contact.phone}
+      const [first,...rest]=items.map(m=>forwardItem(from,m))
+      const result=await call('workbench.forward',{...from,...first.message,
         target:{threadId:target.threadId,customerId:target.id,version:target.version,phone:target.phone}})
-      close()
-      notify('已写入 '+target.name+' 的草稿，未发送。请核对后发送。',true)
+      forwardRest(target.threadId,rest)
+      setMulti([]);close()
+      notify((rest.length?'第 1 条已写入 ':'已写入 ')+target.name+' 的草稿，未发送。请核对后发送。',true)
       openChat(result.threadId,true)
     })
+  }
+  // A search result is not on the page yet, so open it there first.
+  function selectMore(){
+    if(!tool.items)return locate(message.id,true)
+    setMulti(ids);close()
   }
   function change(op,value='',other={}) {
     run(async()=>{
@@ -4141,12 +4182,15 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
           {message&&!cleared&&<button onClick={()=>locate(message.id)}><MapPin/>定位原消息</button>}
           {message?.translation&&<button onClick={()=>copy(message.translation)}><Copy/>复制译文</button>}
           {!cleared&&quote&&message?.canQuote&&<button onClick={()=>quote(message)}><Undo/>在线引用回复</button>}
-          {directRead&&!demo&&message&&!cleared&&canForward(message)&&<button onClick={()=>show('forwardTo')}><ArrowUpRight/>转发</button>}
+          {directRead&&!demo&&message&&!cleared&&canForward(message)&&<>
+            <button onClick={()=>show('forwardTo')}><ArrowUpRight/>转发</button>
+            <button onClick={selectMore}><List/>多选消息</button>
+          </>}
           {readOnly||cleared||items.some(m=>m.privacyNotice)?<button onClick={()=>show('history')}><Search/>查找历史</button>:<>
           {!!body&&<button disabled={!!incoming} onClick={()=>put('> '+body.replaceAll('\n','\n> ')+'\n')}><Clipboard/>{message?.canQuote?'把原文插入草稿':'引用回复'}</button>}
           {message?.filename?<button disabled={!!transferIssue} onClick={()=>show('forwardFile')}><Paperclip/>转存附件为草稿</button>:
             <button disabled={!body} onClick={()=>show('forward')}><ArrowUpRight/>转发为草稿</button>}
-          <button onClick={()=>{if(!tool.items)return locate(message.id,true);setMulti(ids);close()}}><List/>多选消息</button>
+          <button onClick={selectMore}><List/>多选消息</button>
           {message&&<>
             <button aria-pressed={message.star} onClick={()=>change('star')}><Star/>{message.star?'取消星标':'星标'}</button>
             <button aria-pressed={message.pin} onClick={()=>change('pin')}><Pin/>{message.pin?'取消置顶':'置顶消息'}</button>
@@ -4177,10 +4221,11 @@ function ChatTools({tool,generation,sendTicket,directRead,textOnlyDevice,contact
             access&&!remote?.pending&&<button class="attention" onClick={()=>show('delete')}>本机删除</button>}
         </div>}
       </>}
-      {tab==='forwardTo'&&message&&<>
-        {message.filename&&<FileLabel item={message}/>}
-        {messageBody(message)&&<div class="as-preview">{messageBody(message)}</div>}
-        <small>选择{label} {account} 的另一个会话。内容会写入空白草稿并打开该会话，核对后再发送。</small>
+      {tab==='forwardTo'&&!!items.length&&<>
+        <ForwardItems items={items}/>
+        {message&&<button class="link forward-more" disabled={busy} onClick={selectMore}><List/>再选几条一起转发</button>}
+        <small>选择{label} {account} 的另一个会话。{message?'内容会写入空白草稿并打开该会话，核对后再发送。':
+          '共 '+items.length+' 条，逐条发送。第 1 条写入空白草稿并打开该会话，发出后自动放入下一条，每条都要核对。'}</small>
         <ChatSearch forward role={role} account={account} anyUnread attachment threadId={threadId} pick={forwardTo}/>
       </>}
       {tab==='forwardFile'&&<>
@@ -4442,8 +4487,11 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
   const [reacting,setReacting]=useState(0)
   const [changing,setChanging]=useState(null)
   const [forwarding,setForwarding]=useState(null)
+  // Messages picked to be forwarded together. They stay picked while older pages are opened.
+  const [picks,setPicks]=useState(null)
+  const chosen=picks&&picks.map(m=>page?.messages.find(x=>x.id===m.id)||m).filter(m=>m.canForward).sort(byTime)
   const [inspecting,setInspecting]=useState(null)
-  useEffect(()=>{if(!textProof)setForwarding(null)},[!textProof])
+  useEffect(()=>{if(!textProof){setForwarding(null);setPicks(null)}},[!textProof])
   // A group draft holds text only. A forwarded file waits here as a reference until this group allows attachments.
   const carryKey='forward:'+id
   const [carried,setCarried]=useState(()=>quotes.get(carryKey)||null)
@@ -4644,6 +4692,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
   // The direct composer shows one message: the file with the text below it.
   const withCaption=!!attachment&&(directSeat?!!text.trim():!!selection.caption)
   const caption=withCaption?text.trim():''
+  const [submitting,setSubmitting]=useState(false)
   const invalidCaption=withCaption&&(!caption||caption.length>1024)
   const canSelect=(directSeat?textGrant:!!fileGrant)&&canSend&&incoming===null&&!busy&&!attachment&&!quoted
   const canAttach=!!fileGrant&&canSelect
@@ -4658,6 +4707,26 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     }).catch(e=>{if(live){dropCarried();notify('转发的附件未加入。'+e.message)}})
     return ()=>{live=false}
   },[carried,canAttach])
+  const forwards=useForwardQueue(quotes,quoteKey,{notify,drafted:!busy&&!!(drafts.draft||attachment||carried),
+    idle:!!textProof&&!!page&&incoming===null&&!busy&&!submitting&&!review&&!drafts.draft&&!drafts.notice&&!attachment&&!carried&&
+      !quoted&&!page.needsReview&&!page.deliveryWarning,
+    async take(item){
+      setBusy(true)
+      try{
+        if(await drafts.flush()===false)throw Error('请先核对草稿。')
+        const result=await call('workbench.forward',{...textProof,...item.from,...item.message,role,account,
+          target:{id,jid:page.jid,title:page.title}})
+        const file=result.filename&&{room:item.from.id,messageId:item.message.messageId,filename:result.filename}
+        if(file)quotes.set(carryKey,file)
+        const data=await request({})
+        if(mounted.current){
+          local.clear();drafts.load(data.draft)
+          if(file)setCarried(file)
+        }
+        refresh()
+        return data.draft
+      }finally{if(mounted.current)setBusy(false)}
+    }})
   async function stageFiles(files){
     if(!files.length||busy)return
     if(directSeat&&canSelect&&!fileGrant)return setAccess(true)
@@ -4712,7 +4781,6 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     try{await deliver(review,verified)}
     finally{sending.current=false;setBusy(false)}
   }
-  const [submitting,setSubmitting]=useState(false)
   useLayoutEffect(()=>{
     if(submitting&&atBottom.current&&!deferred){
       box.current.scrollTop=box.current.scrollHeight
@@ -4722,6 +4790,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     try{
       if(!item.preview.unconfirmedAt)setSubmitting(true)
       const result=await submitSeat(item,verified).catch(e=>({error:e.message}))
+      if(result.phase==='sent')forwardSent(quotes,quoteKey)
       refresh()
       if(!mounted.current)return
       if(['sent','checked_sent','checked_failed'].includes(result.phase)){
@@ -4794,10 +4863,12 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
       {newDay&&<div class="date-rule">{dayLabel(day)}</div>}
       <div data-live-id={m.id} data-outgoing={m.outgoing} data-unread-live={!!m.unread}
         data-continued={!newDay&&!previous.notice&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
-        class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
+        class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')+(chosen?.some(x=>x.id===m.id)?' checked':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
-        {(forward||m.canInspect||idle&&(m.canQuote&&!attachment||react))&&<span class="direct-actions">
-          {forward&&<button type="button" class="icon" title="转发" aria-label="转发" disabled={busy} onClick={()=>{setReacting(0);setForwarding(m)}}><ArrowUpRight/></button>}
+        {picks?forward&&<input type="checkbox" aria-label="选择消息" checked={chosen.some(x=>x.id===m.id)}
+          onChange={e=>setPicks(e.currentTarget.checked?[...chosen,m]:chosen.filter(x=>x.id!==m.id))}/>:
+        (forward||m.canInspect||idle&&(m.canQuote&&!attachment||react))&&<span class="direct-actions">
+          {forward&&<button type="button" class="icon" title="转发" aria-label="转发" disabled={busy} onClick={()=>{setReacting(0);setForwarding([m])}}><ArrowUpRight/></button>}
           {idle&&m.canQuote&&!attachment&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
           {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting===m.id} disabled={busy}
             onClick={()=>setReacting(reacting===m.id?0:m.id)}><Smile/></button>}
@@ -4870,13 +4941,16 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
       {inspecting.filename&&<FileLabel item={inspecting}/>}
       {messageBody(inspecting)&&<div class="as-preview">{messageBody(inspecting)}</div>}
     </RoomReceipts>}
-    {forwarding&&textProof&&<RoomForward {...{row,notify}} message={forwarding} proof={textProof} close={()=>setForwarding(null)}
+    {picks&&textProof&&<ForwardSelection items={chosen} ready forward={()=>setForwarding(chosen)} cancel={()=>setPicks(null)}/>}
+    {forwarding&&textProof&&<RoomForward {...{row,notify}} messages={forwarding} proof={textProof} close={()=>setForwarding(null)}
       done={(target,filename)=>{
-        if(filename)quotes.set('forward:'+target.id,{room:id,messageId:forwarding.id,filename})
+        const [first,...rest]=forwarding,from={id,jid:textProof.jid,title:textProof.title}
+        if(filename)quotes.set('forward:'+target.id,{room:id,messageId:first.id,filename})
+        queueForwards(quotes,'room:'+target.id,rest.map(m=>forwardItem(from,m)))
         openRoom(target.id)
       }}>
-      {forwarding.filename&&<FileLabel item={forwarding}/>}
-      {messageBody(forwarding)&&<div class="as-preview">{messageBody(forwarding)}</div>}
+      <ForwardItems items={forwarding}/>
+      {!picks&&<button class="link forward-more" onClick={()=>{setPicks(forwarding);setForwarding(null)}}><List/>再选几条一起转发</button>}
     </RoomForward>}
     {backfill.link}
     {hiddenUnread&&readableRoom&&<button type="button" class="link seat-unread" onClick={()=>show('',0,true)}>按接收顺序查看 {page.unread} 条未读</button>}
@@ -4928,6 +5002,7 @@ function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,r
     {quoted&&<ReplyBar message={quoted} name={' '+quoted.sender} disabled={busy}
       locate={()=>setView({query:'',anchor:quoted.id,pinned:true})}
       cancel={()=>{setQuoted(null);editor.current.focus()}}/>}
+    {directSeat&&incoming===null&&forwards.view}
     {carried&&<div class="chat-draft-attachment" data-direct="">
       <FileLabel item={carried}/>
       <button type="button" class="icon" aria-label="取消转发附件" title="取消转发附件" onClick={dropCarried}><X/></button>
