@@ -40,6 +40,21 @@ internal sealed partial class DeviceImport
         return SeatAction(db,action,args,workbenchText:true);
     }
 
+    // Receiving both groups on the current connection is enough to copy between their drafts.
+    // Sending still needs the target group's own grant, preview and confirmation.
+    internal object ForwardRoom(SqliteConnection db,JsonElement args)
+    {
+        if(!args.TryGetProperty("target",out var to) || to.ValueKind!=JsonValueKind.Object ||
+            args.EnumerateObject().Any(p=>p.Name is not ("role" or "account" or "ticket" or "generation" or "approval" or "expectedSender" or
+                "id" or "jid" or "title" or "messageId" or "expectedText" or "expectedName" or "target")))
+            throw new ArgumentException("请重新选择要转发的消息和群聊。");
+        if(!jobs.TryGetValue(args.Text("ticket",40),out var job) || job.Role is not ("support" or "vip") ||
+            job.Account!=args.Text("account",30) || job.Role!=args.Text("role",20) || to.Int("id")==args.Int("id"))throw Changed();
+        job.CheckAccess(db);
+        job.RequireRooms(db,args,to);
+        return Workspace.ForwardRoom(db,args,to.Int("id"));
+    }
+
     object SeatAction(SqliteConnection db,string action,JsonElement args,bool workbenchText=false)
     {
         string role=args.Text("role",20),account=args.Text("account",30);
@@ -306,18 +321,31 @@ internal sealed partial class DeviceImport
                 CanSendFiles:reason=="" && HasRoomFiles(grant),CanQuote:reason=="");
         }
 
+        // The connection comes from the request, the group from either side of a forward.
+        internal void RequireRooms(SqliteConnection db,JsonElement source,JsonElement target)
+        {
+            RequireRoom(db,source,source);
+            RequireRoom(db,source,target);
+        }
+
+        (RoomState State,Subscription Grant) RequireRoom(SqliteConnection db,JsonElement args,JsonElement group)
+        {
+            if(rooms is not {} state || !state.Watching.TryGetValue(group.Int("id"),out var grant) || !RoomOnline(grant) ||
+                args.Int("generation",-1)!=access.Generation || args.Text("expectedSender",24)!=Phone ||
+                args.Int("approval",-1)!=ApprovalVersion || group.Text("jid",64)!=grant.Group.group ||
+                group.Text("title",120)!=grant.Group.title)throw Changed();
+            var link=SeatOnline.Read(new ModuleDb(db),state.Seat,grant.Id);
+            if(link.Jid!=grant.Group.group || link.Title!=grant.Group.title)throw Changed();
+            return (state,grant);
+        }
+
         public void RequireRoomText(SqliteConnection db,JsonElement args,bool enable)
         {
-            int approval=args.Int("approval",-1);
-            if(rooms is not {} state || !state.Watching.TryGetValue(args.Int("id"),out var grant) || !RoomOnline(grant) ||
-                args.Int("generation",-1)!=access.Generation || args.Text("expectedSender",24)!=Phone ||
-                approval!=ApprovalVersion || args.Text("jid",64)!=grant.Group.group ||
-                args.Text("title",120)!=grant.Group.title)throw Changed();
-            var sql=new ModuleDb(db);
-            var link=SeatOnline.Read(sql,state.Seat,grant.Id);
-            if(link.Jid!=grant.Group.group || link.Title!=grant.Group.title)throw Changed();
+            var (state,grant)=RequireRoom(db,args,args);
+            int approval=ApprovalVersion;
             if(enable)
             {
+                var sql=new ModuleDb(db);
                 bool files=args.Flag("sendFiles");
                 if(!args.Flag("confirm") || Sending!=null || (files?HasRoomFiles(grant):HasRoomText(grant)))throw Changed();
                 sql.Log(files?"授权逐条发送群文字和附件":"授权逐条发送群文字",Account+" · 群 #"+grant.Id+" · 当前在线连接");

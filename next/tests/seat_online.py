@@ -443,7 +443,7 @@ def check_archived(call, room, state):
     archived = call("assistant.room", **room)
     assert not archived["enabled"]
     assert archived["messages"] == [
-        dict(m, canMarkReply=False, canReact=False, canEdit=False, canRevoke=False) for m in state["messages"]]
+        dict(m, canMarkReply=False, canReact=False, canEdit=False, canRevoke=False, canForward=False) for m in state["messages"]]
     call("assistant.groupReplies", **room, op="mark", messageId=incoming["id"],
          generation=state["generation"], version=0, expect_error="变化")
 

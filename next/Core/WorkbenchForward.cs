@@ -37,16 +37,13 @@ public static partial class Workspace
         if(source.body==null || source.body!=Text(args,"expectedText",16000,multiline:true) || source.name!=Text(args,"expectedName",160) ||
             DeviceImport.PrivacyNotice(source.body))
             throw new InvalidOperationException("原消息已变化或不能转发，请重新选择。");
-        string text=source.body.Trim(),marker="[附件] "+source.name;
+        string text=ForwardText(source.body,source.name);
         bool file=source.name!="";
         if(file)
         {
-            text=text==marker || text=="[附件]"?"":text.StartsWith(marker+"\n",StringComparison.Ordinal)?text[(marker.Length+1)..].Trim():text;
             CheckDirectFile(source.name,source.bytes);
-            if(text.Length>1024)throw new InvalidOperationException("附件说明最多 1024 个字符，无法转发。");
             if(!Assistant.CanReceiveMedia(sql,account,peer))throw new InvalidOperationException("请先在账号管理为此账号开启媒体附件。");
         }
-        else if(text=="")throw new InvalidOperationException("这条消息没有可转发的内容。");
 
         if(sql.Exec($"""
             UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft=''
@@ -61,5 +58,51 @@ public static partial class Workspace
         sql.Log("转发到草稿",(role=="third"?"三方 ":"助理 ")+account+" · "+(file?"附件":"文字")+"，未发送",target);
         tx.Commit();
         return new {threadId=target};
+    }
+
+    // The caller has checked both groups against the live connection. A group draft holds text only,
+    // so the workbench adds the file itself once the target group allows attachments.
+    internal static object ForwardRoom(SqliteConnection db,JsonElement args,int target)
+    {
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        var source=sql.Rows($"""
+            SELECT m.body,coalesce(f.filename,''),f.attachment FROM seat_seen s JOIN as_room_message m ON m.id=s.message
+            LEFT JOIN seat_media f ON f.message=m.id
+            WHERE m.id=$p0 AND m.room=$p1 AND s.room=m.room AND {SeatOnline.VisibleSender} AND NOT {SeatChanges.IsRevoked}
+            """,r=>(body:r.GetString(0),name:r.GetString(1),bytes:r.IsDBNull(2)?null:(byte[])r[2]),
+            Number(args,"messageId"),Number(args,"id")).SingleOrDefault();
+        if(source.body==null || source.body!=Text(args,"expectedText",17000,multiline:true) || source.name!=Text(args,"expectedName",160) ||
+            DeviceImport.PrivacyNotice(source.body))
+            throw new InvalidOperationException("原消息已变化或不能转发，请重新选择。");
+        string text=ForwardText(source.body,source.name);
+        bool file=source.name!="";
+        if(file)
+        {
+            CheckDirectFile(source.name,source.bytes);
+            Assistant.CheckAttachment(source.name,source.bytes!);
+        }
+        if(sql.Exec("""
+            UPDATE as_room SET draft=$p1 WHERE id=$p0 AND draft=''
+              AND NOT EXISTS(SELECT 1 FROM seat_delivery WHERE room=$p0 AND phase IN ('sending','unknown'))
+            """,target,text)!=1)
+            throw new InvalidOperationException("该群已有草稿或有待确认的发送。请先处理后再转发。");
+        sql.Log("转发到草稿",(Text(args,"role",20)=="vip"?"VIP ":"客服 ")+Text(args,"account",30)+" · 群 #"+target+" · "+(file?"附件":"文字")+"，未发送");
+        tx.Commit();
+        return new {id=target,filename=source.name};
+    }
+
+    // A stored file keeps its name in the body. Only the caption belongs in the next draft.
+    static string ForwardText(string body,string file)
+    {
+        string text=body.Trim(),marker="[附件] "+file;
+        if(file!="")
+        {
+            text=text==marker || text=="[附件]"?"":text.StartsWith(marker+"\n",StringComparison.Ordinal)?text[(marker.Length+1)..].Trim():text;
+            if(text.Length>1024)throw new InvalidOperationException("附件说明最多 1024 个字符，无法转发。");
+        }
+        else if(text=="")throw new InvalidOperationException("这条消息没有可转发的内容。");
+        else if(text.Length>16000)throw new InvalidOperationException("消息超过 16,000 字，无法转发。");
+        return text;
     }
 }

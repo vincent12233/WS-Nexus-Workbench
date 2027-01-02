@@ -26,6 +26,7 @@ import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { RoomReplyAccess, SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { RoomChange, RoomReactions } from './room-changes.jsx'
+import { RoomForward } from './room-forward.jsx'
 import { ownReaction } from './room-reactions.mjs'
 import { Mentioned, useMentionPicker } from './mentions.jsx'
 import { noticeText, roomTimeline } from './room-timeline.mjs'
@@ -4340,7 +4341,7 @@ function RoomDesk({direct,unifiedList,emptyFeed,thirdLink,positions,id,roomAncho
       </Modal>}
     </aside>}
     {catalog&&active&&seat?.enabled&&row?.ticket===catalog.ticket&&<SeatDirectory row={row} initial={catalog.initial} open={open} close={()=>setCatalog(null)}/>}
-    {id&&seat?<RoomThread go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id+'-'+roomAnchor} {...{role,account,id,roomAnchor,notify,refresh,reload,setDrawer,row,directory,manage,revision,showMembers,hideInfo,collapseInfo}}
+    {id&&seat?<RoomThread openRoom={open} go={go} positions={positions} notes={notes} quotes={quotes} key={role+account+'-'+id+'-'+roomAnchor} {...{role,account,id,roomAnchor,notify,refresh,reload,setDrawer,row,directory,manage,revision,showMembers,hideInfo,collapseInfo}}
       liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} direct={direct} enabled={seat.enabled&&!direct} deleted={seat.deleted}/>:
       emptyFeed||<div class="empty-chat"><MessageIcon/><h2>{boxNames[role]}</h2>
         <p>{direct?(privateChat?'选择已接收的会话查看消息。当前渠道只读。':'选择正在接收的群，可单独开启本次连接的文字回复。'):row?.allRooms?'已自动接收全部群聊，选择群后查看消息。':row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
@@ -4364,7 +4365,7 @@ function RoomDesk({direct,unifiedList,emptyFeed,thirdLink,positions,id,roomAncho
   </div>
 }
 
-function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread,showMembers,hideInfo,collapseInfo}) {
+function RoomThread({direct,go,openRoom,positions,notes,quotes,role,account,id,roomAnchor,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread,showMembers,hideInfo,collapseInfo}) {
   const frame=useChatWindow()
   // Load a task directly at its source. Never render a live page first,
   // even if the question is on the most recent page.
@@ -4408,6 +4409,12 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   // One open reaction bar and one change dialog for the whole room.
   const [reacting,setReacting]=useState(0)
   const [changing,setChanging]=useState(null)
+  const [forwarding,setForwarding]=useState(null)
+  useEffect(()=>{if(!textProof)setForwarding(null)},[!textProof])
+  // A group draft holds text only. A forwarded file waits here as a reference until this group allows attachments.
+  const carryKey='forward:'+id
+  const [carried,setCarried]=useState(()=>quotes.get(carryKey)||null)
+  function dropCarried(){quotes.delete(carryKey);setCarried(null)}
   useEffect(()=>{if(!textGrant)setReacting(0)},[textGrant])
   const draftProof=useRef(null)
   if(textGrant)draftProof.current=textProof
@@ -4607,6 +4614,17 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   const invalidCaption=withCaption&&(!caption||caption.length>1024)
   const canSelect=(directSeat?textGrant:!!fileGrant)&&canSend&&incoming===null&&!busy&&!attachment&&!quoted
   const canAttach=!!fileGrant&&canSelect
+  useEffect(()=>{
+    if(!carried||!canAttach)return
+    let live=true
+    // Read the original again. A recall in the meantime has already removed its file.
+    call('assistant.room',{role,account,id:carried.room,op:'file',messageId:carried.messageId}).then(file=>{
+      if(!live)return
+      if(file.filename!==carried.filename)throw Error('原附件已变化。')
+      select({ticket:fileGrant,file});dropCarried()
+    }).catch(e=>{if(live){dropCarried();notify('转发的附件未加入。'+e.message)}})
+    return ()=>{live=false}
+  },[carried,canAttach])
   async function stageFiles(files){
     if(!files.length||busy)return
     if(directSeat&&canSelect&&!fileGrant)return setAccess(true)
@@ -4625,6 +4643,8 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
   const sending=useRef(false),sendEpoch=useRef(0)
   useLayoutEffect(()=>{sendEpoch.current++},[ticket,canSend,page?.jid,text,attachment,caption,quoted?.id,!!drafts.notice])
   async function prepare(){
+    // Never send the caption of a forwarded file on its own.
+    if(carried){if(textGrant&&!fileGrant)setAccess(true);return}
     if(sending.current||busy||review||!canSend||invalidCaption||incoming!==null||(!attachment&&!text.trim()))return
     const epoch=sendEpoch.current
     sending.current=true
@@ -4734,6 +4754,7 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     const find=page.view.query
     const media=bubbleMedia(m)
     const idle=!!ticket&&!backfill.active
+    const forward=textProof&&m.canForward&&!backfill.active
     const react=idle&&textGrant&&m.canReact,mine=ownReaction(m.reactions,account)
     const modify=(change,text='')=>{setReacting(0);setChanging({message:m,change,text,previous:mine})}
     return <Fragment key={m.id}>
@@ -4742,8 +4763,9 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
         data-continued={!newDay&&!previous.notice&&previous.outgoing===m.outgoing&&previous.sender===m.sender?'':null}
         class={'message'+(m.outgoing?' outgoing':'')+(m.id===view.anchor?' chat-anchor':'')}
         ref={m.id===view.anchor?located:null} tabIndex={m.id===view.anchor?-1:null}>
-        {idle&&(m.canQuote&&!attachment||react)&&<span class="direct-actions">
-          {m.canQuote&&!attachment&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
+        {(forward||idle&&(m.canQuote&&!attachment||react))&&<span class="direct-actions">
+          {forward&&<button type="button" class="icon" title="转发" aria-label="转发" disabled={busy} onClick={()=>{setReacting(0);setForwarding(m)}}><ArrowUpRight/></button>}
+          {idle&&m.canQuote&&!attachment&&<button type="button" class="icon" title="引用回复" aria-label="引用回复" disabled={busy} onClick={()=>reply(m)}><Undo/></button>}
           {react&&<button type="button" class="icon" title="回应" aria-label="回应" aria-expanded={reacting===m.id} disabled={busy}
             onClick={()=>setReacting(reacting===m.id?0:m.id)}><Smile/></button>}
           {react&&m.canEdit&&<button type="button" class="icon" title="编辑消息" aria-label="编辑消息" disabled={busy} onClick={()=>modify('edit')}><Pencil/></button>}
@@ -4806,6 +4828,14 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     {backfill.dialog}
     {changing&&<RoomChange key={changing.message.id+changing.change} target={changing} proof={textGrant?textProof:null} row={row}
       notify={notify} close={()=>setChanging(null)} changed={()=>{if(mounted.current){sync(x=>x+1);refresh()}}}/>}
+    {forwarding&&textProof&&<RoomForward {...{row,notify}} message={forwarding} proof={textProof} close={()=>setForwarding(null)}
+      done={(target,filename)=>{
+        if(filename)quotes.set('forward:'+target.id,{room:id,messageId:forwarding.id,filename})
+        openRoom(target.id)
+      }}>
+      {forwarding.filename&&<FileLabel item={forwarding}/>}
+      {messageBody(forwarding)&&<div class="as-preview">{messageBody(forwarding)}</div>}
+    </RoomForward>}
     {backfill.link}
     {hiddenUnread&&readableRoom&&<button type="button" class="link seat-unread" onClick={()=>show('',0,true)}>按接收顺序查看 {page.unread} 条未读</button>}
     {!!pending.length&&!hiddenUnread&&latest&&watching&&!!(row?.autoRead||row?.phoneRead)&&<ReadingGuide pane={box}/>}
@@ -4856,6 +4886,12 @@ function RoomThread({direct,go,positions,notes,quotes,role,account,id,roomAnchor
     {quoted&&<ReplyBar message={quoted} name={' '+quoted.sender} disabled={busy}
       locate={()=>setView({query:'',anchor:quoted.id,pinned:true})}
       cancel={()=>{setQuoted(null);editor.current.focus()}}/>}
+    {carried&&<div class="chat-draft-attachment" data-direct="">
+      <FileLabel item={carried}/>
+      <button type="button" class="icon" aria-label="取消转发附件" title="取消转发附件" onClick={dropCarried}><X/></button>
+      <small role="status">{fileGrant?'返回最新消息后加入草稿':textGrant?'转发的附件尚未加入':'转发的附件尚未加入，请先开启本群回复'}</small>
+      {textGrant&&!fileGrant&&<button type="button" class="link" onClick={()=>setAccess(true)}>开启附件发送</button>}
+    </div>}
     {page && (textProof&&!textGrant?<SeatStatus key={[row.ticket,row.approval,id,page.jid,page.title].join('/')}
       row={row} page={page} textProof={textProof} notify={notify}/>:page.enabled && (enabled||textGrant) ? <form class="compose" onSubmit={record} data-direct={directSeat?'':null}>
       {ticket&&incoming===null&&<SendRoute from={account} to={(page.title||page.name)+' · #'+id}/>}

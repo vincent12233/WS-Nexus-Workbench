@@ -340,6 +340,7 @@ public static partial class Assistant
                     !DeviceImport.PrivacyNotice(r.GetString(3)) && SeatChanges.Recent(r.GetString(4),SeatChanges.EditMinutes),
                 canRevoke=RoomChangeable(r) && r.GetBoolean(1) && SeatChanges.Recent(r.GetString(4),SeatChanges.RevokeMinutes),
                 canQuote=!r.IsDBNull(6) && r.GetString(23)!="revoke" && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
+                canForward=room.enabled && !r.IsDBNull(6) && r.GetString(23)!="revoke" && !DeviceImport.PrivacyNotice(r.GetString(3)),
                 canMarkReply=room.enabled && role is "support" or "vip" && r.GetBoolean(16),
                 groupReply=!room.enabled || role is not ("support" or "vip") || !r.GetBoolean(16) || r.IsDBNull(17)?null:
                     new {reason=r.GetString(17),owner=r.GetString(18),done=r.GetBoolean(19),version=r.GetInt32(20),
@@ -1615,11 +1616,17 @@ public static partial class Assistant
     {
         var name=args.Text("filename",150);
         var data=args.Text("data",11184812);
-        if(!Regex.IsMatch(name,@"\A[\p{L}\p{N} _()（）.\-]+\.(png|jpe?g|webp|mp3|wav|ogg|mp4|pdf|txt|xlsx)\z",RegexOptions.IgnoreCase))
-            throw new ArgumentException("请检查文件名和文件类型。");
+        if(!AttachmentName(name))throw new ArgumentException("请检查文件名和文件类型。");
         byte[] bytes;
         try { bytes=Convert.FromBase64String(data); }
         catch(FormatException) { throw new ArgumentException("附件损坏，请重新选择。"); }
+        CheckAttachment(name,bytes);
+        return (name,bytes);
+    }
+
+    internal static void CheckAttachment(string name,byte[] bytes)
+    {
+        if(!AttachmentName(name))throw new ArgumentException("请检查文件名和文件类型。");
         if(bytes.Length is 0 or >8388608) throw new ArgumentException("请选择不超过 8 MiB 的非空附件。");
         if(name.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase) && !WahaClient.ValidMedia(bytes,"video.mp4"))
             throw new ArgumentException("请检查 MP4 文件格式。");
@@ -1627,8 +1634,10 @@ public static partial class Assistant
         if(name.EndsWith(".ogg",StringComparison.OrdinalIgnoreCase) && !(WahaClient.ValidMedia(bytes,"voice.ogg") &&
             bytes.Length>=36 && bytes.AsSpan(28,8).SequenceEqual("OpusHead"u8)))
             throw new ArgumentException("仅支持 Opus 编码的 OGG 语音。");
-        return (name,bytes);
     }
+
+    static bool AttachmentName(string name)=>
+        Regex.IsMatch(name,@"\A[\p{L}\p{N} _()（）.\-]+\.(png|jpe?g|webp|mp3|wav|ogg|mp4|pdf|txt|xlsx)\z",RegexOptions.IgnoreCase);
 
     static object File(ModuleDb sql,JsonElement args,int thread)
     {

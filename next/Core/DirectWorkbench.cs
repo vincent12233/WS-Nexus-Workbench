@@ -60,7 +60,7 @@ internal static class DirectWorkbench
         if(action=="workbench.forward")
         {
             if(restarting)throw new InvalidOperationException(Restart);
-            return Workspace.Forward(db,args);
+            return args.Text("role",20) is "support" or "vip"?device.ForwardRoom(db,args):Workspace.Forward(db,args);
         }
         if(action=="workbench.fileContact")
         {
