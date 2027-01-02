@@ -3,13 +3,14 @@ from argparse import ArgumentParser
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
+from time import time
 
 from playwright.sync_api import expect, sync_playwright
 from capture import PASSWORD, workspace
 from device import CONTACT, OTHER, SELF, poll
 from device_direct import temporary_device
 from device_history import HistoryDevice
-from private_submission import HELD
+from private_reactions import REACTION_DEVICE
 from third_online import configure
 from workbench_modes import workbench
 
@@ -56,7 +57,7 @@ def check(context, home, runtime, shots):
         expect(thread.locator(".live-route")).to_contain_text(SELF)
         expect(thread.locator(".live-route")).to_contain_text(phone)
         expect(draft).to_be_editable()
-        for name in ["添加草稿附件", "添加草稿图片", "本机双语翻译", "记录来信"]:
+        for name in ["添加草稿图片", "本机双语翻译", "记录来信"]:
             expect(button(name)).to_have_count(0)
 
     def review(text, phone, sent):
@@ -122,6 +123,43 @@ def check(context, home, runtime, shots):
         review("Linked reply", OTHER, 0)
         shot("third-linked-review")
         submit("Linked reply", OTHER, 1)
+
+        # The same grant covers a reaction, an edit and a recall in a linked conversation.
+        question, answer = (thread.locator(".message").filter(has_text=text) for text in ("Linked question", "Linked reply"))
+        question.hover()
+        button("回应", question).click()
+        question.get_by_role("group", name="选择回应").get_by_role("button", name="回应 赞", exact=True).click()
+        for label in (OTHER, SELF, "Linked question"):
+            expect(dialog).to_contain_text(label)
+        assert not device.commands("desktop-react")
+        shot("third-react")
+        button("确认在线回应", dialog).click()
+        sent = command("desktop-react")
+        assert sent["phone"] == OTHER and sent["originalId"] == "LINKED" and not sent["outgoing"]
+        device.emit("private-reacted", phone=OTHER, id=sent["id"], originalId="LINKED", outgoing=False, emoji="👍", at=int(time()*1000))
+        expect(question.get_by_label("我回应 👍")).to_be_visible()
+        answer.click(button="right")
+        button("在线编辑", dialog).click()
+        dialog.get_by_label("修改后的消息").fill("Edited reply")
+        button("核对修改", dialog).click()
+        assert not device.commands("desktop-change")
+        button("确认在线编辑", dialog).click()
+        sent = command("desktop-change")
+        assert sent["phone"] == OTHER and sent["text"] == "Edited reply"
+        device.emit("private-changed", phone=OTHER, id=sent["id"], originalId=sent["originalId"], outgoing=True, change="edit",
+                    body="Edited reply", at=int(time()))
+        edited = thread.locator(".message").filter(has_text="Edited reply")
+        expect(edited).to_be_visible()
+        expect(dialog).not_to_be_visible()
+        edited.click(button="right")
+        button("在线撤回", dialog).click()
+        button("确认在线撤回", dialog).click()
+        sent = command("desktop-change", 2)
+        assert sent["text"] == "" and sent["phone"] == OTHER
+        device.emit("private-changed", phone=OTHER, id=sent["id"], originalId=sent["originalId"], outgoing=True, change="revoke",
+                    body="", at=int(time()))
+        expect(thread.locator(".message.revoked")).to_contain_text("消息已撤回")
+        shot("third-changes")
 
         desk.locator(".live-row").filter(has_text=CONTACT).click()
         expect(draft).to_have_value("First reply")
@@ -195,10 +233,10 @@ if __name__ == "__main__":
     shots = parser.parse_args().shots
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
-    with temporary_device(HELD) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
+    with temporary_device(REACTION_DEVICE) as runtime, TemporaryDirectory() as home, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=which("chromium"))
         # The receiver intentionally defers restoration while navigator.onLine
         # is false. All traffic here goes through the local synthetic device.
         check(browser.new_context(viewport={"width": 1440, "height": 900}), home, runtime, shots)
         browser.close()
-    print("PASS third-party manual text grant, linked and waiting previews, phone reconciliation, no read receipts")
+    print("PASS third-party manual text grant, linked and waiting previews, phone reconciliation, changes, no read receipts")

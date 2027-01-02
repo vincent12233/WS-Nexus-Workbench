@@ -9,7 +9,7 @@ public static partial class Workspace
 {
     internal sealed record ChangeTarget(int Thread,int Customer,int Version,long Generation,string Peer,string Name,
         int Message,long Pending,string Key,string Body,long Updated,DateTime Stamp,bool Outgoing,bool File,
-        bool Evidence,string Mine,long ReactedAt)
+        bool Evidence,string Mine,long ReactedAt,bool Poll)
     {
         internal string Id=>DirectClient.Key(Peer,Outgoing,Key);
         internal bool CanModify=>Outgoing && !File && !Evidence;
@@ -32,7 +32,7 @@ public static partial class Workspace
         var source=sql.Rows($"""
             SELECT c.name,p.id,p.external,m.body,coalesce(v.changed_at,0),m.stamp,m.outgoing,
                 EXISTS(SELECT 1 FROM as_meta WHERE message=m.id AND attachment IS NOT NULL),
-                coalesce(r.emoji,''),coalesce(r.at,0)
+                coalesce(r.emoji,''),coalesce(r.at,0),EXISTS(SELECT 1 FROM wa_poll WHERE pending=p.id)
             FROM ws_message m JOIN ws_thread t ON t.id=m.thread JOIN ws_customer c ON c.id=t.customer
             JOIN as_pending p ON p.message=m.id AND p.account=t.account AND p.phone=c.phone
             LEFT JOIN wa_delivery d ON d.message=m.id AND d.thread=m.thread AND d.account=p.account AND d.peer=p.phone
@@ -44,14 +44,14 @@ public static partial class Workspace
               AND {AvailableEvidence}
             """,r=>new {name=r.GetString(0),pending=r.GetInt64(1),external=r.GetString(2),body=r.GetString(3),
                 updated=r.GetInt64(4),stamp=r.GetString(5),outgoing=r.GetBoolean(6),file=r.GetBoolean(7),
-                mine=r.GetString(8),reacted=r.GetInt64(9)},id,scope.Target,version,peer).SingleOrDefault();
+                mine=r.GetString(8),reacted=r.GetInt64(9),poll=r.GetBoolean(10)},id,scope.Target,version,peer).SingleOrDefault();
         if(source==null || source.body!=Text(args,"expectedText",16000,multiline:true) ||
             DirectClient.ReferenceKey(source.external,peer,source.outgoing) is not { } key ||
             !DateTime.TryParseExact(source.stamp,"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal,out var stamp))
             throw new InvalidOperationException("原消息已变化或来源未核实，请重新同步。仅支持设备来信和本人发件。");
         bool evidence=Assistant.SelectionAccess(sql,scope.Target,JsonSerializer.SerializeToElement(new[]{id}))=="evidence";
         return new(scope.Target,scope.Customer,version,scope.Generation,peer,source.name,id,source.pending,key,
-            source.body,source.updated,stamp,source.outgoing,source.file,evidence,source.mine,source.reacted);
+            source.body,source.updated,stamp,source.outgoing,source.file,evidence,source.mine,source.reacted,source.poll);
     }
 }
 
@@ -68,8 +68,10 @@ internal sealed partial class DeviceImport
         string prior=sql.Scalar("""
             SELECT operation FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest GLOB $p2 AND phase IN ('sending','unknown')
             """,job.Account,item.Peer,Workspace.ChangeMarker(item.Pending)) as string??"";
-        if(action=="send.changeStatus")return new {edit=!job.Native&&item.CanModify&&!PrivacyNotice(item.Body)&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
+        bool pins=job.Direct&&!job.Native&&!PrivacyNotice(item.Body);
+        if(action=="send.changeStatus")return new {pin=pins,pinned=pins&&PinState().Pinned,edit=!job.Native&&item.CanModify&&!item.Poll&&!PrivacyNotice(item.Body)&&item.Within(15),revoke=!job.Native&&item.CanModify&&item.Within(2880),
             read=job.CanReportRead(item),react=!job.Native,myReaction=item.Mine,pending=prior};
+        PhonePins.State PinState()=>PhonePins.Of(sql,false,item.Thread,item.Message,item.Pending);
         if(resolve)
         {
             if(!args.Flag("confirm") || args.Text("verified")!="failed" || prior=="" || args.Text("operation")!=prior)throw Changed();
@@ -80,6 +82,7 @@ internal sealed partial class DeviceImport
         }
         if(prior!="")throw new InvalidOperationException("上次变更结果未确认，请先到手机核对，已阻止重复提交。");
         string kind=args.Text("change"),text=args.Text("text",16000);
+        PhonePins.State? pin=null;
         if(job.Native && kind!="read")throw new InvalidOperationException("编辑、撤回或回应消息请使用设备直连。");
         if(kind=="read")
         {
@@ -91,25 +94,34 @@ internal sealed partial class DeviceImport
             if(!Workspace.ValidReaction(text) || text==item.Mine || !args.TryGetProperty("text",out var emoji) || emoji.GetString()!=text)
                 throw new ArgumentException("请选择一个不同的表情，或移除自己的在线回应。");
         }
+        else if(PhonePins.Is(kind))
+        {
+            if(!pins)throw new InvalidOperationException("这条消息不能为所有人置顶，请在手机核对。");
+            PhonePins.Check(kind,text);
+            PhonePins.Allow(pin=PinState(),kind);
+        }
         else if(!item.Outgoing || item.File)throw new InvalidOperationException("只能修改已核实的本人发件文字。");
         else if(item.Evidence)throw new InvalidOperationException("原消息已用于资料核对，不能在线修改。");
         else if(!item.Within(kind=="edit"?15:2880))throw new InvalidOperationException("已超出此操作的时间范围，请在手机核对。");
         else if(kind=="edit")
         {
-            if(PrivacyNotice(item.Body))throw new InvalidOperationException("不能编辑隐私提示，请在手机核对。");
+            // The question is not a text. An edit would try to replace the whole poll.
+            if(item.Poll)throw new InvalidOperationException("不能编辑投票，请在手机核对。");
+            if(PrivacyNotice(item.Body))throw new InvalidOperationException("不能编辑提示消息，请在手机核对。");
             if(text=="" || text==item.Body)throw new ArgumentException("请填写与原文不同的消息。");
             if(item.Updated>=DateTimeOffset.UtcNow.ToUnixTimeSeconds())throw new InvalidOperationException("原文刚刚更新，请稍后核对。");
             Workspace.CheckReply(sql,item.Thread,text);
             Assistant.CheckFilled(text);
         }
         else if(kind!="revoke" || text!="")throw new ArgumentException("请重新选择编辑或撤回。");
-        var digest=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {item,kind,text,job.Ticket,job.ApprovalVersion})));
+        var digest=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {item,kind,text,pin,job.Ticket,job.ApprovalVersion})));
         if(action=="send.changePrepare")
         {
             string token=kind+":"+Guid.NewGuid().ToString("N");
             changeApproval=(token,digest,Environment.TickCount64+120000);
             approvedConnection=null;
-            return new {operation=token,item.Name,item.Peer,item.Body,text,previous=item.Mine,change=kind,sender=job.Phone,direct=job.Direct};
+            return new {operation=token,item.Name,item.Peer,item.Body,text,previous=item.Mine,change=kind,sender=job.Phone,direct=job.Direct,
+                replaces=pin?.Replaces>0?sql.Scalar("SELECT substr(body,1,300) FROM ws_message WHERE id=$p0",pin.Replaces) as string:null};
         }
         var approval=changeApproval;
         changeApproval=default;
@@ -180,6 +192,12 @@ internal sealed partial class DeviceImport
                 if(result!.At<=item.ReactedAt || !ApplyReaction(sql,item.Peer,"wa:"+id,item.Outgoing,new(true,text,result.At)) ||
                     sql.Id("SELECT 1 FROM wa_reaction WHERE pending=$p0 AND mine=1 AND emoji=$p1",item.Pending,text)!=1)throw Changed();
             }
+            else if(phase=="sent" && PhonePins.Is(kind))
+            {
+                // A recall in the meantime has already taken the pin off.
+                if(sql.Id($"SELECT 1 FROM as_pending p WHERE p.id=$p0 AND {PrivateMarks.Present}",item.Pending)==1)
+                    PhonePins.Save(sql,false,item.Pending,"me",result!.At,PhonePins.Seconds(text));
+            }
             else if(phase=="sent")
             {
                 if(kind=="edit" && result!.At<=item.Updated)throw Changed();
@@ -192,7 +210,7 @@ internal sealed partial class DeviceImport
             }
             sql.Exec(phase=="unknown"?"UPDATE wa_delivery SET phase='unknown' WHERE operation=$p0":
                 "DELETE FROM wa_delivery WHERE operation=$p0",operation);
-            sql.Log(kind switch {"edit"=>"在线编辑","react"=>text==""?"移除在线回应":"在线回应",_=>"在线撤回"},phase switch {
+            sql.Log(kind switch {"edit"=>"在线编辑","pin"=>"为所有人置顶","unpin"=>"为所有人取消置顶","react"=>text==""?"移除在线回应":"在线回应",_=>"在线撤回"},phase switch {
                 "sent"=>"平台已确认", "failed"=>"未提交", _=>"结果未知，请在手机核对"},item.Thread);
             tx.Commit();
         }

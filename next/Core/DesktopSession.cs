@@ -9,7 +9,7 @@ public sealed class DesktopSession : IDisposable
     // Native host capability. A web request cannot turn the legacy sender back on.
     internal WorkbenchSettings? Workbench { get; init; }
     public bool ChromeChat { get=>Workbench==null ? field : Workbench.Current==ChatMode.Chrome; init; }
-    public const int SchemaVersion = 18;
+    public const int SchemaVersion = 25;
     const string WaitingPortraitSchema = """
         CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
             id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
@@ -52,7 +52,14 @@ public sealed class DesktopSession : IDisposable
         14 => Groups.RegistrationSchema + "\nPRAGMA user_version=15;\n" + Upgrade(15),
         15 => Workspace.ArchiveSchema + "\nPRAGMA user_version=16;\n" + Upgrade(16),
         16 => Workspace.PrivateFlagsSchema + "\nPRAGMA user_version=17;\n" + Upgrade(17),
-        17 => MessageReplies.Schema + "\n" + SeatChanges.Schema + "\nPRAGMA user_version=18;",
+        17 => MessageReplies.Schema + "\n" + SeatChanges.Schema + "\nPRAGMA user_version=18;\n" + Upgrade(18),
+        18 => SeatNotices.Schema + "\n" + SeatMentions.Schema + "\nPRAGMA user_version=19;\n" + Upgrade(19),
+        19 => SeatReceipts.Schema + "\nPRAGMA user_version=20;\n" + Upgrade(20),
+        20 => MessagePolls.Schema + "\nPRAGMA user_version=21;\n" + Upgrade(21),
+        21 => SeatMarks.Schema + "\nPRAGMA user_version=22;\n" + Upgrade(22),
+        22 => PrivateMarks.Schema + "\nPRAGMA user_version=23;\n" + Upgrade(23),
+        23 => Workspace.StartedSchema + "\nPRAGMA user_version=24;\n" + Upgrade(24),
+        24 => PhonePins.Schema + "\nPRAGMA user_version=25;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -283,6 +290,9 @@ public sealed class DesktopSession : IDisposable
             if(action=="workbench.capabilities")return Workbench.Capabilities(db,device,model,args);
             return Workbench.Status(db,device,args,action=="workbench.setMode",gesture);
         }
+        // Opens nothing on its own: each address is shown and chosen in the app, and read from the saved message.
+        if(action=="message.openLink")
+            return usage==null?throw new InvalidOperationException("仅可在桌面版加密工作区打开网址。"):MessageLinks.Open(db,args);
         if(usage!=null && (ChromeChat || Workbench!=null) && action=="chrome.history")return ChromeHistory.Read(db,args);
         if(usage!=null && Workbench is {Current:ChatMode.Direct} direct &&
             DirectWorkbench.Enforce(db,device,action,ref args,direct.RestartRequired) is {} blocked)return blocked;
@@ -486,7 +496,8 @@ public sealed class DesktopSession : IDisposable
                 Groups.Schema, Assistant.Schema, Automation.Schema, Desk.Schema, Analytics.Schema, MixedImport.Schema,
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
                 SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema,
-                Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, Workspace.PrivateFlagsSchema, MessageReplies.Schema, SeatChanges.Schema, $"PRAGMA user_version={SchemaVersion};");
+                Assistant.GroupReplySchema, GroupPictures.Schema, Workspace.ArchiveSchema, Workspace.PrivateFlagsSchema, MessageReplies.Schema, SeatChanges.Schema,
+                SeatNotices.Schema, SeatMentions.Schema, SeatReceipts.Schema, MessagePolls.Schema, SeatMarks.Schema, PrivateMarks.Schema, Workspace.StartedSchema, PhonePins.Schema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

@@ -6,6 +6,7 @@ import { fillPhrase } from './phrases.js'
 import {createSendCoordinator} from './send-coordinator.mjs'
 import {checkReceipt} from './workbench-state.mjs'
 import {translationIssues} from './translation-check.js'
+import { forwardSent } from './forward-queue.jsx'
 
 // Only offer shortcuts on an empty draft. A selection still goes through
 // the regular editor, draft conflict handling and send action.
@@ -127,7 +128,7 @@ export function useReplyTransfers({refresh,notify,direct},quotes) {
     follow(item.proof,start,direct?()=>alive.current:null).catch(e=>({error:e.message})).then(result=>{
       if(!alive.current)return
       const sent=result.phase==='sent'
-      if(sent&&threadId)quotes.delete(threadId)
+      if(sent&&threadId){quotes.delete(threadId);forwardSent(quotes,threadId,item.proof.role+'/'+account)}
       setPending(list=>list.filter(t=>t!==transfer))
       const outcome=sent?'已提交给平台，送达和已读以回执为准。':
         result.phase==='failed'?'未发出，草稿已保留。':'发送结果未确认，请先在手机核对，勿重复发送。'
@@ -147,7 +148,7 @@ export function EnableReplies({connection,busy,close,submit,direct=false,media=f
   return <Modal title={title} close={()=>{if(!busy)close()}}>
     <div class="as-form chat-handoff">
       <p>{connection.role==='third'?'三方':'助理'} {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。{direct?
-        connection.role==='third'?'本次连接仅可向接收范围内的已关联客户及有来信的待关联号码回复文字，已读跟随消息设置。':'可回复本次接收范围内的客户和有来信的号码，不会自动建档。已读跟随消息设置。':
+        connection.role==='third'?'本次连接仅可向接收范围内的已关联客户及有来信的待关联号码回复文字，并可回应、编辑和撤回已关联会话的消息，已读跟随消息设置。':'可回复本次接收范围内的客户和有来信的号码，不会自动建档。已读跟随消息设置。':
         '授权适用于本次连接范围内的私聊，包括待关联号码，'}锁定或断开后失效。</p>
       <p>{quick?'开启本次文字回复后会预览当前草稿。'+(enterSends?'已打开「回车直接发送」，之后按回车会立即发出。':'每条消息都要你确认才会发出。'):
         direct?'授权不会发送现有草稿。点击发送或按回车先预览，核对后再发送。':

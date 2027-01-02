@@ -392,7 +392,12 @@ internal sealed partial class DeviceImport
             pending.Approval!=job.ApprovalVersion || pending.Grant!=grant)throw Changed();
         if(pending.Cancel.IsCancellationRequested){StopGroupLookup();throw Changed();}
         if(!pending.Result.IsCompleted)return new {request};
-        try {return pending.Result.GetAwaiter().GetResult();}
+        try
+        {
+            var profile=pending.Result.GetAwaiter().GetResult();
+            job.NoteMembers(args.Int("id"),grant,profile);
+            return profile;
+        }
         finally {StopGroupLookup();}
     }
 
@@ -402,6 +407,13 @@ internal sealed partial class DeviceImport
             rooms is {} state && state.Watching.TryGetValue(id,out var current) && current.Token==grant &&
             current.Group.group==jid && state.Connection==connection && RoomOnline(current) &&
             access.Generation==generation && ApprovalVersion==approval;
+
+        // Lets a draft mention someone who has not written in this group yet.
+        internal void NoteMembers(int id,string grant,GroupProfile profile)
+        {
+            if(rooms?.Watching.GetValueOrDefault(id) is {} current && current.Token==grant)
+                current.Members=profile.Members.Where(m=>!m.Self && m.Phone!="").Select(m=>m.Phone).ToHashSet();
+        }
 
         internal (DirectClient Client,string Connection,string Jid,string Grant) GroupTarget(SqliteConnection db,JsonElement args)
         {

@@ -21,7 +21,7 @@ GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修�
 5. 核对拉取请求的「Windows upgrade and setup checks」已通过。它在 Windows 上用旧版测试桥验证 v15、v16 资料库升级，并演练安装和回退。
 6. 运行「Build desktop packages (internal)」并选择 Acceptance，取得独立验收包，按[真机验收单](next/acceptance-0.5.0.md)完成测试后再签名。验收包不能作为发布附件。
 
-本版资料库为 v18。升级前的加密副本、回退限制和旧版下载方式见[升级到 0.5.0](../next/Windows/README.md#升级到-050)。企业后台须先于安装包升级，见[切换顺序](next/enterprise-readiness.md#从-043-及更早版本切换到-050)。
+本版资料库为 v25。升级前的加密副本、回退限制和旧版下载方式见[升级到 0.5.0](../next/Windows/README.md#升级到-050)。企业后台须先于安装包升级，见[切换顺序](next/enterprise-readiness.md#从-043-及更早版本切换到-050)。
 
 ### v0.4.1 Windows 本机构建与签名
 

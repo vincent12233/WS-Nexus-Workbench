@@ -85,6 +85,7 @@
 }
 
 .direct-desk .direct-pending { display:flex; padding:12px; gap:10px; flex-wrap:wrap; align-items:center; justify-content:center; background:var(--paper) }
+.direct-desk .direct-pending > .compose { flex:1 1 280px; min-width:0 }
 .direct-desk .direct-pending .btn { color:var(--chat-green); border-radius:17px }
 .direct-desk .unified-list .live-meta .draft-label { margin-right:6px; color:var(--chat-green); font-weight:600 }
 .direct-desk .direct-scope { color:var(--chat-muted); font-size:13px; padding-left:5px }

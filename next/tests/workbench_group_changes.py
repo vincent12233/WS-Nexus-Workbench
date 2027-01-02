@@ -1,4 +1,4 @@
-"""React to, edit and recall verified group messages with two synthetic direct seats.
+"""React to, edit, pin for everyone and recall verified group messages with two synthetic direct seats.
 
 Changes from members are accepted only from their author, or from a verified group admin for a
 recall. Outgoing ones need this group's grant and one confirmation each.
@@ -168,6 +168,46 @@ def verify(call, runtime):
     shown("明天几点开门？", sets(("S", "👍"), (ASKER, "🙏")))
     start(request(asked, "react", ""))
     shown("明天几点开门？", sets((ASKER, "🙏")))
+    # A pin for the whole group: one of the phone's lengths, for anyone's message, in this group only.
+    shared = lambda target=room: [(p["text"], p["mine"]) for p in call("assistant.room", **target)["pins"] if p["shared"]]
+    assert asked["canPin"] and not gone["canPin"]
+    for bad in (request(asked, "pin", ""), request(asked, "pin", "60"), request(asked, "pin", "0"), request(asked, "unpin"),
+                request(asked, "unpin", "86400"), request(gone, "pin", "86400"), request(asked, "pin", "86400", target=other)):
+        call("seat.changePrepare", **bad, reject=True)
+    start(request(asked, "pin", "86400"))
+    sent = device.commands("group-change")[-1]
+    assert (sent["change"], sent["originalId"], sent["outgoing"], sent["sender"], sent["text"]) == ("pin", "ASK", False, ASKER, "86400")
+    assert shared() == [("明天几点开门？", True)] and not shared(other) and not shared(vip_room)
+    call("seat.changePrepare", **request(asked, "pin", "604800"), reject=True)
+    # The phone keeps three, and the preview names the one that a further pin replaces.
+    pin = lambda key, offset, **extra: device.emit("desktop-pin", jid=FIRST, token=device.watch()[FIRST], id=key, outgoing=False, mine=False,
+        identity=JID(ASKER), phone=ASKER, at=int(time()*1000)+offset, seconds=604800, **extra)
+    for index, key in enumerate(("B1", "B2")):
+        assert call("seat.changePrepare", **request(mine | dict(text="八点半开门"), "pin", "604800"))["replaces"] is None
+        pin(key, index)
+        wait(shared, lambda found: len(found) == index + 2)
+    item = request(mine | dict(text="八点半开门"), "pin", "604800")
+    preview = call("seat.changePrepare", **item)
+    assert preview["replaces"] == "明天几点开门？"
+    # A pin made meanwhile changes what would be replaced, so the preview no longer holds.
+    pin("B3", 2)
+    wait(shared, lambda found: len(found) == 3 and found[0][0] == "B3")
+    count = len(device.commands("group-change"))
+    call("seat.changeStart", **item, operation=preview["operation"], confirm=True, reject=True)
+    assert len(device.commands("group-change")) == count
+    start(item)
+    assert shared()[0] == ("八点半开门", True) and len(shared()) == 3
+    start(request(mine | dict(text="八点半开门"), "unpin"))
+    assert ("八点半开门", True) not in shared()
+    # In a locked group only an admin may pin. The device refuses before anything is sent.
+    (device.run / "locked").touch()
+    proof = request(asked, "pin", "86400")
+    proof |= dict(operation=call("seat.changePrepare", **proof)["operation"], confirm=True)
+    call("seat.changeStart", **proof)
+    result = wait(lambda: call("seat.poll", role="support", account="S", operation=proof["operation"]), lambda r: r["phase"] != "sending")
+    assert result["phase"] == "failed" and "管理员" in result["error"], result
+    (device.run / "locked").unlink()
+
     # An unconfirmed or refused change leaves the message alone and blocks nothing.
     start(request(edited, "edit", "interrupt"), "unknown")
     start(request(edited, "edit", "refuse"), "failed")
@@ -263,6 +303,44 @@ def ui(home, binary, env):
                 page.evaluate("document.querySelector('.shell').classList.add('dark')")
                 page.screenshot(path=shots / "group-changes-dark.png", animations="disabled")
                 page.evaluate("document.querySelector('.shell').classList.remove('dark')")
+
+            # Everyone in the group would see this pin, so it has its own button and its own confirmation.
+            banner = thread.get_by_role("region", name="置顶消息", exact=True)
+            count = len(sent())
+            question.hover()
+            button("为全群置顶", question).click()
+            length = modal.get_by_role("group", name="置顶时长")
+            expect(length.get_by_label("7 天")).to_be_checked()
+            for label in (SELF, FIRST, TITLE, "周六营业吗？", "全群成员都会看到这条置顶"):
+                expect(modal).to_contain_text(label)
+            length.get_by_label("24 小时").check()
+            length.get_by_label("30 天").check()
+            expect(button("确认为全群置顶", modal)).to_be_enabled()
+            assert len(sent()) == count
+            if shots:
+                page.screenshot(path=shots / "group-pin-confirm.png")
+            button("确认为全群置顶", modal).click()
+            expect(modal).to_have_count(0)
+            assert (sent()[-1]["change"], sent()[-1]["text"]) == ("pin", "2592000") and len(sent()) == count + 1
+            expect(banner).to_contain_text("周六营业吗？")
+            expect(banner).to_contain_text("我为所有人置顶")
+            expect(button("取消当前置顶", banner)).to_have_count(0)
+            question.hover()
+            if shots:
+                page.screenshot(path=shots / "group-pinned.png")
+            button("为全群取消置顶", question).click()
+            expect(modal).to_contain_text("将为全群取消这条置顶")
+            button("确认为全群取消置顶", modal).click()
+            expect(modal).to_have_count(0)
+            expect(question.get_by_role("img", name="已为所有人置顶", exact=True)).to_have_count(0)
+            assert sent()[-1]["change"] == "unpin" and len(sent()) == count + 2
+            (device.run / "locked").touch()
+            question.hover()
+            button("为全群置顶", question).click()
+            button("确认为全群置顶", modal).click()
+            expect(modal.get_by_role("alert")).to_contain_text("只允许管理员")
+            button("返回会话", modal).click()
+            (device.run / "locked").unlink()
 
             # An unconfirmed result stays in view and is never repeated on its own.
             button("编辑消息", answer).click()

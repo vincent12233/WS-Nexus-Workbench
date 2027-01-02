@@ -12,7 +12,7 @@
   <Target Name="GatherDeviceRuntime" DependsOnTargets="RestoreDevicePackages">
     <ItemGroup>
       <_WsDeviceModule Include="$(DeviceCache)\node_modules\**\*" Exclude="$(DeviceCache)\node_modules\.ws-restored" />
-      <_WsDeviceEntry Include="$(DeviceSource)archive.mjs;$(DeviceSource)auth.mjs;$(DeviceSource)directory.mjs;$(DeviceSource)members.mjs;$(DeviceSource)private-chat.mjs;$(DeviceSource)media.mjs;$(DeviceSource)chat-history.mjs;$(DeviceSource)desktop-history.mjs;$(DeviceSource)contact.mjs;$(DeviceSource)receipts.mjs;$(DeviceSource)room-changes.mjs;$(DeviceSource)login.mjs" />
+      <_WsDeviceEntry Include="$(DeviceSource)archive.mjs;$(DeviceSource)auth.mjs;$(DeviceSource)directory.mjs;$(DeviceSource)members.mjs;$(DeviceSource)pins.mjs;$(DeviceSource)polls.mjs;$(DeviceSource)private-chat.mjs;$(DeviceSource)media.mjs;$(DeviceSource)chat-history.mjs;$(DeviceSource)desktop-history.mjs;$(DeviceSource)contact.mjs;$(DeviceSource)receipts.mjs;$(DeviceSource)room-changes.mjs;$(DeviceSource)room-notices.mjs;$(DeviceSource)login.mjs" />
     </ItemGroup>
   </Target>
   <Target Name="CopyDeviceRuntime" AfterTargets="Build" DependsOnTargets="GatherDeviceRuntime" Condition="'$(DesignTimeBuild)' != 'true'">

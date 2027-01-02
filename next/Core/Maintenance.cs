@@ -782,6 +782,13 @@ public static partial class Maintenance
         "wa_archive" => 16,
         "wa_chat_flags" => 17,
         "wa_reply" or "seat_reply" or "seat_change" or "seat_reaction" => 18,
+        "seat_notice" or "seat_notice_time" or "seat_mention" => 19,
+        "seat_receipt" => 20,
+        "wa_poll" or "wa_vote" or "seat_poll" or "seat_vote" => 21,
+        "seat_mark" => 22,
+        "wa_waiting_mark" or "as_pinned" => 23,
+        "wa_started" => 24,
+        "wa_pin" or "seat_pin" => 25,
         _ => 1
     };
 
@@ -921,6 +928,7 @@ public static partial class Maintenance
             UPDATE as_auth SET archive=0,model=0,media=0 WHERE $p0 IS NULL OR account=$p0;
             DELETE FROM wa_archive WHERE $p0 IS NULL OR account=$p0;
             DELETE FROM wa_chat_flags WHERE $p0 IS NULL OR account=$p0;
+            DELETE FROM wa_started WHERE $p0 IS NULL OR account=$p0;
             """,code);
     }
 
@@ -1172,6 +1180,12 @@ public static partial class Maintenance
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             DELETE FROM wa_reply WHERE pending IN (
+                SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
+            );
+            DELETE FROM wa_poll WHERE pending IN (
+                SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
+            );
+            DELETE FROM wa_pin WHERE pending IN (
                 SELECT p.id FROM as_pending p JOIN maintenance_cleared c ON c.message=p.message WHERE p.account=$p0
             );
             """,account);

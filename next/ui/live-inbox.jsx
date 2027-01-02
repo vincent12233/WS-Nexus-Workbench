@@ -1,6 +1,9 @@
 import {PrivateRow,ChatIndicators} from './chat-actions.jsx'
 import Archive from '~icons/tabler/archive'
 import {DirectHeader} from './direct-desk.jsx'
+import NewChat from '~icons/tabler/message-plus'
+import {canStartChat} from './new-chat.jsx'
+import {searchedNumber} from './new-chat.mjs'
 import { SearchInput } from './search-input.jsx'
 import {Component} from 'preact'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
@@ -284,6 +287,9 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
   for(const a of connections?.rows||[])if(boxNames[a.role])add(a.role,a.account)
   if(role&&account)add(role,account)
   const day=new Date().toDateString()
+  // In a folder the account comes first, so the check never leaves the folder.
+  const offer=ready&&personalChannel&&(!folder||account)&&directTools?.chatWith&&connections?.rows.some(r=>r.role===role&&(!account||r.account===account)&&canStartChat(r))?
+    searchedNumber(query,result.rows):{}
   return <aside class="people unified-list" data-private-rail={!!directTools?.rail} aria-label="统一收件箱" onKeyDown={e=>{
     if(e.target.type==='search'&&!e.isComposing){
       if(e.key==='Enter'){e.preventDefault();return}
@@ -337,6 +343,12 @@ export function UnifiedInbox({params,patch,memory,revision,peerRevision,chatUnre
       {ready&&!visible.rows.length&&!visible.errors.length&&<p class="empty">{draftOnly?(query?'没有匹配的草稿':'当前范围没有草稿'):pinnedOnly?'没有符合条件的置顶私聊':query?'没有匹配的会话':allUnread?'暂无未读消息':archived?'暂无从手机同步的已归档会话':'暂无符合条件的会话'}
         {folder&&!folder.missing&&!folder.members.length?<button class="link" onClick={directTools.add}>扫码加入分组</button>:
           personalChannel&&!folder&&!query&&filter==='all'&&<ReceptionHint {...{role,account,connections}}/>}</p>}
+      {offer.phone&&<button class="live-row chat-with" aria-label={'与 '+offer.phone+' 聊天'} onClick={()=>directTools.chatWith(offer.phone)}>
+        <span class="live-icon"><NewChat/></span>
+        <span class="live-row-text"><span class="live-title"><strong>与 <bdi dir="ltr">{offer.phone}</bdi> 聊天</strong></span>
+          <span class="live-meta"><small>先向 WhatsApp 核实号码，不会发送消息</small></span></span>
+      </button>}
+      {offer.incomplete&&<p class="empty">要发起新聊天，请在号码前加上 + 和国家区号。</p>}
       {visible?.more&&<button class="btn unified-more" disabled={!ready} onClick={()=>patch({limit:limit+60})}>加载更多会话</button>}
     </div>
   </aside>

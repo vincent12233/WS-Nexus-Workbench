@@ -1,3 +1,5 @@
+import {isPin,pinChange,storedPin} from './pins.mjs';
+import {pollVote,storedVotes} from './polls.mjs';
 import {privateReaction,privacyKind} from './private-chat.mjs';
 
 // Baileys 7 WebMessageInfo.Status uses 0..5 from ERROR to PLAYED.
@@ -41,7 +43,7 @@ function revision(key,update){
         return edit(update.message.editedMessage.message,seconds(update.messageTimestamp),update);
 }
 
-export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,
+export function deskReceipts({socket,emit,allowed,archive,includes,live,receiving,groupChat,memberReceipts=false,watch,selected,includeArchived,waitForNumber,checkPrivate,canSync,privateEcho,selfAddress,active,disputed,readGrant,
     listenRoomReceipts=listener=>socket.ws.prependListener?.('CB:receipt',listener)}){
     // Baileys 7 assigns readTimestamp to every group status other than
     // DELIVERY_ACK, including sender and played. Confirm live receipts with
@@ -117,6 +119,8 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
     // importer. Use its exact verified destination and never a chat's counter.
     function embedded(item,scope){
         const key=item.key;
+        openedVotes(item,scope);
+        openedPin(item,scope);
         if(!incoming(key))return;
         if(groupChat){
             // Here participant is the *original author*, not the reader.
@@ -262,6 +266,11 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             if(!grant?.(phone,key))return;
             address.archived=true;
         }
+        if(change?.voters || change?.seconds!==undefined){
+            if(address.archived || archive.permits(peer,alias,Math.floor(change.at/1000)))
+                emit(change.voters?'desktop-vote':'desktop-pin',{...address,id,outgoing:key.fromMe,...change});
+            return;
+        }
         if(ack)emit('desktop-ack',{...fields,...address});
         if(read && current(phone))sendRead(key,address);
         if(change){
@@ -269,6 +278,122 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
             if(address.archived || archive.permits(peer,alias,reaction?Math.floor(change.at/1000):change.at))
                 return emit(reaction?'desktop-reaction':'desktop-change',{...address,id,outgoing:key.fromMe,...change});
         }
+    }
+
+    // Name the member only to a seat that asked for the details of its own
+    // messages. One at a time, so that a stalled number never reorders them.
+    let told=Promise.resolve();
+    function tellMember(key,who,read,at){
+        const jid=key.remoteJid,token=watch(jid);
+        const valid=()=>active() && live() && token && selected(jid,token);
+        if(!memberReceipts || !at || !readableId(key.id) || key.id.length>140 || !valid())return;
+        told=told.then(async()=>{
+            if(!valid() || !await allowed(jid))return;
+            const number=pn.test(who)?who:base(await readPeer(who).catch(()=>''));
+            if(valid() && !selfAddress(number))
+                emit('group-receipt',{jid,token,id:key.id,identity:who,phone:phoneFor(number)??'',read,at});
+        }).catch(()=>{});
+    }
+
+    // A vote is sealed for its poll and both people's addresses, and either side can use a
+    // phone or an opaque one. Name every verified form and leave the opening to the desktop.
+    async function otherAddress(id){
+        try{
+            if(lid.test(id))return base(await readPeer(id));
+            const limit=Promise.withResolvers(),timer=setTimeout(limit.resolve,1000).unref();
+            try{return base(await Promise.race([socket.signalRepository.lidMapping.getLIDForPN(id),limit.promise]));}
+            finally{clearTimeout(timer);}
+        }catch{return '';}
+    }
+    async function addresses(...known){
+        const found=new Set(known.map(base));
+        for(const id of [...found])found.add(await otherAddress(id));
+        return [...found].filter(id=>pn.test(id) || lid.test(id)).slice(0,4);
+    }
+    const ownAddresses=()=>[socket.user?.id,socket.user?.lid].map(base).filter(Boolean);
+    // The same order as the packets: a changed vote must not overtake the one that it replaces.
+    let voted=Promise.resolve();
+    function vote(item,grant){
+        const row=pollVote(item),key=item.key;
+        if(!row || !readableId(row.target.id) || row.target.id.length>140)return;
+        const {target,mine,at,iv,payload}=row;
+        if(groupChat){
+            const jid=key.remoteJid,token=watch(jid),who=base(key.participant || item.participant || key.participantAlt);
+            const valid=()=>active() && live() && token && selected(jid,token);
+            if(!memberReceipts || !valid() || !mine && (!(pn.test(who) || lid.test(who)) || selfAddress(who)))return;
+            return voted=voted.then(async()=>{
+                if(!valid() || !await allowed(jid))return;
+                const number=mine?'':pn.test(who)?who:await otherAddress(who);
+                const voters=mine?ownAddresses():await addresses(who,key.participantAlt);
+                const creators=target.fromMe?ownAddresses():await addresses(target.participant);
+                if(valid() && creators.length && (mine || !selfAddress(number)))
+                    emit('desktop-vote',{jid,token,id:target.id,outgoing:target.fromMe,mine,at,
+                        ...!mine && {identity:who,phone:phoneFor(number)??''},iv,payload,voters,creators});
+            }).catch(()=>{});
+        }
+        return voted=voted.then(async()=>{
+            const peer=await addresses(key.remoteJid,key.remoteJidAlt),own=ownAddresses();
+            // Report() verifies the conversation and its current scope.
+            await report({remoteJid:key.remoteJid,remoteJidAlt:key.remoteJidAlt,id:target.id,fromMe:target.fromMe},null,false,
+                {mine,at,iv,payload,voters:mine?own:peer,creators:target.fromMe?own:peer},grant);
+        }).catch(()=>{});
+    }
+    // Votes that the phone had already opened travel inside the poll's own history row.
+    function openedVotes(item,{phone,jid,token,archived}){
+        const rows=storedVotes(item),{id,fromMe}=item.key??{};
+        if(!rows.length || !readableId(id) || id.length>140 || typeof fromMe!=='boolean')return;
+        if(!groupChat){
+            if(!phone || !active() || !live() || !includes(phone))return;
+            for(const {mine,at,chosen} of rows)
+                emit('desktop-vote',{phone,...archived && {archived:true},id,outgoing:fromMe,mine,at,chosen});
+            return;
+        }
+        const valid=()=>active() && live() && token && selected(jid,token);
+        if(!memberReceipts || !valid())return;
+        voted=voted.then(async()=>{
+            for(const {key,mine,at,chosen} of rows){
+                const who=base(key.participant || key.participantAlt);
+                if(!mine && (!(pn.test(who) || lid.test(who)) || selfAddress(who)))continue;
+                const number=mine?'':pn.test(who)?who:await otherAddress(who);
+                if(!valid())return;
+                if(mine || !selfAddress(number))emit('desktop-vote',{jid,token,id,outgoing:fromMe,mine,at,
+                    ...!mine && {identity:who,phone:phoneFor(number)??''},chosen});
+            }
+        }).catch(()=>{});
+    }
+    // A pin for everyone, in the same order as the packets. A zero length takes the pin off again.
+    function pin(item,grant){
+        const row=pinChange(item),key=item.key;
+        if(!row || !readableId(row.target.id) || row.target.id.length>140)return;
+        const {target,mine,at,seconds}=row;
+        if(groupChat){
+            if(target.remoteJid && base(target.remoteJid)!==key.remoteJid)return;
+            const outgoing=mine?target.fromMe===true:target.fromMe!==true && selfAddress(base(target.participant));
+            return memberPin(key,{id:target.id,outgoing,at,seconds},{key,author:item.participant,mine});
+        }
+        const outgoing=mine===(target.fromMe===true);
+        return voted=voted.then(()=>report({remoteJid:key.remoteJid,remoteJidAlt:key.remoteJidAlt,id:target.id,fromMe:outgoing},
+            null,false,{mine,at,seconds},grant)).catch(()=>{});
+    }
+    // By is missing when the history does not say who pinned the message.
+    function memberPin({remoteJid:jid},row,by,token=watch(jid)){
+        const valid=()=>active() && live() && token && selected(jid,token);
+        const who=by && !by.mine?base(by.key.participant || by.author || by.key.participantAlt):'';
+        if(!memberReceipts || !valid() || by && !by.mine && (!(pn.test(who) || lid.test(who)) || selfAddress(who)))return;
+        return voted=voted.then(async()=>{
+            if(!valid() || !await allowed(jid))return;
+            const number=pn.test(who)?who:who && await otherAddress(who);
+            if(valid() && !(who && selfAddress(number)))
+                emit('desktop-pin',{jid,token,...row,...by && {mine:by.mine},...who && {identity:who,phone:phoneFor(number)??''}});
+        }).catch(()=>{});
+    }
+    function openedPin(item,{phone,jid,token,archived}){
+        const row=storedPin(item),{id,fromMe}=item.key??{};
+        if(!row || !readableId(id) || id.length>140 || typeof fromMe!=='boolean')return;
+        const {by,at,seconds}=row,mine=by?.fromMe;
+        if(groupChat)return memberPin({remoteJid:jid},{id,outgoing:fromMe,at,seconds},by && {key:by,mine},token);
+        if(phone && active() && live() && includes(phone))
+            emit('desktop-pin',{phone,...archived && {archived:true},id,outgoing:fromMe,...by && {mine},at,seconds});
     }
 
     // The SDK surfaces a successful server acknowledgement on the socket only.
@@ -324,9 +449,12 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 if(!otherMember(who))continue;
                 // Untyped receipt stanzas are delivery only. A read needs
                 // the same group's actual read stanza, sender, ID and time.
-                if(consumeFrame(deliveryFrames,key,token,who,receiptTime(receipt.receiptTimestamp)))status=3;
-                if(consumeFrame(memberFrames,key,token,who,receiptTime(receipt.readTimestamp))){
-                    status=4;break;
+                const delivered=receiptTime(receipt.receiptTimestamp),read=receiptTime(receipt.readTimestamp);
+                if(consumeFrame(deliveryFrames,key,token,who,delivered)){
+                    status=Math.max(status,3);tellMember(key,who,false,delivered);
+                }
+                if(consumeFrame(memberFrames,key,token,who,read)){
+                    status=4;tellMember(key,who,true,read);
                 }
             }
             if(status)void report(key,status,true);
@@ -345,7 +473,7 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 if(token && selected(jid,token) && await allowed(jid))sendRead(key,{jid,token});
                 continue;
             }
-            // Never forward any participant identity with an outgoing ack.
+            // The ack itself never carries an identity. See tellMember.
             if(!otherMember(who))continue;
             if(key?.fromMe!==true || !room.test(key.remoteJid) || key.remoteJidAlt ||
                 key.participantAlt || key.participant && base(key.participant)!==who)continue;
@@ -354,8 +482,12 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 // group read. Require the matching read stanza and grant.
                 if(!readableId(key.id) || base(key.participant)!==who)continue;
                 if(!consumeFrame(memberFrames,key,watch(key.remoteJid),who,receiptTime(receipt.readTimestamp)))continue;
+                tellMember(key,who,true,receiptTime(receipt.readTimestamp));
                 await report(key,4,true);
-            }else if(receiptTime(receipt.receiptTimestamp))await report(key,3,true);
+            }else if(receiptTime(receipt.receiptTimestamp)){
+                tellMember(key,who,false,receiptTime(receipt.receiptTimestamp));
+                await report(key,3,true);
+            }
         }
     });
 
@@ -372,6 +504,8 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
                 ?{...key,id:target.id,fromMe:!target.fromMe}:target;
             return react(original,{key,text,senderTimestampMs},grant);
         }
+        if(message?.pollUpdateMessage)return vote(item,grant);
+        if(isPin(item))return pin(item,grant);
         if(message.editedMessage)return report(key,Object.hasOwn(item,'status')?item.status:null,false,revision(key,item),grant);
         const protocol=message.protocolMessage,target=protocol?.key;
         if((type!=='append' && type!=='history') || target?.fromMe!==true || target.participant || !target.remoteJid)return;
@@ -382,5 +516,5 @@ export function deskReceipts({socket,emit,allowed,archive,includes,live,receivin
         const change=protocol.type===0?{change:'revoke',at}:protocol.type===14 && edit(protocol.editedMessage,at,item);
         if(change)return report({...key,id:target.id},null,false,change,grant);
     }
-    return {replayChange,embedded};
+    return {replayChange,embedded,vote,pin};
 }

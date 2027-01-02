@@ -40,26 +40,9 @@ internal sealed partial class DeviceImport
             if(chatCard?.Ticket==request)StopContact(ref chatCard);
             return new {cancelled=true};
         }
-        string account=args.Text("account",30),role=args.Text("role",20),phone=args.Text("phone",24);
-        var sql=new ModuleDb(db);
+        string account=args.Text("account",30),phone=args.Text("phone",24);
         int thread=args.Int("threadId"),customer=args.Int("customerId"),generation=args.Int("generation",-1);
-        var job=Online(db,account,role,phone,false);
-        if(!job.Primary || role is not ("assistant" or "third") || generation!=Maintenance.Generation(sql,account) ||
-            job.Ticket!=args.Text("connection",32) || job.ApprovalVersion!=args.Int("approval",-1) ||
-            Maintenance.IsExcluded(sql,phone) || !ValidPhone(phone))throw Changed();
-        if(thread==0)
-        {
-            if(customer!=0 || !Assistant.UnmatchedNumber(sql,phone) ||
-                !Workspace.WaitingIncoming(sql,account,phone,generation,role))throw Changed();
-        }
-        else if(sql.Id("""
-            SELECT 1 FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
-            WHERE t.id=$p0 AND t.account=$p1 AND c.id=$p2 AND c.phone=$p3 AND c.archived=0
-            AND EXISTS(SELECT 1 FROM as_pending p JOIN wa_incoming i ON i.pending=p.id
-                JOIN ws_message m ON m.id=p.message WHERE m.thread=t.id AND p.phone=c.phone
-                AND p.account=t.account AND p.outgoing=0
-                AND NOT EXISTS(SELECT 1 FROM wa_change ch WHERE ch.pending=p.id AND (ch.kind='revoke' OR ch.preserved=1)))
-            """,thread,account,customer,phone)!=1)throw Changed();
+        var job=ChatPeer(db,args);
         if(request=="")
         {
             var cancel=CancellationTokenSource.CreateLinkedTokenSource(job.ContactToken(false));
@@ -75,6 +58,32 @@ internal sealed partial class DeviceImport
         if(!item.Task.IsCompleted)return new {request};
         try {return item.Task.GetAwaiter().GetResult();}
         finally {StopContact(ref chatCard);}
+    }
+
+    // The exact receiver and the incoming message that opened this private chat.
+    Job ChatPeer(SqliteConnection db,JsonElement args)
+    {
+        string account=args.Text("account",30),role=args.Text("role",20),phone=args.Text("phone",24);
+        var sql=new ModuleDb(db);
+        int thread=args.Int("threadId"),customer=args.Int("customerId"),generation=args.Int("generation",-1);
+        var job=Online(db,account,role,phone,false);
+        if(!job.Primary || role is not ("assistant" or "third") || generation!=Maintenance.Generation(sql,account) ||
+            job.Ticket!=args.Text("connection",32) || job.ApprovalVersion!=args.Int("approval",-1) ||
+            Maintenance.IsExcluded(sql,phone) || !ValidPhone(phone))throw Changed();
+        if(thread==0)
+        {
+            if(customer!=0 || !Assistant.UnmatchedNumber(sql,phone) ||
+                !Workspace.WaitingOpen(sql,account,phone,generation,role))throw Changed();
+        }
+        else if(sql.Id("""
+            SELECT 1 FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
+            WHERE t.id=$p0 AND t.account=$p1 AND c.id=$p2 AND c.phone=$p3 AND c.archived=0
+            AND EXISTS(SELECT 1 FROM as_pending p JOIN wa_incoming i ON i.pending=p.id
+                JOIN ws_message m ON m.id=p.message WHERE m.thread=t.id AND p.phone=c.phone
+                AND p.account=t.account AND p.outgoing=0
+                AND NOT EXISTS(SELECT 1 FROM wa_change ch WHERE ch.pending=p.id AND (ch.kind='revoke' OR ch.preserved=1)))
+            """,thread,account,customer,phone)!=1)throw Changed();
+        return job;
     }
 
     sealed partial class Job

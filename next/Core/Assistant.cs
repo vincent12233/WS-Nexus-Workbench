@@ -225,6 +225,15 @@ public static partial class Assistant
             .SingleOrDefault()??throw new InvalidOperationException("找不到本账号的会话。");
         if(!room.enabled && op is "draft" or "record")
             throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
+        if(op=="day")return MessageDays.Room(sql,args,id);
+        if(op=="receipts")return SeatReceipts.Read(sql,id,args.Int("messageId"));
+        if(op=="poll")return MessagePolls.Details(sql,id,args.Int("messageId"));
+        if(op is "star" or "pin")
+        {
+            if(role is not ("support" or "vip") || !room.enabled || args.Int("generation",-1)!=room.generation)
+                throw new InvalidOperationException("账号授权已变化，请重新打开会话。");
+            return SeatMarks.Set(sql,id,op,args);
+        }
         if(op=="file")
             return sql.Rows("""
                 SELECT f.filename,f.attachment FROM seat_media f JOIN as_room_message m ON m.id=f.message
@@ -303,7 +312,7 @@ public static partial class Assistant
                    coalesce(f.filename,''),coalesce(length(f.attachment),0),
                    c.id,c.version,c.name,c.avatar,EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
                    {GroupReplyIncoming},q.reason,q.owner,q.done,q.version,{GroupReplyAge},{MessageReplies.Room},
-                   {SeatChanges.Kind},{SeatChanges.Reactions}
+                   {SeatChanges.Kind},{SeatChanges.Reactions},{SeatMentions.Room},{MessagePolls.Room},{SeatMarks.Star},{SeatMarks.Pin}
             FROM as_room_message m LEFT JOIN seat_seen s ON s.message=m.id LEFT JOIN seat_delivery d ON d.message=m.id
             LEFT JOIN as_group_reply q ON q.message=m.id
             LEFT JOIN seat_media f ON f.message=m.id
@@ -314,7 +323,9 @@ public static partial class Assistant
         bool RoomChangeable(SqliteDataReader r)=>room.enabled && !r.IsDBNull(6) && r.GetString(23)!="revoke" &&
             (r.IsDBNull(7) || r.GetInt32(7)!=-1) && DirectClient.ReferenceKey(r.GetString(6),room.jid,r.GetBoolean(1),true)!=null;
         var (historyKind,historyMedia)=HistoryFilters.Parse(args);
-        var historyCategory=HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
+        var historyCategory=historyKind is "star" or "pin"?SeatMarks.Match(historyKind):
+            HistoryFilters.Match(historyKind,historyMedia,"fi.attachment","fi.filename","i.body");
+        var names=SeatNotices.Names(sql);
         var messages=sql.Rows(select+(unreadOnly ? """
             WHERE m.room=$p0 AND m.id>$p1 AND m.outgoing=0 AND coalesce(s.quiet,0) IN (0,3) ORDER BY m.id LIMIT 51
             """ : $"""
@@ -332,12 +343,18 @@ public static partial class Assistant
                 author=r.IsDBNull(11)?null:new {id=r.GetInt32(11),version=r.GetInt32(12),name=r.GetString(13),
                     avatar=r.IsDBNull(14)?(int?)null:r.GetInt32(14),hasPhoto=r.GetBoolean(15)},
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(3)),
-                change=r.GetString(23),reactions=SeatChanges.Read(r,24),
+                change=r.GetString(23),reactions=SeatChanges.Read(r,24),mentions=SeatMentions.Read(r,25,names),
+                poll=MessagePolls.Read(r,26,names),star=r.GetBoolean(27),pin=r.GetBoolean(28),
+                canMark=room.enabled && role is "support" or "vip" && r.GetString(23)!="revoke",
                 canReact=RoomChangeable(r),
-                canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(9)=="" &&
+                canPin=RoomChangeable(r) && !DeviceImport.PrivacyNotice(r.GetString(3)),
+                // An edit would drop the reminder of an addressed member. Use the phone for those.
+                canEdit=RoomChangeable(r) && r.GetBoolean(1) && r.GetString(25)=="[]" && r.GetString(9)=="" &&
                     !DeviceImport.PrivacyNotice(r.GetString(3)) && SeatChanges.Recent(r.GetString(4),SeatChanges.EditMinutes),
                 canRevoke=RoomChangeable(r) && r.GetBoolean(1) && SeatChanges.Recent(r.GetString(4),SeatChanges.RevokeMinutes),
                 canQuote=!r.IsDBNull(6) && r.GetString(23)!="revoke" && SeatOnline.QuoteKey(room.jid,r.GetString(6),r.GetBoolean(1),r.GetString(3))!=null,
+                canInspect=r.GetBoolean(1) && !r.IsDBNull(6) && r.GetString(23)!="revoke",
+                canForward=room.enabled && !r.IsDBNull(6) && r.GetString(23)!="revoke" && !DeviceImport.PrivacyNotice(r.GetString(3)),
                 canMarkReply=room.enabled && role is "support" or "vip" && r.GetBoolean(16),
                 groupReply=!room.enabled || role is not ("support" or "vip") || !r.GetBoolean(16) || r.IsDBNull(17)?null:
                     new {reason=r.GetString(17),owner=r.GetString(18),done=r.GetBoolean(19),version=r.GetInt32(20),
@@ -346,6 +363,16 @@ public static partial class Assistant
         bool more=messages.Count>50;
         if(more) messages.RemoveAt(50);
         if(!unreadOnly)messages.Reverse();
+        // Group events belong to the plain timeline. Search and unread pages list messages only.
+        object[] notices=[];
+        if(!unreadOnly && args.Text("query")=="" && historyKind=="")
+        {
+            var before=offset==0?"":sql.Scalar($"""
+                SELECT i.stamp FROM as_room_message i LEFT JOIN seat_seen si ON si.message=i.id WHERE i.room=$p0 AND i.id<=$p1
+                ORDER BY i.stamp DESC,coalesce(si.quiet,0)>={SeatOnline.Backfill},i.id DESC LIMIT 1 OFFSET $p2
+                """,id,through,offset-1) as string??"";
+            notices=SeatNotices.Read(sql,id,more?messages[0].time:"",before,names);
+        }
         int total=0;
         if(!unreadOnly && (args.Text("query")!="" || historyKind!=""))
             total=(int)sql.Id($"""
@@ -355,7 +382,7 @@ public static partial class Assistant
                 AND ({historyCategory})
                 """,id,through,args.Text("query"));
         return new {room.name,room.enabled,room.generation,room.jid,room.title,room.picture,room.deliveryWarning,room.needsReview,room.needsFileReview,
-            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,more,through,unread,offset,total};
+            draft=op=="record"&&args.Flag("outgoing")?"":room.draft,messages,notices,pins=SeatMarks.Pins(sql,id,names),more,through,unread,offset,total};
     }
 
     static object Defaults(ModuleDb sql,JsonElement args)
@@ -431,7 +458,7 @@ public static partial class Assistant
             """,account,archive,model,media,mode,Required(args.Text("language",30,"中文")),args.Flag("block"));
         if(!model) sql.Exec("UPDATE as_request SET status='已撤销' WHERE account=$p0 AND status IN ('待接入','待核对','处理失败','已核对')",account);
         if(archive) Relink(sql,account);
-        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0; DELETE FROM wa_chat_flags WHERE account=$p0",account);
+        else sql.Exec("DELETE FROM wa_archive WHERE account=$p0; DELETE FROM wa_chat_flags WHERE account=$p0; DELETE FROM wa_started WHERE account=$p0",account);
         // AssistantAuto and AssistantSweep use these audit verbs to invalidate
         // approvals already held by another window, even after a quick re-grant.
         sql.Log(revoked?"关闭私聊归档":role=="third"?"更新三方授权":"更新助理授权",
@@ -681,6 +708,7 @@ public static partial class Assistant
             DELETE FROM wa_waiting_media WHERE pending IN (SELECT value FROM json_each($p0));
             DELETE FROM wa_pending_ack WHERE pending IN (SELECT value FROM json_each($p0));
             """,ids,first,customer);
+        PrivateMarks.Move(sql,ids,first);
     }
 
     static string ImportPhone(JsonElement args)
@@ -769,6 +797,11 @@ public static partial class Assistant
                         AND d.generation=w.generation),0
                 {Workspace.DirectoryRows}
                   AND m.role=$p6 AND ($p3=0 OR {marked}=1) AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
+                UNION ALL
+                SELECT n.account,n.phone,0,coalesce((SELECT stamp FROM wa_started s WHERE s.account=n.account
+                    AND s.phone=n.phone AND s.generation=n.generation),''),0,1,0
+                {Workspace.NewChatRows} AND {Workspace.NewChatDraft}
+                  AND m.role=$p6 AND ($p3=0 OR {marked}=1) AND $p5=0 AND ($p0='' OR n.account=$p0) AND instr(n.phone,$p1)>0
             ), flagged AS (
                 SELECT chats.*,b.generation chat_generation,coalesce(f.local_pin,f.phone_pin,0) pinned,
                     coalesce(f.local_mute,f.phone_mute,0) muted,coalesce(f.marked,0) marked,
@@ -888,6 +921,7 @@ public static partial class Assistant
     {
         bool exact=args.Text("phone")!="" && args.Text("account")!="";
         bool all=args.Flag("all");
+        if(exact && !all && (args.Text("day")!="" || args.Int("anchor")>0))return MessageDays.Waiting(sql,args);
         var (kind,media)=HistoryFilters.Parse(args);
         var source=exact?"p.account=$p0 AND p.phone=$p1":"($p0='' OR p.account=$p0) AND ($p1='' OR p.phone=$p1)";
         var filter=$"""
@@ -909,7 +943,7 @@ public static partial class Assistant
                         AND instr(lower(coalesce(m.body,p.body)),lower($p3))))
                 """;
             if(!all && kind!="")
-                filter+=" AND ("+HistoryFilters.Match(kind,media,"f.attachment","f.filename","p.body")+")";
+                filter+=" AND ("+(kind is "star" or "pin"?PrivateMarks.Match(kind):HistoryFilters.Match(kind,media,"f.attachment","f.filename","p.body"))+")";
         }
         // Freeze the ID boundary while paging. Newly inserted history can have
         // any timestamp, so a timestamp bound alone would still shift offsets.
@@ -927,12 +961,14 @@ public static partial class Assistant
                 coalesce(f.filename,''),
                 NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1)),
                 EXISTS(SELECT 1 FROM wa_waiting_unread WHERE pending=p.id),
-            """+MessageReplies.Waiting+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
+            """+MessageReplies.Waiting+","+MessagePolls.Private+$",{PrivateMarks.Star},{PrivateMarks.Pin},{PrivateMarks.Present}"+filter+" ORDER BY p.stamp DESC,p.id DESC LIMIT 50 OFFSET $p5",
             r=>new {id=r.GetInt32(0),account=r.GetString(1),phone=r.GetString(2),external=r.GetString(3),stamp=r.GetString(4),
                 outgoing=r.GetBoolean(5),body=r.GetString(6),archived=r.GetBoolean(7),threadId=r.GetInt32(8),name=r.GetString(9),inactive=r.GetBoolean(10),
-                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
+                generation=r.GetInt32(11),unread=r.GetBoolean(17),reply=MessageReplies.Read(r,18),poll=MessagePolls.Read(r,19),star=r.GetBoolean(20),pin=r.GetBoolean(21),canMark=r.GetBoolean(22),cleared=r.GetBoolean(12),translation=r.GetString(13),canRegister=false,
                 delivery=r.IsDBNull(14)?"":Workspace.DeliveryLabel("observed",r.GetInt32(14)),filename=r.GetString(15),
                 privacyNotice=DeviceImport.PrivacyNotice(r.GetString(6)),
+                canForward=r.GetBoolean(16)&&!r.GetBoolean(12)&&r.GetInt32(8)==0&&!DeviceImport.PrivacyNotice(r.GetString(6))&&
+                    (r.GetString(15)!=""||r.GetString(6).Trim()!=""),
                 canQuote=r.GetBoolean(16)&&r.GetString(15)==""&&!DeviceImport.PrivacyNotice(r.GetString(6))&&r.GetString(3).StartsWith("wa:",StringComparison.Ordinal)&&
                     DirectClient.ReferenceKey(r.GetString(3),r.GetString(2),r.GetBoolean(5))!=null},
             [..values,args.Int("offset")]);
@@ -943,17 +979,23 @@ public static partial class Assistant
             """,values[0],values[1]):0;
         string account=args.Text("account"),phone=args.Text("phone");
         bool directoryOnly=exact&&!all&&latestPendingId==0&&Workspace.HasDirectory(sql,account,phone);
-        long linkedThread=exact&&!all&&latestPendingId==0&&!directoryOnly?
-            (last>0?LinkedThread(sql,last,account,phone):Workspace.DirectoryThread(sql,account,phone,args.Int("directoryGeneration",-1))):0;
+        bool newChat=exact&&!all&&latestPendingId==0&&!directoryOnly&&Workspace.HasNewChat(sql,account,phone);
+        int opened=args.Int("directoryGeneration",-1);
+        long linkedThread=!exact||all||latestPendingId!=0||directoryOnly||newChat?0:
+            last>0?LinkedThread(sql,last,account,phone):
+            Workspace.DirectoryThread(sql,account,phone,opened) is >0 and var direct?direct:Workspace.NewChatThread(sql,account,phone,opened);
         bool deleted=exact && Maintenance.IsDeleted(sql,account);
         long replyHead=latestPendingId>0?Workspace.WaitingHead(sql,account,phone):0;
-        var composer=latestPendingId>0||directoryOnly?Workspace.WaitingComposer(sql,account,phone,deleted):null;
+        var composer=latestPendingId>0||directoryOnly||newChat?Workspace.WaitingComposer(sql,account,phone,deleted):null;
         bool unread=latestPendingId>0 && sql.Id("""
             SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_waiting_unread u ON u.pending=p.id
             WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL LIMIT 1
             """,values[0],values[1])!=0;
         long portraitId=composer!=null?Workspace.WaitingPortraitId(sql,account,phone):0;
-        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted,portraitId};
+        bool open=latestPendingId>0;
+        return new {rows,pins=open?PrivateMarks.WaitingPins(sql,account,phone):[],
+            canMark=open&&PrivateMarks.CanMark(sql,account,"",Maintenance.Generation(sql,account)),
+            total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,newChat,composer,unread,deleted,portraitId};
     }
 
     internal static long LinkedThread(ModuleDb sql,int last,string account,string phone)=>sql.Id($"""
@@ -1035,6 +1077,8 @@ public static partial class Assistant
 
     static Hint? Inspect(string question,string reply,string earlier)
     {
+        // A note that something arrived without its content is never the customer's answer.
+        if(DeviceImport.PrivacyNotice(reply.Trim())) return null;
         string q=question.Trim().ToLowerInvariant(), a=reply.Trim().TrimEnd('.','。','!','！','।').TrimEnd();
         if(a.Length is 0 or >120 || a.Contains('?') || a.Contains('？')) return null;
         var moved=Regex.Match(a,@"^I moved to ([\p{L} ]+?) last month$",RegexOptions.IgnoreCase);
@@ -1565,6 +1609,8 @@ public static partial class Assistant
                         {
                             sql.Exec("DELETE FROM wa_reaction WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM wa_reply WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
+                            sql.Exec("DELETE FROM wa_poll WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
+                            sql.Exec("DELETE FROM wa_pin WHERE pending=(SELECT id FROM as_pending WHERE message=$p0)",id);
                             sql.Exec("DELETE FROM as_meta WHERE message=$p0",id);
                             sql.Exec("INSERT INTO maintenance_cleared(message,stamp) VALUES($p0,$p1)",id,Stamp());
                         }
@@ -1603,11 +1649,17 @@ public static partial class Assistant
     {
         var name=args.Text("filename",150);
         var data=args.Text("data",11184812);
-        if(!Regex.IsMatch(name,@"\A[\p{L}\p{N} _()（）.\-]+\.(png|jpe?g|webp|mp3|wav|ogg|mp4|pdf|txt|xlsx)\z",RegexOptions.IgnoreCase))
-            throw new ArgumentException("请检查文件名和文件类型。");
+        if(!AttachmentName(name))throw new ArgumentException("请检查文件名和文件类型。");
         byte[] bytes;
         try { bytes=Convert.FromBase64String(data); }
         catch(FormatException) { throw new ArgumentException("附件损坏，请重新选择。"); }
+        CheckAttachment(name,bytes);
+        return (name,bytes);
+    }
+
+    internal static void CheckAttachment(string name,byte[] bytes)
+    {
+        if(!AttachmentName(name))throw new ArgumentException("请检查文件名和文件类型。");
         if(bytes.Length is 0 or >8388608) throw new ArgumentException("请选择不超过 8 MiB 的非空附件。");
         if(name.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase) && !WahaClient.ValidMedia(bytes,"video.mp4"))
             throw new ArgumentException("请检查 MP4 文件格式。");
@@ -1615,8 +1667,10 @@ public static partial class Assistant
         if(name.EndsWith(".ogg",StringComparison.OrdinalIgnoreCase) && !(WahaClient.ValidMedia(bytes,"voice.ogg") &&
             bytes.Length>=36 && bytes.AsSpan(28,8).SequenceEqual("OpusHead"u8)))
             throw new ArgumentException("仅支持 Opus 编码的 OGG 语音。");
-        return (name,bytes);
     }
+
+    static bool AttachmentName(string name)=>
+        Regex.IsMatch(name,@"\A[\p{L}\p{N} _()（）.\-]+\.(png|jpe?g|webp|mp3|wav|ogg|mp4|pdf|txt|xlsx)\z",RegexOptions.IgnoreCase);
 
     static object File(ModuleDb sql,JsonElement args,int thread)
     {
@@ -1662,6 +1716,7 @@ public static partial class Assistant
     static object History(ModuleDb sql,JsonElement args,int thread)
     {
         Account(sql,thread);
+        if(args.Text("day")!="")return MessageDays.Thread(sql,args,thread);
         if(args.TryGetProperty("selection",out var ids))return new {access=SelectionAccess(sql,thread,ids)};
         var (kind,media)=HistoryFilters.Parse(args);
         var category=kind switch {

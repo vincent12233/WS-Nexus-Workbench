@@ -8,7 +8,8 @@ namespace Nexus;
 internal sealed partial class WahaClient
 {
     internal sealed record RoomMessage(string Id,string Body,bool FromMe,long At,string Sender,int? Ack=null,bool ReceiptOnly=false,
-        string Filename="",byte[]? Bytes=null,bool MentionsMe=false,string QuotedOwnId="",bool Fresh=false,string ReplyTo="")
+        string Filename="",byte[]? Bytes=null,bool MentionsMe=false,string QuotedOwnId="",bool Fresh=false,string ReplyTo="",string Mentions="",
+        string Poll="")
     {
         internal Message AsFile()=>new(Id,Body,FromMe,At,Filename:Filename);
         public override string ToString()=>"WAHA group message";

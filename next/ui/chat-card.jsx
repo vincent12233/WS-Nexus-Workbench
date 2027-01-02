@@ -13,7 +13,7 @@ import './chat-card.css'
 const cards=new Map(),listeners=new Set()
 function changed(){for(const update of listeners)update()}
 window.addEventListener('nexus-lock',()=>{cards.clear();changed()})
-function cardKey(device,c){
+export function cardKey(device,c){
   if(!device?.ticket||device.engine!=='baileys'||device.phase!=='online'||device.archiveWaiting||device.archiveLimited||
     !c?.phone||device.account!==c.account||device.role!==c.role||device.generation!==c.generation)return ''
   return JSON.stringify([device.ticket,device.approval,c.account,c.role,c.generation,c.phone,c.threadId||0,c.threadId?c.id:0])
@@ -112,7 +112,7 @@ export function ChatCard({contact,info}){
   </>
 }
 
-export function RoomCard({page,role,account,id,row}){
+export function RoomCard({page,role,account,id,row,children}){
   const [opened,open]=useState(false)
   const label=page.title||page.name
   const key=JSON.stringify([role,account,id,page.jid,row?.ticket,row?.generation,row?.approval,
@@ -126,7 +126,10 @@ export function RoomCard({page,role,account,id,row}){
     <button type="button" class="chat-portrait" aria-label="群资料" title="查看群资料" onClick={()=>open(true)}>
       <GroupPicture group={page} className="avatar"/>
     </button>
-    <h2 title={label}><button type="button" class="group-title" onClick={()=>open(true)} dir="auto">{label}</button></h2>
+    <div class="room-heading">
+      <h2 title={label}><button type="button" class="group-title" onClick={()=>open(true)} dir="auto">{label}</button></h2>
+      {children}
+    </div>
     {opened&&<Modal title="群资料" side="right" close={()=>open(false)}>
       <GroupInfo key={key} {...{page,role,account,id,row}}/>
     </Modal>}

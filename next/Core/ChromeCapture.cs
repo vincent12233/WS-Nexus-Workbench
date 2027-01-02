@@ -27,7 +27,7 @@ internal static class ChromeCapture
                 "assistant.waitingRead" or "assistant.waitingDraft" => true,
             "workspace.start" => args.TryGetProperty("document",out _),
             "workspace.recovery" => args.Text("op") is "save" or "discard" or "restore",
-            "assistant.room" => args.Text("op") is "create" or "read" or "draft" or "record",
+            "assistant.room" => args.Text("op") is "create" or "read" or "draft" or "record" or "star" or "pin",
             "assistant.file" => args.Flag("draft") ? args.Flag("remove") : args.Int("id")<=0,
             "assistant.message" => args.Text("op") is not ("phrase" or "removePhrase"),
             // Translation annotations may be saved alongside an existing message.

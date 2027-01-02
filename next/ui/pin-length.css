@@ -1,0 +1,5 @@
+.pin-length { display:flex; flex-wrap:wrap; gap:8px 20px; margin:0; padding:0; border:0 }
+.pin-length legend { width:100%; margin-bottom:6px; padding:0; color:var(--quiet); font-size:12px }
+.chat-change-panel .pin-length label,.chat-change-panel .pin-length label:last-of-type { display:flex; align-items:center; gap:6px; min-height:28px; padding:0; border:0 }
+.pin-length + p { margin:0 }
+.pin-length input { width:auto; margin:0; accent-color:var(--accent) }

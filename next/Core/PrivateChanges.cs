@@ -7,7 +7,11 @@ internal sealed partial class DeviceImport
     // v17 stores the two inbound privacy notices as plain text. Reserve just
     // these exact values so an unmarked edit (even one queued before the
     // original or delivered after a restart) cannot reveal a hidden body.
-    internal static bool PrivacyNotice(string body)=>body is "[限时消息未保存]" or "[一次性内容未保存]";
+    // A card, place or poll has no text of its own either: nothing to quote, edit, pass on or read as the customer's words.
+    internal static bool PrivacyNotice(string body)=>body is "[限时消息未保存]" or "[一次性内容未保存]" or
+        "[名片，请在手机上查看]" or "[位置，请在手机上查看]" or "[实时位置，请在手机上查看]" or "[投票，请在手机上查看]" or
+        "[群邀请，请在手机上查看]" or "[活动，请在手机上查看]" or "[商品，请在手机上查看]" or "[订单，请在手机上查看]" or
+        "[语音来电，请在手机上查看]" or "[视频来电，请在手机上查看]";
 
     sealed partial class Job
     {
@@ -70,6 +74,9 @@ internal sealed partial class DeviceImport
             if(change.Change=="revoke")sql.Exec("""
                 DELETE FROM wa_reaction WHERE pending=$p0;
                 DELETE FROM wa_reply WHERE pending=$p0;
+                DELETE FROM wa_poll WHERE pending=$p0;
+                DELETE FROM wa_pin WHERE pending=$p0;
+                DELETE FROM wa_waiting_mark WHERE pending=$p0;
                 DELETE FROM wa_waiting_media WHERE pending=$p0;
                 """,row.pending);
             if(change.FromMe || change.Change=="revoke")sql.Exec("""

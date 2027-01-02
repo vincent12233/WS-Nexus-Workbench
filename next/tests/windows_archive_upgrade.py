@@ -33,13 +33,13 @@ def check(home, previous):
         backup = call("maintenance.backup")["id"]
 
     with capture.workspace(home) as call:
-        assert call("maintenance.upgradeReport")["当前版本"] == 18
+        assert call("maintenance.upgradeReport")["当前版本"] == 25
         args = dict(role="assistant", account="A", inboxPage=True, draftPreview=True)
         row, = call("workspace.snapshot", **args, phoneArchive="active")["contacts"]
         assert row["threadId"] == thread and row["draftPreview"] == "昨晚的草稿"
         assert not call("workspace.snapshot", **args, phoneArchive="archived")["contacts"]
         assert call("maintenance.preview", id=backup)["version"] == version_before
-        for version, item in [(version_before, backup), (18, call("maintenance.backup")["id"])]:
+        for version, item in [(version_before, backup), (25, call("maintenance.backup")["id"])]:
             deadline = monotonic() + 25
             result = call("maintenance.verifyBackup", id=item)
             while "ticket" in result:
@@ -56,4 +56,4 @@ if __name__ == "__main__":
         raise SystemExit("Requires isolated Windows test Bridges")
     with TemporaryDirectory() as home:
         check(home, Path(os.environ["PREVIOUS_BRIDGE"]).resolve(strict=True))
-    print("PASS previous workspace to v18, preserved draft, previous and current encrypted backups, no device started")
+    print("PASS previous workspace to v22, preserved draft, previous and current encrypted backups, no device started")

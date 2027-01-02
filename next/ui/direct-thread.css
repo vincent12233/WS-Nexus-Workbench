@@ -38,6 +38,8 @@
 .direct-desk .direct-thread>.chat-bar .chat-peer { margin-inline-start:6px; flex:1; overflow:hidden }
 .direct-desk .direct-thread>.chat-bar h2 { font-size:16px; font-weight:550 }
 .direct-desk .direct-thread>.chat-bar .chat-connection { color:var(--thread-quiet); margin-top:1px }
+.direct-desk .direct-thread>.chat-bar .chat-presence { color:var(--thread-quiet) }
+.direct-desk .direct-thread>.chat-bar .chat-presence:not([data-state=offline],[data-state=unnamed]) { color:var(--thread-accent) }
 .direct-desk .direct-thread>.chat-bar .sender {
   background:color-mix(in srgb,var(--thread-accent) 9%,var(--thread-paper));
   color:var(--thread-accent); padding:2px 7px; border-radius:8px; font-size:11px;
@@ -47,6 +49,14 @@
 }
 .direct-desk .direct-thread>.chat-bar .icon:hover { background:var(--thread-hover) }
 .direct-desk .direct-thread>.chat-bar .icon svg { width:21px; height:21px }
+/* Group events are quiet lines between the bubbles. */
+.direct-desk .direct-thread .room-notice {
+  width:fit-content; max-width:min(78%,68ch); margin:5px auto 12px; padding:5px 11px; border-radius:9px;
+  background:var(--thread-paper); color:var(--thread-quiet); box-shadow:var(--thread-shadow);
+  font-size:12.5px; line-height:1.45; text-align:center; overflow-wrap:anywhere;
+}
+.direct-desk .direct-thread .room-mention { color:var(--thread-accent); font-weight:600 }
+.direct-desk .direct-thread .reply-picker [role=option] small { padding:0; border:0; margin-inline-start:8px; display:inline }
 .direct-desk .direct-thread>.chat-bar .chat-tools { order:1; rotate:90deg }
 
 /* Keep a conversation's own scroll container clear of the wallpaper and controls. */
@@ -91,13 +101,17 @@
   display:inline-flex; align-items:center; gap:3px; float:right; margin:5px -2px -3px 12px;
   color:var(--thread-quiet); font-size:11px; line-height:16px; max-width:100%;
 }
+.direct-desk .direct-thread .direct-bubble .bubble-mark { display:inline-flex }
+.direct-desk .direct-thread .direct-bubble .bubble-mark svg { width:12px; height:12px }
 .direct-desk .direct-thread .direct-bubble .chat-receipt { margin:0; color:inherit }
 .direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=sent],[data-state=delivered],[data-state=read],[data-state=played]) { font-size:0; gap:0 }
 .direct-desk .direct-thread .direct-bubble .chat-receipt:is([data-state=read],[data-state=played]) { color:#1396d4 }
 .direct-desk .direct-thread .direct-bubble .chat-receipt[data-state=failed] { color:var(--alert) }
 .direct-desk .direct-thread .direct-bubble .translation .link { display:inline-flex; margin-left:8px; color:var(--thread-accent) }
 .direct-desk .direct-thread .direct-actions {
-  position:absolute; top:0; left:100%; display:flex; padding:0 3px; opacity:0; transition:opacity var(--fast);
+  position:absolute; top:0; left:100%; display:flex; flex-wrap:wrap; padding:0 3px; opacity:0; transition:opacity var(--fast);
+  /* The space left beside this bubble. A long message in a narrow window takes a second row. */
+  width:max-content; max-width:max(90px,calc(100cqw - 2*clamp(18px,6cqw,112px) - 100%));
 }
 .direct-desk .direct-thread .outgoing .direct-actions { left:auto; right:100%; flex-direction:row-reverse }
 .direct-desk .direct-thread .message:is(:hover,:focus-within) .direct-actions { opacity:1 }

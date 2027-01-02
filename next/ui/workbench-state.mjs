@@ -45,16 +45,18 @@ function matchesPayload(proof,preview,file,pending) {
 export function checkPreview(proof,preview,sender,pending=false,file=null) {
   if(pending&&!preview?.unconfirmedAt)
     throw Error('这份草稿与上次未确认的消息不一致，已阻止发送。请先在手机核对。')
-  if(proof.role==='third'&&(file||proof.quoteId||preview?.quote||preview?.change||proof.outgoingText!==undefined||
+  if(proof.role==='third'&&(!preview?.unconfirmedAt&&!proof.quoteId!==!preview?.quote||preview?.change||proof.outgoingText!==undefined||
      !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
      !proof.waiting&&(!Number.isSafeInteger(proof.threadId)||proof.threadId<1||
        !Number.isSafeInteger(proof.customerId)||proof.customerId<1)))
-    throw Error('三方私聊仅可使用当前连接手动回复文字。')
+    throw Error('三方私聊仅可使用当前连接手动回复。')
   if(proof.waiting&&(!['assistant','third'].includes(proof.role)||proof.threadId||proof.customerId||
      !proof.connection||!Number.isSafeInteger(proof.approval)||proof.approval<0||proof.phone===sender||
      proof.outgoingText!==undefined||preview?.change||
-     !Number.isSafeInteger(proof.latestPendingId)||proof.latestPendingId<1||
-     !Number.isSafeInteger(proof.replyHead)||proof.replyHead<1||proof.replyHead>proof.latestPendingId))
+     // Only a chat the operator started by number has nothing to refer to yet.
+     !(proof.newChat===true&&proof.latestPendingId===0&&proof.replyHead===0)&&
+     (!Number.isSafeInteger(proof.latestPendingId)||proof.latestPendingId<1||
+     !Number.isSafeInteger(proof.replyHead)||proof.replyHead<1||proof.replyHead>proof.latestPendingId)))
     throw Error('待关联会话已变化，请重新打开后核对。')
   if(!preview?.operation || !sender || preview.sender!==sender || preview.account!==proof.account ||
      preview.role!==undefined && preview.role!==proof.role ||

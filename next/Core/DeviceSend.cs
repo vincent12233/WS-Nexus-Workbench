@@ -53,7 +53,7 @@ internal sealed partial class DeviceImport
         changeApproval=default;
         var approval=(job.Ticket,job.ApprovalVersion,job.Phone);
         bool file=workbench && args.Text("expectedFile",32)!="";
-        if(file && (!job.PrivateFilesGranted || args.Text("role")!="assistant" ||
+        if(file && (!job.PrivateFilesGranted || args.Text("role",20)!=role ||
             !Assistant.CanReceiveMedia(new ModuleDb(db),account,args.Text("phone",24))))
             throw new InvalidOperationException(NeedFiles);
         if(args.TryGetProperty("expectedSender",out _) && args.Text("expectedSender",24)!=job.Phone)

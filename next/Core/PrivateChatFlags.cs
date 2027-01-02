@@ -100,7 +100,7 @@ public static partial class Workspace
         {
             // A directory-only chat has no message ID. Require its exact current
             // directory entry; a newly received message invalidates this action.
-            if(args.Int("directoryGeneration",-1)!=generation || !HasDirectory(sql,account,phone))throw Changed();
+            if(args.Int("directoryGeneration",-1)!=generation || !HasDirectory(sql,account,phone) && !HasNewChat(sql,account,phone))throw Changed();
         }
         else if(thread!=0 || sql.Id("""
             SELECT 1 FROM as_pending WHERE id=$p0 AND account=$p1 AND phone=$p2 AND message IS NULL

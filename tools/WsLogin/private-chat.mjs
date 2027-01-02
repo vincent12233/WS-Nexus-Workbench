@@ -1,9 +1,34 @@
+import {pollCard} from './polls.mjs';
+import {pinLength,sendPin} from './pins.mjs';
+
 // Only the selected one-to-one conversation crosses the native application's stdio boundary.
 const base=jid=>typeof jid==='string'?jid.replace(/:\d+(?=@)/,''):'';
 export const ephemeralPlaceholder='[限时消息未保存]';
 export const viewOncePlaceholder='[一次性内容未保存]';
 export function privacyPlaceholder(kind){
     return kind==='view-once'?viewOncePlaceholder:kind==='ephemeral'?ephemeralPlaceholder:'';
+}
+// Something arrived that the desktop cannot show as text. Say what it was and nothing of its
+// content: a shared number, place or poll choice must never be read as the sender's own words.
+// A poll's question and choices travel beside the text, as a field of their own.
+const cards={contactMessage:'名片',contactsArrayMessage:'名片',locationMessage:'位置',liveLocationMessage:'实时位置',
+    pollCreationMessage:'投票',pollCreationMessageV2:'投票',pollCreationMessageV3:'投票',pollCreationMessageV4:'投票',pollCreationMessageV5:'投票',
+    groupInviteMessage:'群邀请',eventMessage:'活动',productMessage:'商品',orderMessage:'订单'};
+export function cardPlaceholder(message){
+    const field=Object.keys(cards).find(name=>message?.[name] && typeof message[name]==='object');
+    return field?`[${cards[field]}，请在手机上查看]`:'';
+}
+// A ringing private call, as an item of its chat. The desktop cannot answer it, and the event that ends
+// it does not say whether it was missed or taken on the phone, so only the call itself is recorded.
+// A group call names the caller's own address and must not appear in that private chat.
+const calls={voice:'语音来电',video:'视频来电'};
+export function callItem(call){
+    const chat=call?.chatId,pn=base(call?.callerPn),at=Math.floor(call?.date?.getTime?.()/1000);
+    if(call?.status!=='offer' || call.isGroup || call.groupJid || !/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(chat) ||
+        typeof call.id!=='string' || !/^[\w.-]{1,120}$/.test(call.id) || !Number.isSafeInteger(at) || at<=0)return;
+    return {key:{remoteJid:chat,id:call.id,fromMe:false,
+        ...chat.endsWith('@lid') && /^[1-9]\d{6,14}@s\.whatsapp\.net$/.test(pn) && {remoteJidAlt:pn}},
+        messageTimestamp:at,message:{},desktopCall:call.isVideo?'video':'voice'};
 }
 // WebMessageInfo.ephemeralStartTimestamp can be a protobuf Long. Its inherited
 // zero and the chat setting timestamp alone do not imply disappearing content.
@@ -122,16 +147,19 @@ export function privateText(item,peer,lid) {
     const template=message.templateMessage;
     const poll=message.pollCreationMessage ?? message.pollCreationMessageV2 ??
         message.pollCreationMessageV3 ?? message.pollCreationMessageV5;
-    const body=message.conversation || message.extendedTextMessage?.text ||
+    const shown=message.conversation || message.extendedTextMessage?.text ||
         message.buttonsResponseMessage?.selectedDisplayText || message.listResponseMessage?.title ||
         message.templateButtonReplyMessage?.selectedDisplayText || message.interactiveResponseMessage?.body?.text ||
         message.interactiveMessage?.body?.text || message.buttonsMessage?.contentText || message.listMessage?.description ||
         (template?.hydratedTemplate??template?.hydratedFourRowTemplate)?.hydratedContentText ||
         message.locationMessage?.comment || message.liveLocationMessage?.caption || message.groupInviteMessage?.caption || poll?.name;
+    const body=typeof shown==='string' && shown.trim()?shown:
+        calls[item.desktopCall]?`[${calls[item.desktopCall]}，请在手机上查看]`:cardPlaceholder(message);
     if(typeof body!=='string' || !body.trim() || body.length>65536)return;
     const replyTo=replyKey(item,message,jid=>jid===peer || !!lid && jid===lid);
+    const card=pollCard(item,message);
     return {phone:'+'+peer.split('@')[0],key:key.id,body,outgoing:key.fromMe,at,ack:privateAck(item),
-        ...replyTo && {replyTo},
+        ...replyTo && {replyTo},...card && {poll:card},
         ...item.desktopReactions && {reactions:item.desktopReactions}};
 }
 
@@ -202,12 +230,13 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
         close(){online=false;clearTimeout(historyTimer);},
         async change(cmd){
             const {id,originalId,text,emoji,outgoing}=cmd;
-            const reacting=cmd.action==='desktop-react';
+            const reacting=cmd.action==='desktop-react',pinning=cmd.action==='desktop-pin';
             if(!online || !active() || cmd.phone!==phone || typeof id!=='string' || !/^[A-F0-9]{32}$/.test(id) ||
                 typeof originalId!=='string' || !originalId || originalId===id || originalId.length>160 || /[@\s\p{Cc}]/u.test(originalId) ||
-                (reacting ? typeof outgoing!=='boolean' || !validEmoji(emoji) :
+                (pinning ? typeof outgoing!=='boolean' || !pinLength(cmd.seconds) : reacting ? typeof outgoing!=='boolean' || !validEmoji(emoji) :
                     typeof text!=='string' || text.length>16000 || text.includes('\0') || text && !text.trim()))throw Error('invalid change');
-            const key={remoteJid:peer,fromMe:reacting?outgoing:true,id:originalId};
+            const key={remoteJid:peer,fromMe:reacting||pinning?outgoing:true,id:originalId};
+            if(pinning)return sendPin(socket,key,id,cmd.seconds,attrs=>!attrs.participant && same(attrs.from),()=>{cmd.dispatched=true;});
             const at=Date.now();
             const content=reacting?{react:{key,text:emoji,senderTimestampMs:at}}:
                 text?{text,edit:key,linkPreview:null}:{delete:key};
